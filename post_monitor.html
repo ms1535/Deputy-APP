@@ -330,13 +330,14 @@
       <div class="list-container" id="offlineCellList"></div>
       <div class="add-form cell">
         <input type="text" id="newOfflineCell" placeholder="Cell #">
-        <select id="newOfflineStatus">
+        <select id="newOfflineStatus" onchange="toggleNewOfflineArchibus()">
           <option value="EMPTY">OPEN / EMPTY</option>
           <option value="MAINTENANCE">MAINTENANCE (DOWN)</option>
           <option value="CLEANING">NEEDS CLEANING</option>
         </select>
         <button onclick="addOfflineCell()">Log Cell</button>
       </div>
+      <input type="text" id="newOfflineArchibus" placeholder="Archibus Work Order # (optional)" style="display:none; width:100%; background:#12161a; border:1px solid var(--panel-edge); color:var(--text); padding:6px; border-radius:4px; font-size:11px; margin-top:6px;">
     </div>
   </div>
 
@@ -454,6 +455,8 @@
 
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
+
+  <div style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.7</div>
 
 </div>
 
@@ -722,13 +725,24 @@
     storageSet('jail_offline_cells', JSON.stringify(offlineCells));
   }
 
+  window.toggleNewOfflineArchibus = function() {
+    const status = document.getElementById('newOfflineStatus').value;
+    const archibusInput = document.getElementById('newOfflineArchibus');
+    archibusInput.style.display = (status === 'MAINTENANCE') ? 'block' : 'none';
+    if (status !== 'MAINTENANCE') archibusInput.value = '';
+  }
+
   window.addOfflineCell = function() {
     const cellInput = normalizeCellId(document.getElementById('newOfflineCell').value.trim());
     const statusInput = document.getElementById('newOfflineStatus').value;
+    const archibusInput = document.getElementById('newOfflineArchibus').value.trim();
     if(cellInput) {
-      offlineCells.push({ cell: cellInput, status: statusInput });
+      offlineCells.push({ cell: cellInput, status: statusInput, archibus: statusInput === 'MAINTENANCE' ? archibusInput : '' });
       offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       document.getElementById('newOfflineCell').value = '';
+      document.getElementById('newOfflineArchibus').value = '';
+      document.getElementById('newOfflineArchibus').style.display = 'none';
+      document.getElementById('newOfflineStatus').value = 'EMPTY';
       saveOfflineCells();
       renderOfflineCells();
     }
@@ -740,8 +754,14 @@
     renderOfflineCells();
   }
 
-  window.updateOfflineCellStatus = function(index, newStatus) {
+  window.updateOfflineCellStatus = async function(index, newStatus) {
     offlineCells[index].status = newStatus;
+    if (newStatus === 'MAINTENANCE' && !offlineCells[index].archibus) {
+      const archibus = await appPrompt(`Enter Archibus Work Order # for cell ${offlineCells[index].cell} (optional):`);
+      offlineCells[index].archibus = (archibus || '').trim();
+    } else if (newStatus !== 'MAINTENANCE') {
+      offlineCells[index].archibus = '';
+    }
     saveOfflineCells();
     renderOfflineCells();
   }
@@ -766,10 +786,12 @@
     }
 
     list.innerHTML = offlineCells.map((c, i) => {
+        const archibusLine = (c.status === 'MAINTENANCE' && c.archibus) ? `<div class="sub-text" style="color:var(--over);">Archibus #${escapeHTML(c.archibus)}</div>` : '';
         return `
         <div class="item-row">
             <div class="item-content">
                 <div class="title-text" style="margin-bottom:4px;">Cell: ${escapeHTML(c.cell)}</div>
+                ${archibusLine}
                 <select class="cell-status-dropdown cell-${c.status}" onchange="updateOfflineCellStatus(${i}, this.value)">
                     <option value="EMPTY" ${c.status === 'EMPTY' ? 'selected' : ''}>OPEN / EMPTY</option>
                     <option value="CLEANING" ${c.status === 'CLEANING' ? 'selected' : ''}>NEEDS CLEANING</option>
@@ -1021,6 +1043,18 @@
     if (typeof ExcelJS === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
 
+    // Real sheet convention: the qualifier keyword itself is appended to the name text
+    // (e.g. "ZERVIS, M (WORKS) (SP)"), and Excel's own conditional formatting -- not a
+    // static color -- watches for those keywords. Order matches the real examples.
+    const KEYWORD_TEXT = { WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)' };
+    const KEYWORD_ORDER = ['WM', '2DM', 'NR', 'DIET', 'SP'];
+
+    function nameWithKeywords(name, tags) {
+      if (!tags || tags.length === 0) return name;
+      const suffixes = KEYWORD_ORDER.filter(t => tags.includes(t)).map(t => KEYWORD_TEXT[t]);
+      return suffixes.length ? `${name} ${suffixes.join(' ')}` : name;
+    }
+
     const podMap = {};
     currentRoster.forEach(r => {
       const { pod, letter } = splitCellId(r.cell);
@@ -1028,27 +1062,31 @@
       // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
       // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
       const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
-      podMap[pod][letter] = { so, name: r.name, tags: r.tags || [] };
+      podMap[pod][letter] = { so, name: nameWithKeywords(r.name, r.tags) };
     });
 
-    // Mirrors the real workbook's conditional-formatting highlight colors for these
-    // tags (extracted from its actual dxf fill colors), applied in the same priority
-    // order as its Rules Manager list so a multi-tagged inmate gets one consistent color.
-    const TAG_HIGHLIGHT = {
-      SP: 'FFBDD7EE',
-      DIET: 'FFC6EFCE',
-      NR: 'FFED7D31',
-      WM: 'FFFF5050',
-      '2DM': 'FFCCCC00',
-    };
-    const TAG_PRIORITY = ['SP', 'DIET', 'NR', 'WM', '2DM'];
+    // Cells marked down for maintenance in the Cell Tracker show as CLOSED so the
+    // COUNTIFS below (which already excludes "CLOSED*" text) leaves them out of the
+    // inmate headcount, matching the real sheet's CLOSED conditional-formatting rule.
+    const closedMap = {};
+    offlineCells.forEach(c => {
+      if (c.status !== 'MAINTENANCE') return;
+      const { pod, letter } = splitCellId(c.cell);
+      if (!closedMap[pod]) closedMap[pod] = {};
+      closedMap[pod][letter] = c.archibus ? `CLOSED Archibus # ${c.archibus}` : 'CLOSED - No Archibus #';
+    });
 
-    function tagFillFor(tags) {
-      if (!tags || tags.length === 0) return null;
-      const matched = TAG_PRIORITY.find(t => tags.includes(t));
-      if (!matched) return null;
-      return { type: 'pattern', pattern: 'solid', fgColor: { argb: TAG_HIGHLIGHT[matched] } };
-    }
+    // Real conditional-formatting rules (keyword, color) extracted from the reference
+    // workbook's actual dxf fills, added in the same top-to-bottom priority order as
+    // its Rules Manager. PC has no equivalent app tag, so it's not replicated.
+    const CF_RULES = [
+      { text: '(SP)', argb: 'FFBDD7EE' },
+      { text: '(DIET)', argb: 'FFC6EFCE' },
+      { text: '(NO RAZOR)', argb: 'FFED7D31' },
+      { text: '(WORKS)', argb: 'FFFF5050' },
+      { text: 'CLOSED', argb: 'FF000000' },
+      { text: '(2 DEP)', argb: 'FFCCCC00' },
+    ];
 
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Housing');
@@ -1082,8 +1120,9 @@
           const rowNum = block.entryStartRow + 1 + i;
           setCell(rowNum, col, letter, { size: 6, align: 'center', border: BOX_BORDER });
           const entry = (podMap[pod.id] || {})[letter];
+          const closedText = (closedMap[pod.id] || {})[letter];
           setCell(rowNum, col + 1, entry ? entry.so : null, { size: 8, align: 'center', border: BOX_BORDER });
-          setCell(rowNum, col + 2, entry ? entry.name : null, { size: 6, align: null, border: BOX_BORDER, fill: entry ? tagFillFor(entry.tags) : null });
+          setCell(rowNum, col + 2, entry ? entry.name : (closedText || null), { size: 6, align: null, border: BOX_BORDER });
           if (entry) { count++; placedCells.add(pod.id + letter); }
         });
         podTotals[pod.id] = count;
@@ -1096,6 +1135,19 @@
         setCell(totalRowNum, col, 'Total:', { align: 'center' });
         setCell(totalRowNum, col + 2, { formula: `COUNTIFS(${nameRange},"<>CLOSED*",${nameRange},"<>")`, result: count }, { align: 'center', border: BOTTOM_BORDER });
         podTotalCellRef[pod.id] = colLetter(col + 2) + totalRowNum;
+
+        CF_RULES.forEach(rule => {
+          ws.addConditionalFormatting({
+            ref: nameRange,
+            rules: [{
+              type: 'containsText',
+              operator: 'containsText',
+              text: rule.text,
+              formulae: [`NOT(ISERROR(SEARCH("${rule.text}",${nameCol}${nameFirstRow})))`],
+              style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: rule.argb } } }
+            }]
+          });
+        });
       });
     });
 
@@ -1138,10 +1190,11 @@
   }
 
   window.sendToRec = function(cell, name) {
-    if(activeRec.find(r => r.cell === cell)) return; 
+    if(activeRec.find(r => r.cell === cell)) return;
     activeRec.push({ cell, name, startTime: Date.now() });
     saveRecData();
     renderRecTracker();
+    filterRoster();
     recRoundLog[cell] = { name: name, reason: null, timeOut: fmtHHMM(new Date()), timeIn: '' };
     saveRecRoundLog();
     log.push({ type: 'event', text: `REC TIME STARTED: ${name} (${cell})`, time: new Date() });
@@ -1164,6 +1217,23 @@
     activeRec.splice(index, 1);
     saveRecData();
     renderRecTracker();
+    filterRoster();
+  }
+
+  // Reverses an accidental "OUT" click: removes the active-rec entry with no log
+  // entry (unlike SECURE, which is a real return) and restores the inmate to the
+  // roster view, cleaning up the round-log placeholder sendToRec created.
+  window.undoSendToRec = function(index) {
+    const target = activeRec[index];
+    if (!target) return;
+    activeRec.splice(index, 1);
+    saveRecData();
+    if (recRoundLog[target.cell] && recRoundLog[target.cell].reason === null) {
+      delete recRoundLog[target.cell];
+      saveRecRoundLog();
+    }
+    renderRecTracker();
+    filterRoster();
   }
 
   window.editRecTime = async function(index) {
@@ -1228,6 +1298,7 @@
                 <div class="visit-status" style="color: ${isOver ? 'var(--over)' : 'var(--highlight)'};">${statusText}</div>
             </div>
             <div class="item-actions" style="display:flex; gap:6px;">
+                <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="undoSendToRec(${i})" title="Undo an accidental OUT click (no log entry)">UNDO</button>
                 <button class="quick-btn" style="background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="editRecTime(${i})" title="Edit Start Time">EDIT</button>
                 <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnFromRec(${i})">SECURE</button>
             </div>
@@ -1297,18 +1368,28 @@
 
         if (isCellString(tokens[i+1]) || i + 1 >= tokens.length) {
             newOffline.push({ cell: cellID, status: "EMPTY" });
-            continue; 
+            continue;
         }
-        
-        let nameChunk = (tokens[i+1] || "") + " " + (tokens[i+2] || "");
-        let rawNext = (tokens[i+1] || "").toUpperCase();
+
+        // A purely numeric token (5-9 digits) right after the cell ID is the inmate's
+        // SO#, matching the real roster's CELL / SO# / NAME column order. Names are
+        // never all-digits, so this can't be mistaken for a name token.
+        let soNum = "";
+        let nameIdx = i + 1;
+        if (/^\d{5,9}$/.test(tokens[i+1] || "")) {
+            soNum = tokens[i+1];
+            nameIdx = i + 2;
+        }
+
+        let nameChunk = (tokens[nameIdx] || "") + " " + (tokens[nameIdx+1] || "");
+        let rawNext = (tokens[nameIdx] || "").toUpperCase();
         nameChunk = nameChunk.replace(/[^a-zA-Z,\- ]/g, "").trim();
         let upperClean = nameChunk.toUpperCase();
-        
+
         const ghostHeaders = ["TOTAL:", "TOTAL", "PAGE:", "PAGE", "USER", "DATE:", "TIME:", "FRANKLIN", "POD", "CELL:", "LAST", "FIRST", "MI:", "SO", "INMATE", "STATUS:", "CURRENT", "BIN#:", "CUSTODY", "SIGNATURE", "NAME"];
-        
+
         let isGhost = false;
-        
+
         if (upperClean.includes("EMPTY") || upperClean.includes("VACANT") || upperClean.includes("UNOCC") || upperClean === "OPEN" || upperClean === "N A" || upperClean === "NONE") {
             isGhost = true;
         } else if (ghostHeaders.includes(rawNext)) {
@@ -1320,7 +1401,7 @@
         if (isGhost) {
             newOffline.push({ cell: cellID, status: "EMPTY" });
         } else {
-            extracted.push({ cell: cellID, name: nameChunk, id: "IMPORTED", tags: [], dietType: '', dietExp: '' });
+            extracted.push({ cell: cellID, name: nameChunk, id: soNum || "IMPORTED", tags: [], dietType: '', dietExp: '' });
         }
       }
     }
@@ -1466,10 +1547,13 @@
     const cycleFilter = document.getElementById('recCycleFilter').value;
 
     const filtered = currentRoster.filter(r => {
+      // Currently out for rec -- shown in Active Floor Tracker instead, not here.
+      if (activeRec.find(a => a.cell === r.cell)) return false;
+
       let safeCell = String(r.cell || "");
       let safeName = String(r.name || "");
       let safeId = String(r.id || "");
-      
+
       let textMatch = safeCell.toLowerCase().includes(q) || safeName.toLowerCase().includes(q) || safeId.toLowerCase().includes(q);
       if (!textMatch) return false;
 
