@@ -1,0 +1,2216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Corrections Post Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+  if (typeof pdfjsLib !== 'undefined') {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+  }
+</script>
+<style>
+  :root {
+    --bg: #12161a;
+    --panel: #1b2127;
+    --panel-edge: #262e36;
+    --text: #e9edf1;
+    --muted: #7c8a97;
+    --ok: #45a973;
+    --ok-dim: #234531;
+    --warn: #d9a441;
+    --warn-dim: #4a3c1e;
+    --over: #d9534f;
+    --over-dim: #4a2422;
+    --info: #3b82f6;
+    --info-dim: #1e3a8a;
+    --highlight: #7c3aed; 
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    height: 100%;
+    transition: background-color 0.1s ease;
+  }
+
+  /* STROBE OPTION (opt-in, off by default -- see Overdue Alert Style setting).
+     Full-field flashing at this rate/contrast is a known photosensitive-seizure trigger pattern.
+     Kept available because the person using this tool asked for it as a selectable option, with
+     the safer "glow" style as the default and a visible warning next to the strobe choice. */
+  body.flash-bg { animation: bg-strobe 0.4s infinite; }
+  @keyframes bg-strobe {
+    0%, 49% { background-color: #cc0000; }
+    50%, 100% { background-color: #ffffff; }
+  }
+
+  .wrap { max-width: 460px; margin: 0 auto; padding: 16px 16px 32px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; position: relative; }
+
+  .loading-banner { text-align: center; font-size: 12px; color: var(--muted); padding: 10px; font-family: 'JetBrains Mono', monospace; }
+
+  /* STICKY CLOCK PANEL */
+  .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; position: sticky; top: 10px; z-index: 100; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
+  /* GLOW OPTION (default): a slow (~1s cycle), contained halo around just this panel --
+     no full-screen flash, no white/red strobe. Recommended default for the overdue cue. */
+  .clock-panel.overdue-glow { animation: overdue-glow 1.1s ease-in-out infinite; }
+  @keyframes overdue-glow {
+    0%, 100% { box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 0 rgba(217,83,79,0); border-color: var(--panel-edge); }
+    50% { box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 45px 12px rgba(217,83,79,0.55); border-color: var(--over); }
+  }
+  .status-edge { position: absolute; top: 0; left: 0; right: 0; height: 5px; background: var(--muted); }
+  .status-label { font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .clock { font-family: 'JetBrains Mono', monospace; font-size: 72px; font-weight: 800; line-height: 1; }
+  .clock.ok { color: var(--ok); }
+  .clock.warn { color: var(--warn); }
+  .clock.over { color: var(--over); }
+  .clock.active-round { color: var(--info); }
+  .clock.pulse { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.6; } }
+  .sub { margin-top: 8px; font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
+
+  .profile-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .profile-group { display: flex; flex-direction: column; gap: 4px; }
+  .profile-group label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
+  .profile-group input { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 12px; font-family: inherit; }
+
+  .accordion-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; overflow: hidden; }
+  .accordion-header { background: #22292f; padding: 12px; font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--info); cursor: pointer; display: flex; justify-content: space-between; align-items: center; letter-spacing: 0.04em; }
+  .accordion-content { display: none; padding: 12px; background: var(--panel); flex-direction: column; gap: 8px; }
+  
+  .add-form { display: grid; gap: 6px; margin-top: 8px; border-top: 1px dashed var(--panel-edge); padding-top: 10px; }
+  .add-form.dir { grid-template-columns: 1fr 110px auto; }
+  .add-form.visit { grid-template-columns: 1fr 110px auto; }
+  .add-form.roster { grid-template-columns: 50px 1fr 70px 85px auto; }
+  .add-form.cell { grid-template-columns: 1fr 1fr auto; }
+  .add-form.manual { grid-template-columns: 85px 85px 1fr auto; }
+  .add-form input, .add-form select { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 6px; border-radius: 4px; font-size: 11px; }
+  .add-form button { background: var(--info-dim); color: var(--info); border: 1px solid var(--info); padding: 4px 10px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; }
+
+  .gen-btn { background: #2e2415; color: var(--warn); border: 1px solid var(--warn); padding: 8px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; width: 100%; margin-bottom: 6px; }
+
+  .dir-search { width: 100%; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 12px; margin-bottom: 4px; }
+  .highlight { background-color: var(--highlight); color: #fff; padding: 0 2px; border-radius: 3px; }
+  .list-container { display: flex; flex-direction: column; gap: 6px; max-height: 350px; overflow-y: auto; }
+  .item-row { display: flex; justify-content: space-between; align-items: center; padding: 8px; background: #161b22; border: 1px solid var(--panel-edge); border-radius: 6px; }
+  .item-content { flex: 1; }
+  .item-content .title-text { font-size: 12px; font-weight: 600; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;}
+  .item-content .sub-text { font-size: 10px; font-family: 'JetBrains Mono', monospace; color: var(--warn); font-weight: 700;}
+  .action-btn-small { background: none; border: none; cursor: pointer; font-size: 13px; padding: 4px; opacity: 0.8; }
+  .action-btn-small:hover { opacity: 1; }
+
+  /* Threat Matrix Status Tags */
+  .tag-container { display: flex; gap: 4px; flex-wrap: wrap; }
+  .status-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.05em; cursor: pointer; transition: opacity 0.1s; }
+  .status-tag:hover { opacity: 0.7; }
+  
+  .tag-WM { background: #3a1515; color: #ff6b6b; border: 1px solid #ff6b6b; } 
+  .tag-2DM { background: #3a3a15; color: #facc15; border: 1px solid #facc15; } 
+  .tag-NR { background: #3a2510; color: #f97316; border: 1px solid #f97316; } 
+  .tag-SP { background: #152a3a; color: #7dd3fc; border: 1px solid #7dd3fc; } 
+  .tag-DIET { background: #153a22; color: #34d399; border: 1px solid #34d399; }
+
+  .tag-add-select { background: #12161a; color: var(--muted); border: 1px dashed var(--muted); border-radius: 4px; font-size: 9px; font-weight: 800; padding: 2px 4px; cursor: pointer; outline: none; appearance: none; -webkit-appearance: none; text-align: center; }
+
+  /* Cell Tracker Badges & Dropdown */
+  .cell-status-dropdown { background: #12161a; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 800; font-family: 'Inter', sans-serif; cursor: pointer; outline: none; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.05em; appearance: none; -webkit-appearance: none; text-align: left;}
+  .cell-status-dropdown option { background: var(--bg); color: var(--text); }
+  .cell-status-dropdown.cell-EMPTY { color: #34d399; border: 1px solid #34d399; background: rgba(52, 211, 153, 0.1); }
+  .cell-status-dropdown.cell-CLEANING { color: #facc15; border: 1px solid #facc15; background: rgba(250, 204, 21, 0.1); }
+  .cell-status-dropdown.cell-MAINTENANCE { color: #ff6b6b; border: 1px solid #ff6b6b; background: rgba(255, 107, 107, 0.1); }
+
+  .visit-item.warn { border-color: var(--warn); background: #332715; }
+  .visit-item.over { border-color: var(--over); background: #331515; animation: pulse 1.5s infinite; }
+  .visit-status { font-size: 9px; text-transform: uppercase; font-weight: 800; margin-top: 4px; color: var(--muted); }
+  .visit-item.warn .visit-status { color: var(--warn); }
+  .visit-item.over .visit-status { color: var(--over); }
+
+  .rec-item { background: #15223a; border: 1px solid var(--info); }
+  .rec-item.over { border-color: var(--over); background: #331515; animation: pulse 1.5s infinite; }
+
+  .interval-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 8px 14px; }
+  .interval-row label { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .stepper { display: flex; align-items: center; gap: 8px; }
+  .stepper button { width: 32px; height: 32px; border-radius: 6px; border: 1px solid var(--panel-edge); background: #22292f; color: var(--text); font-size: 16px; font-weight: 700; cursor: pointer; }
+  .interval-value { font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700; min-width: 45px; text-align: center; background: #12161a; border: 1px solid var(--panel-edge); padding: 4px; border-radius: 4px; cursor: pointer; }
+  
+  .custom-select { background:#22292f; color:var(--text); border:1px solid var(--panel-edge); border-radius:6px; padding:6px 10px; font-weight:600; font-family: inherit; font-size:12px; outline:none; cursor: pointer; }
+
+  .alert-style-caption { font-size: 10px; color: var(--over); font-weight: 600; padding: 0 14px; margin-top: -6px; display: none; }
+
+  .actions-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .quick-btn { background: #22292f; border: 1px solid var(--panel-edge); color: var(--text); border-radius: 6px; padding: 8px 2px; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; font-family: inherit; transition: background 0.1s, color 0.1s; }
+  .action-btn { width: 100%; padding: 16px; border-radius: 10px; border: none; background: var(--ok); color: #08150e; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer; }
+  .action-btn.touring { background: var(--info); color: #040d1a; }
+  .action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .paper-helper-box { background: #0f1317; border: 1px dashed #4a5d6a; border-radius: 8px; padding: 12px; }
+  .helper-header { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--warn); margin-bottom: 6px; letter-spacing: 0.05em; }
+  .helper-body { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #c9d1d9; background: #161b22; padding: 8px; border-radius: 4px; max-height: 80px; overflow-y: auto; white-space: pre-wrap; border: 1px solid var(--panel-edge); }
+
+  .log-section { flex: 1; display: flex; flex-direction: column; }
+  .log-title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .log-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+  .util-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .util-link { background: none; border: none; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; padding: 0; }
+  .excel-btn { color: var(--ok); }
+  .backup-btn { color: var(--info); }
+  .restore-btn { color: var(--warn); }
+  .clear-btn { color: var(--over); }
+  
+  .log-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+  .log-empty { font-size: 11px; color: var(--muted); font-style: italic; }
+  .log-item { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 6px; padding: 6px 10px; font-family: 'JetBrains Mono', monospace; font-size: 11px; cursor: pointer; transition: background 0.1s; display: flex; justify-content: space-between; align-items: center; }
+  .log-item:hover { background: #222a31; border-color: var(--muted); }
+  .click-to-load-tip { font-size: 9px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+
+  .import-panel { background: #161b22; padding: 10px; border-radius: 6px; margin-top: 10px; border: 1px solid #3b4854; display: none; flex-direction: column; gap: 8px; }
+  .import-panel label { font-size: 10px; font-weight: bold; color: var(--info); text-transform: uppercase; }
+  .import-panel textarea { width: 100%; height: 60px; background: #0d1115; border: 1px solid #3b4854; color: #fff; padding: 6px; font-size: 10px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="loading-banner" id="loadingBanner">Loading saved data…</div>
+
+  <div class="clock-panel" id="clockPanel">
+    <div class="status-edge" id="statusEdge"></div>
+    <div class="status-label" id="statusLabel">TIMER PENDING</div>
+    <div class="clock ok" id="clockDisplay">00:00</div>
+    <div class="sub" id="clockSub">No active shift data</div>
+    <div class="sub" id="roundsRemaining" style="display:none; margin-top:2px;"></div>
+  </div>
+
+  <div class="profile-panel">
+    <div class="profile-group">
+      <label>Officer Name / Badge</label>
+      <input type="text" id="officerInput" placeholder="e.g., Deputy Smith #402" oninput="saveProfile()">
+    </div>
+    <div class="profile-group">
+      <label>Housing Post / Pod</label>
+      <input type="text" id="postInput" placeholder="e.g., E5 Roster">
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" style="color: var(--warn);" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
+      <span>🕐 Shift & Handoff</span>
+      <span id="shiftArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="shiftContent">
+      <div class="profile-panel" style="padding:0;">
+        <div class="profile-group">
+          <label>Shift Start</label>
+          <div style="display:flex; gap:6px;">
+            <input type="time" id="shiftStartInput" style="flex:1;">
+            <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="setShiftStartNow()">Now</button>
+          </div>
+        </div>
+        <div class="profile-group">
+          <label>Shift End</label>
+          <input type="time" id="shiftEndInput">
+        </div>
+      </div>
+      <div class="add-form" style="grid-template-columns: 1fr auto; margin-top:10px;">
+        <input type="time" id="handoffTimeInput" title="Prior Shift Last Round Time">
+        <button onclick="applyHandoff()">Apply Handoff</button>
+      </div>
+      <div class="sub" id="shiftSummary" style="text-align:left; margin-top:4px;"></div>
+      <div class="log-empty" style="margin-top:4px;">"Apply Handoff" sets your countdown from the previous shift's last round instead of from now.</div>
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" style="color: var(--highlight);" onclick="toggleAccordion('recContent', 'recArrow')">
+      <span>⏱️ Active Floor Tracker <span style="font-size:10px; color:var(--text);">[ <span id="recCountDisplay">0</span> OUT ]</span></span>
+      <span id="recArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="recContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Target rotation: 120 mins. Shows projected real-time completion.</div>
+      <div class="profile-panel" style="padding:0; margin-bottom:8px;">
+        <div class="profile-group">
+          <label>ACO Name</label>
+          <input type="text" id="acoNameInput" placeholder="e.g., Simms/Payne" oninput="saveAcoBcoDebounced()">
+        </div>
+        <div class="profile-group">
+          <label>BCO Name</label>
+          <input type="text" id="bcoNameInput" placeholder="e.g., Deputy Name" oninput="saveAcoBcoDebounced()">
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:8px;">
+        <button class="quick-btn" style="flex:1; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportRecSheetXLSX()">📥 Export Rec Sheet (.xlsx)</button>
+        <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()" title="Start a fresh rec sheet (new day)">🔄 New Sheet</button>
+      </div>
+      <div class="list-container" id="recListContainer"></div>
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" style="color: var(--ok);" onclick="toggleAccordion('rosterContent', 'rosterArrow')">
+      <span>👥 Universal Inmate Roster <span style="font-size:10px; color:var(--text);">[ <span id="inmateCountDisplay">0</span> TOTAL ]</span></span>
+      <span id="rosterArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="rosterContent">
+      <div style="display:flex; gap:8px;">
+        <input type="text" class="dir-search" id="rosterSearch" placeholder="Search inmate name or cell..." oninput="filterRoster()" style="flex:1; margin-bottom:0;">
+        <select id="recCycleFilter" class="custom-select" style="padding: 0 10px; font-size:10px; background:var(--info-dim); color:var(--text); border:1px solid var(--info);" onchange="filterRoster()">
+          <option value="ALL">All Cells</option>
+          <option value="ACE">Rec: A/C/E</option>
+          <option value="BDFG">Rec: B/D/F/G</option>
+        </select>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:4px;">
+        <button class="quick-btn" onclick="toggleImportPanel()" style="flex:1;">Import PDF / Text</button>
+        <button class="quick-btn" onclick="clearRoster()" style="background:var(--over-dim); color:var(--over); border-color:var(--over); width:60px;">Wipe</button>
+      </div>
+      
+      <div class="import-panel" id="importPanel">
+        <label>Method 1: Upload PDF Roster</label>
+        <input type="file" id="pdfUploadInput" accept=".pdf" style="font-size:10px; color:var(--text);" onchange="handlePDFUpload(event)">
+        
+        <label style="margin-top:6px; color:var(--warn);">Method 2: Secure Paste (Offline Fallback)</label>
+        <div style="font-size:9px; color:var(--muted);">If PDF upload is blocked, open your file, Copy All text, and paste it here.</div>
+        <textarea id="rosterPasteArea" placeholder="Paste raw roster text here..."></textarea>
+        <button onclick="processPastedRoster()" style="background:var(--ok-dim); color:var(--ok); border:1px solid var(--ok); border-radius:4px; padding:6px; font-weight:bold; cursor:pointer;">Extract Inmates & Cells</button>
+      </div>
+
+      <div class="list-container" id="rosterList" style="margin-top:8px;"></div>
+      <div class="add-form roster">
+        <input type="text" id="newCell" placeholder="Cell">
+        <input type="text" id="newInmate" placeholder="Last, First">
+        <input type="text" id="newSO" placeholder="SO #">
+        <select id="newStatus" style="font-size: 10px;">
+          <option value="NONE">Tag</option>
+          <option value="WM">Works Move</option>
+          <option value="2DM">2 Deputy</option>
+          <option value="NR">No Razor</option>
+          <option value="SP">Safety P.</option>
+          <option value="DIET">Diet</option>
+        </select>
+        <button onclick="addInmate()">Add</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" style="color: var(--text);" onclick="toggleAccordion('cellTrackerContent', 'cellTrackerArrow')">
+      <span>🚪 Cell Tracker <span style="font-size:10px; color:var(--text); font-family:'JetBrains Mono',monospace; font-weight:700;">[ <span id="cellCountOpen" style="color:#34d399;">0</span> O | <span id="cellCountDirty" style="color:#facc15;">0</span> D | <span id="cellCountDown" style="color:#ff6b6b;">0</span> M ]</span></span>
+      <span id="cellTrackerArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="cellTrackerContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Track cells that are open, closed for bio-hazard cleaning, or hard down for PFM maintenance.</div>
+      <div class="list-container" id="offlineCellList"></div>
+      <div class="add-form cell">
+        <input type="text" id="newOfflineCell" placeholder="Cell #">
+        <select id="newOfflineStatus">
+          <option value="EMPTY">OPEN / EMPTY</option>
+          <option value="MAINTENANCE">MAINTENANCE (DOWN)</option>
+          <option value="CLEANING">NEEDS CLEANING</option>
+        </select>
+        <button onclick="addOfflineCell()">Log Cell</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" onclick="toggleAccordion('dirContent', 'dirArrow')">
+      <span>📞 Post Extensions Directory</span>
+      <span id="dirArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="dirContent">
+      <input type="text" class="dir-search" id="dirSearch" placeholder="Search location or extension..." oninput="displayResults()">
+      <div class="list-container" id="directoryList"></div>
+      <div class="add-form dir">
+        <input type="text" id="newLocation" placeholder="Location Name">
+        <input type="text" id="newExt" placeholder="Ext #">
+        <button id="addEditBtn" onclick="saveContact()">Add</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" style="color: var(--info);" onclick="toggleAccordion('visitContent', 'visitArrow')">
+      <span>📹 Video Visits Tracker</span>
+      <span id="visitArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="visitContent">
+      <div class="list-container" id="visitList"></div>
+      <div class="add-form visit">
+        <input type="text" id="visitName" placeholder="Inmate Name / Cell">
+        <input type="time" id="visitTime">
+        <button onclick="addVisit()">Track</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="accordion-box">
+    <div class="accordion-header" style="color: var(--warn);" onclick="toggleAccordion('searchContent', 'searchArrow')">
+      <span>🔍 Random Cell Search Generator</span>
+      <span id="searchArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="searchContent">
+      <div class="log-empty" style="margin-bottom:6px; font-size:10px;">Excludes cells searched within the last 10 days.</div>
+      <button class="gen-btn" onclick="generateSearches()">🎲 Generate Daily Targets (10-Day Cooldown)</button>
+      <div class="list-container" id="searchList"></div>
+    </div>
+  </div>
+
+  <div class="interval-row">
+    <label>Observation Interval</label>
+    <div class="stepper">
+      <button id="decBtn">–</button>
+      <div class="interval-value" id="intervalDisplay" title="Tap to enter custom minutes">52</div>
+      <button id="incBtn">+</button>
+    </div>
+  </div>
+
+  <div class="interval-row">
+    <label>Early Warning Alert</label>
+    <select id="warningSelect" class="custom-select">
+      <option value="10">10 Minutes Prior</option>
+      <option value="5" selected>5 Minutes Prior</option>
+      <option value="3">3 Minutes Prior</option>
+      <option value="0">Off (No Warning)</option>
+    </select>
+  </div>
+
+  <div class="interval-row">
+    <label>Overdue Alert Style</label>
+    <select id="alertStyleSelect" class="custom-select">
+      <option value="glow" selected>Glow (Recommended)</option>
+      <option value="strobe">Strobe (Intense)</option>
+    </select>
+  </div>
+  <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+  <div class="log-empty" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
+
+  <div class="actions-grid">
+    <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
+    <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
+    <button class="quick-btn" id="btnCount" onclick="handleToggle('COUNT')">📋 Count</button>
+    <button class="quick-btn" id="btnArchibus" onclick="handleArchibusClick()">🔧 Archibus</button>
+    <button class="quick-btn" id="btnSearch" onclick="handleAdHocSearchClick()">🔍 Ad-Hoc Search</button>
+    <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
+  </div>
+
+  <button class="action-btn" id="masterBtn">Start First Round</button>
+
+  <button class="util-link" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
+  <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
+    <input type="time" id="manualStartTimeInput" title="Round Start Time">
+    <input type="time" id="manualTimeInput" title="Round Finish Time">
+    <input type="text" id="manualReasonInput" placeholder="Note (optional)">
+    <button onclick="submitManualRound()">Log</button>
+  </div>
+
+  <div class="paper-helper-box">
+    <div class="helper-header">📄 Copy This to Your Paper Log Book:</div>
+    <div class="helper-body" id="paperVerbatim">No activities logged yet. Click an action button or any previous entry below to load text.</div>
+  </div>
+
+  <div class="log-section">
+    <div class="log-title-row">
+      <div class="log-title">Shift Activity History</div>
+      <div class="util-row">
+        <button class="util-link excel-btn" id="exportBtn">📊 Export CSV</button>
+        <button class="util-link backup-btn" onclick="exportFullBackup()" title="Download complete app memory state">💾 Backup</button>
+        <button class="util-link restore-btn" onclick="importFullBackup()" title="Restore app state from backup file">📂 Restore</button>
+        <button class="util-link clear-btn" id="clearBtn">Reset All</button>
+      </div>
+    </div>
+    <div class="log-list" id="logList">
+      <div class="log-empty">No entries logged.</div>
+    </div>
+  </div>
+
+  <!-- Hidden File Input for Restore -->
+  <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
+
+</div>
+
+<script>
+  // ==========================================
+  // 1. UTILITY: DOM SANITIZATION
+  // ==========================================
+  function escapeHTML(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // ==========================================
+  // 2. AUDIO & VISUAL ALARM SYSTEM
+  // ==========================================
+  let audioCtx = null;
+  function initAudio() {
+    try {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    } catch(e) { console.error("Audio Initialization Blocked", e); }
+  }
+
+  document.body.addEventListener('click', initAudio, { once: true });
+
+  function playTone(type) {
+    if (!audioCtx) initAudio(); 
+    if (!audioCtx || audioCtx.state !== 'running') return; 
+    
+    try {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      
+      const now = audioCtx.currentTime;
+
+      if (type === 'warning') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(400, now);
+        osc.frequency.setValueAtTime(500, now + 0.1);
+        gain.gain.setValueAtTime(0.2, now); 
+        gain.gain.linearRampToValueAtTime(0, now + 0.4);
+        osc.start(now);
+        osc.stop(now + 0.4);
+      } else if (type === 'overdue') {
+        osc.type = 'square'; 
+        osc.frequency.setValueAtTime(900, now);
+        osc.frequency.setValueAtTime(1100, now + 0.25); 
+        gain.gain.setValueAtTime(1.0, now); 
+        gain.gain.linearRampToValueAtTime(0, now + 0.5);
+        osc.start(now);
+        osc.stop(now + 0.5);
+      }
+    } catch(e) { console.error("Audio API Execution Error", e); }
+  }
+
+  // ==========================================
+  // 3. LOCAL STORAGE HELPERS
+  // ==========================================
+  function storageGet(key) { return localStorage.getItem(key); }
+  function storageSet(key, value) { localStorage.setItem(key, value); }
+
+  // OVERDUE ALERT STYLE (glow default / strobe opt-in)
+  let alertStyle = 'glow';
+  const alertStyleSelect = document.getElementById('alertStyleSelect');
+  const alertStyleCaption = document.getElementById('alertStyleCaption');
+  function loadAlertStyle() {
+    const saved = storageGet('jail_alert_style');
+    alertStyle = (saved === 'strobe') ? 'strobe' : 'glow';
+    alertStyleSelect.value = alertStyle;
+    alertStyleCaption.style.display = (alertStyle === 'strobe') ? 'block' : 'none';
+  }
+  alertStyleSelect.addEventListener('change', () => {
+    alertStyle = alertStyleSelect.value === 'strobe' ? 'strobe' : 'glow';
+    storageSet('jail_alert_style', alertStyle);
+    alertStyleCaption.style.display = (alertStyle === 'strobe') ? 'block' : 'none';
+    // Clear whichever cue might currently be active so switching mid-alert doesn't stack both
+    document.body.classList.remove('flash-bg');
+    document.getElementById('clockPanel').classList.remove('overdue-glow');
+  });
+
+  // FULL BACKUP / RESTORE ENGINE
+  window.exportFullBackup = function() {
+    const backupData = {
+      profile: storageGet('jail_timer_profile'),
+      shiftInfo: storageGet('jail_shift_info_final'),
+      roster: storageGet('jail_universal_roster'),
+      offlineCells: storageGet('jail_offline_cells'),
+      directory: storageGet('jak_jail_directory_final'),
+      visits: storageGet('jail_video_visits'),
+      searches: storageGet('jail_search_targets'),
+      searchHistory: storageGet('jail_search_history'),
+      timerState: storageGet('jail_timer_state_final'),
+      warningVal: storageGet('jail_timer_warning_val'),
+      alertStyle: storageGet('jail_alert_style'),
+      exportDate: new Date().toISOString()
+    };
+    
+    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `Post_Monitor_Backup_${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  window.importFullBackup = function() {
+    document.getElementById('backupFileInput').click();
+  }
+
+  window.handleBackupFileSelect = function(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const data = JSON.parse(e.target.result);
+        if (data.profile) storageSet('jail_timer_profile', data.profile);
+        if (data.shiftInfo) storageSet('jail_shift_info_final', data.shiftInfo);
+        if (data.roster) storageSet('jail_universal_roster', data.roster);
+        if (data.offlineCells) storageSet('jail_offline_cells', data.offlineCells);
+        if (data.directory) storageSet('jak_jail_directory_final', data.directory);
+        if (data.visits) storageSet('jail_video_visits', data.visits);
+        if (data.searches) storageSet('jail_search_targets', data.searches);
+        if (data.searchHistory) storageSet('jail_search_history', data.searchHistory);
+        if (data.timerState) storageSet('jail_timer_state_final', data.timerState);
+        if (data.warningVal) storageSet('jail_timer_warning_val', data.warningVal);
+        if (data.alertStyle) storageSet('jail_alert_style', data.alertStyle);
+        
+        alert("Backup restored successfully! Reloading workspace...");
+        location.reload();
+      } catch(err) {
+        alert("Invalid or corrupted backup file.");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // ==========================================
+  // 4. ACCORDION LOGIC
+  // ==========================================
+  window.toggleAccordion = function(contentId, arrowId) {
+    const content = document.getElementById(contentId);
+    const arrow = document.getElementById(arrowId);
+    if (content.style.display === 'flex') {
+      content.style.display = 'none';
+      arrow.textContent = '▶';
+    } else {
+      content.style.display = 'flex';
+      arrow.textContent = '▼';
+      if (contentId === 'dirContent') displayResults();
+      if (contentId === 'visitContent') renderVisits();
+      if (contentId === 'searchContent') renderSearches();
+      if (contentId === 'rosterContent') filterRoster();
+      if (contentId === 'recContent') renderRecTracker();
+      if (contentId === 'cellTrackerContent') renderOfflineCells();
+    }
+  }
+
+  // ==========================================
+  // 5. CELL AVAILABILITY TRACKER
+  // ==========================================
+  let offlineCells = [];
+
+  function loadOfflineCells() {
+    const saved = storageGet('jail_offline_cells');
+    if (saved) { try { offlineCells = JSON.parse(saved); } catch(e) { offlineCells = []; } }
+    offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+  }
+  function saveOfflineCells() {
+    storageSet('jail_offline_cells', JSON.stringify(offlineCells));
+  }
+
+  window.addOfflineCell = function() {
+    const cellInput = document.getElementById('newOfflineCell').value.trim();
+    const statusInput = document.getElementById('newOfflineStatus').value;
+    if(cellInput) {
+      offlineCells.push({ cell: cellInput, status: statusInput });
+      offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+      document.getElementById('newOfflineCell').value = '';
+      saveOfflineCells();
+      renderOfflineCells();
+    }
+  }
+
+  window.removeOfflineCell = function(index) {
+    offlineCells.splice(index, 1);
+    saveOfflineCells();
+    renderOfflineCells();
+  }
+
+  window.updateOfflineCellStatus = function(index, newStatus) {
+    offlineCells[index].status = newStatus;
+    saveOfflineCells();
+    renderOfflineCells();
+  }
+
+  function renderOfflineCells() {
+    const list = document.getElementById('offlineCellList');
+    
+    let openCount = 0, dirtyCount = 0, downCount = 0;
+    offlineCells.forEach(c => {
+        if (c.status === 'EMPTY') openCount++;
+        else if (c.status === 'CLEANING') dirtyCount++;
+        else if (c.status === 'MAINTENANCE') downCount++;
+    });
+    
+    document.getElementById('cellCountOpen').textContent = openCount;
+    document.getElementById('cellCountDirty').textContent = dirtyCount;
+    document.getElementById('cellCountDown').textContent = downCount;
+
+    if(offlineCells.length === 0) {
+        list.innerHTML = '<div class="log-empty" style="text-align:center;">All unit cells operational/occupied.</div>';
+        return;
+    }
+
+    list.innerHTML = offlineCells.map((c, i) => {
+        return `
+        <div class="item-row">
+            <div class="item-content">
+                <div class="title-text" style="margin-bottom:4px;">Cell: ${escapeHTML(c.cell)}</div>
+                <select class="cell-status-dropdown cell-${c.status}" onchange="updateOfflineCellStatus(${i}, this.value)">
+                    <option value="EMPTY" ${c.status === 'EMPTY' ? 'selected' : ''}>OPEN / EMPTY</option>
+                    <option value="CLEANING" ${c.status === 'CLEANING' ? 'selected' : ''}>NEEDS CLEANING</option>
+                    <option value="MAINTENANCE" ${c.status === 'MAINTENANCE' ? 'selected' : ''}>MAINTENANCE (DOWN)</option>
+                </select>
+            </div>
+            <div class="item-actions">
+                <button class="action-btn-small" onclick="removeOfflineCell(${i})" title="Remove">🗑️</button>
+            </div>
+        </div>
+        `;
+    }).join('');
+  }
+
+  // ==========================================
+  // 6. UNIVERSAL ROSTER, MULTI-TAGS & RECREATION ENGINE
+  // ==========================================
+  let defaultRoster = [];
+  let currentRoster = [];
+  let activeRec = [];
+
+  // Standardized "no rec" reason list, matching the paper Rec Accountability sheet's dropdown.
+  const RC_REFUSAL_REASONS = [
+    "Voluntarily Locked Down Early",
+    "Inmate Refused Recreation When Offered",
+    "Disciplinary Action (DISP)",
+    "Court Appearance",
+    "Inmate Asleep During Recreation Offer",
+    "Behavioral Issues Preventing Recreation",
+    "Inmate Did Not Request Recreation Time",
+    "Visit",
+    "Cell Needs Cleaning",
+    "Medical Restriction",
+    "Safety Precautions",
+    "Inmate in Disciplinary Segregation",
+    "Program Conflict",
+    "Inmate Refused Due to Illness",
+    "Facility Maintenance",
+    "Inmate Requested Alternative Activity",
+    "Religious Observance",
+    "Inmate Refused Due to Personal Reasons",
+    "Inmate Refused Due to Fear or Conflict",
+    "Inmate Refused Due to Mental Health Concerns",
+    "Inmate Refused Due to Physical Limitations",
+    "Inmate Refused Due to Lack of Interest",
+    "Inmate Refused Due to Overcrowding",
+    "Inmate Refused Due to Equipment Unavailability",
+    "Inmate Refused Due to Time Constraint",
+    "Inmate requested rec after scheduled time",
+    "Arrived mid-shift – no rec",
+    "Recreation denied per shift supervisor; insufficient staff to maintain safety protocols.",
+    "Staffing issues"
+  ];
+
+  // Per-day rec sheet log: one entry per cell, mirroring the paper form's Name/Remarks/Time Out/Time In.
+  // Resets automatically when the stored date no longer matches today (new shift = new sheet).
+  let recRoundLog = {};
+
+  function fmtHHMM(d) { return String(d.getHours()).padStart(2,'0') + String(d.getMinutes()).padStart(2,'0'); }
+  function todayKey() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`; }
+
+  function loadRecRoundLog() {
+    const savedDate = storageGet('jail_rec_round_log_date');
+    if (savedDate !== todayKey()) {
+      recRoundLog = {};
+      saveRecRoundLog();
+      return;
+    }
+    const saved = storageGet('jail_rec_round_log');
+    if (saved) { try { recRoundLog = JSON.parse(saved); } catch(e) { recRoundLog = {}; } }
+  }
+  function saveRecRoundLog() {
+    storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
+    storageSet('jail_rec_round_log_date', todayKey());
+  }
+  window.resetRecRoundLog = function() {
+    if (!confirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log).")) return;
+    recRoundLog = {};
+    saveRecRoundLog();
+    alert("New rec sheet started.");
+  }
+
+  window.logRecReasonForInmate = function(cell, name, reason) {
+    if (!reason) return;
+    recRoundLog[cell] = { name: name, reason: reason, timeOut: 'X', timeIn: 'X' };
+    saveRecRoundLog();
+    log.push({ type: 'event', text: `REC NOT TAKEN: ${name} (${cell}) - ${reason}`, time: new Date() });
+    renderLog();
+    saveState();
+  }
+
+  // ACO / BCO header names
+  const acoNameInput = document.getElementById('acoNameInput');
+  const bcoNameInput = document.getElementById('bcoNameInput');
+  let acoBcoTimeout = null;
+  window.saveAcoBcoDebounced = function() {
+    clearTimeout(acoBcoTimeout);
+    acoBcoTimeout = setTimeout(() => {
+      storageSet('jail_aco_bco_names', JSON.stringify({ aco: acoNameInput.value, bco: bcoNameInput.value }));
+    }, 400);
+  }
+  function loadAcoBco() {
+    const saved = storageGet('jail_aco_bco_names');
+    if (saved) { try { const v = JSON.parse(saved); acoNameInput.value = v.aco || ''; bcoNameInput.value = v.bco || ''; } catch(e) {} }
+  }
+
+  // Splits a cell id like "1A" or "01-A" into { pod: "1", letter: "A" } for grouping in the export.
+  function splitCellId(cellId) {
+    const s = String(cellId || '').trim().toUpperCase();
+    const m = s.match(/^([A-Z0-9]+?)-?([A-Z])$/);
+    if (m) return { pod: m[1], letter: m[2] };
+    return { pod: s, letter: '' };
+  }
+
+  window.exportRecSheetXLSX = function() {
+    if (typeof XLSX === 'undefined') { alert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (currentRoster.length === 0) { alert("Roster is empty -- import or add inmates first."); return; }
+
+    const groups = {};
+    currentRoster.forEach(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      if (!groups[pod]) groups[pod] = [];
+      groups[pod].push({ ...r, letter });
+    });
+    const podKeys = Object.keys(groups).sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
+
+    const aoa = [];
+    aoa.push(["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", "", "", ""]);
+    aoa.push(["RECREATION ACCOUNTABILITY", "", "", "", "", "", ""]);
+    const post = postInput.value || "Unit";
+    const acoName = acoNameInput.value || "";
+    const bcoName = bcoNameInput.value || "";
+    aoa.push([`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""]);
+    aoa.push([new Date().toLocaleDateString(), "", "", "", "", "", ""]);
+    aoa.push(["", "", "", "", "", "", ""]);
+    aoa.push(["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"]);
+
+    const merges = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } },
+      { s: { r: 3, c: 0 }, e: { r: 3, c: 6 } },
+    ];
+
+    podKeys.forEach(pod => {
+      const cells = groups[pod].sort((a,b) => a.letter.localeCompare(b.letter));
+      cells.forEach(r => {
+        const entry = recRoundLog[r.cell];
+        let remarks = "", timeOut = "", timeIn = "", countdown = "";
+        if (entry) {
+          remarks = entry.reason || "";
+          timeOut = entry.timeOut || "";
+          timeIn = entry.timeIn || "";
+        }
+        const activeEntry = activeRec.find(a => a.cell === r.cell);
+        if (activeEntry) {
+          const mins = Math.floor((Date.now() - activeEntry.startTime) / 60000);
+          if (mins >= 120) countdown = "REC OVER";
+        }
+        aoa.push([r.cell, r.name, remarks, timeOut, timeIn, "", countdown]);
+      });
+      aoa.push(["", "", "", "", "", "", ""]); // blank separator row between pods, matching the paper sheet
+    });
+
+    aoa.push(["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", "", "", ""]);
+    aoa.push(["ACO:B/D/F/G", "", "", "ACO:A/C/E", "", "", ""]);
+    aoa.push(["BCO:A/C/E", "", "", "BCO:B/D/F/G", "", "", ""]);
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = merges;
+    ws['!cols'] = [{wch:10},{wch:22},{wch:38},{wch:10},{wch:10},{wch:4},{wch:12}];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Rec");
+    const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
+    XLSX.writeFile(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
+  }
+
+  function loadRecData() {
+    const saved = storageGet('jail_active_rec');
+    if (saved) { try { activeRec = JSON.parse(saved); } catch(e) { activeRec = []; } }
+  }
+  function saveRecData() {
+    storageSet('jail_active_rec', JSON.stringify(activeRec));
+  }
+
+  window.sendToRec = function(cell, name) {
+    if(activeRec.find(r => r.cell === cell)) return; 
+    activeRec.push({ cell, name, startTime: Date.now() });
+    saveRecData();
+    renderRecTracker();
+    recRoundLog[cell] = { name: name, reason: null, timeOut: fmtHHMM(new Date()), timeIn: '' };
+    saveRecRoundLog();
+    log.push({ type: 'event', text: `REC TIME STARTED: ${name} (${cell})`, time: new Date() });
+    renderLog();
+    saveState();
+  }
+
+  window.returnFromRec = function(index) {
+    const target = activeRec[index];
+    if(target) {
+        const minsOut = Math.floor((Date.now() - target.startTime) / 60000);
+        log.push({ type: 'event', text: `REC TIME ENDED: ${target.name} (${target.cell}) - Out for ${minsOut} mins`, time: new Date() });
+        renderLog();
+        saveState();
+        if (recRoundLog[target.cell]) {
+          recRoundLog[target.cell].timeIn = fmtHHMM(new Date());
+          saveRecRoundLog();
+        }
+    }
+    activeRec.splice(index, 1);
+    saveRecData();
+    renderRecTracker();
+  }
+
+  window.editRecTime = function(index) {
+    const target = activeRec[index];
+    if(!target) return;
+    const timeVal = prompt(`Enter actual out-time for ${target.name} (HH:MM in 24h format):`);
+    if(timeVal) {
+        const now = new Date();
+        const [hh, mm] = timeVal.split(':').map(Number);
+        if(!isNaN(hh) && !isNaN(mm)) {
+            const d = new Date(now);
+            d.setHours(hh, mm, 0, 0);
+            if(d.getTime() > now.getTime()) d.setDate(d.getDate() - 1);
+            target.startTime = d.getTime();
+            saveRecData();
+            renderRecTracker();
+            log.push({ type: 'event', text: `REC START-TIME EDITED: ${target.name} (${target.cell}) adjusted to ${timeVal}`, time: new Date() });
+            renderLog();
+            saveState();
+        } else {
+            alert("Invalid format. Please use standard military time (e.g., 14:30).");
+        }
+    }
+  }
+
+  function renderRecTracker() {
+    const list = document.getElementById('recListContainer');
+    const countDisplay = document.getElementById('recCountDisplay');
+    countDisplay.textContent = activeRec.length;
+
+    if(activeRec.length === 0) {
+        list.innerHTML = '<div class="log-empty" style="text-align:center;">No inmates currently out of cell.</div>';
+        return;
+    }
+
+    const now = Date.now();
+    list.innerHTML = activeRec.map((r, i) => {
+        const elapsedMins = Math.floor((now - r.startTime) / 60000);
+        const isOver = elapsedMins >= 120;
+        
+        const targetEndMs = r.startTime + (120 * 60000);
+        const targetEndDate = new Date(targetEndMs);
+        let h = targetEndDate.getHours();
+        let m = targetEndDate.getMinutes();
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        h = h % 12; h = h ? h : 12;
+        m = m < 10 ? '0' + m : m;
+        const endTimeStr = `${h}:${m} ${ampm}`;
+
+        let rowClass = "item-row rec-item";
+        let statusText = `${elapsedMins} MINS OUT | TARGET END: ${endTimeStr}`;
+        
+        if (isOver) {
+            rowClass += " over";
+            statusText = `MANDATORY ROTATION | OUT FOR ${elapsedMins} MINS | WAS DUE: ${endTimeStr}`;
+        }
+
+        return `
+        <div class="${rowClass}">
+            <div class="item-content">
+                <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(r.cell)})</div>
+                <div class="visit-status" style="color: ${isOver ? 'var(--over)' : 'var(--highlight)'};">${statusText}</div>
+            </div>
+            <div class="item-actions" style="display:flex; gap:6px;">
+                <button class="quick-btn" style="background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="editRecTime(${i})" title="Edit Start Time">EDIT</button>
+                <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnFromRec(${i})">SECURE</button>
+            </div>
+        </div>
+        `;
+    }).join('');
+  }
+
+  window.toggleImportPanel = function() {
+    const p = document.getElementById('importPanel');
+    p.style.display = (p.style.display === 'flex') ? 'none' : 'flex';
+  }
+  
+  window.clearRoster = function() {
+    if(confirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.")) {
+        currentRoster = [];
+        saveRosterData();
+        filterRoster();
+    }
+  }
+
+  window.handlePDFUpload = async function(event) {
+    const file = event.target.files[0];
+    if(!file) return;
+
+    if(file.type === "application/pdf") {
+      if(typeof pdfjsLib === 'undefined') {
+        alert("OFFLINE MODE: Secure network blocking PDF engine. Please open the PDF, highlight all text, copy it, and paste it into the secure fallback box below.");
+        return;
+      }
+      document.getElementById('rosterPasteArea').value = "Extracting text from PDF... Please wait.";
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+        let fullText = "";
+        for(let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          const strings = content.items.map(item => item.str);
+          fullText += strings.join(" ") + "\n";
+        }
+        document.getElementById('rosterPasteArea').value = fullText;
+        processPastedRoster();
+      } catch(e) {
+        alert("Error reading PDF format. Please use the Copy/Paste fallback method below.");
+        document.getElementById('rosterPasteArea').value = "";
+      }
+    }
+  }
+
+  window.processPastedRoster = function() {
+    const text = document.getElementById('rosterPasteArea').value;
+    if(!text || text.trim() === "") return;
+
+    const tokens = text.split(/\s+/).filter(t => t.trim() !== "");
+    let extracted = [];
+    let newOffline = [];
+    
+    const isCellString = (str) => {
+        if(!str) return false;
+        return /^[0-9]{1,2}-[A-Z]$|^[A-Z][0-9]{1,2}[A-Z]?$|^[A-Z0-9]{2,3}-[0-9]{1,3}$/i.test(str);
+    };
+    
+    for(let i=0; i<tokens.length; i++) {
+      if(isCellString(tokens[i])) {
+        let cellID = tokens[i];
+        
+        if (isCellString(tokens[i+1]) || i + 1 >= tokens.length) {
+            newOffline.push({ cell: cellID, status: "EMPTY" });
+            continue; 
+        }
+        
+        let nameChunk = (tokens[i+1] || "") + " " + (tokens[i+2] || "");
+        let rawNext = (tokens[i+1] || "").toUpperCase();
+        nameChunk = nameChunk.replace(/[^a-zA-Z,\- ]/g, "").trim();
+        let upperClean = nameChunk.toUpperCase();
+        
+        const ghostHeaders = ["TOTAL:", "TOTAL", "PAGE:", "PAGE", "USER", "DATE:", "TIME:", "FRANKLIN", "POD", "CELL:", "LAST", "FIRST", "MI:", "SO", "INMATE", "STATUS:", "CURRENT", "BIN#:", "CUSTODY", "SIGNATURE", "NAME"];
+        
+        let isGhost = false;
+        
+        if (upperClean.includes("EMPTY") || upperClean.includes("VACANT") || upperClean.includes("UNOCC") || upperClean === "OPEN" || upperClean === "N A" || upperClean === "NONE") {
+            isGhost = true;
+        } else if (ghostHeaders.includes(rawNext)) {
+            isGhost = true;
+        } else if (upperClean.length <= 2) {
+            isGhost = true;
+        }
+
+        if (isGhost) {
+            newOffline.push({ cell: cellID, status: "EMPTY" });
+        } else {
+            extracted.push({ cell: cellID, name: nameChunk, id: "IMPORTED", tags: [], dietType: '', dietExp: '' });
+        }
+      }
+    }
+
+    let uniqueMap = new Map();
+    extracted.forEach(item => {
+      if(!uniqueMap.has(item.cell)) uniqueMap.set(item.cell, item);
+    });
+    const finalRoster = Array.from(uniqueMap.values());
+
+    let uniqueOffline = new Map();
+    offlineCells.forEach(item => uniqueOffline.set(item.cell, item));
+    newOffline.forEach(item => {
+        if(!uniqueOffline.has(item.cell)) uniqueOffline.set(item.cell, item);
+    });
+    offlineCells = Array.from(uniqueOffline.values());
+
+    if(finalRoster.length > 0 || newOffline.length > 0) {
+      currentRoster = finalRoster;
+      
+      currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+      offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+      
+      saveRosterData();
+      saveOfflineCells();
+      
+      filterRoster();
+      renderOfflineCells();
+      
+      document.getElementById('importPanel').style.display = 'none';
+      document.getElementById('rosterPasteArea').value = '';
+      document.getElementById('pdfUploadInput').value = '';
+      alert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+    } else {
+      alert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+    }
+  }
+
+  function loadRosterData() {
+    const saved = storageGet('jail_universal_roster');
+    if (saved) {
+      try { 
+        let tempRoster = JSON.parse(saved); 
+        let hasMigrated = false;
+        const badStarts = ["TOTAL", "PAGE", "USER", "DATE", "TIME", "FRANKLIN", "POD", "CELL", "INMATE", "STATUS", "CUSTODY", "SIGNATURE"];
+        
+        currentRoster = tempRoster.filter(r => {
+            let up = (r.name || "").toUpperCase().trim();
+            let words = up.split(/\s+/);
+            let firstWord = words[0] || "";
+            let isGhost = badStarts.includes(firstWord) || up.includes("EMPTY") || up.includes("VACANT") || up.includes("UNOCC") || up === "OPEN" || up === "N A" || up === "NONE" || up.length <= 2;
+            
+            if(isGhost) {
+                if(!offlineCells.find(c => c.cell === r.cell)) {
+                    offlineCells.push({cell: r.cell, status: "EMPTY"});
+                }
+                hasMigrated = true;
+                return false; 
+            }
+            return true; 
+        }).map(r => {
+            if (!r.tags) {
+                r.tags = [];
+                if (r.status && r.status !== 'NONE') {
+                    r.tags.push(r.status);
+                }
+                r.dietType = '';
+                r.dietExp = '';
+                hasMigrated = true;
+            }
+            return r;
+        });
+
+        currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+
+        if(hasMigrated) {
+            saveRosterData();
+            saveOfflineCells();
+        }
+      } catch(e) { currentRoster = defaultRoster; }
+    } else {
+      currentRoster = defaultRoster;
+    }
+  }
+
+  function saveRosterData() {
+    storageSet('jail_universal_roster', JSON.stringify(currentRoster));
+  }
+
+  window.addTagToInmate = function(index, tagValue) {
+      if (!tagValue || tagValue === 'NONE') return;
+      let inmate = currentRoster[index];
+      if (!inmate.tags) inmate.tags = [];
+      
+      if (!inmate.tags.includes(tagValue)) {
+          if (tagValue === 'DIET') {
+              let dt = prompt("Enter Diet Type (e.g., Kosher, Medical, Halal):");
+              if (dt) {
+                  let de = prompt("Enter Diet Expiration Date (e.g., 08/25/26):");
+                  inmate.dietType = dt.trim();
+                  inmate.dietExp = (de || "No Exp").trim();
+                  inmate.tags.push(tagValue);
+              }
+          } else {
+              inmate.tags.push(tagValue);
+          }
+          saveRosterData();
+          filterRoster();
+      }
+  }
+
+  window.removeTagFromInmate = function(index, tagValue) {
+      let inmate = currentRoster[index];
+      inmate.tags = inmate.tags.filter(t => t !== tagValue);
+      if (tagValue === 'DIET') {
+          inmate.dietType = '';
+          inmate.dietExp = '';
+      }
+      saveRosterData();
+      filterRoster();
+  }
+
+  function renderRoster(filterText = "") {
+    const list = document.getElementById('rosterList');
+    const countDisplay = document.getElementById('inmateCountDisplay');
+    countDisplay.textContent = currentRoster.length;
+
+    const q = filterText.toLowerCase();
+    const cycleFilter = document.getElementById('recCycleFilter').value;
+
+    const filtered = currentRoster.filter(r => {
+      let safeCell = String(r.cell || "");
+      let safeName = String(r.name || "");
+      let safeId = String(r.id || "");
+      
+      let textMatch = safeCell.toLowerCase().includes(q) || safeName.toLowerCase().includes(q) || safeId.toLowerCase().includes(q);
+      if (!textMatch) return false;
+
+      if (cycleFilter !== 'ALL') {
+          const match = safeCell.match(/[A-Za-z]$/);
+          if (!match) return false; 
+          const letter = match[0].toUpperCase();
+          if (cycleFilter === 'ACE' && !['A', 'C', 'E'].includes(letter)) return false;
+          if (cycleFilter === 'BDFG' && !['B', 'D', 'F', 'G'].includes(letter)) return false;
+      }
+
+      return true;
+    });
+    
+    if(filtered.length === 0) {
+      list.innerHTML = '<div class="log-empty" style="text-align:center;">No matching inmate or cell.</div>';
+      return;
+    }
+
+    list.innerHTML = filtered.map((r, i) => {
+      const realIndex = currentRoster.indexOf(r);
+      
+      let tagsHtml = (r.tags || []).map(t => {
+          return `<span class="status-tag tag-${t}" onclick="removeTagFromInmate(${realIndex}, '${t}')" title="Click to remove tag">${t} ✕</span>`;
+      }).join('');
+
+      let dietString = '';
+      if ((r.tags || []).includes('DIET') && r.dietType) {
+          dietString = ` | DIET: ${escapeHTML(r.dietType)} (Exp: ${escapeHTML(r.dietExp)})`;
+      }
+
+      return `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text">
+            ${escapeHTML(r.cell)} — ${escapeHTML(r.name)}
+            <div class="tag-container" style="margin-left:6px;">
+                ${tagsHtml}
+                <select class="tag-add-select" onchange="addTagToInmate(${realIndex}, this.value); this.value='';">
+                  <option value="" disabled selected>+ TAG</option>
+                  <option value="WM">WM</option>
+                  <option value="2DM">2DM</option>
+                  <option value="NR">NR</option>
+                  <option value="SP">SP</option>
+                  <option value="DIET">DIET</option>
+                </select>
+            </div>
+          </div>
+          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}</div>
+        </div>
+        <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
+           <button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRec('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}')" title="Send out for Rec">OUT</button>
+           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" onchange="logRecReasonForInmate('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}', this.value); this.value='';">
+             <option value="" disabled selected>NO REC ▾</option>
+             ${RC_REFUSAL_REASONS.map(reason => `<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('')}
+           </select>
+           <button class="action-btn-small" onclick="deleteInmate(${realIndex})" title="Remove">🗑️</button>
+        </div>
+      </div>
+      `
+    }).join('');
+  }
+
+  window.filterRoster = function() {
+    renderRoster(document.getElementById('rosterSearch').value);
+  }
+
+  window.addInmate = function() {
+    const c = document.getElementById('newCell').value.trim();
+    const n = document.getElementById('newInmate').value.trim();
+    const s = document.getElementById('newSO').value.trim();
+    const stat = document.getElementById('newStatus').value;
+    if(c && n) {
+      let newTags = [];
+      let dt = '', de = '';
+      if (stat !== 'NONE') {
+          if (stat === 'DIET') {
+              dt = prompt("Enter Diet Type:") || "Unknown";
+              de = prompt("Enter Diet Expiration Date:") || "N/A";
+          }
+          newTags.push(stat);
+      }
+      currentRoster.push({cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de});
+      currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+      saveRosterData();
+      
+      document.getElementById('newCell').value = '';
+      document.getElementById('newInmate').value = '';
+      document.getElementById('newSO').value = '';
+      document.getElementById('newStatus').value = 'NONE';
+      filterRoster();
+    }
+  }
+
+  window.deleteInmate = function(index) {
+    currentRoster.splice(index, 1);
+    saveRosterData();
+    filterRoster();
+  }
+
+  // ==========================================
+  // 7. DIRECTORY LOGIC
+  // ==========================================
+  let phoneData = [
+    {"location":"1 West 15 Court","extension":"3061"},
+    {"location":"2nd Level Sgt. Office","extension":"0330"},
+    {"location":"Clinic Nurse Station (MED)","extension":"5777 / 3465 / 4012 / 5431"},
+    {"location":"Control Center","extension":"3435"},
+    {"location":"E5 Mental Health (MH)","extension":"7528"},
+    {"location":"Medical Pre-Booking","extension":"6027"},
+    {"location":"Mental Health Booking (MH)","extension":"4608"}
+  ];
+  let editingIndex = -1;
+
+  function loadDirData() {
+    const saved = storageGet('jak_jail_directory_final');
+    if (saved) {
+      try { phoneData = JSON.parse(saved); } catch(e) {}
+    }
+  }
+  function saveDirData() {
+    storageSet('jak_jail_directory_final', JSON.stringify(phoneData));
+  }
+
+  window.displayResults = function() {
+    const searchTerm = document.getElementById('dirSearch').value.toLowerCase();
+    const list = document.getElementById('directoryList');
+    list.innerHTML = '';
+
+    phoneData.forEach((item, index) => {
+      let highlightedLocation = escapeHTML(item.location);
+      let highlightedExtension = item.extension ? escapeHTML(String(item.extension)) : '';
+
+      if (searchTerm) {
+        const regex = new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        if(!highlightedLocation.toLowerCase().match(regex) && !highlightedExtension.toLowerCase().match(regex)) return;
+        highlightedLocation = highlightedLocation.replace(regex, match => `<span class="highlight">${match}</span>`);
+        if (item.extension) {
+            highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`);
+        }
+      }
+
+      list.innerHTML += `
+        <div class="item-row">
+            <div class="item-content">
+                <div class="title-text">${highlightedLocation}</div>
+                <div class="sub-text">Ext: ${highlightedExtension || 'N/A'}</div>
+            </div>
+            <div class="item-actions">
+                <button class="action-btn-small" onclick="editContact(${index})" title="Edit Entry">✏️</button>
+                <button class="action-btn-small" onclick="deleteContact(${index})" title="Delete Entry">🗑️</button>
+            </div>
+        </div>
+      `;
+    });
+  }
+
+  window.saveContact = function() {
+    const locInput = document.getElementById('newLocation');
+    const extInput = document.getElementById('newExt');
+    const btn = document.getElementById('addEditBtn');
+
+    if (locInput.value.trim() && extInput.value.trim()) {
+      if (editingIndex > -1) {
+        phoneData[editingIndex] = { location: locInput.value.trim(), extension: extInput.value.trim() };
+        editingIndex = -1;
+        btn.textContent = "Add";
+      } else {
+        phoneData.push({ location: locInput.value.trim(), extension: extInput.value.trim() });
+      }
+      locInput.value = '';
+      extInput.value = '';
+      saveDirData();
+      displayResults();
+    }
+  }
+
+  window.editContact = function(index) {
+    document.getElementById('newLocation').value = phoneData[index].location;
+    document.getElementById('newExt').value = phoneData[index].extension;
+    editingIndex = index;
+    document.getElementById('addEditBtn').textContent = "Save";
+  }
+
+  window.deleteContact = function(index) {
+    phoneData.splice(index, 1);
+    saveDirData();
+    displayResults();
+  }
+
+  // ==========================================
+  // 8. VIDEO VISITS LOGIC
+  // ==========================================
+  let visits = [];
+
+  function loadVisits() {
+    const saved = storageGet('jail_video_visits');
+    if (saved) { try { visits = JSON.parse(saved); } catch(e) { visits = []; } }
+  }
+  function saveVisits() {
+    storageSet('jail_video_visits', JSON.stringify(visits));
+  }
+
+  function formatAmPm(timeString) {
+    const [h, m] = timeString.split(':');
+    let hours = parseInt(h, 10);
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? hours : 12; 
+    return `${hours}:${m} ${ampm}`;
+  }
+
+  window.addVisit = function() {
+    const nameInput = document.getElementById('visitName').value.trim();
+    const timeInput = document.getElementById('visitTime').value;
+    if (nameInput && timeInput) {
+      visits.push({ name: nameInput, time: timeInput, id: Date.now() });
+      visits.sort((a, b) => a.time.localeCompare(b.time)); 
+      document.getElementById('visitName').value = '';
+      document.getElementById('visitTime').value = '';
+      saveVisits();
+      renderVisits();
+    }
+  }
+
+  window.completeVisit = function(id) {
+    const target = visits.find(v => v.id === id);
+    if(target) {
+        log.push({ type: 'event', text: `VIDEO VISIT COMPLETED: ${target.name}`, time: new Date() });
+        renderLog();
+        saveState();
+    }
+    visits = visits.filter(v => v.id !== id);
+    saveVisits();
+    renderVisits();
+  }
+
+  function renderVisits() {
+    const list = document.getElementById('visitList');
+    if(visits.length === 0) {
+        list.innerHTML = '<div class="log-empty" style="text-align:center;">No pending visits.</div>';
+        return;
+    }
+
+    const now = new Date();
+    const currentMins = now.getHours() * 60 + now.getMinutes();
+
+    list.innerHTML = visits.map(v => {
+      const [vh, vm] = v.time.split(':');
+      const visitMins = parseInt(vh, 10) * 60 + parseInt(vm, 10);
+      const diff = visitMins - currentMins;
+
+      let rowClass = "item-row visit-item";
+      let statusText = "SCHEDULED";
+
+      if (diff <= 0) {
+        rowClass += " over";
+        statusText = "VISIT TIME HAS STARTED";
+      } else if (diff <= 5) {
+        rowClass += " warn";
+        statusText = `PULL INMATE NOW - ${diff} MINS AWAY`;
+      }
+
+      return `
+        <div class="${rowClass}">
+            <div class="item-content">
+                <div class="title-text">${escapeHTML(v.name)}</div>
+                <div class="sub-text">${formatAmPm(v.time)}</div>
+                <div class="visit-status">${statusText}</div>
+            </div>
+            <div class="item-actions">
+                <button class="action-btn-small" onclick="completeVisit(${v.id})" title="Mark Completed (Adds to Log)">✔️</button>
+            </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ==========================================
+  // 9. RANDOM CELL SEARCH LOGIC WITH 10-DAY MEMORY
+  // ==========================================
+  let dailySearchTargets = [];
+  let searchHistory = []; 
+
+  function loadSearches() {
+    const saved = storageGet('jail_search_targets');
+    if (saved) { try { dailySearchTargets = JSON.parse(saved); } catch(e) { dailySearchTargets = []; } }
+    
+    const savedHistory = storageGet('jail_search_history');
+    if (savedHistory) { try { searchHistory = JSON.parse(savedHistory); } catch(e) { searchHistory = []; } }
+  }
+  
+  function saveSearches() {
+    storageSet('jail_search_targets', JSON.stringify(dailySearchTargets));
+    storageSet('jail_search_history', JSON.stringify(searchHistory));
+  }
+
+  function getRecentSearchedCells() {
+    const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    searchHistory = searchHistory.filter(h => (now - h.timestamp) < TEN_DAYS_MS);
+    saveSearches();
+    return new Set(searchHistory.map(h => h.cell));
+  }
+
+  window.generateSearches = function() {
+    if (currentRoster.length < 2) {
+      alert("Not enough cells in the roster to generate a random search. Please import a roster first.");
+      return;
+    }
+    if (dailySearchTargets.length > 0) {
+      if(!confirm("You already have pending targets. Wipe them and generate new ones?")) return;
+    }
+    
+    const recentSet = getRecentSearchedCells();
+    let activeCells = currentRoster.map(r => r.cell);
+    
+    let eligibleCells = activeCells.filter(cell => !recentSet.has(cell));
+    
+    if (eligibleCells.length < 2) {
+      alert(`Only ${eligibleCells.length} cell(s) have not been searched in the last 10 days. Including least-recently searched cells to fulfill target.`);
+      eligibleCells = activeCells.sort((a, b) => {
+        const lastA = searchHistory.slice().reverse().find(h => h.cell === a)?.timestamp || 0;
+        const lastB = searchHistory.slice().reverse().find(h => h.cell === b)?.timestamp || 0;
+        return lastA - lastB;
+      });
+    }
+
+    let shuffled = eligibleCells.slice().sort(() => 0.5 - Math.random());
+    
+    dailySearchTargets = [
+      { id: Date.now() + 1, cell: shuffled[0] },
+      { id: Date.now() + 2, cell: shuffled[1] }
+    ];
+    saveSearches();
+    renderSearches();
+  }
+
+  window.completeSearch = function(id, cellName) {
+    const now = Date.now();
+    log.push({ type: 'event', text: `RANDOM SHAKEDOWN CONDUCTED: ${cellName}`, time: new Date(now) });
+    dailySearchTargets = dailySearchTargets.filter(s => s.id !== id);
+    
+    searchHistory.push({ cell: cellName, timestamp: now });
+    
+    saveSearches();
+    renderSearches();
+    renderLog();
+    saveState();
+  }
+
+  function renderSearches() {
+    const list = document.getElementById('searchList');
+    if(dailySearchTargets.length === 0) {
+        list.innerHTML = '<div class="log-empty" style="text-align:center;">No pending searches. Click Generate.</div>';
+        return;
+    }
+
+    list.innerHTML = dailySearchTargets.map(s => `
+      <div class="item-row visit-item warn">
+          <div class="item-content">
+              <div class="title-text">Target: ${escapeHTML(s.cell)}</div>
+              <div class="visit-status">PENDING SEARCH</div>
+          </div>
+          <div class="item-actions">
+              <button class="action-btn-small" onclick="completeSearch(${s.id}, '${escapeHTML(s.cell)}')" title="Log Search Completed">✔️</button>
+          </div>
+      </div>
+    `).join('');
+  }
+
+  // ==========================================
+  // 10. SHIFT TIMER, LOGGING & QUICK ACTION TOGGLES
+  // ==========================================
+  let intervalMinutes = 52;
+  let isOnRound = false;
+  let deadline = null;
+  let roundStartTime = null;
+  let lastRoundCompleteTime = null;
+  let log = [];
+  let tickHandle = null;
+
+  let roundHasTrays = false;
+  let roundHasMeds = false;
+  let roundHasCount = false;
+
+  let isTraysActive = false;
+  let isMedsActive = false;
+  let isCountActive = false;
+
+  const intervalDisplay = document.getElementById('intervalDisplay');
+  const warningSelect = document.getElementById('warningSelect');
+  const decBtn = document.getElementById('decBtn');
+  const incBtn = document.getElementById('incBtn');
+  const statusLabel = document.getElementById('statusLabel');
+  const clockDisplay = document.getElementById('clockDisplay');
+  const clockSub = document.getElementById('clockSub');
+  const clockPanel = document.getElementById('clockPanel');
+  const masterBtn = document.getElementById('masterBtn');
+  const logList = document.getElementById('logList');
+  const clearBtn = document.getElementById('clearBtn');
+  const exportBtn = document.getElementById('exportBtn');
+  const paperVerbatim = document.getElementById('paperVerbatim');
+  const officerInput = document.getElementById('officerInput');
+  const postInput = document.getElementById('postInput');
+
+  function fmtClock(totalSeconds) {
+    const sign = totalSeconds < 0 ? '-' : '';
+    const abs = Math.abs(totalSeconds);
+    const m = Math.floor(abs / 60);
+    const s = abs % 60;
+    return sign + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function fmtTime(d) {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+
+  function getShiftEndDate() {
+    const val = shiftEndInput.value;
+    if (!val) return null;
+    const now = new Date();
+    const [hh, mm] = val.split(':').map(Number);
+    const d = new Date(now);
+    d.setHours(hh, mm, 0, 0);
+    const startVal = shiftStartInput.value;
+    if (startVal) {
+      const [sh, sm] = startVal.split(':').map(Number);
+      if ((hh * 60 + mm) <= (sh * 60 + sm)) {
+        d.setDate(d.getDate() + 1);
+      }
+    }
+    return d;
+  }
+
+  function calculateSmartDeadline(startObj, compObj) {
+    let deadMs = startObj.getTime() + (intervalMinutes * 60 * 1000);
+    const sEnd = getShiftEndDate();
+    if (sEnd) {
+      const shiftEndMs = sEnd.getTime();
+      const windowStart = shiftEndMs - ((intervalMinutes + 15) * 60 * 1000); 
+      const windowEnd = shiftEndMs - (26 * 60 * 1000);   
+      const targetDeadline = shiftEndMs - (20 * 60 * 1000); 
+
+      const cMs = compObj.getTime();
+      if (cMs >= windowStart && cMs <= windowEnd) {
+        deadMs = targetDeadline;
+      }
+    }
+    return deadMs;
+  }
+
+  function updateIntervalDisplay() {
+    intervalDisplay.textContent = intervalMinutes;
+    if (!isOnRound && deadline && roundStartTime && lastRoundCompleteTime) {
+      deadline = calculateSmartDeadline(roundStartTime, lastRoundCompleteTime);
+    }
+    saveState();
+  }
+
+  decBtn.addEventListener('click', () => { intervalMinutes = Math.max(1, intervalMinutes - 1); updateIntervalDisplay(); });
+  incBtn.addEventListener('click', () => { intervalMinutes = Math.min(240, intervalMinutes + 1); updateIntervalDisplay(); });
+
+  intervalDisplay.addEventListener('click', () => {
+    const val = prompt("Enter custom interval in minutes:", intervalMinutes);
+    if (val !== null) {
+      const parsed = parseInt(val, 10);
+      if (!isNaN(parsed) && parsed > 0) {
+        intervalMinutes = parsed;
+        updateIntervalDisplay();
+      }
+    }
+  });
+
+  warningSelect.addEventListener('change', () => {
+    storageSet('jail_timer_warning_val', warningSelect.value);
+  });
+
+  let profileSaveTimeout = null;
+  function saveProfileDebounced() {
+    clearTimeout(profileSaveTimeout);
+    profileSaveTimeout = setTimeout(() => {
+      storageSet('jail_timer_profile', JSON.stringify({
+        officerName: officerInput.value,
+        postUnit: postInput.value
+      }));
+    }, 500);
+  }
+  officerInput.addEventListener('input', saveProfileDebounced);
+  postInput.addEventListener('input', saveProfileDebounced);
+
+  function loadProfile() {
+    const saved = storageGet('jail_timer_profile');
+    if (saved) {
+      try {
+        const p = JSON.parse(saved);
+        officerInput.value = p.officerName || '';
+        postInput.value = p.postUnit || '';
+      } catch(e) {}
+    }
+  }
+
+  function saveState() {
+    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive };
+    storageSet('jail_timer_state_final', JSON.stringify(state));
+  }
+
+  function loadState() {
+    const savedWarn = storageGet('jail_timer_warning_val');
+    if (savedWarn !== null) warningSelect.value = savedWarn;
+
+    const saved = storageGet('jail_timer_state_final');
+    if (!saved) return;
+    try {
+      const state = JSON.parse(saved);
+      intervalMinutes = state.intervalMinutes || 52;
+      isOnRound = state.isOnRound || false;
+      deadline = state.deadline;
+      roundStartTime = state.roundStartTime ? new Date(state.roundStartTime) : null;
+      lastRoundCompleteTime = state.lastRoundCompleteTime ? new Date(state.lastRoundCompleteTime) : null;
+      roundHasTrays = state.roundHasTrays || false;
+      roundHasMeds = state.roundHasMeds || false;
+      roundHasCount = state.roundHasCount || false;
+      
+      isTraysActive = state.isTraysActive || false;
+      isMedsActive = state.isMedsActive || false;
+      isCountActive = state.isCountActive || false;
+      
+      log = state.log ? state.log.map(e => ({ ...e, time: new Date(e.time) })) : [];
+      
+      if (isTraysActive) { const b = document.getElementById('btnTrays'); b.textContent = "✅ FIN TRAYS"; b.style.background = "var(--warn)"; b.style.color = "#000"; }
+      if (isMedsActive) { const b = document.getElementById('btnNurse'); b.textContent = "✅ FIN MEDS"; b.style.background = "var(--warn)"; b.style.color = "#000"; }
+      if (isCountActive) { const b = document.getElementById('btnCount'); b.textContent = "✅ FIN COUNT"; b.style.background = "var(--warn)"; b.style.color = "#000"; }
+
+    } catch(e) { console.error(e); }
+  }
+
+  function generatePaperLogVerbatim(entry) {
+    const timeStr = fmtTime(entry.time);
+    const officer = officerInput.value || "Officer";
+    const post = postInput.value || "Post";
+
+    if (entry.type === 'event') {
+      return `${timeStr} - [${post}] ${entry.text}. Handled by ${officer}.`;
+    }
+    if (entry.type === 'start') {
+      return `${timeStr} - [${post}] Security round initiated.`;
+    }
+    if (entry.type === 'handoff') {
+      return `${timeStr} - [${post}] Shift handoff received; previous shift's last round noted at this time.`;
+    }
+    if (entry.type === 'complete') {
+      let corePhrase = "Round completed, all secure";
+      if (entry.hadCount) corePhrase = "Headcount completed + Round";
+      else if (entry.hadMeds) corePhrase = "Med pass completed + Round";
+      else if (entry.hadTrays) corePhrase = "Tray pass completed with floor cards + Round";
+      
+      if (entry.manualNote) corePhrase += ` (manual entry: ${entry.manualNote})`;
+      else if (entry.isManual) corePhrase += ` (manual entry - logged after the fact)`;
+      
+      return `${timeStr} - [${post}] ${corePhrase}. - ${officer}`;
+    }
+    return "";
+  }
+
+  window.loadHistoricalText = function(index) {
+    if(log[index]) {
+      paperVerbatim.textContent = generatePaperLogVerbatim(log[index]);
+      paperVerbatim.style.background = "#1c2b36";
+      setTimeout(() => { paperVerbatim.style.background = "#161b22"; }, 300);
+    }
+  }
+
+  function renderLog() {
+    if (log.length === 0) {
+      logList.innerHTML = '<div class="log-empty">No logged interactions yet.</div>';
+      paperVerbatim.textContent = "No activities logged yet.";
+      return;
+    }
+    const latestEntry = log[log.length - 1];
+    paperVerbatim.textContent = generatePaperLogVerbatim(latestEntry);
+
+    logList.innerHTML = log.map((entry, idx) => {
+      const timeStr = fmtTime(entry.time);
+      let shortLabel = "";
+      if (entry.type === 'event') shortLabel = `Event: ${entry.text}`;
+      else if (entry.type === 'start') shortLabel = "Round Initiated";
+      else if (entry.type === 'handoff') shortLabel = "Shift Handoff Received";
+      else if (entry.type === 'complete') {
+        if (entry.hadCount) shortLabel = "Headcount + Round Finished";
+        else if (entry.hadMeds) shortLabel = "Med Pass + Round Finished";
+        else if (entry.hadTrays) shortLabel = "Tray Pass + Round Finished";
+        else shortLabel = "Routine Round Finished";
+      }
+      return `<div class="log-item" onclick="loadHistoricalText(${idx})">
+        <span><b>${timeStr}</b> - ${shortLabel}</span>
+        <span class="click-to-load-tip">View String 📄</span>
+      </div>`;
+    }).reverse().join('');
+  }
+
+  window.handleToggle = function(type) {
+      const now = new Date();
+      const btn = type === 'TRAYS' ? document.getElementById('btnTrays') :
+                  type === 'MEDS' ? document.getElementById('btnNurse') :
+                  document.getElementById('btnCount');
+
+      if (type === 'TRAYS') {
+          if (!isTraysActive) {
+              isTraysActive = true;
+              btn.textContent = "✅ FIN TRAYS";
+              btn.style.background = "var(--warn)"; btn.style.color = "#000";
+              log.push({ type: 'event', text: "TRAYS ON POST, TRAY PASS STARTED", time: now });
+              if (!isOnRound) document.getElementById('masterBtn').click(); 
+              roundHasTrays = true;
+          } else {
+              isTraysActive = false;
+              btn.textContent = "🍱 TRAYS";
+              btn.style.background = ""; btn.style.color = "";
+              if (isOnRound) document.getElementById('masterBtn').click();
+          }
+      } else if (type === 'MEDS') {
+          if (!isMedsActive) {
+              isMedsActive = true;
+              btn.textContent = "✅ FIN MEDS";
+              btn.style.background = "var(--warn)"; btn.style.color = "#000";
+              log.push({ type: 'event', text: "NURSE ON POST FOR MED PASS, MED PASS STARTED", time: now });
+              if (!isOnRound) document.getElementById('masterBtn').click();
+              roundHasMeds = true;
+          } else {
+              isMedsActive = false;
+              btn.textContent = "💊 MEDS";
+              btn.style.background = ""; btn.style.color = "";
+              if (isOnRound) document.getElementById('masterBtn').click();
+          }
+      } else if (type === 'COUNT') {
+          if (!isCountActive) {
+              isCountActive = true;
+              btn.textContent = "✅ FIN COUNT";
+              btn.style.background = "var(--warn)"; btn.style.color = "#000";
+              log.push({ type: 'event', text: "HEADCOUNT STARTED", time: now });
+              if (!isOnRound) document.getElementById('masterBtn').click();
+              roundHasCount = true;
+          } else {
+              isCountActive = false;
+              btn.textContent = "📋 COUNT";
+              btn.style.background = ""; btn.style.color = "";
+              if (isOnRound) document.getElementById('masterBtn').click();
+          }
+      }
+      renderLog();
+      saveState();
+  }
+
+  window.handleArchibusClick = function() {
+    const woNum = prompt("Enter Archibus Work Order # (e.g. WO-40912):");
+    if (woNum && woNum.trim() !== "") {
+      const textDesc = `ARCHIBUS WORK ORDER SUBMITTED (${woNum.trim().toUpperCase()})`;
+      const now = new Date();
+      let finalLogTime = now;
+      if (isOnRound && confirm("Log this Archibus work order retroactively for the current active floor round?")) {
+        finalLogTime = roundStartTime;
+      }
+      log.push({ type: 'event', text: textDesc, time: finalLogTime });
+      renderLog();
+      saveState();
+    }
+  }
+
+  window.handleAdHocSearchClick = function() {
+    const cell = prompt("Which cell was searched?");
+    if (cell === null || cell.trim() === "") return;
+    const cellClean = cell.trim().toUpperCase();
+    const now = new Date();
+    let finalLogTime = now;
+    if (isOnRound && confirm("Log this search retroactively for the current active floor round?")) {
+      finalLogTime = roundStartTime;
+    }
+    log.push({ type: 'event', text: `AD-HOC SEARCH CONDUCTED: Cell ${cellClean}`, time: finalLogTime });
+    
+    searchHistory.push({ cell: cellClean, timestamp: Date.now() });
+    saveSearches();
+    
+    renderLog();
+    saveState();
+  }
+
+  window.handleSupervisorClick = function() {
+    const supName = prompt("Supervisor on post (name/badge):");
+    if (supName === null || supName.trim() === "") return;
+    const now = new Date();
+    let finalLogTime = now;
+    if (isOnRound && confirm("Log this retroactively for the current active floor round?")) {
+      finalLogTime = roundStartTime;
+    }
+    log.push({ type: 'event', text: `SUPERVISOR ON POST: ${supName.trim()}`, time: finalLogTime });
+    renderLog();
+    saveState();
+  }
+
+  function startTicker() {
+    if (tickHandle) clearInterval(tickHandle);
+    tick();
+    tickHandle = setInterval(tick, 1000);
+  }
+
+  function tick() {
+    const now = Date.now();
+    
+    if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
+    if (document.getElementById('recContent').style.display === 'flex') renderRecTracker();
+    
+    updateShiftEndAlert();
+    updateRoundsRemaining();
+
+    if (isOnRound) {
+      document.body.classList.remove('flash-bg');
+      clockPanel.classList.remove('overdue-glow');
+      const elapsedSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
+      clockDisplay.textContent = fmtClock(elapsedSeconds);
+      clockDisplay.className = "clock active-round";
+      statusLabel.textContent = "ACTIVE FLOOR ROUND";
+      masterBtn.textContent = "Complete Round (Sit Down)";
+      masterBtn.className = "action-btn touring";
+      let indicators = [];
+      if (roundHasCount) indicators.push("COUNT");
+      if (roundHasMeds) indicators.push("MEDS");
+      if (roundHasTrays) indicators.push("TRAYS");
+      clockSub.textContent = `Left desk at ${fmtTime(roundStartTime)} ${indicators.length ? '['+indicators.join('+')+']' : ''}`;
+    } else if (deadline) {
+      const remainingSeconds = Math.round((deadline - now) / 1000);
+      clockDisplay.textContent = fmtClock(remainingSeconds);
+      
+      let warningSecs = parseInt(warningSelect.value, 10) * 60;
+      let state = 'ok';
+      if (remainingSeconds <= 0) {
+        state = 'over';
+      } else if (warningSecs > 0 && remainingSeconds <= warningSecs) {
+        state = 'warn';
+      }
+
+      clockDisplay.className = `clock ${state}`;
+      
+      if(state === 'over') {
+        clockDisplay.classList.add('pulse');
+        if (alertStyle === 'strobe') {
+          document.body.classList.add('flash-bg');
+          clockPanel.classList.remove('overdue-glow');
+        } else {
+          clockPanel.classList.add('overdue-glow');
+          document.body.classList.remove('flash-bg');
+        }
+        if (remainingSeconds % 5 === 0 && remainingSeconds >= -30) playTone('overdue');
+      } else if (state === 'warn') {
+        document.body.classList.remove('flash-bg');
+        clockPanel.classList.remove('overdue-glow');
+        if (remainingSeconds % 60 === 0 || remainingSeconds === 30) playTone('warning'); 
+      } else {
+        document.body.classList.remove('flash-bg');
+        clockPanel.classList.remove('overdue-glow');
+      }
+
+      statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
+      masterBtn.textContent = "Start Next Round (Get Up)";
+      masterBtn.className = "action-btn";
+      clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
+    } else {
+      document.body.classList.remove('flash-bg');
+      clockPanel.classList.remove('overdue-glow');
+      clockDisplay.textContent = "00:00";
+      clockDisplay.className = "clock ok";
+      statusLabel.textContent = "TIMER PENDING";
+      masterBtn.textContent = "Start First Round";
+      masterBtn.className = "action-btn";
+      clockSub.textContent = "Pending shift start";
+    }
+  }
+
+  masterBtn.addEventListener('click', () => {
+    initAudio(); 
+    const now = new Date();
+    if (!isOnRound) {
+      isOnRound = true;
+      roundStartTime = now;
+      roundHasTrays = false;
+      roundHasMeds = false;
+      roundHasCount = false;
+      log.push({ type: 'start', time: now });
+    } else {
+      isOnRound = false;
+      lastRoundCompleteTime = now;
+      const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
+      const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
+      const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
+      log.push({ type: 'complete', time: now, durationSeconds, gapSeconds, allowedMinutes: intervalMinutes, hadTrays: roundHasTrays, hadMeds: roundHasMeds, hadCount: roundHasCount });
+      
+      deadline = calculateSmartDeadline(roundStartTime, now);
+
+      isTraysActive = false; isMedsActive = false; isCountActive = false;
+      document.getElementById('btnTrays').textContent = "🍱 TRAYS"; document.getElementById('btnTrays').style.background = ""; document.getElementById('btnTrays').style.color = "";
+      document.getElementById('btnNurse').textContent = "💊 MEDS"; document.getElementById('btnNurse').style.background = ""; document.getElementById('btnNurse').style.color = "";
+      document.getElementById('btnCount').textContent = "📋 COUNT"; document.getElementById('btnCount').style.background = ""; document.getElementById('btnCount').style.color = "";
+    }
+    renderLog();
+    startTicker();
+    saveState();
+  });
+
+  exportBtn.addEventListener('click', () => {
+    if (log.length === 0) return alert("No shift metrics recorded.");
+    const officer = officerInput.value || "Unassigned";
+    const post = postInput.value || "Unassigned";
+    let csvContent = "data:text/csv;charset=utf-8,Officer,Post Pod,Timestamp,Activity Category,Raw Text Line\r\n";
+    log.forEach(entry => {
+      const timeStr = entry.time.toLocaleString().replace(/,/g, "");
+      csvContent += `"${officer}","${post}","${timeStr}","${entry.type.toUpperCase()}","${generatePaperLogVerbatim(entry)}"\r\n`;
+    });
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csvContent)); link.setAttribute("download", `Shift_Log_${post}_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    if(confirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)")) {
+      storageSet('jail_timer_state_final', JSON.stringify({}));
+      if (tickHandle) clearInterval(tickHandle);
+      log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
+      roundHasTrays = false; roundHasMeds = false; roundHasCount = false;
+      
+      isTraysActive = false; isMedsActive = false; isCountActive = false;
+      document.getElementById('btnTrays').textContent = "🍱 TRAYS"; document.getElementById('btnTrays').style.background = ""; document.getElementById('btnTrays').style.color = "";
+      document.getElementById('btnNurse').textContent = "💊 MEDS"; document.getElementById('btnNurse').style.background = ""; document.getElementById('btnNurse').style.color = "";
+      document.getElementById('btnCount').textContent = "📋 COUNT"; document.getElementById('btnCount').style.background = ""; document.getElementById('btnCount').style.color = "";
+      
+      renderLog();
+      tick();
+    }
+  });
+
+  const shiftStartInput = document.getElementById('shiftStartInput');
+  const shiftEndInput = document.getElementById('shiftEndInput');
+
+  function loadShiftInfo() {
+    const saved = storageGet('jail_shift_info_final');
+    if (saved) {
+      try {
+        const info = JSON.parse(saved);
+        shiftStartInput.value = info.shiftStart || '';
+        shiftEndInput.value = info.shiftEnd || '';
+      } catch(e) {}
+    }
+    updateShiftSummary();
+  }
+
+  let shiftInfoTimeout = null;
+  function saveShiftInfoDebounced() {
+    clearTimeout(shiftInfoTimeout);
+    shiftInfoTimeout = setTimeout(() => {
+      storageSet('jail_shift_info_final', JSON.stringify({
+        shiftStart: shiftStartInput.value,
+        shiftEnd: shiftEndInput.value
+      }));
+    }, 400);
+    updateShiftSummary();
+  }
+  shiftStartInput.addEventListener('input', saveShiftInfoDebounced);
+  shiftEndInput.addEventListener('input', saveShiftInfoDebounced);
+
+  function updateRoundsRemaining() {
+    const el = document.getElementById('roundsRemaining');
+    if (!el) return;
+    const shiftEndDate = getShiftEndDate();
+    if (!shiftEndDate) { el.style.display = 'none'; return; }
+
+    const now = new Date();
+    const remainingMs = shiftEndDate.getTime() - now.getTime();
+    if (remainingMs <= 0) { el.style.display = 'none'; return; }
+
+    const remainingMin = remainingMs / 60000;
+    const roundsLeft = Math.ceil(remainingMin / intervalMinutes);
+    el.style.display = 'block';
+    el.textContent = `~${roundsLeft} round${roundsLeft === 1 ? '' : 's'} left in shift (est., ${intervalMinutes}-min pace)`;
+  }
+
+  function updateShiftSummary() {
+    const s = shiftStartInput.value;
+    const e = shiftEndInput.value;
+    const summary = document.getElementById('shiftSummary');
+    if (s && e) summary.textContent = `Shift window: ${s} – ${e}`;
+    else if (s) summary.textContent = `Shift started: ${s}`;
+    else summary.textContent = '';
+    updateShiftEndAlert();
+  }
+
+  function updateShiftEndAlert() {
+    const alertEl = document.getElementById('shiftEndAlert');
+    if (!alertEl) return;
+    const shiftEndDate = getShiftEndDate();
+    if (!shiftEndDate || !lastRoundCompleteTime || isOnRound) { alertEl.style.display = 'none'; return; }
+
+    const now = new Date();
+    if (now.getTime() > shiftEndDate.getTime() + 15 * 60 * 1000) { alertEl.style.display = 'none'; return; }
+
+    const elapsedAtEndMin = (shiftEndDate.getTime() - lastRoundCompleteTime.getTime()) / 60000;
+    const bufferLeftMin = intervalMinutes - elapsedAtEndMin;
+    const threshold = intervalMinutes * 0.4;
+
+    if (bufferLeftMin < threshold) {
+      const roundedBuffer = Math.round(bufferLeftMin);
+      alertEl.style.display = 'block';
+      if (roundedBuffer <= 0) {
+        alertEl.textContent = `⚠ At your shift end (${shiftEndInput.value}), a round would already be overdue by handoff. Get one in before you leave.`;
+      } else {
+        alertEl.textContent = `⚠ Leaving at ${shiftEndInput.value} without another round hands the next shift a timer with only ~${roundedBuffer} min left. Consider getting one more in before you go.`;
+      }
+    } else {
+      alertEl.style.display = 'none';
+    }
+  }
+
+  window.setShiftStartNow = function() {
+    const now = new Date();
+    shiftStartInput.value = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    saveShiftInfoDebounced();
+  }
+
+  function timeStringToDate(timeVal) {
+    const now = new Date();
+    const [hh, mm] = timeVal.split(':').map(Number);
+    const d = new Date(now);
+    d.setHours(hh, mm, 0, 0);
+    if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 1);
+    return d;
+  }
+
+  window.applyHandoff = function() {
+    const timeVal = document.getElementById('handoffTimeInput').value;
+    if (!timeVal) { alert("Enter the time the previous shift last completed a round."); return; }
+    const handoffTime = timeStringToDate(timeVal);
+
+    log.push({ type: 'handoff', time: handoffTime });
+    lastRoundCompleteTime = handoffTime;
+    
+    roundStartTime = handoffTime; 
+    deadline = calculateSmartDeadline(roundStartTime, handoffTime);
+    isOnRound = false;
+
+    document.getElementById('handoffTimeInput').value = '';
+    renderLog();
+    startTicker();
+    saveState();
+  }
+
+  // --- MANUAL ROUND ENTRY ---
+  const manualEntryForm = document.getElementById('manualEntryForm');
+  document.getElementById('manualEntryToggle').addEventListener('click', () => {
+    const opening = manualEntryForm.style.display === 'none';
+    manualEntryForm.style.display = opening ? 'grid' : 'none';
+    if (opening) {
+      const now = new Date();
+      const past = new Date(now.getTime() - (15 * 60000));
+      document.getElementById('manualStartTimeInput').value = `${String(past.getHours()).padStart(2,'0')}:${String(past.getMinutes()).padStart(2,'0')}`;
+      document.getElementById('manualTimeInput').value = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    }
+  });
+
+  window.submitManualRound = function() {
+    const startVal = document.getElementById('manualStartTimeInput').value;
+    const endVal = document.getElementById('manualTimeInput').value;
+    const reason = document.getElementById('manualReasonInput').value.trim();
+
+    if (!startVal || !endVal) { alert("Enter both the Start and Finish times for the round."); return; }
+
+    const manualStartTime = timeStringToDate(startVal);
+    const manualEndTime = timeStringToDate(endVal);
+
+    if(manualEndTime.getTime() < manualStartTime.getTime()) {
+        manualEndTime.setDate(manualEndTime.getDate() + 1);
+    }
+
+    const durationSeconds = Math.round((manualEndTime.getTime() - manualStartTime.getTime()) / 1000);
+    const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
+    const gapSeconds = trackingAnchor ? Math.round((manualStartTime - trackingAnchor.time) / 1000) : 0;
+
+    log.push({ type: 'start', time: manualStartTime, isManual: true });
+    log.push({
+      type: 'complete', time: manualEndTime, durationSeconds: durationSeconds, gapSeconds,
+      allowedMinutes: intervalMinutes, hadTrays: false, hadMeds: false, hadCount: false,
+      isManual: true, manualNote: reason || null
+    });
+    log.sort((a, b) => a.time - b.time);
+
+    isOnRound = false;
+    lastRoundCompleteTime = manualEndTime;
+    
+    roundStartTime = manualStartTime;
+    deadline = calculateSmartDeadline(roundStartTime, manualEndTime);
+
+    document.getElementById('manualStartTimeInput').value = '';
+    document.getElementById('manualTimeInput').value = '';
+    document.getElementById('manualReasonInput').value = '';
+    manualEntryForm.style.display = 'none';
+
+    renderLog();
+    startTicker();
+    saveState();
+  }
+
+  // ==========================================
+  // 11. INIT
+  // ==========================================
+  function init() {
+    loadProfile();
+    loadDirData();
+    loadVisits();
+    loadOfflineCells(); 
+    loadRosterData();
+    loadRecData();
+    loadRecRoundLog();
+    loadAcoBco();
+    loadSearches();
+    loadState();
+    loadShiftInfo();
+    loadAlertStyle();
+
+    document.getElementById('loadingBanner').style.display = 'none';
+    intervalDisplay.textContent = intervalMinutes;
+    renderLog();
+    renderVisits();
+    renderSearches();
+    filterRoster();
+    renderRecTracker();
+    renderOfflineCells();
+    
+    tick();
+    if (isOnRound || deadline) startTicker();
+
+    masterBtn.disabled = false;
+  }
+
+  init();
+</script>
+</body>
+</html>
