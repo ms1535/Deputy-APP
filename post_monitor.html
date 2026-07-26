@@ -56,7 +56,8 @@
   .loading-banner { text-align: center; font-size: 12px; color: var(--muted); padding: 10px; font-family: 'JetBrains Mono', monospace; }
 
   /* STICKY CLOCK PANEL */
-  .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; position: sticky; top: 10px; z-index: 100; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
+  .sticky-controls { position: sticky; top: 10px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
+  .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
   /* GLOW OPTION (default): a slow (~1s cycle), contained halo around just this panel --
      no full-screen flash, no white/red strobe. Recommended default for the overdue cue. */
   .clock-panel.overdue-glow { animation: overdue-glow 1.1s ease-in-out infinite; }
@@ -146,7 +147,7 @@
 
   .actions-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .quick-btn { background: #22292f; border: 1px solid var(--panel-edge); color: var(--text); border-radius: 6px; padding: 8px 2px; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; font-family: inherit; transition: background 0.1s, color 0.1s; }
-  .action-btn { width: 100%; padding: 16px; border-radius: 10px; border: none; background: var(--ok); color: #08150e; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer; }
+  .action-btn { width: 100%; padding: 16px; border-radius: 10px; border: none; background: var(--ok); color: #08150e; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,0.85); }
   .action-btn.touring { background: var(--info); color: #040d1a; }
   .action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -192,12 +193,15 @@
 
   <div class="loading-banner" id="loadingBanner">Loading saved data…</div>
 
-  <div class="clock-panel" id="clockPanel">
-    <div class="status-edge" id="statusEdge"></div>
-    <div class="status-label" id="statusLabel">TIMER PENDING</div>
-    <div class="clock ok" id="clockDisplay">00:00</div>
-    <div class="sub" id="clockSub">No active shift data</div>
-    <div class="sub" id="roundsRemaining" style="display:none; margin-top:2px;"></div>
+  <div class="sticky-controls">
+    <div class="clock-panel" id="clockPanel">
+      <div class="status-edge" id="statusEdge"></div>
+      <div class="status-label" id="statusLabel">TIMER PENDING</div>
+      <div class="clock ok" id="clockDisplay">00:00</div>
+      <div class="sub" id="clockSub">No active shift data</div>
+      <div class="sub" id="roundsRemaining" style="display:none; margin-top:2px;"></div>
+    </div>
+    <button class="action-btn" id="masterBtn">Start First Round</button>
   </div>
 
   <div class="profile-panel">
@@ -286,7 +290,8 @@
         <button class="quick-btn" onclick="toggleImportPanel()" style="flex:1;">Import PDF / Text</button>
         <button class="quick-btn" onclick="clearRoster()" style="background:var(--over-dim); color:var(--over); border-color:var(--over); width:60px;">Wipe</button>
       </div>
-      
+      <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportFloorboardXLSX()">📥 Export Housing Floorboard (.xlsx)</button>
+
       <div class="import-panel" id="importPanel">
         <label>Method 1: Upload PDF Roster</label>
         <input type="file" id="pdfUploadInput" accept=".pdf" style="font-size:10px; color:var(--text);" onchange="handlePDFUpload(event)">
@@ -418,8 +423,6 @@
     <button class="quick-btn" id="btnSearch" onclick="handleAdHocSearchClick()">🔍 Ad-Hoc Search</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
   </div>
-
-  <button class="action-btn" id="masterBtn">Start First Round</button>
 
   <button class="util-link" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
   <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
@@ -937,6 +940,99 @@
     XLSX.utils.book_append_sheet(wb, ws, "Rec");
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
     XLSX.writeFile(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
+  }
+
+  // Fixed physical layout of the E5 housing floorboard: which pod sits at which
+  // column block, how many cells (letters) it has, and its classification label.
+  // Pod numbers are grouping keys from splitCellId (e.g. "6A" -> pod "6"), not display text.
+  const FLOORBOARD_BLOCKS = [
+    { headerRow: 1, entryStartRow: 2, totalRow: 10, pods: [
+        { id: '1', label: '01 - 2 DEPUTY MOVE/ NOT STABLE MH', col: 0,  letters: ['A','B','C','D','E','F','G'] },
+        { id: '2', label: '02 - GENERAL MH',                   col: 4,  letters: ['A','B','C','D','E'] },
+        { id: '3', label: '03 -GENERAL MH',                    col: 8,  letters: ['A','B','C','D','E'] },
+        { id: '4', label: '04 - GENERAL MH',                   col: 12, letters: ['A','B','C','D','E','F','G'] },
+    ]},
+    { headerRow: 14, entryStartRow: 15, totalRow: 21, pods: [
+        { id: '6', label: '06 - WORK MOVES/SEVERE BEHAVIORAL', col: 4,  letters: ['A','B','C','D','E'] },
+        { id: '5', label: '5 - WORK MOVES/ BEHAVIORAL',        col: 8,  letters: ['A','B','C','D','E'] },
+    ]},
+  ];
+
+  window.exportFloorboardXLSX = async function() {
+    if (typeof XLSX === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
+
+    const podMap = {};
+    currentRoster.forEach(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      if (!podMap[pod]) podMap[pod] = {};
+      podMap[pod][letter] = { so: r.id, name: r.name };
+    });
+
+    const ROWS = 31, COLS = 17;
+    const aoa = Array.from({ length: ROWS }, () => Array(COLS).fill(""));
+    const merges = [];
+    const podTotals = {};
+    const placedCells = new Set();
+
+    aoa[0][14] = new Date().toLocaleDateString();
+
+    FLOORBOARD_BLOCKS.forEach(block => {
+      block.pods.forEach(pod => {
+        aoa[block.headerRow][pod.col] = pod.label;
+        merges.push({ s: { r: block.headerRow, c: pod.col }, e: { r: block.headerRow, c: pod.col + 2 } });
+
+        let count = 0;
+        pod.letters.forEach((letter, i) => {
+          const rowIdx = block.entryStartRow + i;
+          aoa[rowIdx][pod.col] = letter;
+          const entry = (podMap[pod.id] || {})[letter];
+          if (entry) {
+            aoa[rowIdx][pod.col + 1] = entry.so || '';
+            aoa[rowIdx][pod.col + 2] = entry.name || '';
+            count++;
+            placedCells.add(pod.id + letter);
+          }
+        });
+        podTotals[pod.id] = count;
+
+        aoa[block.totalRow][pod.col] = 'Total:';
+        aoa[block.totalRow][pod.col + 2] = count;
+      });
+    });
+
+    const west = (podTotals['1']||0) + (podTotals['2']||0) + (podTotals['6']||0);
+    const east = (podTotals['3']||0) + (podTotals['4']||0) + (podTotals['5']||0);
+    const grand = west + east;
+
+    aoa[27][1] = 'WEST:';
+    aoa[27][2] = west;
+    aoa[28][13] = 'EAST:';
+    aoa[28][14] = east;
+    aoa[29][6] = 'Housing Total:';
+    aoa[29][7] = grand;
+    merges.push({ s: { r: 29, c: 7 }, e: { r: 29, c: 8 } });
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = merges;
+    ws['!cols'] = [
+      {wch:3.7},{wch:8.3},{wch:18},{wch:6.7},{wch:3.7},{wch:8.3},{wch:21.1},{wch:6.7},
+      {wch:3.7},{wch:8.3},{wch:23.4},{wch:6.4},{wch:3.6},{wch:8.3},{wch:19.6},{wch:7.1},{wch:7.1}
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Housing");
+    const post3 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
+    XLSX.writeFile(wb, `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`);
+
+    const unplaced = currentRoster.filter(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      return !placedCells.has(pod + letter);
+    });
+    if (unplaced.length > 0) {
+      const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
+      await appAlert(`Floorboard exported, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}`);
+    }
   }
 
   function loadRecData() {
