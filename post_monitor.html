@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
   if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
@@ -895,8 +895,28 @@
     return podNorm + letter;
   }
 
+  // Shared export styling -- matches the real E5 workbook (Bahnschrift font, thin
+  // borders around every populated cell, bold table body, light gray header shading).
+  const XLS_FONT = 'Bahnschrift';
+  const THIN = { style: 'thin' };
+  const BOX_BORDER = { top: THIN, bottom: THIN, left: THIN, right: THIN };
+  const BOTTOM_BORDER = { bottom: THIN };
+  const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
+
+  function downloadWorkbook(wb, filename) {
+    return wb.xlsx.writeBuffer().then(buffer => {
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    });
+  }
+
   window.exportRecSheetXLSX = async function() {
-    if (typeof XLSX === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (typeof ExcelJS === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
 
     const groups = {};
@@ -907,24 +927,36 @@
     });
     const podKeys = Object.keys(groups).sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
 
-    const aoa = [];
-    aoa.push(["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", "", "", ""]);
-    aoa.push(["RECREATION ACCOUNTABILITY", "", "", "", "", "", ""]);
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Rec');
+
+    function writeRow(rowNum, values, { bold = false, size = 8, align = 'center', border = BOX_BORDER, fill = null } = {}) {
+      values.forEach((v, i) => {
+        const cell = ws.getCell(rowNum, i + 1);
+        cell.value = v;
+        cell.font = { name: XLS_FONT, size, bold };
+        if (align) cell.alignment = { horizontal: align };
+        if (border) cell.border = border;
+        if (fill) cell.fill = fill;
+      });
+    }
+
     const post = postInput.value || "Unit";
     const acoName = acoNameInput.value || "";
     const bcoName = bcoNameInput.value || "";
-    aoa.push([`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""]);
-    aoa.push([new Date().toLocaleDateString(), "", "", "", "", "", ""]);
-    aoa.push(["", "", "", "", "", "", ""]);
-    aoa.push(["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"]);
 
-    const merges = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } },
-      { s: { r: 3, c: 0 }, e: { r: 3, c: 6 } },
-    ];
+    writeRow(1, ["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", "", "", ""], { bold: true, size: 10, align: 'center' });
+    ws.mergeCells('A1:G1');
+    writeRow(2, ["RECREATION ACCOUNTABILITY", "", "", "", "", "", ""], { bold: true, size: 9, align: 'center' });
+    ws.mergeCells('A2:G2');
+    writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    ws.mergeCells('A3:G3');
+    writeRow(4, [new Date().toLocaleDateString(), "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    ws.mergeCells('A4:G4');
 
+    writeRow(6, ["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"], { bold: true, size: 8, align: 'center', fill: HEADER_FILL });
+
+    let rowNum = 7;
     podKeys.forEach(pod => {
       const cells = groups[pod].sort((a,b) => a.letter.localeCompare(b.letter));
       cells.forEach(r => {
@@ -940,23 +972,22 @@
           const mins = Math.floor((Date.now() - activeEntry.startTime) / 60000);
           if (mins >= 120) countdown = "REC OVER";
         }
-        aoa.push([r.cell, r.name, remarks, timeOut, timeIn, "", countdown]);
+        writeRow(rowNum, [r.cell, r.name, remarks, timeOut, timeIn, "", countdown], { bold: true, size: 8, align: 'center' });
+        rowNum++;
       });
-      aoa.push(["", "", "", "", "", "", ""]); // blank separator row between pods, matching the paper sheet
+      rowNum++; // blank separator row between pods, matching the paper sheet
     });
 
-    aoa.push(["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", "", "", ""]);
-    aoa.push(["ACO:B/D/F/G", "", "", "ACO:A/C/E", "", "", ""]);
-    aoa.push(["BCO:A/C/E", "", "", "BCO:B/D/F/G", "", "", ""]);
+    writeRow(rowNum++, ["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", "", "", ""], { bold: false, size: 11, align: null });
+    writeRow(rowNum++, ["ACO:B/D/F/G", "", "", "ACO:A/C/E", "", "", ""], { bold: false, size: 11, align: null });
+    writeRow(rowNum++, ["BCO:A/C/E", "", "", "BCO:B/D/F/G", "", "", ""], { bold: false, size: 11, align: null });
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!merges'] = merges;
-    ws['!cols'] = [{wch:10},{wch:22},{wch:38},{wch:10},{wch:10},{wch:4},{wch:12}];
+    ws.columns = [
+      { width: 10 }, { width: 22 }, { width: 38 }, { width: 10 }, { width: 10 }, { width: 4 }, { width: 12 }
+    ];
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Rec");
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
-    XLSX.writeFile(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    await downloadWorkbook(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
   }
 
   // Fixed physical layout of the E5 housing floorboard: which pod sits at which
@@ -976,45 +1007,57 @@
   ];
 
   window.exportFloorboardXLSX = async function() {
-    if (typeof XLSX === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (typeof ExcelJS === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
 
     const podMap = {};
     currentRoster.forEach(r => {
       const { pod, letter } = splitCellId(r.cell);
       if (!podMap[pod]) podMap[pod] = {};
-      podMap[pod][letter] = { so: r.id, name: r.name };
+      // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
+      // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
+      const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
+      podMap[pod][letter] = { so, name: r.name };
     });
 
-    const ROWS = 31, COLS = 17;
-    const aoa = Array.from({ length: ROWS }, () => Array(COLS).fill(""));
-    const merges = [];
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Housing');
+
+    function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null } = {}) {
+      const cell = ws.getCell(rowNum, colNum);
+      cell.value = value;
+      cell.font = { name: XLS_FONT, size, bold };
+      if (align) cell.alignment = { horizontal: align };
+      if (border) cell.border = border;
+      return cell;
+    }
+
+    setCell(1, 15, new Date().toLocaleDateString(), { align: null });
+
     const podTotals = {};
     const placedCells = new Set();
 
-    aoa[0][14] = new Date().toLocaleDateString();
-
     FLOORBOARD_BLOCKS.forEach(block => {
       block.pods.forEach(pod => {
-        aoa[block.headerRow][pod.col] = pod.label;
-        merges.push({ s: { r: block.headerRow, c: pod.col }, e: { r: block.headerRow, c: pod.col + 2 } });
+        const headerRowNum = block.headerRow + 1;
+        const col = pod.col + 1;
+        setCell(headerRowNum, col, pod.label, { align: 'center' });
+        ws.mergeCells(headerRowNum, col, headerRowNum, col + 2);
 
         let count = 0;
         pod.letters.forEach((letter, i) => {
-          const rowIdx = block.entryStartRow + i;
-          aoa[rowIdx][pod.col] = letter;
+          const rowNum = block.entryStartRow + 1 + i;
+          setCell(rowNum, col, letter, { size: 6, align: 'center', border: BOX_BORDER });
           const entry = (podMap[pod.id] || {})[letter];
-          if (entry) {
-            aoa[rowIdx][pod.col + 1] = entry.so || '';
-            aoa[rowIdx][pod.col + 2] = entry.name || '';
-            count++;
-            placedCells.add(pod.id + letter);
-          }
+          setCell(rowNum, col + 1, entry ? entry.so : '', { size: 8, align: 'center', border: BOX_BORDER });
+          setCell(rowNum, col + 2, entry ? entry.name : '', { size: 6, align: null, border: BOX_BORDER });
+          if (entry) { count++; placedCells.add(pod.id + letter); }
         });
         podTotals[pod.id] = count;
 
-        aoa[block.totalRow][pod.col] = 'Total:';
-        aoa[block.totalRow][pod.col + 2] = count;
+        const totalRowNum = block.totalRow + 1;
+        setCell(totalRowNum, col, 'Total:', { align: 'center' });
+        setCell(totalRowNum, col + 2, count, { align: 'center', border: BOTTOM_BORDER });
       });
     });
 
@@ -1022,25 +1065,21 @@
     const east = (podTotals['3']||0) + (podTotals['4']||0) + (podTotals['5']||0);
     const grand = west + east;
 
-    aoa[27][1] = 'WEST:';
-    aoa[27][2] = west;
-    aoa[28][13] = 'EAST:';
-    aoa[28][14] = east;
-    aoa[29][6] = 'Housing Total:';
-    aoa[29][7] = grand;
-    merges.push({ s: { r: 29, c: 7 }, e: { r: 29, c: 8 } });
+    setCell(28, 2, 'WEST:', { align: 'right' });
+    setCell(28, 3, west, { align: 'center', border: BOTTOM_BORDER });
+    setCell(29, 14, 'EAST:', { align: 'right' });
+    setCell(29, 15, east, { align: 'center', border: BOTTOM_BORDER });
+    setCell(30, 7, 'Housing Total:', { align: 'right' });
+    setCell(30, 8, grand, { align: 'center', border: BOTTOM_BORDER });
+    ws.mergeCells(30, 8, 30, 9);
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!merges'] = merges;
-    ws['!cols'] = [
-      {wch:3.7},{wch:8.3},{wch:18},{wch:6.7},{wch:3.7},{wch:8.3},{wch:21.1},{wch:6.7},
-      {wch:3.7},{wch:8.3},{wch:23.4},{wch:6.4},{wch:3.6},{wch:8.3},{wch:19.6},{wch:7.1},{wch:7.1}
+    ws.columns = [
+      {width:3.7},{width:8.3},{width:18},{width:6.7},{width:3.7},{width:8.3},{width:21.1},{width:6.7},
+      {width:3.7},{width:8.3},{width:23.4},{width:6.4},{width:3.6},{width:8.3},{width:19.6},{width:7.1},{width:7.1}
     ];
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Housing");
     const post3 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
-    XLSX.writeFile(wb, `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    await downloadWorkbook(wb, `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`);
 
     const unplaced = currentRoster.filter(r => {
       const { pod, letter } = splitCellId(r.cell);
