@@ -1028,18 +1028,38 @@
       // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
       // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
       const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
-      podMap[pod][letter] = { so, name: r.name };
+      podMap[pod][letter] = { so, name: r.name, tags: r.tags || [] };
     });
+
+    // Mirrors the real workbook's conditional-formatting highlight colors for these
+    // tags (extracted from its actual dxf fill colors), applied in the same priority
+    // order as its Rules Manager list so a multi-tagged inmate gets one consistent color.
+    const TAG_HIGHLIGHT = {
+      SP: 'FFBDD7EE',
+      DIET: 'FFC6EFCE',
+      NR: 'FFED7D31',
+      WM: 'FFFF5050',
+      '2DM': 'FFCCCC00',
+    };
+    const TAG_PRIORITY = ['SP', 'DIET', 'NR', 'WM', '2DM'];
+
+    function tagFillFor(tags) {
+      if (!tags || tags.length === 0) return null;
+      const matched = TAG_PRIORITY.find(t => tags.includes(t));
+      if (!matched) return null;
+      return { type: 'pattern', pattern: 'solid', fgColor: { argb: TAG_HIGHLIGHT[matched] } };
+    }
 
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Housing');
 
-    function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null } = {}) {
+    function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null, fill = null } = {}) {
       const cell = ws.getCell(rowNum, colNum);
       cell.value = value;
       cell.font = { name: XLS_FONT, size, bold };
       if (align) cell.alignment = { horizontal: align };
       if (border) cell.border = border;
+      if (fill) cell.fill = fill;
       return cell;
     }
 
@@ -1063,7 +1083,7 @@
           setCell(rowNum, col, letter, { size: 6, align: 'center', border: BOX_BORDER });
           const entry = (podMap[pod.id] || {})[letter];
           setCell(rowNum, col + 1, entry ? entry.so : null, { size: 8, align: 'center', border: BOX_BORDER });
-          setCell(rowNum, col + 2, entry ? entry.name : null, { size: 6, align: null, border: BOX_BORDER });
+          setCell(rowNum, col + 2, entry ? entry.name : null, { size: 6, align: null, border: BOX_BORDER, fill: entry ? tagFillFor(entry.tags) : null });
           if (entry) { count++; placedCells.add(pod.id + letter); }
         });
         podTotals[pod.id] = count;
