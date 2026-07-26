@@ -1062,8 +1062,8 @@
           const rowNum = block.entryStartRow + 1 + i;
           setCell(rowNum, col, letter, { size: 6, align: 'center', border: BOX_BORDER });
           const entry = (podMap[pod.id] || {})[letter];
-          setCell(rowNum, col + 1, entry ? entry.so : '', { size: 8, align: 'center', border: BOX_BORDER });
-          setCell(rowNum, col + 2, entry ? entry.name : '', { size: 6, align: null, border: BOX_BORDER });
+          setCell(rowNum, col + 1, entry ? entry.so : null, { size: 8, align: 'center', border: BOX_BORDER });
+          setCell(rowNum, col + 2, entry ? entry.name : null, { size: 6, align: null, border: BOX_BORDER });
           if (entry) { count++; placedCells.add(pod.id + letter); }
         });
         podTotals[pod.id] = count;
