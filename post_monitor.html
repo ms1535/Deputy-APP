@@ -234,6 +234,10 @@
         <input type="time" id="handoffTimeInput" title="Prior Shift Last Round Time">
         <button onclick="applyHandoff()">Apply Handoff</button>
       </div>
+
+      <button class="gen-btn" onclick="generateOptimalSchedule()" style="margin-top:10px;">⚡ Generate Optimal Round Strategy</button>
+      <div id="optimalScheduleOutput" style="font-family: 'JetBrains Mono', monospace; font-size:10px; background:#161b22; padding:8px; border-radius:6px; border:1px solid var(--panel-edge); display:none;"></div>
+
       <div class="sub" id="shiftSummary" style="text-align:left; margin-top:4px;"></div>
       <div class="log-empty" style="margin-top:4px;">"Apply Handoff" sets your countdown from the previous shift's last round instead of from now.</div>
     </div>
@@ -355,7 +359,9 @@
     <div class="accordion-content" id="visitContent">
       <div class="list-container" id="visitList"></div>
       <div class="add-form visit">
-        <input type="text" id="visitName" placeholder="Inmate Name / Cell">
+        <select id="visitInmateSelect" class="custom-select" style="width:100%;">
+          <option value="" disabled selected>-- Select Inmate from Roster --</option>
+        </select>
         <input type="time" id="visitTime">
         <button onclick="addVisit()">Track</button>
       </div>
@@ -685,7 +691,7 @@
       content.style.display = 'flex';
       arrow.textContent = '▼';
       if (contentId === 'dirContent') displayResults();
-      if (contentId === 'visitContent') renderVisits();
+      if (contentId === 'visitContent') { renderVisits(); populateVisitDropdown(); }
       if (contentId === 'searchContent') renderSearches();
       if (contentId === 'rosterContent') filterRoster();
       if (contentId === 'recContent') renderRecTracker();
@@ -1142,18 +1148,22 @@
     });
     offlineCells = Array.from(uniqueOffline.values());
 
+    const occupiedCellIds = new Set(finalRoster.map(r => r.cell));
+    offlineCells = offlineCells.filter(c => !occupiedCellIds.has(c.cell));
+
     if(finalRoster.length > 0 || newOffline.length > 0) {
       currentRoster = finalRoster;
-      
+
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
-      
+
       saveRosterData();
       saveOfflineCells();
-      
+
       filterRoster();
       renderOfflineCells();
-      
+      populateVisitDropdown();
+
       document.getElementById('importPanel').style.display = 'none';
       document.getElementById('rosterPasteArea').value = '';
       document.getElementById('pdfUploadInput').value = '';
@@ -1199,6 +1209,11 @@
         });
 
         currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+
+        const occupiedCells = new Set(currentRoster.map(r => r.cell));
+        const initialLen = offlineCells.length;
+        offlineCells = offlineCells.filter(c => !occupiedCells.has(c.cell));
+        if (offlineCells.length !== initialLen) hasMigrated = true;
 
         if(hasMigrated) {
             saveRosterData();
@@ -1345,19 +1360,36 @@
       currentRoster.push({cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de});
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       saveRosterData();
-      
+
+      const existingOfflineIndex = offlineCells.findIndex(oc => oc.cell === c);
+      if(existingOfflineIndex > -1) {
+          offlineCells.splice(existingOfflineIndex, 1);
+          saveOfflineCells();
+          renderOfflineCells();
+      }
+
       document.getElementById('newCell').value = '';
       document.getElementById('newInmate').value = '';
       document.getElementById('newSO').value = '';
       document.getElementById('newStatus').value = 'NONE';
       filterRoster();
+      populateVisitDropdown();
     }
   }
 
   window.deleteInmate = function(index) {
+    const removedCell = currentRoster[index].cell;
     currentRoster.splice(index, 1);
     saveRosterData();
     filterRoster();
+    populateVisitDropdown();
+
+    if(!offlineCells.find(c => c.cell === removedCell)) {
+        offlineCells.push({ cell: removedCell, status: "EMPTY" });
+        offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+        saveOfflineCells();
+        renderOfflineCells();
+    }
   }
 
   // ==========================================
@@ -1468,20 +1500,37 @@
     let hours = parseInt(h, 10);
     const ampm = hours >= 12 ? 'PM' : 'AM';
     hours = hours % 12;
-    hours = hours ? hours : 12; 
+    hours = hours ? hours : 12;
     return `${hours}:${m} ${ampm}`;
   }
 
-  window.addVisit = function() {
-    const nameInput = document.getElementById('visitName').value.trim();
+  function populateVisitDropdown() {
+    const select = document.getElementById('visitInmateSelect');
+    if (!select) return;
+
+    currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+
+    let html = '<option value="" disabled selected>-- Select Inmate from Roster --</option>';
+    currentRoster.forEach(r => {
+        html += `<option value="${escapeHTML(r.name)} (${escapeHTML(r.cell)})">${escapeHTML(r.cell)} - ${escapeHTML(r.name)}</option>`;
+    });
+    select.innerHTML = html;
+  }
+
+  window.addVisit = async function() {
+    const select = document.getElementById('visitInmateSelect');
     const timeInput = document.getElementById('visitTime').value;
-    if (nameInput && timeInput) {
-      visits.push({ name: nameInput, time: timeInput, id: Date.now() });
-      visits.sort((a, b) => a.time.localeCompare(b.time)); 
-      document.getElementById('visitName').value = '';
+    const selectedVal = select.value;
+
+    if (selectedVal && timeInput) {
+      visits.push({ name: selectedVal, time: timeInput, id: Date.now() });
+      visits.sort((a, b) => a.time.localeCompare(b.time));
+      select.value = '';
       document.getElementById('visitTime').value = '';
       saveVisits();
       renderVisits();
+    } else {
+      await appAlert("Please select an inmate and enter a visit time.");
     }
   }
 
@@ -2213,6 +2262,72 @@
     saveState();
   }
 
+  window.generateOptimalSchedule = function() {
+      const out = document.getElementById('optimalScheduleOutput');
+      const startVal = shiftStartInput.value;
+      const endVal = shiftEndInput.value;
+      const handoffVal = document.getElementById('handoffTimeInput').value;
+
+      if (!startVal || !endVal) {
+          out.style.display = 'block';
+          out.innerHTML = "<span style='color:var(--over);'>ERROR: Please set Shift Start and Shift End times first.</span>";
+          return;
+      }
+
+      const now = new Date();
+      const [sh, sm] = startVal.split(':').map(Number);
+      const [eh, em] = endVal.split(':').map(Number);
+
+      let shiftStartD = new Date(now); shiftStartD.setHours(sh, sm, 0, 0);
+      let shiftEndD = new Date(now); shiftEndD.setHours(eh, em, 0, 0);
+      if (shiftEndD <= shiftStartD) shiftEndD.setDate(shiftEndD.getDate() + 1);
+
+      let anchorD = new Date(shiftStartD.getTime() - (15 * 60000));
+      if (handoffVal) {
+          const [hh, hm] = handoffVal.split(':').map(Number);
+          anchorD = new Date(shiftStartD);
+          anchorD.setHours(hh, hm, 0, 0);
+          if (anchorD > shiftStartD) anchorD.setDate(anchorD.getDate() - 1);
+      }
+
+      const targetLastRoundComplete = new Date(shiftEndD.getTime() - (22 * 60000));
+      const totalCoverMins = (targetLastRoundComplete.getTime() - anchorD.getTime()) / 60000;
+
+      if (totalCoverMins <= 0) {
+          out.style.display = 'block';
+          out.innerHTML = "<span style='color:var(--over);'>ERROR: Invalid shift / handoff timeline window.</span>";
+          return;
+      }
+
+      const roundsNeeded = Math.ceil(totalCoverMins / intervalMinutes);
+      const gapMins = totalCoverMins / roundsNeeded;
+
+      let scheduleHtml = `<div style="color:var(--info); margin-bottom:6px; font-weight:bold;">TACTICAL SCHEDULE (${roundsNeeded} TOTAL ROUNDS)</div>`;
+      scheduleHtml += `<div style="display:flex; justify-content:space-between; color:var(--muted); margin-bottom:4px; font-size:9px;">
+        <span>Anchor (Prior Handoff):</span>
+        <span style="color:var(--text);">${formatAmPm(anchorD.getHours()+':'+String(anchorD.getMinutes()).padStart(2, '0'))}</span>
+      </div>`;
+
+      for(let i = 1; i <= roundsNeeded; i++) {
+          const roundTime = new Date(anchorD.getTime() + (gapMins * i * 60000));
+          let label = `Round ${i} Target`;
+          let color = "var(--warn)";
+
+          if (i === roundsNeeded) {
+              label = `Final Handoff Round`;
+              color = "var(--ok)";
+          }
+
+          scheduleHtml += `<div style="display:flex; justify-content:space-between; margin-top:2px;">
+            <span>${label}:</span>
+            <span style="color:${color}; font-weight:bold;">${formatAmPm(roundTime.getHours()+':'+String(roundTime.getMinutes()).padStart(2, '0'))}</span>
+          </div>`;
+      }
+
+      out.style.display = 'block';
+      out.innerHTML = scheduleHtml;
+  }
+
   // --- MANUAL ROUND ENTRY ---
   const manualEntryForm = document.getElementById('manualEntryForm');
   document.getElementById('manualEntryToggle').addEventListener('click', () => {
@@ -2293,7 +2408,8 @@
     filterRoster();
     renderRecTracker();
     renderOfflineCells();
-    
+    populateVisitDropdown();
+
     tick();
     if (isOnRound || deadline) startTicker();
 
