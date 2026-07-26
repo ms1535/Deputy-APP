@@ -903,6 +903,16 @@
   const BOTTOM_BORDER = { bottom: THIN };
   const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
 
+  function colLetter(n) {
+    let s = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
   function downloadWorkbook(wb, filename) {
     return wb.xlsx.writeBuffer().then(buffer => {
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -951,7 +961,8 @@
     ws.mergeCells('A2:G2');
     writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
     ws.mergeCells('A3:G3');
-    writeRow(4, [new Date().toLocaleDateString(), "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    writeRow(4, [{ formula: 'TODAY()', result: new Date() }, "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    ws.getCell('A4').numFmt = 'm/d/yyyy';
     ws.mergeCells('A4:G4');
 
     writeRow(6, ["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"], { bold: true, size: 8, align: 'center', fill: HEADER_FILL });
@@ -1032,9 +1043,11 @@
       return cell;
     }
 
-    setCell(1, 15, new Date().toLocaleDateString(), { align: null });
+    setCell(1, 15, { formula: 'TODAY()', result: new Date() }, { align: null });
+    ws.getCell(1, 15).numFmt = 'm/d/yyyy';
 
     const podTotals = {};
+    const podTotalCellRef = {};
     const placedCells = new Set();
 
     FLOORBOARD_BLOCKS.forEach(block => {
@@ -1056,8 +1069,13 @@
         podTotals[pod.id] = count;
 
         const totalRowNum = block.totalRow + 1;
+        const nameCol = colLetter(col + 2);
+        const nameFirstRow = block.entryStartRow + 1;
+        const nameLastRow = block.entryStartRow + pod.letters.length;
+        const nameRange = `${nameCol}${nameFirstRow}:${nameCol}${nameLastRow}`;
         setCell(totalRowNum, col, 'Total:', { align: 'center' });
-        setCell(totalRowNum, col + 2, count, { align: 'center', border: BOTTOM_BORDER });
+        setCell(totalRowNum, col + 2, { formula: `COUNTIFS(${nameRange},"<>CLOSED*",${nameRange},"<>")`, result: count }, { align: 'center', border: BOTTOM_BORDER });
+        podTotalCellRef[pod.id] = colLetter(col + 2) + totalRowNum;
       });
     });
 
@@ -1066,11 +1084,11 @@
     const grand = west + east;
 
     setCell(28, 2, 'WEST:', { align: 'right' });
-    setCell(28, 3, west, { align: 'center', border: BOTTOM_BORDER });
+    setCell(28, 3, { formula: `${podTotalCellRef['1']}+${podTotalCellRef['2']}+${podTotalCellRef['6']}`, result: west }, { align: 'center', border: BOTTOM_BORDER });
     setCell(29, 14, 'EAST:', { align: 'right' });
-    setCell(29, 15, east, { align: 'center', border: BOTTOM_BORDER });
+    setCell(29, 15, { formula: `${podTotalCellRef['3']}+${podTotalCellRef['4']}+${podTotalCellRef['5']}`, result: east }, { align: 'center', border: BOTTOM_BORDER });
     setCell(30, 7, 'Housing Total:', { align: 'right' });
-    setCell(30, 8, grand, { align: 'center', border: BOTTOM_BORDER });
+    setCell(30, 8, { formula: `${podTotalCellRef['1']}+${podTotalCellRef['2']}+${podTotalCellRef['3']}+${podTotalCellRef['4']}+${podTotalCellRef['6']}+${podTotalCellRef['5']}`, result: grand }, { align: 'center', border: BOTTOM_BORDER });
     ws.mergeCells(30, 8, 30, 9);
 
     ws.columns = [
