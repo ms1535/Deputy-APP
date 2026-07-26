@@ -53,6 +53,17 @@
 
   .wrap { max-width: 460px; margin: 0 auto; padding: 16px 16px 32px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; position: relative; }
 
+  /* Desktop layout: two columns instead of one long mobile-width strip.
+     Left = round-control cluster (timer, quick actions, settings). Right = browsable
+     sections (roster, cell tracker, directory, etc), much wider so rows aren't cramped.
+     Pure CSS reflow via grid-column -- no HTML reordering, so the mobile flow above is untouched. */
+  @media (min-width: 900px) {
+    .wrap { max-width: 1280px; display: grid; grid-template-columns: 360px 1fr; column-gap: 28px; row-gap: 14px; padding: 28px 28px 48px; }
+    .full-span { grid-column: 1 / -1; }
+    .sidebar-col { grid-column: 1; }
+    .main-col { grid-column: 2; }
+  }
+
   .loading-banner { text-align: center; font-size: 12px; color: var(--muted); padding: 10px; font-family: 'JetBrains Mono', monospace; }
 
   /* STICKY CLOCK PANEL */
@@ -191,9 +202,9 @@
 <body>
 <div class="wrap">
 
-  <div class="loading-banner" id="loadingBanner">Loading saved data…</div>
+  <div class="loading-banner full-span" id="loadingBanner">Loading saved data…</div>
 
-  <div class="sticky-controls">
+  <div class="sticky-controls sidebar-col">
     <div class="clock-panel" id="clockPanel">
       <div class="status-edge" id="statusEdge"></div>
       <div class="status-label" id="statusLabel">TIMER PENDING</div>
@@ -204,7 +215,7 @@
     <button class="action-btn" id="masterBtn">Start First Round</button>
   </div>
 
-  <div class="profile-panel">
+  <div class="profile-panel sidebar-col">
     <div class="profile-group">
       <label>Officer Name / Badge</label>
       <input type="text" id="officerInput" placeholder="e.g., Deputy Smith #402" oninput="saveProfile()">
@@ -215,7 +226,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box sidebar-col">
     <div class="accordion-header" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
       <span>🕐 Shift & Handoff</span>
       <span id="shiftArrow">▶</span>
@@ -247,7 +258,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('recContent', 'recArrow')">
       <span>⏱️ Active Floor Tracker <span style="font-size:10px; color:var(--text);">[ <span id="recCountDisplay">0</span> OUT ]</span></span>
       <span id="recArrow">▶</span>
@@ -272,7 +283,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('rosterContent', 'rosterArrow')">
       <span>👥 Universal Inmate Roster <span style="font-size:10px; color:var(--text);">[ <span id="inmateCountDisplay">0</span> TOTAL ]</span></span>
       <span id="rosterArrow">▶</span>
@@ -320,7 +331,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('cellTrackerContent', 'cellTrackerArrow')">
       <span>🚪 Cell Tracker <span style="font-size:10px; color:var(--text); font-family:'JetBrains Mono',monospace; font-weight:700;">[ <span id="cellCountOpen" style="color:#34d399;">0</span> O | <span id="cellCountDirty" style="color:#facc15;">0</span> D | <span id="cellCountDown" style="color:#ff6b6b;">0</span> M ]</span></span>
       <span id="cellTrackerArrow">▶</span>
@@ -341,7 +352,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('dirContent', 'dirArrow')">
       <span>📞 Post Extensions Directory</span>
       <span id="dirArrow">▶</span>
@@ -357,7 +368,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('visitContent', 'visitArrow')">
       <span>📹 Video Visits Tracker</span>
       <span id="visitArrow">▶</span>
@@ -374,7 +385,7 @@
     </div>
   </div>
 
-  <div class="accordion-box">
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('searchContent', 'searchArrow')">
       <span>🔍 Random Cell Search Generator</span>
       <span id="searchArrow">▶</span>
@@ -386,7 +397,7 @@
     </div>
   </div>
 
-  <div class="interval-row">
+  <div class="interval-row sidebar-col">
     <label>Observation Interval</label>
     <div class="stepper">
       <button id="decBtn">–</button>
@@ -395,7 +406,7 @@
     </div>
   </div>
 
-  <div class="interval-row">
+  <div class="interval-row sidebar-col">
     <label>Early Warning Alert</label>
     <select id="warningSelect" class="custom-select">
       <option value="10">10 Minutes Prior</option>
@@ -405,18 +416,18 @@
     </select>
   </div>
 
-  <div class="interval-row">
+  <div class="interval-row sidebar-col">
     <label>Overdue Alert Style</label>
     <select id="alertStyleSelect" class="custom-select">
       <option value="glow" selected>Glow (Recommended)</option>
       <option value="strobe">Strobe (Intense)</option>
     </select>
   </div>
-  <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+  <div class="alert-style-caption sidebar-col" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
 
-  <div class="log-empty" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
+  <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
-  <div class="actions-grid">
+  <div class="actions-grid sidebar-col">
     <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
     <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
     <button class="quick-btn" id="btnCount" onclick="handleToggle('COUNT')">📋 Count</button>
@@ -425,20 +436,20 @@
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
   </div>
 
-  <button class="util-link" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
-  <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
+  <button class="util-link sidebar-col" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
+  <div class="add-form manual sidebar-col" id="manualEntryForm" style="display:none; margin-top:0;">
     <input type="time" id="manualStartTimeInput" title="Round Start Time">
     <input type="time" id="manualTimeInput" title="Round Finish Time">
     <input type="text" id="manualReasonInput" placeholder="Note (optional)">
     <button onclick="submitManualRound()">Log</button>
   </div>
 
-  <div class="paper-helper-box">
+  <div class="paper-helper-box sidebar-col">
     <div class="helper-header">📄 Copy This to Your Paper Log Book:</div>
     <div class="helper-body" id="paperVerbatim">No activities logged yet. Click an action button or any previous entry below to load text.</div>
   </div>
 
-  <div class="log-section">
+  <div class="log-section main-col">
     <div class="log-title-row">
       <div class="log-title">Shift Activity History</div>
       <div class="util-row">
@@ -456,7 +467,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.8</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.9</div>
 
 </div>
 
