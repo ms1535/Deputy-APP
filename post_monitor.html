@@ -173,6 +173,18 @@
   .import-panel { background: #161b22; padding: 10px; border-radius: 6px; margin-top: 10px; border: 1px solid #3b4854; display: none; flex-direction: column; gap: 8px; }
   .import-panel label { font-size: 10px; font-weight: bold; color: var(--info); text-transform: uppercase; }
   .import-panel textarea { width: 100%; height: 60px; background: #0d1115; border: 1px solid #3b4854; color: #fff; padding: 6px; font-size: 10px; border-radius: 4px; }
+
+  /* IN-APP MODAL (replaces native alert/confirm/prompt) */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(6,8,10,0.72); display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
+  .modal-overlay.open { display: flex; }
+  .modal-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; max-width: 340px; width: 100%; box-shadow: 0 16px 48px rgba(0,0,0,0.7); }
+  .modal-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--info); margin-bottom: 10px; }
+  .modal-message { font-size: 13px; color: var(--text); line-height: 1.5; margin-bottom: 14px; white-space: pre-wrap; }
+  .modal-input { width: 100%; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 13px; margin-bottom: 14px; font-family: inherit; }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .modal-btn { padding: 9px 16px; border-radius: 6px; border: 1px solid var(--panel-edge); background: #22292f; color: var(--text); font-size: 11px; font-weight: 700; cursor: pointer; text-transform: uppercase; letter-spacing: 0.04em; font-family: inherit; }
+  .modal-btn.primary { background: var(--info-dim); color: var(--info); border-color: var(--info); }
+  .modal-btn.danger { background: var(--over-dim); color: var(--over); border-color: var(--over); }
 </style>
 </head>
 <body>
@@ -200,7 +212,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--warn);" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
       <span>🕐 Shift & Handoff</span>
       <span id="shiftArrow">▶</span>
     </div>
@@ -228,7 +240,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--highlight);" onclick="toggleAccordion('recContent', 'recArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('recContent', 'recArrow')">
       <span>⏱️ Active Floor Tracker <span style="font-size:10px; color:var(--text);">[ <span id="recCountDisplay">0</span> OUT ]</span></span>
       <span id="recArrow">▶</span>
     </div>
@@ -253,7 +265,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--ok);" onclick="toggleAccordion('rosterContent', 'rosterArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('rosterContent', 'rosterArrow')">
       <span>👥 Universal Inmate Roster <span style="font-size:10px; color:var(--text);">[ <span id="inmateCountDisplay">0</span> TOTAL ]</span></span>
       <span id="rosterArrow">▶</span>
     </div>
@@ -300,7 +312,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--text);" onclick="toggleAccordion('cellTrackerContent', 'cellTrackerArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('cellTrackerContent', 'cellTrackerArrow')">
       <span>🚪 Cell Tracker <span style="font-size:10px; color:var(--text); font-family:'JetBrains Mono',monospace; font-weight:700;">[ <span id="cellCountOpen" style="color:#34d399;">0</span> O | <span id="cellCountDirty" style="color:#facc15;">0</span> D | <span id="cellCountDown" style="color:#ff6b6b;">0</span> M ]</span></span>
       <span id="cellTrackerArrow">▶</span>
     </div>
@@ -336,7 +348,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--info);" onclick="toggleAccordion('visitContent', 'visitArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('visitContent', 'visitArrow')">
       <span>📹 Video Visits Tracker</span>
       <span id="visitArrow">▶</span>
     </div>
@@ -351,7 +363,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--warn);" onclick="toggleAccordion('searchContent', 'searchArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('searchContent', 'searchArrow')">
       <span>🔍 Random Cell Search Generator</span>
       <span id="searchArrow">▶</span>
     </div>
@@ -436,6 +448,15 @@
 
 </div>
 
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal-box">
+    <div class="modal-title" id="modalTitle">Notice</div>
+    <div class="modal-message" id="modalMessage"></div>
+    <input type="text" class="modal-input" id="modalInput" style="display:none;">
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
 <script>
   // ==========================================
   // 1. UTILITY: DOM SANITIZATION
@@ -448,6 +469,75 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  // ==========================================
+  // 1b. IN-APP MODAL (replaces native alert/confirm/prompt)
+  // ==========================================
+  const modalOverlay = document.getElementById('modalOverlay');
+  const modalTitleEl = document.getElementById('modalTitle');
+  const modalMessageEl = document.getElementById('modalMessage');
+  const modalInputEl = document.getElementById('modalInput');
+  const modalActionsEl = document.getElementById('modalActions');
+  let modalResolve = null;
+
+  function resolveModal(value) {
+    modalOverlay.classList.remove('open');
+    modalInputEl.style.display = 'none';
+    const r = modalResolve;
+    modalResolve = null;
+    if (r) r(value);
+  }
+
+  function openModal({ title, message, showInput = false, defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
+    return new Promise(resolve => {
+      modalResolve = resolve;
+      modalTitleEl.textContent = title;
+      modalMessageEl.textContent = message;
+      modalInputEl.style.display = showInput ? 'block' : 'none';
+      modalInputEl.value = defaultValue || '';
+      modalActionsEl.innerHTML = '';
+
+      if (showCancel) {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'modal-btn';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.onclick = () => resolveModal(showInput ? null : false);
+        modalActionsEl.appendChild(cancelBtn);
+      }
+
+      const okBtn = document.createElement('button');
+      okBtn.className = danger ? 'modal-btn danger' : 'modal-btn primary';
+      okBtn.textContent = okText;
+      okBtn.onclick = () => resolveModal(showInput ? modalInputEl.value : true);
+      modalActionsEl.appendChild(okBtn);
+
+      modalInputEl.onkeydown = (e) => {
+        if (!showInput) return;
+        if (e.key === 'Enter') { e.preventDefault(); resolveModal(modalInputEl.value); }
+      };
+
+      modalOverlay.classList.add('open');
+      (showInput ? modalInputEl : okBtn).focus();
+      if (showInput) modalInputEl.select();
+    });
+  }
+
+  modalOverlay.addEventListener('click', (e) => {
+    if (e.target === modalOverlay && modalResolve) resolveModal(null);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalOverlay.classList.contains('open') && modalResolve) resolveModal(null);
+  });
+
+  function appAlert(message, title = 'Notice') {
+    return openModal({ title, message, showCancel: false, okText: 'OK' });
+  }
+  function appConfirm(message, title = 'Confirm', danger = false) {
+    return openModal({ title, message, showCancel: true, okText: danger ? 'Confirm' : 'OK', danger });
+  }
+  function appPrompt(message, defaultValue = '', title = 'Enter Value') {
+    return openModal({ title, message, showInput: true, defaultValue, showCancel: true, okText: 'OK' });
   }
 
   // ==========================================
@@ -558,7 +648,7 @@
     const file = event.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = function(e) {
+    reader.onload = async function(e) {
       try {
         const data = JSON.parse(e.target.result);
         if (data.profile) storageSet('jail_timer_profile', data.profile);
@@ -572,11 +662,11 @@
         if (data.timerState) storageSet('jail_timer_state_final', data.timerState);
         if (data.warningVal) storageSet('jail_timer_warning_val', data.warningVal);
         if (data.alertStyle) storageSet('jail_alert_style', data.alertStyle);
-        
-        alert("Backup restored successfully! Reloading workspace...");
+
+        await appAlert("Backup restored successfully! Reloading workspace...");
         location.reload();
       } catch(err) {
-        alert("Invalid or corrupted backup file.");
+        await appAlert("Invalid or corrupted backup file.");
       }
     };
     reader.readAsText(file);
@@ -740,11 +830,11 @@
     storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
     storageSet('jail_rec_round_log_date', todayKey());
   }
-  window.resetRecRoundLog = function() {
-    if (!confirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log).")) return;
+  window.resetRecRoundLog = async function() {
+    if (!(await appConfirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log)."))) return;
     recRoundLog = {};
     saveRecRoundLog();
-    alert("New rec sheet started.");
+    await appAlert("New rec sheet started.");
   }
 
   window.logRecReasonForInmate = function(cell, name, reason) {
@@ -779,9 +869,9 @@
     return { pod: s, letter: '' };
   }
 
-  window.exportRecSheetXLSX = function() {
-    if (typeof XLSX === 'undefined') { alert("Export library failed to load (no network?). Try again once you have a connection."); return; }
-    if (currentRoster.length === 0) { alert("Roster is empty -- import or add inmates first."); return; }
+  window.exportRecSheetXLSX = async function() {
+    if (typeof XLSX === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
 
     const groups = {};
     currentRoster.forEach(r => {
@@ -880,10 +970,10 @@
     renderRecTracker();
   }
 
-  window.editRecTime = function(index) {
+  window.editRecTime = async function(index) {
     const target = activeRec[index];
     if(!target) return;
-    const timeVal = prompt(`Enter actual out-time for ${target.name} (HH:MM in 24h format):`);
+    const timeVal = await appPrompt(`Enter actual out-time for ${target.name} (HH:MM in 24h format):`);
     if(timeVal) {
         const now = new Date();
         const [hh, mm] = timeVal.split(':').map(Number);
@@ -898,7 +988,7 @@
             renderLog();
             saveState();
         } else {
-            alert("Invalid format. Please use standard military time (e.g., 14:30).");
+            await appAlert("Invalid format. Please use standard military time (e.g., 14:30).");
         }
     }
   }
@@ -955,8 +1045,8 @@
     p.style.display = (p.style.display === 'flex') ? 'none' : 'flex';
   }
   
-  window.clearRoster = function() {
-    if(confirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.")) {
+  window.clearRoster = async function() {
+    if(await appConfirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.", "Confirm", true)) {
         currentRoster = [];
         saveRosterData();
         filterRoster();
@@ -969,7 +1059,7 @@
 
     if(file.type === "application/pdf") {
       if(typeof pdfjsLib === 'undefined') {
-        alert("OFFLINE MODE: Secure network blocking PDF engine. Please open the PDF, highlight all text, copy it, and paste it into the secure fallback box below.");
+        await appAlert("OFFLINE MODE: Secure network blocking PDF engine. Please open the PDF, highlight all text, copy it, and paste it into the secure fallback box below.");
         return;
       }
       document.getElementById('rosterPasteArea').value = "Extracting text from PDF... Please wait.";
@@ -984,15 +1074,15 @@
           fullText += strings.join(" ") + "\n";
         }
         document.getElementById('rosterPasteArea').value = fullText;
-        processPastedRoster();
+        await processPastedRoster();
       } catch(e) {
-        alert("Error reading PDF format. Please use the Copy/Paste fallback method below.");
+        await appAlert("Error reading PDF format. Please use the Copy/Paste fallback method below.");
         document.getElementById('rosterPasteArea').value = "";
       }
     }
   }
 
-  window.processPastedRoster = function() {
+  window.processPastedRoster = async function() {
     const text = document.getElementById('rosterPasteArea').value;
     if(!text || text.trim() === "") return;
 
@@ -1067,9 +1157,9 @@
       document.getElementById('importPanel').style.display = 'none';
       document.getElementById('rosterPasteArea').value = '';
       document.getElementById('pdfUploadInput').value = '';
-      alert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+      await appAlert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
     } else {
-      alert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+      await appAlert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
     }
   }
 
@@ -1124,16 +1214,16 @@
     storageSet('jail_universal_roster', JSON.stringify(currentRoster));
   }
 
-  window.addTagToInmate = function(index, tagValue) {
+  window.addTagToInmate = async function(index, tagValue) {
       if (!tagValue || tagValue === 'NONE') return;
       let inmate = currentRoster[index];
       if (!inmate.tags) inmate.tags = [];
-      
+
       if (!inmate.tags.includes(tagValue)) {
           if (tagValue === 'DIET') {
-              let dt = prompt("Enter Diet Type (e.g., Kosher, Medical, Halal):");
+              let dt = await appPrompt("Enter Diet Type (e.g., Kosher, Medical, Halal):");
               if (dt) {
-                  let de = prompt("Enter Diet Expiration Date (e.g., 08/25/26):");
+                  let de = await appPrompt("Enter Diet Expiration Date (e.g., 08/25/26):");
                   inmate.dietType = dt.trim();
                   inmate.dietExp = (de || "No Exp").trim();
                   inmate.tags.push(tagValue);
@@ -1237,7 +1327,7 @@
     renderRoster(document.getElementById('rosterSearch').value);
   }
 
-  window.addInmate = function() {
+  window.addInmate = async function() {
     const c = document.getElementById('newCell').value.trim();
     const n = document.getElementById('newInmate').value.trim();
     const s = document.getElementById('newSO').value.trim();
@@ -1247,8 +1337,8 @@
       let dt = '', de = '';
       if (stat !== 'NONE') {
           if (stat === 'DIET') {
-              dt = prompt("Enter Diet Type:") || "Unknown";
-              de = prompt("Enter Diet Expiration Date:") || "N/A";
+              dt = (await appPrompt("Enter Diet Type:")) || "Unknown";
+              de = (await appPrompt("Enter Diet Expiration Date:")) || "N/A";
           }
           newTags.push(stat);
       }
@@ -1475,13 +1565,13 @@
     return new Set(searchHistory.map(h => h.cell));
   }
 
-  window.generateSearches = function() {
+  window.generateSearches = async function() {
     if (currentRoster.length < 2) {
-      alert("Not enough cells in the roster to generate a random search. Please import a roster first.");
+      await appAlert("Not enough cells in the roster to generate a random search. Please import a roster first.");
       return;
     }
     if (dailySearchTargets.length > 0) {
-      if(!confirm("You already have pending targets. Wipe them and generate new ones?")) return;
+      if(!(await appConfirm("You already have pending targets. Wipe them and generate new ones?"))) return;
     }
     
     const recentSet = getRecentSearchedCells();
@@ -1490,7 +1580,7 @@
     let eligibleCells = activeCells.filter(cell => !recentSet.has(cell));
     
     if (eligibleCells.length < 2) {
-      alert(`Only ${eligibleCells.length} cell(s) have not been searched in the last 10 days. Including least-recently searched cells to fulfill target.`);
+      await appAlert(`Only ${eligibleCells.length} cell(s) have not been searched in the last 10 days. Including least-recently searched cells to fulfill target.`);
       eligibleCells = activeCells.sort((a, b) => {
         const lastA = searchHistory.slice().reverse().find(h => h.cell === a)?.timestamp || 0;
         const lastB = searchHistory.slice().reverse().find(h => h.cell === b)?.timestamp || 0;
@@ -1633,8 +1723,8 @@
   decBtn.addEventListener('click', () => { intervalMinutes = Math.max(1, intervalMinutes - 1); updateIntervalDisplay(); });
   incBtn.addEventListener('click', () => { intervalMinutes = Math.min(240, intervalMinutes + 1); updateIntervalDisplay(); });
 
-  intervalDisplay.addEventListener('click', () => {
-    const val = prompt("Enter custom interval in minutes:", intervalMinutes);
+  intervalDisplay.addEventListener('click', async () => {
+    const val = await appPrompt("Enter custom interval in minutes:", intervalMinutes);
     if (val !== null) {
       const parsed = parseInt(val, 10);
       if (!isNaN(parsed) && parsed > 0) {
@@ -1824,13 +1914,13 @@
       saveState();
   }
 
-  window.handleArchibusClick = function() {
-    const woNum = prompt("Enter Archibus Work Order # (e.g. WO-40912):");
+  window.handleArchibusClick = async function() {
+    const woNum = await appPrompt("Enter Archibus Work Order # (e.g. WO-40912):");
     if (woNum && woNum.trim() !== "") {
       const textDesc = `ARCHIBUS WORK ORDER SUBMITTED (${woNum.trim().toUpperCase()})`;
       const now = new Date();
       let finalLogTime = now;
-      if (isOnRound && confirm("Log this Archibus work order retroactively for the current active floor round?")) {
+      if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?")) {
         finalLogTime = roundStartTime;
       }
       log.push({ type: 'event', text: textDesc, time: finalLogTime });
@@ -1839,30 +1929,30 @@
     }
   }
 
-  window.handleAdHocSearchClick = function() {
-    const cell = prompt("Which cell was searched?");
+  window.handleAdHocSearchClick = async function() {
+    const cell = await appPrompt("Which cell was searched?");
     if (cell === null || cell.trim() === "") return;
     const cellClean = cell.trim().toUpperCase();
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && confirm("Log this search retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?")) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `AD-HOC SEARCH CONDUCTED: Cell ${cellClean}`, time: finalLogTime });
-    
+
     searchHistory.push({ cell: cellClean, timestamp: Date.now() });
     saveSearches();
-    
+
     renderLog();
     saveState();
   }
 
-  window.handleSupervisorClick = function() {
-    const supName = prompt("Supervisor on post (name/badge):");
+  window.handleSupervisorClick = async function() {
+    const supName = await appPrompt("Supervisor on post (name/badge):");
     if (supName === null || supName.trim() === "") return;
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && confirm("Log this retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?")) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `SUPERVISOR ON POST: ${supName.trim()}`, time: finalLogTime });
@@ -1978,8 +2068,8 @@
     saveState();
   });
 
-  exportBtn.addEventListener('click', () => {
-    if (log.length === 0) return alert("No shift metrics recorded.");
+  exportBtn.addEventListener('click', async () => {
+    if (log.length === 0) { await appAlert("No shift metrics recorded."); return; }
     const officer = officerInput.value || "Unassigned";
     const post = postInput.value || "Unassigned";
     let csvContent = "data:text/csv;charset=utf-8,Officer,Post Pod,Timestamp,Activity Category,Raw Text Line\r\n";
@@ -1992,8 +2082,8 @@
     document.body.appendChild(link); link.click(); document.body.removeChild(link);
   });
 
-  clearBtn.addEventListener('click', () => {
-    if(confirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)")) {
+  clearBtn.addEventListener('click', async () => {
+    if(await appConfirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)", "Confirm", true)) {
       storageSet('jail_timer_state_final', JSON.stringify({}));
       if (tickHandle) clearInterval(tickHandle);
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
@@ -2105,9 +2195,9 @@
     return d;
   }
 
-  window.applyHandoff = function() {
+  window.applyHandoff = async function() {
     const timeVal = document.getElementById('handoffTimeInput').value;
-    if (!timeVal) { alert("Enter the time the previous shift last completed a round."); return; }
+    if (!timeVal) { await appAlert("Enter the time the previous shift last completed a round."); return; }
     const handoffTime = timeStringToDate(timeVal);
 
     log.push({ type: 'handoff', time: handoffTime });
@@ -2136,12 +2226,12 @@
     }
   });
 
-  window.submitManualRound = function() {
+  window.submitManualRound = async function() {
     const startVal = document.getElementById('manualStartTimeInput').value;
     const endVal = document.getElementById('manualTimeInput').value;
     const reason = document.getElementById('manualReasonInput').value.trim();
 
-    if (!startVal || !endVal) { alert("Enter both the Start and Finish times for the round."); return; }
+    if (!startVal || !endVal) { await appAlert("Enter both the Start and Finish times for the round."); return; }
 
     const manualStartTime = timeStringToDate(startVal);
     const manualEndTime = timeStringToDate(endVal);
