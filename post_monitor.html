@@ -456,7 +456,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.7</div>
+  <div style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.8</div>
 
 </div>
 
@@ -1371,14 +1371,21 @@
             continue;
         }
 
-        // A purely numeric token (5-9 digits) right after the cell ID is the inmate's
-        // SO#, matching the real roster's CELL / SO# / NAME column order. Names are
-        // never all-digits, so this can't be mistaken for a name token.
+        // Scan a few tokens ahead for a 5-9 digit SO# rather than assuming it's always
+        // the very next token -- PDF text extraction doesn't always keep CELL/SO#/NAME
+        // in a clean fixed order, and can insert stray characters into a token.
         let soNum = "";
         let nameIdx = i + 1;
-        if (/^\d{5,9}$/.test(tokens[i+1] || "")) {
-            soNum = tokens[i+1];
-            nameIdx = i + 2;
+        for (let scan = 1; scan <= 4; scan++) {
+            if (tokens[i + scan] && /^\d{5,9}$/.test(tokens[i + scan].replace(/[^0-9]/g, ''))) {
+                soNum = tokens[i + scan].replace(/[^0-9]/g, '');
+                if (scan === 1) {
+                    nameIdx = i + 2;
+                } else if (scan === 2 && !/^[A-Z]{2,}$/i.test(tokens[i + 1])) {
+                    nameIdx = i + 2;
+                }
+                break;
+            }
         }
 
         let nameChunk = (tokens[nameIdx] || "") + " " + (tokens[nameIdx+1] || "");
