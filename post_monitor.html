@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
   if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
@@ -56,7 +56,8 @@
   .loading-banner { text-align: center; font-size: 12px; color: var(--muted); padding: 10px; font-family: 'JetBrains Mono', monospace; }
 
   /* STICKY CLOCK PANEL */
-  .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; position: sticky; top: 10px; z-index: 100; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
+  .sticky-controls { position: sticky; top: 10px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
+  .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
   /* GLOW OPTION (default): a slow (~1s cycle), contained halo around just this panel --
      no full-screen flash, no white/red strobe. Recommended default for the overdue cue. */
   .clock-panel.overdue-glow { animation: overdue-glow 1.1s ease-in-out infinite; }
@@ -146,7 +147,7 @@
 
   .actions-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .quick-btn { background: #22292f; border: 1px solid var(--panel-edge); color: var(--text); border-radius: 6px; padding: 8px 2px; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; font-family: inherit; transition: background 0.1s, color 0.1s; }
-  .action-btn { width: 100%; padding: 16px; border-radius: 10px; border: none; background: var(--ok); color: #08150e; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer; }
+  .action-btn { width: 100%; padding: 16px; border-radius: 10px; border: none; background: var(--ok); color: #08150e; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,0.85); }
   .action-btn.touring { background: var(--info); color: #040d1a; }
   .action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -173,6 +174,18 @@
   .import-panel { background: #161b22; padding: 10px; border-radius: 6px; margin-top: 10px; border: 1px solid #3b4854; display: none; flex-direction: column; gap: 8px; }
   .import-panel label { font-size: 10px; font-weight: bold; color: var(--info); text-transform: uppercase; }
   .import-panel textarea { width: 100%; height: 60px; background: #0d1115; border: 1px solid #3b4854; color: #fff; padding: 6px; font-size: 10px; border-radius: 4px; }
+
+  /* IN-APP MODAL (replaces native alert/confirm/prompt) */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(6,8,10,0.72); display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
+  .modal-overlay.open { display: flex; }
+  .modal-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; max-width: 340px; width: 100%; box-shadow: 0 16px 48px rgba(0,0,0,0.7); }
+  .modal-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--info); margin-bottom: 10px; }
+  .modal-message { font-size: 13px; color: var(--text); line-height: 1.5; margin-bottom: 14px; white-space: pre-wrap; }
+  .modal-input { width: 100%; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 13px; margin-bottom: 14px; font-family: inherit; }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .modal-btn { padding: 9px 16px; border-radius: 6px; border: 1px solid var(--panel-edge); background: #22292f; color: var(--text); font-size: 11px; font-weight: 700; cursor: pointer; text-transform: uppercase; letter-spacing: 0.04em; font-family: inherit; }
+  .modal-btn.primary { background: var(--info-dim); color: var(--info); border-color: var(--info); }
+  .modal-btn.danger { background: var(--over-dim); color: var(--over); border-color: var(--over); }
 </style>
 </head>
 <body>
@@ -180,12 +193,15 @@
 
   <div class="loading-banner" id="loadingBanner">Loading saved data…</div>
 
-  <div class="clock-panel" id="clockPanel">
-    <div class="status-edge" id="statusEdge"></div>
-    <div class="status-label" id="statusLabel">TIMER PENDING</div>
-    <div class="clock ok" id="clockDisplay">00:00</div>
-    <div class="sub" id="clockSub">No active shift data</div>
-    <div class="sub" id="roundsRemaining" style="display:none; margin-top:2px;"></div>
+  <div class="sticky-controls">
+    <div class="clock-panel" id="clockPanel">
+      <div class="status-edge" id="statusEdge"></div>
+      <div class="status-label" id="statusLabel">TIMER PENDING</div>
+      <div class="clock ok" id="clockDisplay">00:00</div>
+      <div class="sub" id="clockSub">No active shift data</div>
+      <div class="sub" id="roundsRemaining" style="display:none; margin-top:2px;"></div>
+    </div>
+    <button class="action-btn" id="masterBtn">Start First Round</button>
   </div>
 
   <div class="profile-panel">
@@ -200,7 +216,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--warn);" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
       <span>🕐 Shift & Handoff</span>
       <span id="shiftArrow">▶</span>
     </div>
@@ -222,13 +238,17 @@
         <input type="time" id="handoffTimeInput" title="Prior Shift Last Round Time">
         <button onclick="applyHandoff()">Apply Handoff</button>
       </div>
+
+      <button class="gen-btn" onclick="generateOptimalSchedule()" style="margin-top:10px;">⚡ Generate Optimal Round Strategy</button>
+      <div id="optimalScheduleOutput" style="font-family: 'JetBrains Mono', monospace; font-size:10px; background:#161b22; padding:8px; border-radius:6px; border:1px solid var(--panel-edge); display:none;"></div>
+
       <div class="sub" id="shiftSummary" style="text-align:left; margin-top:4px;"></div>
       <div class="log-empty" style="margin-top:4px;">"Apply Handoff" sets your countdown from the previous shift's last round instead of from now.</div>
     </div>
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--highlight);" onclick="toggleAccordion('recContent', 'recArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('recContent', 'recArrow')">
       <span>⏱️ Active Floor Tracker <span style="font-size:10px; color:var(--text);">[ <span id="recCountDisplay">0</span> OUT ]</span></span>
       <span id="recArrow">▶</span>
     </div>
@@ -253,7 +273,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--ok);" onclick="toggleAccordion('rosterContent', 'rosterArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('rosterContent', 'rosterArrow')">
       <span>👥 Universal Inmate Roster <span style="font-size:10px; color:var(--text);">[ <span id="inmateCountDisplay">0</span> TOTAL ]</span></span>
       <span id="rosterArrow">▶</span>
     </div>
@@ -270,7 +290,8 @@
         <button class="quick-btn" onclick="toggleImportPanel()" style="flex:1;">Import PDF / Text</button>
         <button class="quick-btn" onclick="clearRoster()" style="background:var(--over-dim); color:var(--over); border-color:var(--over); width:60px;">Wipe</button>
       </div>
-      
+      <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportFloorboardXLSX()">📥 Export Housing Floorboard (.xlsx)</button>
+
       <div class="import-panel" id="importPanel">
         <label>Method 1: Upload PDF Roster</label>
         <input type="file" id="pdfUploadInput" accept=".pdf" style="font-size:10px; color:var(--text);" onchange="handlePDFUpload(event)">
@@ -300,7 +321,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--text);" onclick="toggleAccordion('cellTrackerContent', 'cellTrackerArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('cellTrackerContent', 'cellTrackerArrow')">
       <span>🚪 Cell Tracker <span style="font-size:10px; color:var(--text); font-family:'JetBrains Mono',monospace; font-weight:700;">[ <span id="cellCountOpen" style="color:#34d399;">0</span> O | <span id="cellCountDirty" style="color:#facc15;">0</span> D | <span id="cellCountDown" style="color:#ff6b6b;">0</span> M ]</span></span>
       <span id="cellTrackerArrow">▶</span>
     </div>
@@ -336,14 +357,16 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--info);" onclick="toggleAccordion('visitContent', 'visitArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('visitContent', 'visitArrow')">
       <span>📹 Video Visits Tracker</span>
       <span id="visitArrow">▶</span>
     </div>
     <div class="accordion-content" id="visitContent">
       <div class="list-container" id="visitList"></div>
       <div class="add-form visit">
-        <input type="text" id="visitName" placeholder="Inmate Name / Cell">
+        <select id="visitInmateSelect" class="custom-select" style="width:100%;">
+          <option value="" disabled selected>-- Select Inmate from Roster --</option>
+        </select>
         <input type="time" id="visitTime">
         <button onclick="addVisit()">Track</button>
       </div>
@@ -351,7 +374,7 @@
   </div>
 
   <div class="accordion-box">
-    <div class="accordion-header" style="color: var(--warn);" onclick="toggleAccordion('searchContent', 'searchArrow')">
+    <div class="accordion-header" onclick="toggleAccordion('searchContent', 'searchArrow')">
       <span>🔍 Random Cell Search Generator</span>
       <span id="searchArrow">▶</span>
     </div>
@@ -401,8 +424,6 @@
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
   </div>
 
-  <button class="action-btn" id="masterBtn">Start First Round</button>
-
   <button class="util-link" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
   <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
     <input type="time" id="manualStartTimeInput" title="Round Start Time">
@@ -436,6 +457,15 @@
 
 </div>
 
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal-box">
+    <div class="modal-title" id="modalTitle">Notice</div>
+    <div class="modal-message" id="modalMessage"></div>
+    <input type="text" class="modal-input" id="modalInput" style="display:none;">
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
 <script>
   // ==========================================
   // 1. UTILITY: DOM SANITIZATION
@@ -448,6 +478,75 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  // ==========================================
+  // 1b. IN-APP MODAL (replaces native alert/confirm/prompt)
+  // ==========================================
+  const modalOverlay = document.getElementById('modalOverlay');
+  const modalTitleEl = document.getElementById('modalTitle');
+  const modalMessageEl = document.getElementById('modalMessage');
+  const modalInputEl = document.getElementById('modalInput');
+  const modalActionsEl = document.getElementById('modalActions');
+  let modalResolve = null;
+
+  function resolveModal(value) {
+    modalOverlay.classList.remove('open');
+    modalInputEl.style.display = 'none';
+    const r = modalResolve;
+    modalResolve = null;
+    if (r) r(value);
+  }
+
+  function openModal({ title, message, showInput = false, defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
+    return new Promise(resolve => {
+      modalResolve = resolve;
+      modalTitleEl.textContent = title;
+      modalMessageEl.textContent = message;
+      modalInputEl.style.display = showInput ? 'block' : 'none';
+      modalInputEl.value = defaultValue || '';
+      modalActionsEl.innerHTML = '';
+
+      if (showCancel) {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'modal-btn';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.onclick = () => resolveModal(showInput ? null : false);
+        modalActionsEl.appendChild(cancelBtn);
+      }
+
+      const okBtn = document.createElement('button');
+      okBtn.className = danger ? 'modal-btn danger' : 'modal-btn primary';
+      okBtn.textContent = okText;
+      okBtn.onclick = () => resolveModal(showInput ? modalInputEl.value : true);
+      modalActionsEl.appendChild(okBtn);
+
+      modalInputEl.onkeydown = (e) => {
+        if (!showInput) return;
+        if (e.key === 'Enter') { e.preventDefault(); resolveModal(modalInputEl.value); }
+      };
+
+      modalOverlay.classList.add('open');
+      (showInput ? modalInputEl : okBtn).focus();
+      if (showInput) modalInputEl.select();
+    });
+  }
+
+  modalOverlay.addEventListener('click', (e) => {
+    if (e.target === modalOverlay && modalResolve) resolveModal(null);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalOverlay.classList.contains('open') && modalResolve) resolveModal(null);
+  });
+
+  function appAlert(message, title = 'Notice') {
+    return openModal({ title, message, showCancel: false, okText: 'OK' });
+  }
+  function appConfirm(message, title = 'Confirm', danger = false) {
+    return openModal({ title, message, showCancel: true, okText: danger ? 'Confirm' : 'OK', danger });
+  }
+  function appPrompt(message, defaultValue = '', title = 'Enter Value') {
+    return openModal({ title, message, showInput: true, defaultValue, showCancel: true, okText: 'OK' });
   }
 
   // ==========================================
@@ -558,7 +657,7 @@
     const file = event.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = function(e) {
+    reader.onload = async function(e) {
       try {
         const data = JSON.parse(e.target.result);
         if (data.profile) storageSet('jail_timer_profile', data.profile);
@@ -572,11 +671,11 @@
         if (data.timerState) storageSet('jail_timer_state_final', data.timerState);
         if (data.warningVal) storageSet('jail_timer_warning_val', data.warningVal);
         if (data.alertStyle) storageSet('jail_alert_style', data.alertStyle);
-        
-        alert("Backup restored successfully! Reloading workspace...");
+
+        await appAlert("Backup restored successfully! Reloading workspace...");
         location.reload();
       } catch(err) {
-        alert("Invalid or corrupted backup file.");
+        await appAlert("Invalid or corrupted backup file.");
       }
     };
     reader.readAsText(file);
@@ -595,7 +694,7 @@
       content.style.display = 'flex';
       arrow.textContent = '▼';
       if (contentId === 'dirContent') displayResults();
-      if (contentId === 'visitContent') renderVisits();
+      if (contentId === 'visitContent') { renderVisits(); populateVisitDropdown(); }
       if (contentId === 'searchContent') renderSearches();
       if (contentId === 'rosterContent') filterRoster();
       if (contentId === 'recContent') renderRecTracker();
@@ -611,14 +710,20 @@
   function loadOfflineCells() {
     const saved = storageGet('jail_offline_cells');
     if (saved) { try { offlineCells = JSON.parse(saved); } catch(e) { offlineCells = []; } }
+    let hasMigrated = false;
+    offlineCells.forEach(c => {
+        const normalizedCell = normalizeCellId(c.cell);
+        if (normalizedCell !== c.cell) { c.cell = normalizedCell; hasMigrated = true; }
+    });
     offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+    if (hasMigrated) saveOfflineCells();
   }
   function saveOfflineCells() {
     storageSet('jail_offline_cells', JSON.stringify(offlineCells));
   }
 
   window.addOfflineCell = function() {
-    const cellInput = document.getElementById('newOfflineCell').value.trim();
+    const cellInput = normalizeCellId(document.getElementById('newOfflineCell').value.trim());
     const statusInput = document.getElementById('newOfflineStatus').value;
     if(cellInput) {
       offlineCells.push({ cell: cellInput, status: statusInput });
@@ -740,11 +845,11 @@
     storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
     storageSet('jail_rec_round_log_date', todayKey());
   }
-  window.resetRecRoundLog = function() {
-    if (!confirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log).")) return;
+  window.resetRecRoundLog = async function() {
+    if (!(await appConfirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log)."))) return;
     recRoundLog = {};
     saveRecRoundLog();
-    alert("New rec sheet started.");
+    await appAlert("New rec sheet started.");
   }
 
   window.logRecReasonForInmate = function(cell, name, reason) {
@@ -779,9 +884,40 @@
     return { pod: s, letter: '' };
   }
 
-  window.exportRecSheetXLSX = function() {
-    if (typeof XLSX === 'undefined') { alert("Export library failed to load (no network?). Try again once you have a connection."); return; }
-    if (currentRoster.length === 0) { alert("Roster is empty -- import or add inmates first."); return; }
+  // Canonicalizes a cell id to the paper form's "1A" style (no leading zeros, no hyphen),
+  // e.g. "01-A" -> "1A". Cell ids commonly arrive zero-padded/hyphenated from PDF imports.
+  function normalizeCellId(cellId) {
+    const raw = String(cellId || '').trim().toUpperCase();
+    if (!raw) return raw;
+    const { pod, letter } = splitCellId(raw);
+    if (!letter) return raw;
+    const podNorm = /^\d+$/.test(pod) ? String(parseInt(pod, 10)) : pod;
+    return podNorm + letter;
+  }
+
+  // Shared export styling -- matches the real E5 workbook (Bahnschrift font, thin
+  // borders around every populated cell, bold table body, light gray header shading).
+  const XLS_FONT = 'Bahnschrift';
+  const THIN = { style: 'thin' };
+  const BOX_BORDER = { top: THIN, bottom: THIN, left: THIN, right: THIN };
+  const BOTTOM_BORDER = { bottom: THIN };
+  const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
+
+  function downloadWorkbook(wb, filename) {
+    return wb.xlsx.writeBuffer().then(buffer => {
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    });
+  }
+
+  window.exportRecSheetXLSX = async function() {
+    if (typeof ExcelJS === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
 
     const groups = {};
     currentRoster.forEach(r => {
@@ -791,24 +927,36 @@
     });
     const podKeys = Object.keys(groups).sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
 
-    const aoa = [];
-    aoa.push(["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", "", "", ""]);
-    aoa.push(["RECREATION ACCOUNTABILITY", "", "", "", "", "", ""]);
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Rec');
+
+    function writeRow(rowNum, values, { bold = false, size = 8, align = 'center', border = BOX_BORDER, fill = null } = {}) {
+      values.forEach((v, i) => {
+        const cell = ws.getCell(rowNum, i + 1);
+        cell.value = v;
+        cell.font = { name: XLS_FONT, size, bold };
+        if (align) cell.alignment = { horizontal: align };
+        if (border) cell.border = border;
+        if (fill) cell.fill = fill;
+      });
+    }
+
     const post = postInput.value || "Unit";
     const acoName = acoNameInput.value || "";
     const bcoName = bcoNameInput.value || "";
-    aoa.push([`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""]);
-    aoa.push([new Date().toLocaleDateString(), "", "", "", "", "", ""]);
-    aoa.push(["", "", "", "", "", "", ""]);
-    aoa.push(["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"]);
 
-    const merges = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } },
-      { s: { r: 3, c: 0 }, e: { r: 3, c: 6 } },
-    ];
+    writeRow(1, ["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", "", "", ""], { bold: true, size: 10, align: 'center' });
+    ws.mergeCells('A1:G1');
+    writeRow(2, ["RECREATION ACCOUNTABILITY", "", "", "", "", "", ""], { bold: true, size: 9, align: 'center' });
+    ws.mergeCells('A2:G2');
+    writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    ws.mergeCells('A3:G3');
+    writeRow(4, [new Date().toLocaleDateString(), "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    ws.mergeCells('A4:G4');
 
+    writeRow(6, ["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"], { bold: true, size: 8, align: 'center', fill: HEADER_FILL });
+
+    let rowNum = 7;
     podKeys.forEach(pod => {
       const cells = groups[pod].sort((a,b) => a.letter.localeCompare(b.letter));
       cells.forEach(r => {
@@ -824,23 +972,123 @@
           const mins = Math.floor((Date.now() - activeEntry.startTime) / 60000);
           if (mins >= 120) countdown = "REC OVER";
         }
-        aoa.push([r.cell, r.name, remarks, timeOut, timeIn, "", countdown]);
+        writeRow(rowNum, [r.cell, r.name, remarks, timeOut, timeIn, "", countdown], { bold: true, size: 8, align: 'center' });
+        rowNum++;
       });
-      aoa.push(["", "", "", "", "", "", ""]); // blank separator row between pods, matching the paper sheet
+      rowNum++; // blank separator row between pods, matching the paper sheet
     });
 
-    aoa.push(["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", "", "", ""]);
-    aoa.push(["ACO:B/D/F/G", "", "", "ACO:A/C/E", "", "", ""]);
-    aoa.push(["BCO:A/C/E", "", "", "BCO:B/D/F/G", "", "", ""]);
+    writeRow(rowNum++, ["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", "", "", ""], { bold: false, size: 11, align: null });
+    writeRow(rowNum++, ["ACO:B/D/F/G", "", "", "ACO:A/C/E", "", "", ""], { bold: false, size: 11, align: null });
+    writeRow(rowNum++, ["BCO:A/C/E", "", "", "BCO:B/D/F/G", "", "", ""], { bold: false, size: 11, align: null });
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!merges'] = merges;
-    ws['!cols'] = [{wch:10},{wch:22},{wch:38},{wch:10},{wch:10},{wch:4},{wch:12}];
+    ws.columns = [
+      { width: 10 }, { width: 22 }, { width: 38 }, { width: 10 }, { width: 10 }, { width: 4 }, { width: 12 }
+    ];
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Rec");
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
-    XLSX.writeFile(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    await downloadWorkbook(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
+  }
+
+  // Fixed physical layout of the E5 housing floorboard: which pod sits at which
+  // column block, how many cells (letters) it has, and its classification label.
+  // Pod numbers are grouping keys from splitCellId (e.g. "6A" -> pod "6"), not display text.
+  const FLOORBOARD_BLOCKS = [
+    { headerRow: 1, entryStartRow: 2, totalRow: 10, pods: [
+        { id: '1', label: '01 - 2 DEPUTY MOVE/ NOT STABLE MH', col: 0,  letters: ['A','B','C','D','E','F','G'] },
+        { id: '2', label: '02 - GENERAL MH',                   col: 4,  letters: ['A','B','C','D','E'] },
+        { id: '3', label: '03 -GENERAL MH',                    col: 8,  letters: ['A','B','C','D','E'] },
+        { id: '4', label: '04 - GENERAL MH',                   col: 12, letters: ['A','B','C','D','E','F','G'] },
+    ]},
+    { headerRow: 14, entryStartRow: 15, totalRow: 21, pods: [
+        { id: '6', label: '06 - WORK MOVES/SEVERE BEHAVIORAL', col: 4,  letters: ['A','B','C','D','E'] },
+        { id: '5', label: '5 - WORK MOVES/ BEHAVIORAL',        col: 8,  letters: ['A','B','C','D','E'] },
+    ]},
+  ];
+
+  window.exportFloorboardXLSX = async function() {
+    if (typeof ExcelJS === 'undefined') { await appAlert("Export library failed to load (no network?). Try again once you have a connection."); return; }
+    if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
+
+    const podMap = {};
+    currentRoster.forEach(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      if (!podMap[pod]) podMap[pod] = {};
+      // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
+      // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
+      const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
+      podMap[pod][letter] = { so, name: r.name };
+    });
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Housing');
+
+    function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null } = {}) {
+      const cell = ws.getCell(rowNum, colNum);
+      cell.value = value;
+      cell.font = { name: XLS_FONT, size, bold };
+      if (align) cell.alignment = { horizontal: align };
+      if (border) cell.border = border;
+      return cell;
+    }
+
+    setCell(1, 15, new Date().toLocaleDateString(), { align: null });
+
+    const podTotals = {};
+    const placedCells = new Set();
+
+    FLOORBOARD_BLOCKS.forEach(block => {
+      block.pods.forEach(pod => {
+        const headerRowNum = block.headerRow + 1;
+        const col = pod.col + 1;
+        setCell(headerRowNum, col, pod.label, { align: 'center' });
+        ws.mergeCells(headerRowNum, col, headerRowNum, col + 2);
+
+        let count = 0;
+        pod.letters.forEach((letter, i) => {
+          const rowNum = block.entryStartRow + 1 + i;
+          setCell(rowNum, col, letter, { size: 6, align: 'center', border: BOX_BORDER });
+          const entry = (podMap[pod.id] || {})[letter];
+          setCell(rowNum, col + 1, entry ? entry.so : '', { size: 8, align: 'center', border: BOX_BORDER });
+          setCell(rowNum, col + 2, entry ? entry.name : '', { size: 6, align: null, border: BOX_BORDER });
+          if (entry) { count++; placedCells.add(pod.id + letter); }
+        });
+        podTotals[pod.id] = count;
+
+        const totalRowNum = block.totalRow + 1;
+        setCell(totalRowNum, col, 'Total:', { align: 'center' });
+        setCell(totalRowNum, col + 2, count, { align: 'center', border: BOTTOM_BORDER });
+      });
+    });
+
+    const west = (podTotals['1']||0) + (podTotals['2']||0) + (podTotals['6']||0);
+    const east = (podTotals['3']||0) + (podTotals['4']||0) + (podTotals['5']||0);
+    const grand = west + east;
+
+    setCell(28, 2, 'WEST:', { align: 'right' });
+    setCell(28, 3, west, { align: 'center', border: BOTTOM_BORDER });
+    setCell(29, 14, 'EAST:', { align: 'right' });
+    setCell(29, 15, east, { align: 'center', border: BOTTOM_BORDER });
+    setCell(30, 7, 'Housing Total:', { align: 'right' });
+    setCell(30, 8, grand, { align: 'center', border: BOTTOM_BORDER });
+    ws.mergeCells(30, 8, 30, 9);
+
+    ws.columns = [
+      {width:3.7},{width:8.3},{width:18},{width:6.7},{width:3.7},{width:8.3},{width:21.1},{width:6.7},
+      {width:3.7},{width:8.3},{width:23.4},{width:6.4},{width:3.6},{width:8.3},{width:19.6},{width:7.1},{width:7.1}
+    ];
+
+    const post3 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
+    await downloadWorkbook(wb, `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`);
+
+    const unplaced = currentRoster.filter(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      return !placedCells.has(pod + letter);
+    });
+    if (unplaced.length > 0) {
+      const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
+      await appAlert(`Floorboard exported, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}`);
+    }
   }
 
   function loadRecData() {
@@ -880,10 +1128,10 @@
     renderRecTracker();
   }
 
-  window.editRecTime = function(index) {
+  window.editRecTime = async function(index) {
     const target = activeRec[index];
     if(!target) return;
-    const timeVal = prompt(`Enter actual out-time for ${target.name} (HH:MM in 24h format):`);
+    const timeVal = await appPrompt(`Enter actual out-time for ${target.name} (HH:MM in 24h format):`);
     if(timeVal) {
         const now = new Date();
         const [hh, mm] = timeVal.split(':').map(Number);
@@ -898,7 +1146,7 @@
             renderLog();
             saveState();
         } else {
-            alert("Invalid format. Please use standard military time (e.g., 14:30).");
+            await appAlert("Invalid format. Please use standard military time (e.g., 14:30).");
         }
     }
   }
@@ -955,8 +1203,8 @@
     p.style.display = (p.style.display === 'flex') ? 'none' : 'flex';
   }
   
-  window.clearRoster = function() {
-    if(confirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.")) {
+  window.clearRoster = async function() {
+    if(await appConfirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.", "Confirm", true)) {
         currentRoster = [];
         saveRosterData();
         filterRoster();
@@ -969,7 +1217,7 @@
 
     if(file.type === "application/pdf") {
       if(typeof pdfjsLib === 'undefined') {
-        alert("OFFLINE MODE: Secure network blocking PDF engine. Please open the PDF, highlight all text, copy it, and paste it into the secure fallback box below.");
+        await appAlert("OFFLINE MODE: Secure network blocking PDF engine. Please open the PDF, highlight all text, copy it, and paste it into the secure fallback box below.");
         return;
       }
       document.getElementById('rosterPasteArea').value = "Extracting text from PDF... Please wait.";
@@ -984,15 +1232,15 @@
           fullText += strings.join(" ") + "\n";
         }
         document.getElementById('rosterPasteArea').value = fullText;
-        processPastedRoster();
+        await processPastedRoster();
       } catch(e) {
-        alert("Error reading PDF format. Please use the Copy/Paste fallback method below.");
+        await appAlert("Error reading PDF format. Please use the Copy/Paste fallback method below.");
         document.getElementById('rosterPasteArea').value = "";
       }
     }
   }
 
-  window.processPastedRoster = function() {
+  window.processPastedRoster = async function() {
     const text = document.getElementById('rosterPasteArea').value;
     if(!text || text.trim() === "") return;
 
@@ -1007,8 +1255,8 @@
     
     for(let i=0; i<tokens.length; i++) {
       if(isCellString(tokens[i])) {
-        let cellID = tokens[i];
-        
+        let cellID = normalizeCellId(tokens[i]);
+
         if (isCellString(tokens[i+1]) || i + 1 >= tokens.length) {
             newOffline.push({ cell: cellID, status: "EMPTY" });
             continue; 
@@ -1052,24 +1300,28 @@
     });
     offlineCells = Array.from(uniqueOffline.values());
 
+    const occupiedCellIds = new Set(finalRoster.map(r => r.cell));
+    offlineCells = offlineCells.filter(c => !occupiedCellIds.has(c.cell));
+
     if(finalRoster.length > 0 || newOffline.length > 0) {
       currentRoster = finalRoster;
-      
+
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
-      
+
       saveRosterData();
       saveOfflineCells();
-      
+
       filterRoster();
       renderOfflineCells();
-      
+      populateVisitDropdown();
+
       document.getElementById('importPanel').style.display = 'none';
       document.getElementById('rosterPasteArea').value = '';
       document.getElementById('pdfUploadInput').value = '';
-      alert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+      await appAlert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
     } else {
-      alert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+      await appAlert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
     }
   }
 
@@ -1105,10 +1357,20 @@
                 r.dietExp = '';
                 hasMigrated = true;
             }
+            const normalizedCell = normalizeCellId(r.cell);
+            if (normalizedCell !== r.cell) {
+                r.cell = normalizedCell;
+                hasMigrated = true;
+            }
             return r;
         });
 
         currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+
+        const occupiedCells = new Set(currentRoster.map(r => r.cell));
+        const initialLen = offlineCells.length;
+        offlineCells = offlineCells.filter(c => !occupiedCells.has(c.cell));
+        if (offlineCells.length !== initialLen) hasMigrated = true;
 
         if(hasMigrated) {
             saveRosterData();
@@ -1124,16 +1386,16 @@
     storageSet('jail_universal_roster', JSON.stringify(currentRoster));
   }
 
-  window.addTagToInmate = function(index, tagValue) {
+  window.addTagToInmate = async function(index, tagValue) {
       if (!tagValue || tagValue === 'NONE') return;
       let inmate = currentRoster[index];
       if (!inmate.tags) inmate.tags = [];
-      
+
       if (!inmate.tags.includes(tagValue)) {
           if (tagValue === 'DIET') {
-              let dt = prompt("Enter Diet Type (e.g., Kosher, Medical, Halal):");
+              let dt = await appPrompt("Enter Diet Type (e.g., Kosher, Medical, Halal):");
               if (dt) {
-                  let de = prompt("Enter Diet Expiration Date (e.g., 08/25/26):");
+                  let de = await appPrompt("Enter Diet Expiration Date (e.g., 08/25/26):");
                   inmate.dietType = dt.trim();
                   inmate.dietExp = (de || "No Exp").trim();
                   inmate.tags.push(tagValue);
@@ -1237,8 +1499,8 @@
     renderRoster(document.getElementById('rosterSearch').value);
   }
 
-  window.addInmate = function() {
-    const c = document.getElementById('newCell').value.trim();
+  window.addInmate = async function() {
+    const c = normalizeCellId(document.getElementById('newCell').value.trim());
     const n = document.getElementById('newInmate').value.trim();
     const s = document.getElementById('newSO').value.trim();
     const stat = document.getElementById('newStatus').value;
@@ -1247,27 +1509,44 @@
       let dt = '', de = '';
       if (stat !== 'NONE') {
           if (stat === 'DIET') {
-              dt = prompt("Enter Diet Type:") || "Unknown";
-              de = prompt("Enter Diet Expiration Date:") || "N/A";
+              dt = (await appPrompt("Enter Diet Type:")) || "Unknown";
+              de = (await appPrompt("Enter Diet Expiration Date:")) || "N/A";
           }
           newTags.push(stat);
       }
       currentRoster.push({cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de});
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       saveRosterData();
-      
+
+      const existingOfflineIndex = offlineCells.findIndex(oc => oc.cell === c);
+      if(existingOfflineIndex > -1) {
+          offlineCells.splice(existingOfflineIndex, 1);
+          saveOfflineCells();
+          renderOfflineCells();
+      }
+
       document.getElementById('newCell').value = '';
       document.getElementById('newInmate').value = '';
       document.getElementById('newSO').value = '';
       document.getElementById('newStatus').value = 'NONE';
       filterRoster();
+      populateVisitDropdown();
     }
   }
 
   window.deleteInmate = function(index) {
+    const removedCell = currentRoster[index].cell;
     currentRoster.splice(index, 1);
     saveRosterData();
     filterRoster();
+    populateVisitDropdown();
+
+    if(!offlineCells.find(c => c.cell === removedCell)) {
+        offlineCells.push({ cell: removedCell, status: "EMPTY" });
+        offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+        saveOfflineCells();
+        renderOfflineCells();
+    }
   }
 
   // ==========================================
@@ -1378,20 +1657,37 @@
     let hours = parseInt(h, 10);
     const ampm = hours >= 12 ? 'PM' : 'AM';
     hours = hours % 12;
-    hours = hours ? hours : 12; 
+    hours = hours ? hours : 12;
     return `${hours}:${m} ${ampm}`;
   }
 
-  window.addVisit = function() {
-    const nameInput = document.getElementById('visitName').value.trim();
+  function populateVisitDropdown() {
+    const select = document.getElementById('visitInmateSelect');
+    if (!select) return;
+
+    currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+
+    let html = '<option value="" disabled selected>-- Select Inmate from Roster --</option>';
+    currentRoster.forEach(r => {
+        html += `<option value="${escapeHTML(r.name)} (${escapeHTML(r.cell)})">${escapeHTML(r.cell)} - ${escapeHTML(r.name)}</option>`;
+    });
+    select.innerHTML = html;
+  }
+
+  window.addVisit = async function() {
+    const select = document.getElementById('visitInmateSelect');
     const timeInput = document.getElementById('visitTime').value;
-    if (nameInput && timeInput) {
-      visits.push({ name: nameInput, time: timeInput, id: Date.now() });
-      visits.sort((a, b) => a.time.localeCompare(b.time)); 
-      document.getElementById('visitName').value = '';
+    const selectedVal = select.value;
+
+    if (selectedVal && timeInput) {
+      visits.push({ name: selectedVal, time: timeInput, id: Date.now() });
+      visits.sort((a, b) => a.time.localeCompare(b.time));
+      select.value = '';
       document.getElementById('visitTime').value = '';
       saveVisits();
       renderVisits();
+    } else {
+      await appAlert("Please select an inmate and enter a visit time.");
     }
   }
 
@@ -1475,13 +1771,13 @@
     return new Set(searchHistory.map(h => h.cell));
   }
 
-  window.generateSearches = function() {
+  window.generateSearches = async function() {
     if (currentRoster.length < 2) {
-      alert("Not enough cells in the roster to generate a random search. Please import a roster first.");
+      await appAlert("Not enough cells in the roster to generate a random search. Please import a roster first.");
       return;
     }
     if (dailySearchTargets.length > 0) {
-      if(!confirm("You already have pending targets. Wipe them and generate new ones?")) return;
+      if(!(await appConfirm("You already have pending targets. Wipe them and generate new ones?"))) return;
     }
     
     const recentSet = getRecentSearchedCells();
@@ -1490,7 +1786,7 @@
     let eligibleCells = activeCells.filter(cell => !recentSet.has(cell));
     
     if (eligibleCells.length < 2) {
-      alert(`Only ${eligibleCells.length} cell(s) have not been searched in the last 10 days. Including least-recently searched cells to fulfill target.`);
+      await appAlert(`Only ${eligibleCells.length} cell(s) have not been searched in the last 10 days. Including least-recently searched cells to fulfill target.`);
       eligibleCells = activeCells.sort((a, b) => {
         const lastA = searchHistory.slice().reverse().find(h => h.cell === a)?.timestamp || 0;
         const lastB = searchHistory.slice().reverse().find(h => h.cell === b)?.timestamp || 0;
@@ -1633,8 +1929,8 @@
   decBtn.addEventListener('click', () => { intervalMinutes = Math.max(1, intervalMinutes - 1); updateIntervalDisplay(); });
   incBtn.addEventListener('click', () => { intervalMinutes = Math.min(240, intervalMinutes + 1); updateIntervalDisplay(); });
 
-  intervalDisplay.addEventListener('click', () => {
-    const val = prompt("Enter custom interval in minutes:", intervalMinutes);
+  intervalDisplay.addEventListener('click', async () => {
+    const val = await appPrompt("Enter custom interval in minutes:", intervalMinutes);
     if (val !== null) {
       const parsed = parseInt(val, 10);
       if (!isNaN(parsed) && parsed > 0) {
@@ -1824,13 +2120,13 @@
       saveState();
   }
 
-  window.handleArchibusClick = function() {
-    const woNum = prompt("Enter Archibus Work Order # (e.g. WO-40912):");
+  window.handleArchibusClick = async function() {
+    const woNum = await appPrompt("Enter Archibus Work Order # (e.g. WO-40912):");
     if (woNum && woNum.trim() !== "") {
       const textDesc = `ARCHIBUS WORK ORDER SUBMITTED (${woNum.trim().toUpperCase()})`;
       const now = new Date();
       let finalLogTime = now;
-      if (isOnRound && confirm("Log this Archibus work order retroactively for the current active floor round?")) {
+      if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?")) {
         finalLogTime = roundStartTime;
       }
       log.push({ type: 'event', text: textDesc, time: finalLogTime });
@@ -1839,30 +2135,30 @@
     }
   }
 
-  window.handleAdHocSearchClick = function() {
-    const cell = prompt("Which cell was searched?");
+  window.handleAdHocSearchClick = async function() {
+    const cell = await appPrompt("Which cell was searched?");
     if (cell === null || cell.trim() === "") return;
     const cellClean = cell.trim().toUpperCase();
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && confirm("Log this search retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?")) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `AD-HOC SEARCH CONDUCTED: Cell ${cellClean}`, time: finalLogTime });
-    
+
     searchHistory.push({ cell: cellClean, timestamp: Date.now() });
     saveSearches();
-    
+
     renderLog();
     saveState();
   }
 
-  window.handleSupervisorClick = function() {
-    const supName = prompt("Supervisor on post (name/badge):");
+  window.handleSupervisorClick = async function() {
+    const supName = await appPrompt("Supervisor on post (name/badge):");
     if (supName === null || supName.trim() === "") return;
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && confirm("Log this retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?")) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `SUPERVISOR ON POST: ${supName.trim()}`, time: finalLogTime });
@@ -1978,8 +2274,8 @@
     saveState();
   });
 
-  exportBtn.addEventListener('click', () => {
-    if (log.length === 0) return alert("No shift metrics recorded.");
+  exportBtn.addEventListener('click', async () => {
+    if (log.length === 0) { await appAlert("No shift metrics recorded."); return; }
     const officer = officerInput.value || "Unassigned";
     const post = postInput.value || "Unassigned";
     let csvContent = "data:text/csv;charset=utf-8,Officer,Post Pod,Timestamp,Activity Category,Raw Text Line\r\n";
@@ -1992,8 +2288,8 @@
     document.body.appendChild(link); link.click(); document.body.removeChild(link);
   });
 
-  clearBtn.addEventListener('click', () => {
-    if(confirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)")) {
+  clearBtn.addEventListener('click', async () => {
+    if(await appConfirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)", "Confirm", true)) {
       storageSet('jail_timer_state_final', JSON.stringify({}));
       if (tickHandle) clearInterval(tickHandle);
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
@@ -2105,9 +2401,9 @@
     return d;
   }
 
-  window.applyHandoff = function() {
+  window.applyHandoff = async function() {
     const timeVal = document.getElementById('handoffTimeInput').value;
-    if (!timeVal) { alert("Enter the time the previous shift last completed a round."); return; }
+    if (!timeVal) { await appAlert("Enter the time the previous shift last completed a round."); return; }
     const handoffTime = timeStringToDate(timeVal);
 
     log.push({ type: 'handoff', time: handoffTime });
@@ -2123,6 +2419,72 @@
     saveState();
   }
 
+  window.generateOptimalSchedule = function() {
+      const out = document.getElementById('optimalScheduleOutput');
+      const startVal = shiftStartInput.value;
+      const endVal = shiftEndInput.value;
+      const handoffVal = document.getElementById('handoffTimeInput').value;
+
+      if (!startVal || !endVal) {
+          out.style.display = 'block';
+          out.innerHTML = "<span style='color:var(--over);'>ERROR: Please set Shift Start and Shift End times first.</span>";
+          return;
+      }
+
+      const now = new Date();
+      const [sh, sm] = startVal.split(':').map(Number);
+      const [eh, em] = endVal.split(':').map(Number);
+
+      let shiftStartD = new Date(now); shiftStartD.setHours(sh, sm, 0, 0);
+      let shiftEndD = new Date(now); shiftEndD.setHours(eh, em, 0, 0);
+      if (shiftEndD <= shiftStartD) shiftEndD.setDate(shiftEndD.getDate() + 1);
+
+      let anchorD = new Date(shiftStartD.getTime() - (15 * 60000));
+      if (handoffVal) {
+          const [hh, hm] = handoffVal.split(':').map(Number);
+          anchorD = new Date(shiftStartD);
+          anchorD.setHours(hh, hm, 0, 0);
+          if (anchorD > shiftStartD) anchorD.setDate(anchorD.getDate() - 1);
+      }
+
+      const targetLastRoundComplete = new Date(shiftEndD.getTime() - (22 * 60000));
+      const totalCoverMins = (targetLastRoundComplete.getTime() - anchorD.getTime()) / 60000;
+
+      if (totalCoverMins <= 0) {
+          out.style.display = 'block';
+          out.innerHTML = "<span style='color:var(--over);'>ERROR: Invalid shift / handoff timeline window.</span>";
+          return;
+      }
+
+      const roundsNeeded = Math.ceil(totalCoverMins / intervalMinutes);
+      const gapMins = totalCoverMins / roundsNeeded;
+
+      let scheduleHtml = `<div style="color:var(--info); margin-bottom:6px; font-weight:bold;">TACTICAL SCHEDULE (${roundsNeeded} TOTAL ROUNDS)</div>`;
+      scheduleHtml += `<div style="display:flex; justify-content:space-between; color:var(--muted); margin-bottom:4px; font-size:9px;">
+        <span>Anchor (Prior Handoff):</span>
+        <span style="color:var(--text);">${formatAmPm(anchorD.getHours()+':'+String(anchorD.getMinutes()).padStart(2, '0'))}</span>
+      </div>`;
+
+      for(let i = 1; i <= roundsNeeded; i++) {
+          const roundTime = new Date(anchorD.getTime() + (gapMins * i * 60000));
+          let label = `Round ${i} Target`;
+          let color = "var(--warn)";
+
+          if (i === roundsNeeded) {
+              label = `Final Handoff Round`;
+              color = "var(--ok)";
+          }
+
+          scheduleHtml += `<div style="display:flex; justify-content:space-between; margin-top:2px;">
+            <span>${label}:</span>
+            <span style="color:${color}; font-weight:bold;">${formatAmPm(roundTime.getHours()+':'+String(roundTime.getMinutes()).padStart(2, '0'))}</span>
+          </div>`;
+      }
+
+      out.style.display = 'block';
+      out.innerHTML = scheduleHtml;
+  }
+
   // --- MANUAL ROUND ENTRY ---
   const manualEntryForm = document.getElementById('manualEntryForm');
   document.getElementById('manualEntryToggle').addEventListener('click', () => {
@@ -2136,12 +2498,12 @@
     }
   });
 
-  window.submitManualRound = function() {
+  window.submitManualRound = async function() {
     const startVal = document.getElementById('manualStartTimeInput').value;
     const endVal = document.getElementById('manualTimeInput').value;
     const reason = document.getElementById('manualReasonInput').value.trim();
 
-    if (!startVal || !endVal) { alert("Enter both the Start and Finish times for the round."); return; }
+    if (!startVal || !endVal) { await appAlert("Enter both the Start and Finish times for the round."); return; }
 
     const manualStartTime = timeStringToDate(startVal);
     const manualEndTime = timeStringToDate(endVal);
@@ -2203,7 +2565,8 @@
     filterRoster();
     renderRecTracker();
     renderOfflineCells();
-    
+    populateVisitDropdown();
+
     tick();
     if (isOnRound || deadline) startTicker();
 
