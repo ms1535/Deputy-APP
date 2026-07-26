@@ -710,14 +710,20 @@
   function loadOfflineCells() {
     const saved = storageGet('jail_offline_cells');
     if (saved) { try { offlineCells = JSON.parse(saved); } catch(e) { offlineCells = []; } }
+    let hasMigrated = false;
+    offlineCells.forEach(c => {
+        const normalizedCell = normalizeCellId(c.cell);
+        if (normalizedCell !== c.cell) { c.cell = normalizedCell; hasMigrated = true; }
+    });
     offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+    if (hasMigrated) saveOfflineCells();
   }
   function saveOfflineCells() {
     storageSet('jail_offline_cells', JSON.stringify(offlineCells));
   }
 
   window.addOfflineCell = function() {
-    const cellInput = document.getElementById('newOfflineCell').value.trim();
+    const cellInput = normalizeCellId(document.getElementById('newOfflineCell').value.trim());
     const statusInput = document.getElementById('newOfflineStatus').value;
     if(cellInput) {
       offlineCells.push({ cell: cellInput, status: statusInput });
@@ -876,6 +882,17 @@
     const m = s.match(/^([A-Z0-9]+?)-?([A-Z])$/);
     if (m) return { pod: m[1], letter: m[2] };
     return { pod: s, letter: '' };
+  }
+
+  // Canonicalizes a cell id to the paper form's "1A" style (no leading zeros, no hyphen),
+  // e.g. "01-A" -> "1A". Cell ids commonly arrive zero-padded/hyphenated from PDF imports.
+  function normalizeCellId(cellId) {
+    const raw = String(cellId || '').trim().toUpperCase();
+    if (!raw) return raw;
+    const { pod, letter } = splitCellId(raw);
+    if (!letter) return raw;
+    const podNorm = /^\d+$/.test(pod) ? String(parseInt(pod, 10)) : pod;
+    return podNorm + letter;
   }
 
   window.exportRecSheetXLSX = async function() {
@@ -1199,8 +1216,8 @@
     
     for(let i=0; i<tokens.length; i++) {
       if(isCellString(tokens[i])) {
-        let cellID = tokens[i];
-        
+        let cellID = normalizeCellId(tokens[i]);
+
         if (isCellString(tokens[i+1]) || i + 1 >= tokens.length) {
             newOffline.push({ cell: cellID, status: "EMPTY" });
             continue; 
@@ -1299,6 +1316,11 @@
                 }
                 r.dietType = '';
                 r.dietExp = '';
+                hasMigrated = true;
+            }
+            const normalizedCell = normalizeCellId(r.cell);
+            if (normalizedCell !== r.cell) {
+                r.cell = normalizedCell;
                 hasMigrated = true;
             }
             return r;
@@ -1439,7 +1461,7 @@
   }
 
   window.addInmate = async function() {
-    const c = document.getElementById('newCell').value.trim();
+    const c = normalizeCellId(document.getElementById('newCell').value.trim());
     const n = document.getElementById('newInmate').value.trim();
     const s = document.getElementById('newSO').value.trim();
     const stat = document.getElementById('newStatus').value;
