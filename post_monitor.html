@@ -53,15 +53,19 @@
 
   .wrap { max-width: 460px; margin: 0 auto; padding: 16px 16px 32px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; position: relative; }
 
-  /* Desktop layout: two columns instead of one long mobile-width strip.
-     Left = round-control cluster (timer, quick actions, settings). Right = browsable
+  /* Desktop layout: two independently-sized columns instead of one long mobile-width
+     strip. Left = round-control cluster (timer, quick actions, settings). Right = browsable
      sections (roster, cell tracker, directory, etc), much wider so rows aren't cramped.
-     Pure CSS reflow via grid-column -- no HTML reordering, so the mobile flow above is untouched. */
+     #desktopSidebar/#desktopMain are populated by JS (see reparentForViewport()) which moves
+     the actual elements in/out at the breakpoint -- kept as real flex columns (not CSS grid)
+     so each side hugs its own content height instead of both being stretched to match
+     whichever column happens to be taller for a given row. */
+  #desktopColumns { display: none; }
   @media (min-width: 900px) {
-    .wrap { max-width: 1280px; display: grid; grid-template-columns: 360px 1fr; column-gap: 28px; row-gap: 14px; padding: 28px 28px 48px; }
-    .full-span { grid-column: 1 / -1; }
-    .sidebar-col { grid-column: 1; }
-    .main-col { grid-column: 2; }
+    .wrap { max-width: 1280px; padding: 28px 28px 48px; }
+    #desktopColumns { display: flex; align-items: flex-start; gap: 28px; }
+    #desktopSidebar { flex: 0 0 360px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    #desktopMain { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   }
 
   .loading-banner { text-align: center; font-size: 12px; color: var(--muted); padding: 10px; font-family: 'JetBrains Mono', monospace; }
@@ -203,6 +207,14 @@
 <div class="wrap">
 
   <div class="loading-banner full-span" id="loadingBanner">Loading saved data…</div>
+
+  <!-- Populated by JS at >=900px: sidebar-col/main-col elements below get moved in here
+       so each column packs to its own content height. Left empty (invisible) below that
+       width -- the elements simply stay in their normal top-to-bottom position instead. -->
+  <div id="desktopColumns">
+    <div id="desktopSidebar"></div>
+    <div id="desktopMain"></div>
+  </div>
 
   <div class="sticky-controls sidebar-col">
     <div class="clock-panel" id="clockPanel">
@@ -467,7 +479,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.9</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.10</div>
 
 </div>
 
@@ -2711,6 +2723,65 @@
     if (isOnRound || deadline) startTicker();
 
     masterBtn.disabled = false;
+
+    initResponsiveLayout();
+  }
+
+  // ==========================================
+  // 12. RESPONSIVE TWO-COLUMN DESKTOP LAYOUT
+  // ==========================================
+  // Moves the .sidebar-col / .main-col elements into #desktopSidebar / #desktopMain at
+  // wide viewports so each column packs to its own content height (real flex columns,
+  // not CSS grid rows shared across both sides -- that was the "wonky spacing" bug).
+  // Below the breakpoint they're moved back to their exact original position, so the
+  // phone layout is unaffected either way.
+  const DESKTOP_BREAKPOINT = 900;
+  let desktopLayoutActive = false;
+  let columnedElements = [];
+
+  function captureColumnedElements() {
+    const wrap = document.querySelector('.wrap');
+    columnedElements = Array.from(wrap.children)
+      .filter(el => el.classList.contains('sidebar-col') || el.classList.contains('main-col'))
+      .map(el => ({ el, parent: wrap, nextSibling: el.nextElementSibling }));
+  }
+
+  function applyDesktopColumns() {
+    const sidebar = document.getElementById('desktopSidebar');
+    const main = document.getElementById('desktopMain');
+    columnedElements.forEach(({ el }) => {
+      (el.classList.contains('sidebar-col') ? sidebar : main).appendChild(el);
+    });
+  }
+
+  function restoreMobileColumns() {
+    // Reverse order: each element's remembered nextSibling is guaranteed to already be
+    // back in its original spot (or was never moved) by the time it's used as the anchor.
+    for (let i = columnedElements.length - 1; i >= 0; i--) {
+      const { el, parent, nextSibling } = columnedElements[i];
+      parent.insertBefore(el, nextSibling);
+    }
+  }
+
+  function updateResponsiveLayout() {
+    const shouldBeDesktop = window.innerWidth >= DESKTOP_BREAKPOINT;
+    if (shouldBeDesktop && !desktopLayoutActive) {
+      applyDesktopColumns();
+      desktopLayoutActive = true;
+    } else if (!shouldBeDesktop && desktopLayoutActive) {
+      restoreMobileColumns();
+      desktopLayoutActive = false;
+    }
+  }
+
+  let responsiveResizeTimeout = null;
+  function initResponsiveLayout() {
+    captureColumnedElements();
+    updateResponsiveLayout();
+    window.addEventListener('resize', () => {
+      clearTimeout(responsiveResizeTimeout);
+      responsiveResizeTimeout = setTimeout(updateResponsiveLayout, 150);
+    });
   }
 
   init();
