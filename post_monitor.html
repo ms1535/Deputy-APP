@@ -522,7 +522,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.15</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.16</div>
 
 </div>
 
@@ -1170,7 +1170,7 @@
       { text: '(DIET)', argb: 'FFC6EFCE' },
       { text: '(NO RAZOR)', argb: 'FFED7D31' },
       { text: '(WORKS)', argb: 'FFFF5050' },
-      { text: 'CLOSED', argb: 'FF000000' },
+      { text: 'CLOSED', argb: 'FF000000', fontColor: 'FFFFFFFF' },
       { text: '(2 DEP)', argb: 'FFCCCC00' },
     ];
 
@@ -1230,7 +1230,10 @@
               operator: 'containsText',
               text: rule.text,
               formulae: [`NOT(ISERROR(SEARCH("${rule.text}",${nameCol}${nameFirstRow})))`],
-              style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: rule.argb } } }
+              style: {
+                fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: rule.argb } },
+                ...(rule.fontColor ? { font: { name: XLS_FONT, size: 6, color: { argb: rule.fontColor } } } : {})
+              }
             }]
           });
         });
@@ -1516,7 +1519,14 @@
         if (isGhost) {
             newOffline.push({ cell: cellID, status: "EMPTY" });
         } else {
-            extracted.push({ cell: cellID, name: nameChunk, id: soNum || "IMPORTED", tags: [], dietType: '', dietExp: '' });
+            const entry = { cell: cellID, name: nameChunk, id: soNum || "IMPORTED", tags: [], dietType: '', dietExp: '' };
+            const remembered = recallInmateTags(entry);
+            if (remembered) {
+                entry.tags = remembered.tags.slice();
+                entry.dietType = remembered.dietType || '';
+                entry.dietExp = remembered.dietExp || '';
+            }
+            extracted.push(entry);
         }
       }
     }
@@ -1559,11 +1569,44 @@
     }
   }
 
+  // Remembers an inmate's tags/diet info (keyed by SO#, or name if no SO# was captured) so
+  // they don't have to be manually reapplied if the inmate is removed from the roster
+  // (wipe, cell reassignment, etc.) and later comes back.
+  let knownInmates = {};
+  function loadKnownInmates() {
+    const saved = storageGet('jail_known_inmates');
+    if (saved) { try { knownInmates = JSON.parse(saved); } catch(e) { knownInmates = {}; } }
+  }
+  function saveKnownInmates() { storageSet('jail_known_inmates', JSON.stringify(knownInmates)); }
+
+  function memoryKeyFor(r) {
+    const id = String(r.id || '').trim().toUpperCase();
+    if (id && id !== 'N/A' && id !== 'IMPORTED') return 'SO:' + id;
+    const name = String(r.name || '').trim().toUpperCase();
+    return name ? 'NAME:' + name : null;
+  }
+
+  function rememberInmateTags(r) {
+    const key = memoryKeyFor(r);
+    if (!key) return;
+    if (r.tags && r.tags.length > 0) {
+      knownInmates[key] = { tags: r.tags.slice(), dietType: r.dietType || '', dietExp: r.dietExp || '' };
+    } else {
+      delete knownInmates[key];
+    }
+    saveKnownInmates();
+  }
+
+  function recallInmateTags(r) {
+    const key = memoryKeyFor(r);
+    return key ? (knownInmates[key] || null) : null;
+  }
+
   function loadRosterData() {
     const saved = storageGet('jail_universal_roster');
     if (saved) {
-      try { 
-        let tempRoster = JSON.parse(saved); 
+      try {
+        let tempRoster = JSON.parse(saved);
         let hasMigrated = false;
         const badStarts = ["TOTAL", "PAGE", "USER", "DATE", "TIME", "FRANKLIN", "POD", "CELL", "INMATE", "STATUS", "CUSTODY", "SIGNATURE"];
         
@@ -1638,6 +1681,7 @@
               inmate.tags.push(tagValue);
           }
           saveRosterData();
+          rememberInmateTags(inmate);
           filterRoster();
       }
   }
@@ -1650,6 +1694,7 @@
           inmate.dietExp = '';
       }
       saveRosterData();
+      rememberInmateTags(inmate);
       filterRoster();
   }
 
@@ -1775,8 +1820,17 @@
               de = (await appPrompt("Enter Diet Expiration Date:")) || "N/A";
           }
           newTags.push(stat);
+      } else {
+          const remembered = recallInmateTags({ id: s || "N/A", name: n });
+          if (remembered) {
+              newTags = remembered.tags.slice();
+              dt = remembered.dietType || '';
+              de = remembered.dietExp || '';
+          }
       }
-      currentRoster.push({cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de});
+      const newInmate = {cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de};
+      currentRoster.push(newInmate);
+      rememberInmateTags(newInmate);
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       saveRosterData();
 
@@ -3159,7 +3213,8 @@
     loadDirData();
     loadIntercomData();
     loadVisits();
-    loadOfflineCells(); 
+    loadOfflineCells();
+    loadKnownInmates();
     loadRosterData();
     loadRecData();
     loadRecRoundLog();
