@@ -71,6 +71,9 @@
   .loading-overlay { position: fixed; inset: 0; background: var(--bg); z-index: 9999; display: flex; align-items: center; justify-content: center; transition: opacity 0.3s; }
   .loading-overlay-text { font-size: 14px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
 
+  .fullscreen-btn { position: fixed; top: 10px; right: 10px; z-index: 500; width: 38px; height: 38px; border-radius: 50%; background: var(--panel); border: 1px solid var(--panel-edge); color: var(--text); font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
+  .fullscreen-btn.active { background: var(--info-dim); color: var(--info); border-color: var(--info); }
+
   /* STICKY CLOCK PANEL */
   .sticky-controls { position: sticky; top: 10px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
   .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
@@ -210,6 +213,8 @@
   <div class="loading-overlay-text">Loading saved data…</div>
 </div>
 
+<button class="fullscreen-btn" id="fullscreenBtn" onclick="toggleFullscreen()" title="Toggle Full Screen">⛶</button>
+
 <div class="wrap">
 
   <!-- Populated by JS at >=900px: sidebar-col/main-col elements below get moved in here
@@ -261,12 +266,20 @@
           <input type="time" id="shiftEndInput">
         </div>
       </div>
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button class="quick-btn" style="flex:1;" onclick="applyShiftPreset('A')" title="7:00 AM - 3:00 PM">ACO 7a-3p</button>
+        <button class="quick-btn" style="flex:1;" onclick="applyShiftPreset('B')" title="3:00 PM - 11:00 PM">BCO 3p-11p</button>
+        <button class="quick-btn" style="flex:1;" onclick="applyShiftPreset('C')" title="11:00 PM - 7:00 AM">CCO 11p-7a</button>
+      </div>
       <div class="add-form" style="grid-template-columns: 1fr auto; margin-top:10px;">
         <input type="time" id="handoffTimeInput" title="Prior Shift Last Round Time">
         <button onclick="applyHandoff()">Apply Handoff</button>
       </div>
 
-      <button class="gen-btn" onclick="generateOptimalSchedule()" style="margin-top:10px;">⚡ Generate Optimal Round Strategy</button>
+      <div style="display:flex; gap:6px; margin-top:10px;">
+        <button class="gen-btn" style="flex:1;" onclick="generateOptimalSchedule()">⚡ Generate Optimal Round Strategy</button>
+        <button class="quick-btn" id="clearOptimalScheduleBtn" style="width:auto; padding:6px 10px; display:none;" onclick="clearOptimalSchedule()" title="Clear schedule">✕</button>
+      </div>
       <div id="optimalScheduleOutput" style="font-family: 'JetBrains Mono', monospace; font-size:10px; background:#161b22; padding:8px; border-radius:6px; border:1px solid var(--panel-edge); display:none;"></div>
 
       <div class="sub" id="shiftSummary" style="text-align:left; margin-top:4px;"></div>
@@ -439,6 +452,14 @@
       <option value="strobe">Strobe (Intense)</option>
     </select>
   </div>
+
+  <div class="interval-row sidebar-col">
+    <label>Alarm Volume</label>
+    <div style="display:flex; align-items:center; gap:8px; flex:1;">
+      <input type="range" id="alarmVolumeInput" min="0" max="100" value="100" style="flex:1;">
+      <span id="alarmVolumeDisplay" style="font-size:11px; color:var(--muted); min-width:32px; text-align:right;">100%</span>
+    </div>
+  </div>
   <div class="alert-style-caption sidebar-col" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
 
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
@@ -483,7 +504,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.11</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.12</div>
 
 </div>
 
@@ -596,31 +617,48 @@
 
   document.body.addEventListener('click', initAudio, { once: true });
 
+  let alarmVolume = 1.0;
+  const alarmVolumeInput = document.getElementById('alarmVolumeInput');
+  const alarmVolumeDisplay = document.getElementById('alarmVolumeDisplay');
+  function loadAlarmVolume() {
+    const saved = storageGet('jail_alarm_volume');
+    const pct = saved !== null && saved !== '' ? parseInt(saved, 10) : 100;
+    alarmVolume = (isNaN(pct) ? 100 : pct) / 100;
+    alarmVolumeInput.value = isNaN(pct) ? 100 : pct;
+    alarmVolumeDisplay.textContent = `${alarmVolumeInput.value}%`;
+  }
+  alarmVolumeInput.addEventListener('input', () => {
+    alarmVolume = alarmVolumeInput.value / 100;
+    alarmVolumeDisplay.textContent = `${alarmVolumeInput.value}%`;
+    storageSet('jail_alarm_volume', alarmVolumeInput.value);
+  });
+
   function playTone(type) {
-    if (!audioCtx) initAudio(); 
-    if (!audioCtx || audioCtx.state !== 'running') return; 
-    
+    if (!audioCtx) initAudio();
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    if (alarmVolume <= 0) return;
+
     try {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      
+
       const now = audioCtx.currentTime;
 
       if (type === 'warning') {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(400, now);
         osc.frequency.setValueAtTime(500, now + 0.1);
-        gain.gain.setValueAtTime(0.2, now); 
+        gain.gain.setValueAtTime(0.2 * alarmVolume, now);
         gain.gain.linearRampToValueAtTime(0, now + 0.4);
         osc.start(now);
         osc.stop(now + 0.4);
       } else if (type === 'overdue') {
-        osc.type = 'square'; 
+        osc.type = 'square';
         osc.frequency.setValueAtTime(900, now);
-        osc.frequency.setValueAtTime(1100, now + 0.25); 
-        gain.gain.setValueAtTime(1.0, now); 
+        osc.frequency.setValueAtTime(1100, now + 0.25);
+        gain.gain.setValueAtTime(1.0 * alarmVolume, now);
         gain.gain.linearRampToValueAtTime(0, now + 0.5);
         osc.start(now);
         osc.stop(now + 0.5);
@@ -1437,8 +1475,10 @@
             }
         }
 
-        let nameChunk = (tokens[nameIdx] || "") + " " + (tokens[nameIdx+1] || "");
+        let lastTok = (tokens[nameIdx] || "").replace(/,$/, "");
+        let firstTok = (tokens[nameIdx+1] || "");
         let rawNext = (tokens[nameIdx] || "").toUpperCase();
+        let nameChunk = firstTok ? `${lastTok}, ${firstTok}` : lastTok;
         nameChunk = nameChunk.replace(/[^a-zA-Z,\- ]/g, "").trim();
         let upperClean = nameChunk.toUpperCase();
 
@@ -2607,6 +2647,19 @@
     saveShiftInfoDebounced();
   }
 
+  const SHIFT_PRESETS = {
+    A: { start: '07:00', end: '15:00' },
+    B: { start: '15:00', end: '23:00' },
+    C: { start: '23:00', end: '07:00' }
+  };
+  window.applyShiftPreset = function(shift) {
+    const preset = SHIFT_PRESETS[shift];
+    if (!preset) return;
+    shiftStartInput.value = preset.start;
+    shiftEndInput.value = preset.end;
+    saveShiftInfoDebounced();
+  }
+
   function timeStringToDate(timeVal) {
     const now = new Date();
     const [hh, mm] = timeVal.split(':').map(Number);
@@ -2636,6 +2689,7 @@
 
   window.generateOptimalSchedule = function() {
       const out = document.getElementById('optimalScheduleOutput');
+      document.getElementById('clearOptimalScheduleBtn').style.display = 'inline-block';
       const startVal = shiftStartInput.value;
       const endVal = shiftEndInput.value;
       const handoffVal = document.getElementById('handoffTimeInput').value;
@@ -2698,6 +2752,13 @@
 
       out.style.display = 'block';
       out.innerHTML = scheduleHtml;
+  }
+
+  window.clearOptimalSchedule = function() {
+      const out = document.getElementById('optimalScheduleOutput');
+      out.style.display = 'none';
+      out.innerHTML = '';
+      document.getElementById('clearOptimalScheduleBtn').style.display = 'none';
   }
 
   // --- MANUAL ROUND ENTRY ---
@@ -2771,6 +2832,7 @@
     loadState();
     loadShiftInfo();
     loadAlertStyle();
+    loadAlarmVolume();
 
     intervalDisplay.textContent = intervalMinutes;
     renderLog();
@@ -2851,6 +2913,24 @@
       responsiveResizeTimeout = setTimeout(updateResponsiveLayout, 150);
     });
   }
+
+  // ==========================================
+  // FULL SCREEN TOGGLE
+  // ==========================================
+  window.toggleFullscreen = function() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+  document.addEventListener('fullscreenchange', () => {
+    const btn = document.getElementById('fullscreenBtn');
+    if (!btn) return;
+    const isFull = !!document.fullscreenElement;
+    btn.classList.toggle('active', isFull);
+    btn.textContent = isFull ? '⤢' : '⛶';
+  });
 
   init();
 </script>
