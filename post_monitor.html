@@ -96,6 +96,7 @@
   .sub { margin-top: 8px; font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
 
   .profile-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .accordion-search { width: calc(100% - 24px); margin: 0 12px 10px; display: block; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 12px; }
   .profile-group { display: flex; flex-direction: column; gap: 4px; }
   .profile-group label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
   .profile-group input { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 12px; font-family: inherit; }
@@ -247,6 +248,7 @@
     </div>
   </div>
 
+
   <div class="accordion-box sidebar-col">
     <div class="accordion-header" onclick="toggleAccordion('shiftContent', 'shiftArrow')">
       <span>🕐 Shift & Handoff</span>
@@ -386,13 +388,29 @@
       <span>📞 Post Extensions Directory</span>
       <span id="dirArrow">▶</span>
     </div>
+    <input type="text" class="accordion-search" id="dirSearch" placeholder="Search location or extension… (works without opening this)" oninput="handleDirSearch()">
     <div class="accordion-content" id="dirContent">
-      <input type="text" class="dir-search" id="dirSearch" placeholder="Search location or extension..." oninput="displayResults()">
       <div class="list-container" id="directoryList"></div>
       <div class="add-form dir">
         <input type="text" id="newLocation" placeholder="Location Name">
         <input type="text" id="newExt" placeholder="Ext #">
         <button id="addEditBtn" onclick="saveContact()">Add</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('intercomContent', 'intercomArrow')">
+      <span>🔔 Intercom Directory</span>
+      <span id="intercomArrow">▶</span>
+    </div>
+    <input type="text" class="accordion-search" id="intercomSearch" placeholder="Search cell or extension… (works without opening this)" oninput="handleIntercomSearch()">
+    <div class="accordion-content" id="intercomContent">
+      <div class="list-container" id="intercomList"></div>
+      <div class="add-form dir">
+        <input type="text" id="newIntercomLocation" placeholder="Cell / Location">
+        <input type="text" id="newIntercomExt" placeholder="Ext #">
+        <button id="addEditIntercomBtn" onclick="saveIntercomContact()">Add</button>
       </div>
     </div>
   </div>
@@ -504,7 +522,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.14</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.15</div>
 
 </div>
 
@@ -762,6 +780,7 @@
       content.style.display = 'flex';
       arrow.textContent = '▼';
       if (contentId === 'dirContent') displayResults();
+      if (contentId === 'intercomContent') displayIntercomResults();
       if (contentId === 'visitContent') { renderVisits(); populateVisitDropdown(); }
       if (contentId === 'searchContent') renderSearches();
       if (contentId === 'rosterContent') filterRoster();
@@ -1990,6 +2009,17 @@
     storageSet('jak_jail_directory_final', JSON.stringify(phoneData));
   }
 
+  // Search bar sits outside the collapsible accordion body so it works without opening
+  // the section first -- typing auto-expands it to reveal the filtered results.
+  window.handleDirSearch = function() {
+    const content = document.getElementById('dirContent');
+    if (document.getElementById('dirSearch').value && content.style.display !== 'flex') {
+      content.style.display = 'flex';
+      document.getElementById('dirArrow').textContent = '▼';
+    }
+    displayResults();
+  }
+
   window.displayResults = function() {
     const searchTerm = document.getElementById('dirSearch').value.toLowerCase();
     const list = document.getElementById('directoryList');
@@ -2055,6 +2085,131 @@
     saveDirData();
     displayResults();
   }
+
+  // ==========================================
+  // 7b. INTERCOM DIRECTORY LOGIC
+  // ==========================================
+  const INTERCOM_DIRECTORY_DEFAULT = [
+    {"location":"1A","extension":"1903"},
+    {"location":"1B","extension":"1904"},
+    {"location":"1C","extension":"1905"},
+    {"location":"1D","extension":"1906"},
+    {"location":"1E","extension":"1907"},
+    {"location":"1F","extension":"1908"},
+    {"location":"1G","extension":"1909"},
+    {"location":"2A","extension":"1912"},
+    {"location":"2B","extension":"1913"},
+    {"location":"2C","extension":"1914"},
+    {"location":"2D","extension":"1915"},
+    {"location":"2E","extension":"1916"},
+    {"location":"3A","extension":"1921"},
+    {"location":"3B","extension":"1922"},
+    {"location":"3C","extension":"1923"},
+    {"location":"3D","extension":"1924"},
+    {"location":"3E","extension":"1925"},
+    {"location":"4A","extension":"1930"},
+    {"location":"4B","extension":"1931"},
+    {"location":"4C","extension":"1932"},
+    {"location":"4D","extension":"1933"},
+    {"location":"4E","extension":"1934"},
+    {"location":"4F","extension":"1935"},
+    {"location":"4G","extension":"1936"},
+    {"location":"5A","extension":"1938"},
+    {"location":"5B","extension":"1939"},
+    {"location":"5C","extension":"1940"},
+    {"location":"5D","extension":"1941"},
+    {"location":"5E","extension":"1942"},
+    {"location":"6A","extension":"1944"},
+    {"location":"6B","extension":"1945"},
+    {"location":"6C","extension":"1946"},
+    {"location":"6D","extension":"1947"},
+    {"location":"6E","extension":"1948"}
+  ];
+  let intercomData = INTERCOM_DIRECTORY_DEFAULT.slice();
+  let intercomEditingIndex = -1;
+
+  function loadIntercomData() {
+    const saved = storageGet('jail_intercom_directory');
+    if (saved) {
+      try { intercomData = JSON.parse(saved); } catch(e) {}
+    } else {
+      intercomData = INTERCOM_DIRECTORY_DEFAULT.slice();
+      saveIntercomData();
+    }
+  }
+  function saveIntercomData() {
+    storageSet('jail_intercom_directory', JSON.stringify(intercomData));
+  }
+
+  window.handleIntercomSearch = function() {
+    const content = document.getElementById('intercomContent');
+    if (document.getElementById('intercomSearch').value && content.style.display !== 'flex') {
+      content.style.display = 'flex';
+      document.getElementById('intercomArrow').textContent = '▼';
+    }
+    displayIntercomResults();
+  }
+
+  window.displayIntercomResults = function() {
+    const searchTerm = document.getElementById('intercomSearch').value.toLowerCase();
+    const list = document.getElementById('intercomList');
+    list.innerHTML = '';
+
+    intercomData.forEach((item, index) => {
+      let highlightedLocation = escapeHTML(item.location);
+      let highlightedExtension = item.extension ? escapeHTML(String(item.extension)) : '';
+      if (searchTerm) {
+        const regex = new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        if(!highlightedLocation.toLowerCase().match(regex) && !highlightedExtension.toLowerCase().match(regex)) return;
+        highlightedLocation = highlightedLocation.replace(regex, match => `<span class="highlight">${match}</span>`);
+        if (item.extension) { highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`); }
+      }
+      list.innerHTML += `
+        <div class="item-row">
+            <div class="item-content">
+                <div class="title-text">${highlightedLocation}</div>
+                <div class="sub-text">Ext: ${highlightedExtension || 'N/A'}</div>
+            </div>
+            <div class="item-actions">
+                <button class="action-btn-small" onclick="editIntercomContact(${index})" title="Edit Entry">✏️</button>
+                <button class="action-btn-small" onclick="deleteIntercomContact(${index})" title="Delete Entry">🗑️</button>
+            </div>
+        </div>
+      `;
+    });
+  }
+
+  window.saveIntercomContact = function() {
+    const locInput = document.getElementById('newIntercomLocation');
+    const extInput = document.getElementById('newIntercomExt');
+    if (locInput.value.trim() && extInput.value.trim()) {
+      if (intercomEditingIndex > -1) {
+        intercomData[intercomEditingIndex] = { location: locInput.value.trim(), extension: extInput.value.trim() };
+        intercomEditingIndex = -1;
+        document.getElementById('addEditIntercomBtn').textContent = "Add";
+      } else {
+        intercomData.push({ location: locInput.value.trim(), extension: extInput.value.trim() });
+      }
+      locInput.value = '';
+      extInput.value = '';
+      saveIntercomData();
+      displayIntercomResults();
+    }
+  }
+
+  window.editIntercomContact = function(index) {
+    document.getElementById('newIntercomLocation').value = intercomData[index].location;
+    document.getElementById('newIntercomExt').value = intercomData[index].extension;
+    intercomEditingIndex = index;
+    document.getElementById('addEditIntercomBtn').textContent = "Save";
+  }
+
+  window.deleteIntercomContact = function(index) {
+    intercomData.splice(index, 1);
+    saveIntercomData();
+    displayIntercomResults();
+  }
+
 
   // ==========================================
   // 8. VIDEO VISITS LOGIC
@@ -3002,6 +3157,7 @@
   function init() {
     loadProfile();
     loadDirData();
+    loadIntercomData();
     loadVisits();
     loadOfflineCells(); 
     loadRosterData();
