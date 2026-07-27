@@ -68,7 +68,8 @@
     #desktopMain { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   }
 
-  .loading-banner { text-align: center; font-size: 12px; color: var(--muted); padding: 10px; font-family: 'JetBrains Mono', monospace; }
+  .loading-overlay { position: fixed; inset: 0; background: var(--bg); z-index: 9999; display: flex; align-items: center; justify-content: center; transition: opacity 0.3s; }
+  .loading-overlay-text { font-size: 14px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
 
   /* STICKY CLOCK PANEL */
   .sticky-controls { position: sticky; top: 10px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
@@ -204,9 +205,12 @@
 </style>
 </head>
 <body>
-<div class="wrap">
 
-  <div class="loading-banner full-span" id="loadingBanner">Loading saved data…</div>
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="loading-overlay-text">Loading saved data…</div>
+</div>
+
+<div class="wrap">
 
   <!-- Populated by JS at >=900px: sidebar-col/main-col elements below get moved in here
        so each column packs to its own content height. Left empty (invisible) below that
@@ -479,7 +483,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.10</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.11</div>
 
 </div>
 
@@ -835,6 +839,7 @@
   let defaultRoster = [];
   let currentRoster = [];
   let activeRec = [];
+  let currentAppDate = todayKey();
 
   // Standardized "no rec" reason list, matching the paper Rec Accountability sheet's dropdown.
   const RC_REFUSAL_REASONS = [
@@ -904,6 +909,7 @@
     log.push({ type: 'event', text: `REC NOT TAKEN: ${name} (${cell}) - ${reason}`, time: new Date() });
     renderLog();
     saveState();
+    filterRoster();
   }
 
   // ACO / BCO header names
@@ -1205,11 +1211,18 @@
   }
 
   function loadRecData() {
+    const savedDate = storageGet('jail_active_rec_date');
+    if (savedDate !== todayKey()) {
+      activeRec = [];
+      saveRecData();
+      return;
+    }
     const saved = storageGet('jail_active_rec');
     if (saved) { try { activeRec = JSON.parse(saved); } catch(e) { activeRec = []; } }
   }
   function saveRecData() {
     storageSet('jail_active_rec', JSON.stringify(activeRec));
+    storageSet('jail_active_rec_date', todayKey());
   }
 
   window.sendToRec = function(cell, name) {
@@ -1257,6 +1270,19 @@
     }
     renderRecTracker();
     filterRoster();
+  }
+
+  window.undoRecActionFromRoster = function(cell) {
+    const activeIdx = activeRec.findIndex(a => a.cell === cell);
+    if (activeIdx > -1) {
+      undoSendToRec(activeIdx);
+      return;
+    }
+    if (recRoundLog[cell]) {
+      delete recRoundLog[cell];
+      saveRecRoundLog();
+      filterRoster();
+    }
   }
 
   window.editRecTime = async function(index) {
@@ -1577,9 +1603,6 @@
     const cycleFilter = document.getElementById('recCycleFilter').value;
 
     const filtered = currentRoster.filter(r => {
-      // Currently out for rec -- shown in Active Floor Tracker instead, not here.
-      if (activeRec.find(a => a.cell === r.cell)) return false;
-
       let safeCell = String(r.cell || "");
       let safeName = String(r.name || "");
       let safeId = String(r.id || "");
@@ -1615,6 +1638,38 @@
           dietString = ` | DIET: ${escapeHTML(r.dietType)} (Exp: ${escapeHTML(r.dietExp)})`;
       }
 
+      // Rec status for this cell: out for rec, logged a no-rec reason, or already
+      // returned/completed today. Drives both the inline status tag and which
+      // action (OUT+NO-REC vs UNDO) shows on the right.
+      let recStatusHtml = '';
+      const activeEntry = activeRec.find(a => a.cell === r.cell);
+      const logEntry = recRoundLog[r.cell];
+      let hasRecAction = false;
+
+      if (activeEntry) {
+          recStatusHtml = `<span style="color:var(--highlight); font-weight:800; margin-left:8px;">[ OUT FOR REC ]</span>`;
+          hasRecAction = true;
+      } else if (logEntry) {
+          if (logEntry.reason) {
+              recStatusHtml = `<span style="color:var(--warn); font-weight:800; margin-left:8px;">[ NO REC: ${escapeHTML(logEntry.reason)} ]</span>`;
+              hasRecAction = true;
+          } else if (logEntry.timeIn && logEntry.timeIn !== 'X') {
+              recStatusHtml = `<span style="color:var(--ok); font-weight:800; margin-left:8px;">[ REC COMPLETED ]</span>`;
+              hasRecAction = true;
+          }
+      }
+
+      let actionsHtml;
+      if (hasRecAction) {
+          actionsHtml = `<button class="quick-btn" style="background:var(--over-dim); color:var(--over); border:1px solid var(--over);" onclick="undoRecActionFromRoster('${escapeHTML(r.cell)}')" title="Undo Rec Status">UNDO</button>`;
+      } else {
+          actionsHtml = `<button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRec('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}')" title="Send out for Rec">OUT</button>
+           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" onchange="logRecReasonForInmate('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}', this.value); this.value='';">
+             <option value="" disabled selected>NO REC ▾</option>
+             ${RC_REFUSAL_REASONS.map(reason => `<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('')}
+           </select>`;
+      }
+
       return `
       <div class="item-row">
         <div class="item-content">
@@ -1632,14 +1687,10 @@
                 </select>
             </div>
           </div>
-          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}</div>
+          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
-           <button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRec('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}')" title="Send out for Rec">OUT</button>
-           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" onchange="logRecReasonForInmate('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}', this.value); this.value='';">
-             <option value="" disabled selected>NO REC ▾</option>
-             ${RC_REFUSAL_REASONS.map(reason => `<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('')}
-           </select>
+           ${actionsHtml}
            <button class="action-btn-small" onclick="deleteInmate(${realIndex})" title="Remove">🗑️</button>
         </div>
       </div>
@@ -2326,7 +2377,19 @@
 
   function tick() {
     const now = Date.now();
-    
+
+    // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app
+    // was never reloaded (loadRecRoundLog/loadRecData only check the date at load time).
+    if (currentAppDate !== todayKey()) {
+      currentAppDate = todayKey();
+      recRoundLog = {};
+      activeRec = [];
+      saveRecRoundLog();
+      saveRecData();
+      filterRoster();
+      renderRecTracker();
+    }
+
     if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
     if (document.getElementById('recContent').style.display === 'flex') renderRecTracker();
     
@@ -2709,7 +2772,6 @@
     loadShiftInfo();
     loadAlertStyle();
 
-    document.getElementById('loadingBanner').style.display = 'none';
     intervalDisplay.textContent = intervalMinutes;
     renderLog();
     renderVisits();
@@ -2725,6 +2787,12 @@
     masterBtn.disabled = false;
 
     initResponsiveLayout();
+
+    setTimeout(() => {
+      const overlay = document.getElementById('loadingOverlay');
+      overlay.style.opacity = '0';
+      setTimeout(() => overlay.style.display = 'none', 300);
+    }, 400);
   }
 
   // ==========================================
