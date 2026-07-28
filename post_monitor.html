@@ -285,6 +285,29 @@
   .cs-sig-hint { font-size: 10px; color: var(--muted); flex: 1; }
   .cs-actions { padding: 12px 16px; border-top: 1px solid var(--panel-edge); display: flex; gap: 8px; justify-content: flex-end; }
   @media (max-width: 560px) { .cs-grid { grid-template-columns: 1fr; } }
+  /* JAIL VIOLATIONS / CONDUCT NOTICE */
+  .vio-list { display: flex; flex-direction: column; gap: 3px; max-height: 300px; overflow-y: auto; padding-right: 4px; }
+  .vio-row { display: grid; grid-template-columns: auto 34px 1fr; gap: 8px; align-items: start; background: #161b22; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+  .vio-row.on { border-color: var(--info); background: var(--info-dim); }
+  .vio-code { font-size: 11px; font-weight: 800; color: var(--text); }
+  .vio-text { font-size: 11px; line-height: 1.35; color: var(--text); }
+  .vio-cls { font-size: 8px; font-weight: 800; padding: 2px 4px; border-radius: 3px; letter-spacing: 0.04em; white-space: nowrap; }
+  .vio-cls.c1 { background: var(--over-dim); color: var(--over); }
+  .vio-cls.c2 { background: #3a2415; color: #fb923c; }
+  .vio-cls.c3 { background: #3a3a15; color: #facc15; }
+  .vio-cls.c4 { background: var(--info-dim); color: var(--info); }
+  .vio-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .vio-chip { background: #12161a; border: 1px solid var(--panel-edge); color: var(--muted); border-radius: 5px; font-size: 10px; font-weight: 700; padding: 4px 7px; cursor: pointer; font-family: inherit; }
+  .vio-chip.on { background: var(--info-dim); color: var(--info); border-color: var(--info); }
+  .vio-picked { font-size: 11px; font-weight: 700; color: var(--text); background: #12161a; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 6px 9px; }
+  .vio-check { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  /* These sit inside .cs-field, whose label rule would shout them in uppercase. */
+  .cs-field label.vio-cb { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); background: #161b22; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+  .vio-cb input[type=checkbox] { margin: 0; flex: none; }
+  .vio-cb input[type=text], .vio-cb input[type=date] { flex: 1; min-width: 0; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); border-radius: 4px; padding: 3px 5px; font-size: 11px; font-family: inherit; }
+  .vio-alert { background: #3a3a15; border: 1px solid #facc15; color: #facc15; border-radius: 6px; padding: 7px 9px; font-size: 11px; font-weight: 600; line-height: 1.4; }
+  .vio-note { font-size: 10px; color: var(--muted); line-height: 1.4; }
+  @media (max-width: 560px) { .vio-check { grid-template-columns: 1fr; } }
   /* IN-APP MODAL (replaces native alert/confirm/prompt) */
   .modal-overlay { position: fixed; inset: 0; background: rgba(6,8,10,0.72); display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
   .modal-overlay.open { display: flex; }
@@ -529,6 +552,20 @@
   </div>
 
   <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('violationContent', 'violationArrow')">
+      <span>⚖️ Jail Violations <span style="font-size:10px; color:var(--text);">[ <span id="vioShiftCount">0</span> TODAY ]</span></span>
+      <span id="violationArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="violationContent">
+      <div class="log-empty" style="font-size:10px; margin-bottom:2px;">Pick the inmate, tick what they did, and it fills the Inmate Conduct Notice (SHR-CC-155).</div>
+      <div id="vioAlerts"></div>
+      <button class="quick-btn" style="width:100%; background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="openConductNotice()">📝 New Conduct Notice</button>
+      <div class="sup-head" style="margin-top:6px; grid-template-columns:1fr auto;"><span>Notices — Last 30 Days</span><span>Class</span></div>
+      <div class="list-container" id="vioHistory"></div>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('visitContent', 'visitArrow')">
       <span>📹 Video Visits Tracker</span>
       <span id="visitArrow">▶</span>
@@ -667,7 +704,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.36</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.37</div>
 
 </div>
 
@@ -736,6 +773,109 @@
     <div class="cs-actions">
       <button class="modal-btn" onclick="closeCellSearch()">Cancel</button>
       <button class="modal-btn primary" onclick="submitCellSearch()">Save Completed PDF</button>
+    </div>
+  </div>
+</div>
+
+<div class="cs-overlay" id="conductOverlay">
+  <div class="cs-panel">
+    <div class="cs-head">⚖️ Inmate Conduct Notice <span style="color:var(--muted); font-weight:400; text-transform:none; letter-spacing:0;">— SHR-CC-155</span></div>
+    <div class="cs-body">
+      <div class="cs-field"><label>Inmate</label>
+        <select id="cnInmate" class="custom-select" onchange="cnInmatePicked()"><option value="" selected>-- Select from Roster --</option></select>
+      </div>
+      <div class="cs-grid">
+        <div class="cs-field"><label>Name (last, first)</label><input type="text" id="cnName"></div>
+        <div class="cs-field"><label>SO #</label><input type="text" id="cnSO"></div>
+        <div class="cs-field"><label>Housing Location</label><input type="text" id="cnHousing" placeholder="E5"></div>
+        <div class="cs-field"><label>Incident Location</label><input type="text" id="cnIncLoc" placeholder="E5 Dayroom"></div>
+        <div class="cs-field"><label>Incident Date</label><input type="date" id="cnDate"></div>
+        <div class="cs-field"><label>Incident Time</label><input type="time" id="cnTime"></div>
+      </div>
+      <div id="cnPriorAlert"></div>
+
+      <div class="cs-field">
+        <label>Charged Violation(s) — you pick, the app only narrows the list</label>
+        <div class="vio-picked" id="cnPicked">Nothing selected yet.</div>
+        <div class="vio-chips" id="cnFavorites" style="margin-top:2px;"></div>
+        <input type="text" id="cnVioSearch" placeholder="Search all 67 by number or wording — e.g. 4.2, razor, tablet, yelling" oninput="renderViolationList()" style="background:#12161a; border:1px solid var(--panel-edge); color:var(--text); padding:7px 9px; border-radius:6px; font-size:12px; font-family:inherit;">
+        <div class="vio-chips" id="cnClassChips">
+          <button type="button" class="vio-chip" data-q="" onclick="vioClassFilter('')">All 67</button>
+          <button type="button" class="vio-chip" data-q="1." onclick="vioClassFilter('1.')">Class 1</button>
+          <button type="button" class="vio-chip" data-q="2." onclick="vioClassFilter('2.')">Class 2</button>
+          <button type="button" class="vio-chip" data-q="3." onclick="vioClassFilter('3.')">Class 3</button>
+          <button type="button" class="vio-chip" data-q="4." onclick="vioClassFilter('4.')">Class 4</button>
+        </div>
+        <div class="vio-list" id="cnVioList"></div>
+      </div>
+
+      <div class="cs-field"><label>Narrative</label>
+        <textarea id="cnNarrative" style="min-height:110px;" oninput="updateNarrativeNote()" placeholder="What happened, in your words."></textarea>
+        <div class="vio-note" id="cnNarrNote"></div>
+      </div>
+
+      <div class="cs-field"><label>Deputy Attachments</label>
+        <div class="vio-check">
+          <label class="vio-cb"><input type="checkbox" id="cnAtt1"> Inmate Witness Statement(s)</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAtt2"> Additional Documentation/Evidence</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAtt3"> Restitution Form</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAtt4"> Incident Report</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAtt5"> Response to Aggression Report</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAtt6"> Offense Report</label>
+        </div>
+      </div>
+
+      <div class="cs-field"><label>Class 4 Violation — Deputy Actions</label>
+        <div class="vio-check">
+          <label class="vio-cb"><input type="checkbox" id="cnAct1"> Staff Counseled/Reprimanded Inmate</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAct2"> Extra Housing Unit Duties</label>
+          <label class="vio-cb"><input type="checkbox" id="cnAct3"> Dorm/Bunk Restriction <input type="text" id="cnAct3Hrs" placeholder="hrs"></label>
+          <label class="vio-cb"><input type="checkbox" id="cnAct4"> Tablet Restriction <input type="text" id="cnAct4Hrs" placeholder="hrs"></label>
+          <label class="vio-cb"><input type="checkbox" id="cnAct5"> Commissary Restriction on <input type="date" id="cnAct5Date"></label>
+          <label class="vio-cb"><input type="checkbox" id="cnAct6"> Other: <input type="text" id="cnAct6Text"></label>
+        </div>
+      </div>
+
+      <div class="cs-field"><label>Deputy Recommendations</label>
+        <div class="vio-check">
+          <label class="vio-cb"><input type="checkbox" id="cnRec1"> Removal from Current Housing Unit</label>
+          <label class="vio-cb"><input type="checkbox" id="cnRec2"> Classification Review</label>
+          <label class="vio-cb"><input type="checkbox" id="cnRec3"> Removal from Inmate Worker Status</label>
+        </div>
+      </div>
+
+      <div class="cs-field"><label>Disciplinary Hearing Required</label>
+        <div class="vio-check">
+          <label class="vio-cb"><input type="checkbox" id="cnHear1"> Class 1, 2, 3 Violation Charge</label>
+          <label class="vio-cb"><input type="checkbox" id="cnHear2"> Inmate has Pending Disciplinary Action</label>
+          <label class="vio-cb"><input type="checkbox" id="cnHear3"> Inmate moved to <input type="text" id="cnHear3Loc"></label>
+          <label class="vio-cb"><input type="checkbox" id="cnFileCharges"> Inmate wishes to file charges (attached Offense Report)</label>
+        </div>
+        <div class="vio-note" id="cnHearNote"></div>
+      </div>
+
+      <div class="cs-grid">
+        <div class="cs-field"><label>Reporting Staff</label><input type="text" id="cnStaff" placeholder="Dep. Simms #402"></div>
+        <div class="cs-field"><label>Staff Type</label>
+          <select id="cnStaffType" class="custom-select"><option value="uniformed" selected>Uniformed</option><option value="civilian">Civilian</option></select>
+        </div>
+      </div>
+
+      <div class="cs-field cs-sig-wrap">
+        <label>Signature</label>
+        <canvas class="cs-sig-pad" id="cnSigPad"></canvas>
+        <div class="cs-sig-row">
+          <span class="cs-sig-hint">Stamped on the Reporting Staff and Deputy lines. Supervisor and inmate lines are always left blank to sign on paper.</span>
+          <label style="font-size:10px; color:var(--muted); display:flex; align-items:center; gap:4px; white-space:nowrap;">
+            <input type="checkbox" id="cnSigRemember" checked> Remember
+          </label>
+          <button type="button" class="modal-btn" style="padding:5px 10px;" onclick="clearConductSignature()">Clear</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="closeConductNotice()">Cancel</button>
+      <button class="modal-btn primary" onclick="submitConductNotice()">Save Completed PDF</button>
     </div>
   </div>
 </div>
@@ -1281,6 +1421,7 @@
       if (contentId === 'recContent') renderRecTracker();
       if (contentId === 'cellTrackerContent') renderOfflineCells();
       if (contentId === 'supplyContent') renderSupply();
+      if (contentId === 'violationContent') renderViolationPanel();
     }
   }
 
@@ -3915,48 +4056,53 @@
   // The form has no signature form-field, just a printed line, so the drawn signature is
   // stamped onto the page as an image at that line's coordinates.
   const SIG_BOX = { x: 225, y: 78, w: 170, h: 28 };   // PDF points, origin bottom-left
-  let sigCtx = null, sigDrawing = false, sigHasInk = false;
+  // One pad implementation, one entry per canvas -- the Cell Search and the Conduct Notice
+  // each have their own and must not share ink.
+  const sigPads = {};
 
-  function initSignaturePad() {
-    const c = document.getElementById('csSigPad');
+  function initSignaturePad(padId) {
+    const id = padId || 'csSigPad';
+    const c = document.getElementById(id);
     if (!c) return;
     // Match the backing store to the displayed size so strokes aren't stretched.
     const r = c.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     c.width = Math.max(1, Math.round(r.width * dpr));
     c.height = Math.max(1, Math.round(r.height * dpr));
-    sigCtx = c.getContext('2d');
-    sigCtx.scale(dpr, dpr);
-    sigCtx.lineWidth = 2;
-    sigCtx.lineCap = 'round';
-    sigCtx.lineJoin = 'round';
-    sigCtx.strokeStyle = '#101418';
-    sigCtx.clearRect(0, 0, c.width, c.height);
-    sigHasInk = false;
+    const ctx = c.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#101418';
+    ctx.clearRect(0, 0, c.width, c.height);
+    const pad = sigPads[id] = { ctx: ctx, hasInk: false, drawing: false };
 
     const pos = (e) => {
       const b = c.getBoundingClientRect();
       const p = e.touches ? e.touches[0] : e;
       return { x: p.clientX - b.left, y: p.clientY - b.top };
     };
-    const start = (e) => { e.preventDefault(); sigDrawing = true; const p = pos(e); sigCtx.beginPath(); sigCtx.moveTo(p.x, p.y); };
-    const move = (e) => { if (!sigDrawing) return; e.preventDefault(); const p = pos(e); sigCtx.lineTo(p.x, p.y); sigCtx.stroke(); sigHasInk = true; };
-    const end = () => { sigDrawing = false; };
+    const start = (e) => { e.preventDefault(); pad.drawing = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+    const move = (e) => { if (!pad.drawing) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); pad.hasInk = true; };
+    const end = () => { pad.drawing = false; };
 
     c.onpointerdown = start; c.onpointermove = move;
     c.onpointerup = end; c.onpointerleave = end; c.onpointercancel = end;
   }
 
-  window.clearSignature = function() {
-    const c = document.getElementById('csSigPad');
-    if (!c || !sigCtx) return;
-    sigCtx.clearRect(0, 0, c.width, c.height);
-    sigHasInk = false;
+  window.clearSignature = function(padId) {
+    const id = padId || 'csSigPad';
+    const c = document.getElementById(id), pad = sigPads[id];
+    if (!c || !pad) return;
+    pad.ctx.clearRect(0, 0, c.width, c.height);
+    pad.hasInk = false;
   }
 
-  function signatureDataUrl() {
-    const c = document.getElementById('csSigPad');
-    return (c && sigHasInk) ? c.toDataURL('image/png') : null;
+  function signatureDataUrl(padId) {
+    const id = padId || 'csSigPad';
+    const c = document.getElementById(id), pad = sigPads[id];
+    return (c && pad && pad.hasInk) ? c.toDataURL('image/png') : null;
   }
 
   async function storedSignature(dataUrl) {
@@ -3978,15 +4124,17 @@
     });
   }
 
-  async function loadSavedSignature() {
+  async function loadSavedSignature(padId) {
     const saved = await storedSignature().catch(() => null);
     if (!saved) return;
-    const c = document.getElementById('csSigPad');
+    const id = padId || 'csSigPad';
+    const c = document.getElementById(id), pad = sigPads[id];
+    if (!c || !pad) return;
     const img = new Image();
     img.onload = () => {
       const r = c.getBoundingClientRect();
-      sigCtx.drawImage(img, 0, 0, r.width, r.height);
-      sigHasInk = true;
+      pad.ctx.drawImage(img, 0, 0, r.width, r.height);
+      pad.hasInk = true;
     };
     img.src = saved;
   }
@@ -4182,6 +4330,435 @@
 
     closeCellSearch();
     await appAlert(`Completed ${fn.toLowerCase()} form saved to ${savedTo} as ${fileName}.`);
+  }
+
+
+  // ==========================================
+  // JAIL VIOLATIONS / INMATE CONDUCT NOTICE (SHR-CC-155)
+  // Procedure 812:2 Facility Behavioral Violations, rev. 03-11-2026.
+  // There is deliberately no 4.17 -- the procedure skips it.
+  // ==========================================
+  const VIOLATIONS = [{"c": "1.1", "k": 1, "t": "Violation of a state or local law."}, {"c": "1.2", "k": 1, "t": "Fighting, assaulting, and/or molesting, including the instigation of or prolonging a fight with or without weapons, resulting in serious physical harm."}, {"c": "1.3", "k": 1, "t": "Holding another person hostage."}, {"c": "1.4", "k": 1, "t": "Participating in disruptive activities such as disturbances or riots resulting in criminal investigation."}, {"c": "1.5", "k": 1, "t": "Escape, attempted escape or aiding in the escape of another."}, {"c": "1.6", "k": 1, "t": "Lighting or attempting to light a fire."}, {"c": "1.7", "k": 1, "t": "Possession, manufacture, distribution and/or use of major contraband items resulting in criminal investigation."}, {"c": "1.8", "k": 1, "t": "Tampering with, altering, damaging, or destroying, (or attempting) any facility furniture, fixture, equipment, structure, or device related to the security of the facility or in relation to a planned escape or an escape attempt."}, {"c": "1.9", "k": 1, "t": "Attempting to control Corrections Staff behavior through bribery, blackmail, coercion, extortion, force, or threat."}, {"c": "1.10", "k": 1, "t": "Attempting to commit, aiding another inmate in the commission of, soliciting another inmate to commit, or entering into an agreement with another to commit any Class One Violation."}, {"c": "2.1", "k": 2, "t": "Committing three or more Class 3 violations within a thirty (30) day period."}, {"c": "2.2", "k": 2, "t": "Fighting and/or molesting, including the instigation of or prolonging a fight."}, {"c": "2.3", "k": 2, "t": "Making unfounded complaints or charges against staff members or the facility with malicious intent."}, {"c": "2.4", "k": 2, "t": "Intentionally exposing genitalia to staff, visitors, or other inmates."}, {"c": "2.5", "k": 2, "t": "Engaging in activities associated with gangs or security threat groups; including forming, organizing, promoting, encouraging, recruiting for, or participating in such groups."}, {"c": "2.6", "k": 2, "t": "Attempting to control other inmates' behavior through blackmail, coercion, extortion, force, or threat; or assigning work tasks to other inmates."}, {"c": "2.7", "k": 2, "t": "Participating in disruptive activities with three (3) or more inmates to include passive resistance (i.e. a group of inmates refusing to move) or actively resisting being moved, or participating in an active riot with five (5) or more inmates."}, {"c": "2.8", "k": 2, "t": "Tampering with, altering, damaging, or destroying, (or attempting) any facility furniture, fixture, equipment, structure, or device."}, {"c": "2.9", "k": 2, "t": "Refusing to comply with staff orders during an emergency."}, {"c": "2.10", "k": 2, "t": "Possession, manufacture, distribution and/or use of major contraband items."}, {"c": "2.11", "k": 2, "t": "Attempting to commit, aiding another inmate in the commission of, soliciting another inmate to commit, or entering into an agreement with another to commit any Class Two Violation."}, {"c": "2.12", "k": 2, "t": "Leaving a housing area through force, deception, manipulation, or without permission to exit the area. This is to include, but is not limited to the following: running out of an open cell during staff duties; \u201cpopping\u201d the cell door; rigging a cell door so it does not secure; etc."}, {"c": "2.13", "k": 2, "t": "Throwing or using bodily fluids as a weapon towards staff or other inmates. This includes attempting to throw or threatening to throw bodily fluids."}, {"c": "3.1", "k": 3, "t": "Committing three or more Class 4 violations within a thirty (30) day period."}, {"c": "3.2", "k": 3, "t": "Refusal to comply with a staff order."}, {"c": "3.3", "k": 3, "t": "Manipulating to change or refusal to accept a housing assignment or classification action."}, {"c": "3.4", "k": 3, "t": "Participating in or encourage others to participate in a work stoppage."}, {"c": "3.5", "k": 3, "t": "Interfering with facility routines, Staff duties, or inmate service activities."}, {"c": "3.6", "k": 3, "t": "Giving or offering any inmate, visitor, volunteer, or facility contractor a bribe or item of value or perceived value."}, {"c": "3.7", "k": 3, "t": "Gambling."}, {"c": "3.8", "k": 3, "t": "Altering a razor."}, {"c": "3.9", "k": 3, "t": "Manufacturing and/or distributing minor contraband items."}, {"c": "3.10", "k": 3, "t": "Conducting business operations, whether or not for profit, including usury, loaning of property, or anything of value with an expectation of profit or increased return."}, {"c": "3.11", "k": 3, "t": "Misuse or hoarding of medication."}, {"c": "3.12", "k": 3, "t": "Tattooing or making body modifications, or possession of tools for tattooing or making body modifications."}, {"c": "3.13", "k": 3, "t": "Smoking, use, or possession of tobacco products, or possession of items for the use of lighting cigarettes or igniting a combustible substance."}, {"c": "3.14", "k": 3, "t": "Unauthorized use of technology, mail, tablet, and/or telephone; to include the use of another's pin number to operate telephones and/or tablets and making or attempting to make a conference call."}, {"c": "3.15", "k": 3, "t": "Inappropriate or unauthorized correspondence with a visitor."}, {"c": "3.16", "k": 3, "t": "Gathering around, leaning on, touching, or removing anything from a staff workstation or workspace without authorization by Corrections Staff."}, {"c": "3.17", "k": 3, "t": "Making sexual proposals/threats or consensual sex acts, including but not limited to, intercourse, sodomy, oral sex, or masturbation of others or self."}, {"c": "3.18", "k": 3, "t": "Making or possessing intoxicants."}, {"c": "3.19", "k": 3, "t": "Improper possession, misuse, destruction, or loss of a facility-issued identification (or identification number)."}, {"c": "3.20", "k": 3, "t": "Tampering with, damaging, destroying, or altering facility-issued inmate property, containers, clothing, utensils, linens and/or mattresses."}, {"c": "3.21", "k": 3, "t": "Unauthorized communication (or attempted) with an inmate in another housing unit or correctional facility, including passing notes, papers, other materials, or through mail services."}, {"c": "3.22", "k": 3, "t": "Theft or possession of property belonging to another person or the facility."}, {"c": "3.23", "k": 3, "t": "Attempting to commit, aiding another inmate in the commission of, soliciting another inmate to commit, or entering into an agreement with another to commit any Class Three Violation."}, {"c": "4.1", "k": 4, "t": "Failure to comply with facility or staff expectations or staff directions."}, {"c": "4.2", "k": 4, "t": "Disrespect toward staff, service provider, another inmate, or facility visitor, including the use of rude or obscene remarks or gestures."}, {"c": "4.3", "k": 4, "t": "Failure to remain in an assigned/permitted area or being in an unauthorized area, including a cell assigned to another inmate."}, {"c": "4.4", "k": 4, "t": "Posting, hanging, gluing, or affixing any object to a wall, windows, air vents, cell lights, furniture, or fixture, including fire or security equipment without authorization by Corrections Staff."}, {"c": "4.5", "k": 4, "t": "Horseplay."}, {"c": "4.6", "k": 4, "t": "Refusing a cleaning assignment or failing to keep one's area sanitary to include not keeping one's bunk made during the day."}, {"c": "4.7", "k": 4, "t": "Unauthorized contact or conduct with the public."}, {"c": "4.8", "k": 4, "t": "Giving or accepting anything of value or money to or from another person."}, {"c": "4.9", "k": 4, "t": "Possession of minor contraband items."}, {"c": "4.10", "k": 4, "t": "Possessing commissary items beyond what can be stored in an inmate property tote and/or in an assigned bunk area."}, {"c": "4.11", "k": 4, "t": "Possessing food from meal trays outside of designated mealtimes and/or areas or taking more than one meal tray."}, {"c": "4.12", "k": 4, "t": "Inmate Workers unexcused absence from or refusal of a work assignment."}, {"c": "4.13", "k": 4, "t": "Possessing clothing, bedding, or linens in the common areas outside of authorized times or without authorization by Corrections Staff."}, {"c": "4.14", "k": 4, "t": "Disruption, talking, or yelling during a lockdown, lights out, or an emergency."}, {"c": "4.15", "k": 4, "t": "Excessive volume or conversation, yelling, arguing, whistling, rattling, pounding; creating a disruption."}, {"c": "4.16", "k": 4, "t": "Making a harassing, abusive, obscene, annoying, or threatening telephone call or violating any other phone rule, including violation of a phone restriction."}, {"c": "4.18", "k": 4, "t": "Blocking, exercising on, or loitering on the mezzanine or stairways, standing on furniture or fixtures, or sitting on a table."}, {"c": "4.19", "k": 4, "t": "Wearing of facility inmate clothing in any other way other than according to posted facility expectations."}, {"c": "4.20", "k": 4, "t": "Possessing money, chit, mark, currency, or currency substitute."}, {"c": "4.21", "k": 4, "t": "Lying to staff or service provider."}, {"c": "4.22", "k": 4, "t": "Attempting to commit, aiding another inmate in the commission of, soliciting another inmate to commit, or entering into an agreement with another to commit any Class Four Violation."}];
+
+  const VIO_CLASS_SANCTION = {
+    1: 'Class 1 — restrictive housing and/or loss of privileges up to 30 days per offense. Disciplinary hearing required.',
+    2: 'Class 2 — restrictive housing and/or loss of privileges up to 10 days per offense. Disciplinary hearing required.',
+    3: 'Class 3 — restrictive housing and/or loss of privileges up to 7 days total for all violations on this notice. Disciplinary hearing required.',
+    4: 'Class 4 — sanctioned in the housing unit by Corrections Staff.'
+  };
+  const VIO_BY_CODE = {};
+  VIOLATIONS.forEach(v => { VIO_BY_CODE[v.c] = v; });
+
+  const VIO_ROLLUP_DAYS = 30;      // 2.1 and 3.1 both count over a thirty day window
+  const VIO_ROLLUP_COUNT = 3;
+
+  let conductNotices = [];         // every notice written from this machine
+  let vioUses = {};                // code -> times charged, drives the favourites row
+  let cnPicked = [];               // codes ticked in the open notice
+
+  function loadViolations() {
+    const n = storageGet('jail_conduct_notices');
+    if (n) { try { conductNotices = JSON.parse(n) || []; } catch (e) { conductNotices = []; } }
+    const u = storageGet('jail_violation_uses');
+    if (u) { try { vioUses = JSON.parse(u) || {}; } catch (e) { vioUses = {}; } }
+  }
+  function saveViolations() {
+    storageSet('jail_conduct_notices', JSON.stringify(conductNotices));
+    storageSet('jail_violation_uses', JSON.stringify(vioUses));
+  }
+
+  function vioInmateKey(so, name) {
+    // SO# is the real identity; fall back to the name when a notice predates a known SO#.
+    const s = String(so || '').trim().toUpperCase();
+    return (s && s !== 'N/A') ? 'SO:' + s : 'NM:' + String(name || '').trim().toUpperCase();
+  }
+
+  function noticesInWindow(key, days) {
+    const cutoff = Date.now() - days * 86400000;
+    return conductNotices.filter(n => n.key === key && n.at >= cutoff);
+  }
+
+  // 2.1 and 3.1 aren't judgement calls -- they're arithmetic over the last thirty days.
+  // Count prior notices only; the one being written now is what the rollup would be added to.
+  function rollupFor(key) {
+    if (!key) return null;
+    const prior = noticesInWindow(key, VIO_ROLLUP_DAYS);
+    const countClass = (k) => prior.reduce((n, notice) => n + (notice.codes || []).filter(c => VIO_BY_CODE[c] && VIO_BY_CODE[c].k === k).length, 0);
+    const c3 = countClass(3), c4 = countClass(4);
+    if (c3 >= VIO_ROLLUP_COUNT) return { code: '2.1', n: c3, of: 3 };
+    if (c4 >= VIO_ROLLUP_COUNT) return { code: '3.1', n: c4, of: 4 };
+    return null;
+  }
+
+  window.renderViolationPanel = function() {
+    const shiftCount = document.getElementById('vioShiftCount');
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    if (shiftCount) shiftCount.textContent = conductNotices.filter(n => n.at >= today.getTime()).length;
+
+    const hist = document.getElementById('vioHistory');
+    if (hist) {
+      const cutoff = Date.now() - VIO_ROLLUP_DAYS * 86400000;
+      const recent = conductNotices.filter(n => n.at >= cutoff).slice().sort((a, b) => b.at - a.at);
+      hist.innerHTML = recent.length ? recent.map(n =>
+        '<div class="list-item"><span>' + escapeHTML(n.name) +
+        ' <span style="color:var(--muted);">' + new Date(n.at).toLocaleDateString('en-US') + ' — ' + escapeHTML((n.codes || []).join(', ')) + '</span></span>' +
+        '<span class="vio-cls c' + Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k)) + '">CL ' +
+        Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k)) + '</span></div>'
+      ).join('') : '<div class="log-empty">No conduct notices in the last 30 days.</div>';
+    }
+
+    // Anyone already at three in the window, flagged before the next notice gets written.
+    const box = document.getElementById('vioAlerts');
+    if (box) {
+      const seen = {}, alerts = [];
+      conductNotices.forEach(n => {
+        if (seen[n.key]) return;
+        seen[n.key] = true;
+        const r = rollupFor(n.key);
+        if (r) alerts.push('<div class="vio-alert">⚠ ' + escapeHTML(n.name) + ' has ' + r.n +
+          ' Class ' + r.of + ' violations in the last 30 days — the next one supports <strong>' + r.code + '</strong>.</div>');
+      });
+      box.innerHTML = alerts.join('');
+    }
+  }
+
+  window.renderViolationList = function() {
+    const list = document.getElementById('cnVioList');
+    if (!list) return;
+    const q = (document.getElementById('cnVioSearch').value || '').trim().toLowerCase();
+    // A leading code fragment ("4.1", "3.") should match by number, not find every "4.1" in prose.
+    const byCode = /^\d\.?\d*$/.test(q);
+    const items = !q ? VIOLATIONS : VIOLATIONS.filter(v =>
+      byCode ? v.c.startsWith(q.replace(/\.$/, '.')) || v.c === q : (v.t.toLowerCase().includes(q) || v.c === q));
+    list.innerHTML = items.length ? items.map(v =>
+      '<div class="vio-row' + (cnPicked.includes(v.c) ? ' on' : '') + '" onclick="toggleViolation(\'' + v.c + '\')">' +
+        '<span class="vio-cls c' + v.k + '">CL ' + v.k + '</span>' +
+        '<span class="vio-code">' + v.c + '</span>' +
+        '<span class="vio-text">' + escapeHTML(v.t) + '</span>' +
+      '</div>').join('') : '<div class="log-empty" style="text-align:center;">No violation matches that.</div>';
+    document.querySelectorAll('#cnClassChips .vio-chip').forEach(btn => btn.classList.toggle('on', btn.dataset.q === q));
+    renderFavorites();
+    renderPicked();
+  }
+
+  window.vioClassFilter = function(q) {
+    document.getElementById('cnVioSearch').value = q;
+    renderViolationList();
+  }
+
+  function renderFavorites() {
+    const box = document.getElementById('cnFavorites');
+    if (!box) return;
+    const top = Object.keys(vioUses).filter(c => VIO_BY_CODE[c])
+      .sort((a, b) => vioUses[b] - vioUses[a]).slice(0, 8);
+    box.innerHTML = top.length
+      ? '<span class="vio-note" style="width:100%;">Most used here:</span>' + top.map(c =>
+          '<button type="button" class="vio-chip' + (cnPicked.includes(c) ? ' on' : '') + '" onclick="toggleViolation(\'' + c + '\')">' +
+          c + ' — ' + escapeHTML(VIO_BY_CODE[c].t.split(/[,.;]/)[0].slice(0, 34)) + '</button>').join('')
+      : '';
+  }
+
+  function renderPicked() {
+    const el = document.getElementById('cnPicked');
+    if (!el) return;
+    if (!cnPicked.length) { el.textContent = 'Nothing selected yet.'; }
+    else {
+      const classes = cnPicked.map(c => VIO_BY_CODE[c].k);
+      const worst = Math.min.apply(null, classes);
+      el.innerHTML = cnPicked.map(c => '<span class="vio-cls c' + VIO_BY_CODE[c].k + '" style="margin-right:4px;">' + c + '</span>').join('') +
+        '<div class="vio-note" style="margin-top:4px;">' + escapeHTML(VIO_CLASS_SANCTION[worst]) + '</div>';
+    }
+    // A Class 1/2/3 charge is what triggers the hearing box; tick it for them but leave it editable.
+    const hear = document.getElementById('cnHear1');
+    const note = document.getElementById('cnHearNote');
+    const needsHearing = cnPicked.some(c => VIO_BY_CODE[c].k <= 3);
+    if (hear && needsHearing && !hear.dataset.touched) hear.checked = true;
+    if (note) note.textContent = needsHearing
+      ? 'A Class 1, 2 or 3 charge is selected, so a disciplinary hearing is required.'
+      : 'Class 4 only — sanctioned in the unit, no hearing.';
+  }
+
+  window.toggleViolation = function(code) {
+    const i = cnPicked.indexOf(code);
+    if (i >= 0) cnPicked.splice(i, 1); else cnPicked.push(code);
+    cnPicked.sort((a, b) => (VIO_BY_CODE[a].k - VIO_BY_CODE[b].k) || a.localeCompare(b, undefined, { numeric: true }));
+    renderViolationList();
+  }
+
+  window.cnInmatePicked = function() {
+    const sel = document.getElementById('cnInmate');
+    const r = currentRoster[Number(sel.value)];
+    if (!r) return;
+    document.getElementById('cnName').value = r.name || '';
+    document.getElementById('cnSO').value = (r.id && r.id !== 'N/A') ? r.id : '';
+    document.getElementById('cnHousing').value = postInput.value || '';
+    document.getElementById('cnIncLoc').value = [postInput.value, r.cell ? 'Cell ' + r.cell : ''].filter(Boolean).join(' ');
+    showPriorAlert();
+  }
+
+  function showPriorAlert() {
+    const box = document.getElementById('cnPriorAlert');
+    if (!box) return;
+    const key = vioInmateKey(document.getElementById('cnSO').value, document.getElementById('cnName').value);
+    const prior = noticesInWindow(key, VIO_ROLLUP_DAYS);
+    const r = rollupFor(key);
+    let html = '';
+    if (r) {
+      html = '<div class="vio-alert">⚠ ' + r.n + ' Class ' + r.of + ' violations in the last 30 days. ' +
+        'That supports charging <strong>' + r.code + '</strong> — ' + escapeHTML(VIO_BY_CODE[r.code].t) +
+        ' <button type="button" class="vio-chip" style="margin-left:4px;" onclick="toggleViolation(\'' + r.code + '\')">Add ' + r.code + '</button></div>';
+    } else if (prior.length) {
+      html = '<div class="vio-note">' + prior.length + ' prior notice' + (prior.length === 1 ? '' : 's') +
+        ' in the last 30 days: ' + escapeHTML(prior.map(n => (n.codes || []).join('/')).join(', ')) + '</div>';
+    }
+    box.innerHTML = html;
+  }
+
+  // The form gives seven ruled narrative lines. The first is short because the "Narrative:"
+  // label shares it. Anything past line seven needs the continuation page ticked.
+  const CN_LINE1 = 96, CN_LINE = 108, CN_LINES = 7;
+  function wrapNarrative(text) {
+    const out = [];
+    String(text || '').split(/\n/).forEach(para => {
+      let line = '';
+      const limit = () => (out.length === 0 ? CN_LINE1 : CN_LINE);
+      para.split(/\s+/).filter(Boolean).forEach(word => {
+        if (!line) { line = word; return; }
+        if ((line + ' ' + word).length <= limit()) line += ' ' + word;
+        else { out.push(line); line = word; }
+      });
+      out.push(line);
+    });
+    return out.filter((l, i, a) => l !== '' || i < a.length - 1);
+  }
+
+  window.updateNarrativeNote = function() {
+    const note = document.getElementById('cnNarrNote');
+    if (!note) return;
+    const lines = wrapNarrative(document.getElementById('cnNarrative').value);
+    note.textContent = lines.length > CN_LINES
+      ? `${lines.length} lines — only ${CN_LINES} fit, so "Continuation page used" will be ticked and the rest goes on a second sheet.`
+      : `${lines.length} of ${CN_LINES} lines used.`;
+    note.style.color = lines.length > CN_LINES ? '#facc15' : 'var(--muted)';
+  }
+
+  window.openConductNotice = async function(prefillCell) {
+    cnPicked = [];
+    const now = new Date();
+    const sel = document.getElementById('cnInmate');
+    sel.innerHTML = '<option value="" selected>-- Select from Roster --</option>' +
+      currentRoster.map((r, i) => `<option value="${i}">${escapeHTML(r.cell)} - ${escapeHTML(r.name)}</option>`).join('');
+
+    ['cnName', 'cnSO', 'cnIncLoc', 'cnNarrative', 'cnAct3Hrs', 'cnAct4Hrs', 'cnAct5Date', 'cnAct6Text', 'cnHear3Loc']
+      .forEach(id => { document.getElementById(id).value = ''; });
+    ['cnAtt1','cnAtt2','cnAtt3','cnAtt4','cnAtt5','cnAtt6','cnAct1','cnAct2','cnAct3','cnAct4','cnAct5','cnAct6',
+     'cnRec1','cnRec2','cnRec3','cnHear1','cnHear2','cnHear3','cnFileCharges']
+      .forEach(id => { const el = document.getElementById(id); el.checked = false; delete el.dataset.touched; });
+    document.getElementById('cnHear1').onchange = function() { this.dataset.touched = '1'; };
+
+    document.getElementById('cnHousing').value = postInput.value || '';
+    document.getElementById('cnDate').value =
+      `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+    document.getElementById('cnTime').value =
+      `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    document.getElementById('cnStaff').value = officerInput.value || onDutyNames()[0] || '';
+    document.getElementById('cnStaffType').value = 'uniformed';
+    document.getElementById('cnVioSearch').value = '';
+    if (prefillCell) {
+      const idx = currentRoster.findIndex(r => normalizeCellId(r.cell) === normalizeCellId(prefillCell));
+      if (idx >= 0) { sel.value = String(idx); cnInmatePicked(); }
+    }
+    document.getElementById('cnPriorAlert').innerHTML = '';
+    renderViolationList();
+    updateNarrativeNote();
+    document.getElementById('conductOverlay').classList.add('open');
+    initSignaturePad('cnSigPad');
+    document.getElementById('cnSigRemember').checked = true;
+    loadSavedSignature('cnSigPad');
+  }
+
+  window.closeConductNotice = function() {
+    document.getElementById('conductOverlay').classList.remove('open');
+  }
+
+  window.clearConductSignature = function() { clearSignature('cnSigPad'); }
+
+  const CN_BLANK_NAMES = ['SHR-CC-155.pdf', 'SHR-CC-155 Inmate Conduct Notice.pdf', 'Conduct_Notice.pdf', 'Conduct Notice.pdf', 'Inmate_Conduct_Notice.pdf'];
+
+  async function cachedConductBlank(bytes) {
+    const db = await handoffDB();
+    if (bytes) {
+      await new Promise((res, rej) => {
+        const tx = db.transaction('handles', 'readwrite');
+        tx.objectStore('handles').put(bytes, 'cnBlank');
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+      return bytes;
+    }
+    return new Promise((res) => {
+      const tx = db.transaction('handles', 'readonly');
+      const rq = tx.objectStore('handles').get('cnBlank');
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    });
+  }
+
+  async function getBlankConductPdf() {
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
+      for (const name of CN_BLANK_NAMES) {
+        try {
+          const fh = await handoffDirHandle.getFileHandle(name);
+          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+          cachedConductBlank(buf).catch(() => {});
+          return buf;
+        } catch (e) { /* try the next name */ }
+      }
+    }
+    const cached = await cachedConductBlank(null).catch(() => null);
+    if (cached) return new Uint8Array(cached);
+    await appAlert("Locate the blank SHR-CC-155 Inmate Conduct Notice PDF. It'll be remembered for next time -- or drop it in your unit's linked share folder so nobody has to pick it again.");
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'application/pdf';
+      inp.onchange = async () => {
+        const f = inp.files[0];
+        if (!f) return resolve(null);
+        const buf = new Uint8Array(await f.arrayBuffer());
+        cachedConductBlank(buf).catch(() => {});
+        resolve(buf);
+      };
+      inp.click();
+    });
+  }
+
+  // Signature lines measured off the blank; origin bottom-left, in PDF points.
+  const CN_SIG_STAFF  = { x: 185, y: 393.5, w: 250, h: 24 };
+  const CN_SIG_DEPUTY = { x: 155, y: 131.5, w: 245, h: 24 };
+
+  window.submitConductNotice = async function() {
+    if (!ensurePdfLib()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
+    const name = document.getElementById('cnName').value.trim();
+    if (!name) { await appAlert("Enter the inmate's name."); return; }
+    if (!cnPicked.length) { await appAlert("Select at least one charged violation."); return; }
+
+    const blank = await getBlankConductPdf();
+    if (!blank) return;
+
+    const val = (id) => document.getElementById(id).value.trim();
+    const on = (id) => document.getElementById(id).checked;
+    const so = val('cnSO'), dateVal = val('cnDate'), timeVal = val('cnTime');
+    const usDate = (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-US') : '';
+    const lines = wrapNarrative(val('cnNarrative'));
+    const overflow = lines.length > CN_LINES;
+
+    let bytes;
+    try {
+      const doc = await PDFLib.PDFDocument.load(blank);
+      const form = doc.getForm();
+      const setText = (n, v) => { try { form.getTextField(n).setText(String(v || '')); } catch (e) {} };
+      const check = (n, yes) => { try { if (yes) form.getCheckBox(n).check(); } catch (e) {} };
+
+      // The source may be a partly-filled copy rather than a pristine blank. Duck-typed
+      // because the bundled pdf-lib is minified and class names are mangled.
+      form.getFields().forEach(f => {
+        try {
+          if (typeof f.uncheck === 'function') f.uncheck();
+          else if (typeof f.setText === 'function') f.setText('');
+        } catch (e) {}
+      });
+
+      setText('Inmate Name', name);
+      setText('SO', so);
+      setText('Housing Location', val('cnHousing'));
+      setText('Incident Location', val('cnIncLoc'));
+      setText('Incident Date', usDate(dateVal));
+      setText('Incident Time', timeVal ? formatAmPm(timeVal) : '');
+      setText('Charged Violations', cnPicked.join(', '));
+
+      const NARR_FIELDS = ['Narrative 1', 'narr2', 'narr3', 'narr4', 'narr 5', 'narr6', 'o Continuation page used'];
+      NARR_FIELDS.forEach((f, i) => setText(f, lines[i] || ''));
+      check('Check Box30', overflow);
+
+      setText('Date', usDate(dateVal));
+      setText('Time', timeVal ? formatAmPm(timeVal) : '');
+      check('Check Box 28', val('cnStaffType') === 'uniformed');
+      check('Check Box29', val('cnStaffType') === 'civilian');
+
+      check('Check Box 22', on('cnAtt1'));  check('Check Box 24', on('cnAtt2'));  check('Check Box 26', on('cnAtt3'));
+      check('Check Box23',  on('cnAtt4'));  check('Check Box25',  on('cnAtt5'));  check('Check Box27',  on('cnAtt6'));
+
+      check('Check Box6',  on('cnAct1'));
+      check('Check Box7',  on('cnAct2'));
+      check('Check Box8',  on('cnAct3'));  setText('o DormBunk Restrictions', on('cnAct3') ? val('cnAct3Hrs') : '');
+      check('Check Box9',  on('cnAct4'));  setText('o Tablet Restriction',    on('cnAct4') ? val('cnAct4Hrs') : '');
+      check('Check Box10', on('cnAct5'));  setText('o Commissary Restriction on date', on('cnAct5') ? usDate(val('cnAct5Date')) : '');
+      check('Check Box11', on('cnAct6'));  setText('o Other', on('cnAct6') ? val('cnAct6Text') : '');
+
+      check('Check Box12', on('cnRec1'));  check('Check Box13', on('cnRec2'));  check('Check Box14', on('cnRec3'));
+      check('Check Box15', on('cnHear1')); check('Check Box16', on('cnHear2'));
+      check('Check Box17', on('cnHear3')); setText('o Inmate moved to', on('cnHear3') ? val('cnHear3Loc') : '');
+      check('Check Box21', on('cnFileCharges'));
+
+      setText('Date_2', usDate(dateVal));
+      setText('Time_2', timeVal ? formatAmPm(timeVal) : '');
+      // Date_4/Time_4 are the inmate's line -- left blank, they sign when served.
+
+      const sigUrl = signatureDataUrl('cnSigPad');
+      if (sigUrl) {
+        const png = await doc.embedPng(sigUrl);
+        const page = doc.getPage(0);
+        [CN_SIG_STAFF, CN_SIG_DEPUTY].forEach(box => {
+          const scale = Math.min(box.w / png.width, box.h / png.height);
+          page.drawImage(png, { x: box.x, y: box.y, width: png.width * scale, height: png.height * scale });
+        });
+      }
+
+      bytes = await doc.save();
+    } catch (e) {
+      await appAlert("Couldn't fill the conduct notice: " + (e && e.message ? e.message : e));
+      return;
+    }
+
+    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+    const safeName = (name || 'Inmate').replace(/[^a-zA-Z0-9]+/g, '_');
+    const fileName = `ConductNotice_${safeName}_${stamp}.pdf`;
+
+    let savedTo = 'Downloads';
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
+      try {
+        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const w = await fh.createWritable();
+        await w.write(bytes); await w.close();
+        savedTo = handoffDirHandle.name;
+      } catch (e) { savedTo = 'Downloads'; }
+    }
+    if (savedTo === 'Downloads') {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      link.download = fileName;
+      document.body.appendChild(link); link.click(); document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    conductNotices.push({
+      at: dateVal ? new Date(dateVal + 'T' + (timeVal || '00:00')).getTime() : Date.now(),
+      key: vioInmateKey(so, name), name: name, so: so,
+      loc: val('cnIncLoc'), codes: cnPicked.slice(), file: fileName
+    });
+    cnPicked.forEach(c => { vioUses[c] = (vioUses[c] || 0) + 1; });
+    saveViolations();
+    renderViolationPanel();
+
+    log.push({ type: 'event', time: new Date(),
+      text: `CONDUCT NOTICE WRITTEN: ${name}${so ? ' (SO# ' + so + ')' : ''} -- ${cnPicked.join(', ')}` });
+    renderLog(); saveState();
+
+    const url = signatureDataUrl('cnSigPad');
+    if (document.getElementById('cnSigRemember').checked && url) storedSignature(url).catch(() => {});
+
+    closeConductNotice();
+    await appAlert(`Conduct notice saved to ${savedTo} as ${fileName}.` +
+      (overflow ? '\n\nThe narrative ran past seven lines, so "Continuation page used" is ticked -- carry the rest onto a second sheet.' : ''));
   }
 
   window.handleArchibusClick = async function() {
@@ -4753,6 +5330,7 @@
     loadAlarmVolume();
     loadAutoBackupPref();
     loadSupply();
+    loadViolations();
     initHandoffUI();
     loadMovementLog();
     loadActiveEscorts();
@@ -4767,6 +5345,7 @@
     populateVisitDropdown();
     renderActiveEscorts();
     renderSupply();
+    renderViolationPanel();
 
     tick();
     if (isOnRound || deadline) startTicker();
