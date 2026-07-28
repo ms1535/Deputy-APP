@@ -522,7 +522,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.17</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.18</div>
 
 </div>
 
@@ -1067,9 +1067,9 @@
     ws.mergeCells('A1:E1');
     writeRow(2, ["RECREATION ACCOUNTABILITY", "", "", "", ""], { bold: true, size: 9, align: 'center' });
     ws.mergeCells('A2:E2');
-    writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", ""], { bold: true, size: 9, align: 'center' });
     ws.mergeCells('A3:E3');
-    writeRow(4, [{ formula: 'TODAY()', result: new Date() }, "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    writeRow(4, [{ formula: 'TODAY()', result: new Date() }, "", "", "", ""], { bold: true, size: 9, align: 'center' });
     ws.getCell('A4').numFmt = 'm/d/yyyy';
     ws.mergeCells('A4:E4');
 
@@ -1133,10 +1133,18 @@
     const KEYWORD_TEXT = { WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)' };
     const KEYWORD_ORDER = ['WM', '2DM', 'NR', 'DIET', 'SP'];
 
-    function nameWithKeywords(name, tags) {
+    // Returns a plain string when the inmate has no tags, or an ExcelJS rich-text value
+    // (name normal weight, tag keywords bold) when they do -- the underlying text is the
+    // same either way, so the CF SEARCH() formulas below still match on it.
+    function nameCellValue(name, tags) {
       if (!tags || tags.length === 0) return name;
       const suffixes = KEYWORD_ORDER.filter(t => tags.includes(t)).map(t => KEYWORD_TEXT[t]);
-      return suffixes.length ? `${name} ${suffixes.join(' ')}` : name;
+      if (suffixes.length === 0) return name;
+      const richText = [{ text: name + ' ', font: { name: XLS_FONT, size: 6 } }];
+      suffixes.forEach((s, i) => {
+        richText.push({ text: s + (i < suffixes.length - 1 ? ' ' : ''), font: { name: XLS_FONT, size: 6, bold: true } });
+      });
+      return { richText };
     }
 
     const podMap = {};
@@ -1146,7 +1154,7 @@
       // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
       // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
       const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
-      podMap[pod][letter] = { so, name: nameWithKeywords(r.name, r.tags) };
+      podMap[pod][letter] = { so, name: nameCellValue(r.name, r.tags) };
     });
 
     // Cells marked down for maintenance in the Cell Tracker show as CLOSED so the
@@ -1178,7 +1186,11 @@
     function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null, fill = null } = {}) {
       const cell = ws.getCell(rowNum, colNum);
       cell.value = value;
-      cell.font = { name: XLS_FONT, size, bold };
+      // Rich-text values (bold tag keywords) carry their own per-run fonts -- setting a
+      // uniform cell.font on top of those would override the bolding.
+      if (!(value && typeof value === 'object' && value.richText)) {
+        cell.font = { name: XLS_FONT, size, bold };
+      }
       if (align) cell.alignment = { horizontal: align };
       if (border) cell.border = border;
       if (fill) cell.fill = fill;
