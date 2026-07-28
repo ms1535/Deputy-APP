@@ -526,7 +526,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.19</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.20</div>
 
 </div>
 
@@ -906,7 +906,13 @@
   // round of the shift has started, matching the paper Inmate Movement Accountability form.
   let movementLog = [];
   let activeEscorts = [];
-  let firstRoundStarted = false;
+  // Whether the shift is actually underway (vs. still doing initial roster setup).
+  // Derived from live timer state rather than a stored flag, so it reads correctly for a
+  // session that was already running before this feature existed, and correctly resets to
+  // false when the timer is cleared for a new shift.
+  function shiftIsUnderway() {
+    return isOnRound || !!deadline || !!lastRoundCompleteTime;
+  }
 
   function loadMovementLog() {
     const savedDate = storageGet('jail_movement_log_date');
@@ -1939,7 +1945,7 @@
       rememberInmateTags(newInmate);
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
 
-      if (firstRoundStarted) {
+      if (shiftIsUnderway()) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
         if (origin && origin.trim()) {
           movementLog.push({ timeIn: fmtHHMM(new Date()), timeOut: '', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: '' });
@@ -1979,7 +1985,7 @@
         renderOfflineCells();
     }
 
-    if (firstRoundStarted) {
+    if (shiftIsUnderway()) {
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`, "", "Log Movement");
       if (destination && destination.trim()) {
         movementLog.push({ timeIn: '', timeOut: fmtHHMM(new Date()), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: '' });
@@ -2718,7 +2724,7 @@
   }
 
   function saveState() {
-    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, firstRoundStarted };
+    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive };
     storageSet('jail_timer_state_final', JSON.stringify(state));
   }
 
@@ -2742,7 +2748,6 @@
       isTraysActive = state.isTraysActive || false;
       isMedsActive = state.isMedsActive || false;
       isCountActive = state.isCountActive || false;
-      firstRoundStarted = state.firstRoundStarted || false;
       
       log = state.log ? state.log.map(e => ({ ...e, time: new Date(e.time) })) : [];
       
@@ -3076,7 +3081,6 @@
       roundHasTrays = false;
       roundHasMeds = false;
       roundHasCount = false;
-      firstRoundStarted = true;
       log.push({ type: 'start', time: now });
     } else {
       isOnRound = false;
@@ -3251,7 +3255,6 @@
 
     log.push({ type: 'handoff', time: handoffTime });
     lastRoundCompleteTime = handoffTime;
-    firstRoundStarted = true;
 
     roundStartTime = handoffTime;
     deadline = calculateSmartDeadline(roundStartTime, handoffTime);
