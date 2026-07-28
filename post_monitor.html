@@ -589,7 +589,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.26</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.27</div>
 
 </div>
 
@@ -2177,6 +2177,7 @@
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
            ${actionsHtml}
+           <button class="action-btn-small" onclick="moveInmateCell('${escapeHTML(r.cell)}')" title="Move to another cell">⇄</button>
            <button class="action-btn-small" onclick="deleteInmate(${realIndex})" title="Remove">🗑️</button>
         </div>
       </div>
@@ -2218,7 +2219,7 @@
       if (shiftIsUnderway()) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
         if (origin && origin.trim()) {
-          movementLog.push({ timeIn: fmtHHMM(new Date()), timeOut: '', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
+          movementLog.push({ timeIn: fmtHHMM(new Date()), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
           saveMovementLog();
         }
       }
@@ -2240,6 +2241,63 @@
     }
   }
 
+  // An in-unit cell change (dirty cell, broken fixture). The unit population doesn't
+  // change, so the head count carries over and both times are the moment of the move.
+  window.moveInmateCell = async function(fromCell) {
+    const inmate = currentRoster.find(r => r.cell === fromCell);
+    if (!inmate) return;
+
+    const destRaw = await appPrompt(`Move ${inmate.name} from cell ${fromCell} to which cell?`, '', 'Move Cell');
+    if (!destRaw || !destRaw.trim()) return;
+    const toCell = normalizeCellId(destRaw.trim());
+    if (!toCell || toCell === fromCell) return;
+
+    const occupant = currentRoster.find(r => r.cell === toCell);
+    if (occupant) { await appAlert(`Cell ${toCell} already has ${occupant.name} in it.`); return; }
+
+    inmate.cell = toCell;
+    currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+    saveRosterData();
+
+    // The destination is now occupied; the vacated cell becomes trackable again.
+    const destIdx = offlineCells.findIndex(c => c.cell === toCell);
+    if (destIdx > -1) offlineCells.splice(destIdx, 1);
+
+    let vacatedStatus = 'EMPTY';
+    if (await appConfirm(`Does cell ${fromCell} need cleaning before it's used again?`, 'Vacated Cell')) {
+      vacatedStatus = 'CLEANING';
+    }
+    if (!offlineCells.find(c => c.cell === fromCell)) {
+      offlineCells.push({ cell: fromCell, status: vacatedStatus, archibus: '' });
+    } else {
+      offlineCells.find(c => c.cell === fromCell).status = vacatedStatus;
+    }
+    offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+    saveOfflineCells();
+    renderOfflineCells();
+
+    // Anything already tracked against the old cell has to follow the inmate.
+    if (recRoundLog[fromCell]) { recRoundLog[toCell] = recRoundLog[fromCell]; delete recRoundLog[fromCell]; saveRecRoundLog(); }
+    activeRec.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
+    saveRecData();
+    activeEscorts.forEach(e => { if (e.cell === fromCell) e.cell = toCell; });
+    saveActiveEscorts();
+
+    if (shiftIsUnderway()) {
+      const t = fmtHHMM(new Date());
+      movementLog.push({ timeIn: t, timeOut: t, destination: `IJM from ${fromCell} to ${toCell}`,
+                         name: inmate.name, cell: toCell, remarks: String(currentRoster.length) });
+      saveMovementLog();
+    }
+
+    log.push({ type: 'event', text: `IN-UNIT MOVE: ${inmate.name} from ${fromCell} to ${toCell}`, time: new Date() });
+    renderLog();
+    saveState();
+    filterRoster();
+    populateVisitDropdown();
+    renderRecTracker();
+  }
+
   window.deleteInmate = async function(index) {
     const removedCell = currentRoster[index].cell;
     const removedName = currentRoster[index].name;
@@ -2258,7 +2316,7 @@
     if (shiftIsUnderway()) {
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`, "", "Log Movement");
       if (destination && destination.trim()) {
-        movementLog.push({ timeIn: '', timeOut: fmtHHMM(new Date()), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
+        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date()), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
         saveMovementLog();
       }
     }
@@ -3059,10 +3117,14 @@
       return `${timeStr} - [${post}] Shift handoff received; previous shift's last round noted at this time.`;
     }
     if (entry.type === 'complete') {
-      let corePhrase = "Round completed, all secure";
-      if (entry.hadCount) corePhrase = "Headcount completed + Round";
-      else if (entry.hadMeds) corePhrase = "Med pass completed + Round";
-      else if (entry.hadTrays) corePhrase = "Tray pass completed with floor cards + Round";
+      // A round can carry several activities at once -- name all of them, not just one.
+      const done = [];
+      if (entry.hadCount) done.push("Headcount");
+      if (entry.hadMeds) done.push("Med pass");
+      if (entry.hadTrays) done.push("Tray pass with floor cards");
+      let corePhrase = done.length
+        ? `${done.join(" + ")} completed + Round`
+        : "Round completed, all secure";
       
       if (entry.manualNote) corePhrase += ` (manual entry: ${entry.manualNote})`;
       else if (entry.isManual) corePhrase += ` (manual entry - logged after the fact)`;
@@ -3096,10 +3158,11 @@
       else if (entry.type === 'start') shortLabel = "Round Initiated";
       else if (entry.type === 'handoff') shortLabel = "Shift Handoff Received";
       else if (entry.type === 'complete') {
-        if (entry.hadCount) shortLabel = "Headcount + Round Finished";
-        else if (entry.hadMeds) shortLabel = "Med Pass + Round Finished";
-        else if (entry.hadTrays) shortLabel = "Tray Pass + Round Finished";
-        else shortLabel = "Routine Round Finished";
+        const parts = [];
+        if (entry.hadCount) parts.push("Headcount");
+        if (entry.hadMeds) parts.push("Med Pass");
+        if (entry.hadTrays) parts.push("Tray Pass");
+        shortLabel = parts.length ? parts.join(" + ") + " + Round Finished" : "Routine Round Finished";
       }
       return `<div class="log-item" onclick="loadHistoricalText(${idx})">
         <span><b>${timeStr}</b> - ${shortLabel}</span>
@@ -3112,15 +3175,15 @@
   // starts first opens the round, and the round only closes once the last one finishes.
   const ROUND_ACTIVITIES = {
     TRAYS: { btnId: 'btnTrays', idle: '🍱 Trays', busy: '✅ FIN TRAYS',
-             startLog: 'TRAYS ON POST, TRAY PASS STARTED',
+             startLog: 'TRAYS ON POST, TRAY PASS STARTED', endLog: 'TRAY PASS COMPLETED',
              get active() { return isTraysActive; }, set active(v) { isTraysActive = v; },
              set had(v) { roundHasTrays = v; } },
     MEDS:  { btnId: 'btnNurse', idle: '💊 Meds', busy: '✅ FIN MEDS',
-             startLog: 'NURSE ON POST FOR MED PASS, MED PASS STARTED',
+             startLog: 'NURSE ON POST FOR MED PASS, MED PASS STARTED', endLog: 'MED PASS COMPLETED',
              get active() { return isMedsActive; }, set active(v) { isMedsActive = v; },
              set had(v) { roundHasMeds = v; } },
     COUNT: { btnId: 'btnCount', idle: '📋 Count', busy: '✅ FIN COUNT',
-             startLog: 'HEADCOUNT STARTED',
+             startLog: 'HEADCOUNT STARTED', endLog: 'HEADCOUNT COMPLETED',
              get active() { return isCountActive; }, set active(v) { isCountActive = v; },
              set had(v) { roundHasCount = v; } }
   };
@@ -3159,6 +3222,7 @@
           act.active = false;
           btn.textContent = act.idle;
           btn.style.background = ""; btn.style.color = "";
+          log.push({ type: 'event', text: act.endLog, time: now });
           // Only close the round once nothing else is still on the floor -- otherwise
           // finishing one activity would end the round and clear the others' buttons.
           if (isOnRound && !otherActivityStillRunning(type)) {
