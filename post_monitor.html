@@ -633,7 +633,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.31</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.32</div>
 
 </div>
 
@@ -652,7 +652,11 @@
       <div class="cs-field"><label>Deputies (one per line, up to 4)</label><textarea id="csDeputies" placeholder="Dep. Smith #402"></textarea></div>
 
       <div class="cs-field">
-        <label>Condition — everything starts Good, mark only the exceptions</label>
+        <label style="display:flex; align-items:center; gap:8px;">
+          <span style="flex:1;">Condition — everything starts Good, mark only the exceptions</span>
+          <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="resetCellSearchItems()">Reset all to Good</button>
+        </label>
+        <div style="font-size:10px; color:var(--muted);" id="csNaNote"></div>
         <div class="cs-items" id="csItems"></div>
       </div>
 
@@ -3525,6 +3529,34 @@
   const CS_STATES = [['good','GOOD'], ['fair','FAIR'], ['poor','POOR'], ['na','N/A']];
   let csState = [];
 
+  // Items marked N/A are a fact about the housing unit (no washer, no roll-up doors),
+  // not about the cell being searched, so they carry over to the next search. Fair/Poor
+  // deliberately do not -- those are findings that have to be re-observed each time.
+  const CS_NA_KEY = 'jail_cellsearch_na';
+  function loadNaDefaults() {
+    try {
+      const saved = JSON.parse(storageGet(CS_NA_KEY) || '[]');
+      return Array.isArray(saved) ? saved.filter(i => Number.isInteger(i) && i >= 0 && i < CS_ITEMS.length) : [];
+    } catch (e) { return []; }
+  }
+  function saveNaDefaults() {
+    const na = csState.map((st, i) => st.v === 'na' ? i : null).filter(i => i !== null);
+    storageSet(CS_NA_KEY, JSON.stringify(na));
+  }
+
+  window.resetCellSearchItems = function() {
+    csState = CS_ITEMS.map(() => ({ v: 'good', c: '' }));
+    renderCellSearchItems();
+    updateNaNote();
+  }
+
+  function updateNaNote() {
+    const el = document.getElementById('csNaNote');
+    if (!el) return;
+    const n = csState.filter(st => st.v === 'na').length;
+    el.textContent = n ? `${n} item${n === 1 ? '' : 's'} marked N/A \u2014 remembered for the next search.` : '';
+  }
+
   function renderCellSearchItems() {
     const box = document.getElementById('csItems');
     box.innerHTML = CS_ITEMS.map((name, i) => `
@@ -3542,6 +3574,7 @@
   window.setCsState = function(i, v) {
     csState[i].v = v;
     renderCellSearchItems();
+    updateNaNote();
   }
 
 
@@ -3626,7 +3659,8 @@
   }
 
   window.openCellSearch = async function(prefillCell) {
-    csState = CS_ITEMS.map(() => ({ v: 'good', c: '' }));
+    const naDefaults = loadNaDefaults();
+    csState = CS_ITEMS.map((_, i) => ({ v: naDefaults.includes(i) ? 'na' : 'good', c: '' }));
     const now = new Date();
     document.getElementById('csLocation').value =
       [postInput.value, prefillCell ? 'Cell ' + prefillCell : ''].filter(Boolean).join(' ');
@@ -3641,6 +3675,7 @@
     document.getElementById('csAction').value = '';
     document.getElementById('csFunction').value = 'Search';
     renderCellSearchItems();
+    updateNaNote();
     document.getElementById('cellSearchOverlay').classList.add('open');
     // Sized from the laid-out canvas, so this has to happen after it's visible.
     initSignaturePad();
@@ -3805,6 +3840,8 @@
       text: `CELL ${fn.toUpperCase()} CONDUCTED: ${loc}${flagged.length ? ' -- ' + flagged.join('; ') : ' -- all conditions good'}` });
     if (cellOnly) { searchHistory.push({ cell: cellOnly, timestamp: Date.now() }); saveSearches(); }
     renderLog(); saveState();
+
+    saveNaDefaults();
 
     const url = signatureDataUrl();
     if (document.getElementById('csSigRemember').checked && url) storedSignature(url).catch(() => {});
