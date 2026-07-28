@@ -524,6 +524,17 @@
     </select>
   </div>
 
+  <div class="interval-row sidebar-col" id="handoffRow" style="display:none;">
+    <label>Shift Handoff Folder</label>
+    <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+      <span id="handoffStatus" style="font-size:10px; color:var(--muted);">Not linked</span>
+      <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="linkHandoffFolder()">Link</button>
+    </div>
+  </div>
+  <div class="alert-style-caption sidebar-col" id="handoffCaption" style="display:none; color:var(--muted);">
+    Point this at your unit's folder on the county share so the next shift picks up where you left off.
+  </div>
+
   <div class="interval-row sidebar-col">
     <label>Auto-Backup at Shift End</label>
     <select id="autoBackupToggle" class="custom-select">
@@ -540,6 +551,12 @@
     </div>
   </div>
   <div class="alert-style-caption sidebar-col" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+  <div class="log-empty full-span" id="handoffPrompt" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
+    <span id="handoffPromptText"></span>
+    <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px; background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="loadHandoff()">Pick Up Shift</button>
+    <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:4px;" onclick="dismissHandoffPrompt()">Dismiss</button>
+  </div>
 
   <div class="log-empty full-span" id="storageAlert" style="display:none; background:#3a1515; border:1px solid var(--over); color:var(--over); padding:8px 10px; border-radius:8px; font-weight:700; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
@@ -576,6 +593,7 @@
       <div class="util-row">
         <button class="util-link excel-btn" id="exportBtn">📊 Export CSV</button>
         <button class="util-link backup-btn" onclick="exportFullBackup()" title="Download complete app memory state">💾 Backup</button>
+        <button class="util-link backup-btn" id="handoffSaveBtn" style="display:none;" onclick="saveHandoff(false)" title="Save shift state to the shared folder for the next deputy">🔁 Save Handoff</button>
         <button class="util-link restore-btn" onclick="importFullBackup()" title="Restore app state from backup file">📂 Restore</button>
         <button class="util-link clear-btn" id="clearBtn">Reset Shift</button>
         <button class="util-link clear-btn" onclick="factoryReset()" title="Wipe everything and start over as a brand-new install">🧹 Start Fresh</button>
@@ -589,7 +607,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.27</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.28</div>
 
 </div>
 
@@ -938,8 +956,175 @@
     const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
     const stamp = shiftEnd.toISOString().split('T')[0];
     downloadBackup(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
+    saveHandoff(true);
     log.push({ type: 'event', text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED', time: new Date() });
     renderLog();
+  }
+
+
+  // ==========================================
+  // SHIFT HANDOFF VIA SHARED FOLDER
+  // ==========================================
+  // Saved data lives in the browser profile, which is per Windows login -- so on a shared
+  // post computer the next deputy signs in to an empty app. Linking the unit's folder on
+  // the county share lets a shift write its state there and the next one pick it up.
+  // Needs the File System Access API (Chrome/Edge); where it's unavailable the manual
+  // Backup/Restore buttons remain the fallback.
+  const HANDOFF_SUPPORTED = typeof window.showDirectoryPicker === 'function';
+  let handoffDirHandle = null;
+
+  // Deliberately a fixed name, not one built from the post: the incoming deputy opens a
+  // blank app with no post set yet, so a post-derived name would never be found. Each
+  // housing unit has its own folder on the share, so the unit is implied by the folder.
+  const HANDOFF_FILE = 'PostMonitor_Handoff.json';
+  function handoffFileName() { return HANDOFF_FILE; }
+
+  // Directory handles can't be JSON-stringified, so they go in IndexedDB rather than
+  // localStorage -- and deliberately survive "Start Fresh", which only clears app keys.
+  function handoffDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open('post_monitor_handoff', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('handles');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function storeDirHandle(handle) {
+    const db = await handoffDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('handles', 'readwrite');
+      tx.objectStore('handles').put(handle, 'dir');
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+    });
+  }
+  async function readDirHandle() {
+    const db = await handoffDB();
+    return new Promise((res) => {
+      const tx = db.transaction('handles', 'readonly');
+      const rq = tx.objectStore('handles').get('dir');
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    });
+  }
+
+  async function handoffPermission(handle, write) {
+    if (!handle) return false;
+    const opts = { mode: write ? 'readwrite' : 'read' };
+    try {
+      if ((await handle.queryPermission(opts)) === 'granted') return true;
+      return (await handle.requestPermission(opts)) === 'granted';
+    } catch (e) { return false; }
+  }
+
+  function setHandoffStatus(text) {
+    const el = document.getElementById('handoffStatus');
+    if (el) el.textContent = text;
+  }
+
+  window.linkHandoffFolder = async function() {
+    if (!HANDOFF_SUPPORTED) { await appAlert("This browser can't link a folder. Use the Backup and Restore buttons instead."); return; }
+    try {
+      const handle = await window.showDirectoryPicker({ id: 'postMonitorHandoff', mode: 'readwrite' });
+      handoffDirHandle = handle;
+      setHandoffStatus(handle.name);
+      // Remembering the folder across sessions is a nicety -- if IndexedDB is unavailable
+      // the link still works for now, it just has to be re-picked next time.
+      try { await storeDirHandle(handle); } catch (e) { console.warn('Could not remember handoff folder', e); }
+      await appAlert(`Linked to "${handle.name}". Your shift state will be saved there at shift end, and the next deputy will be offered it when they open the app on this computer.`);
+    } catch (e) {
+      if (e && e.name !== 'AbortError') await appAlert("Couldn't link that folder: " + (e && e.message ? e.message : e));
+    }
+  }
+
+  async function saveHandoff(silent) {
+    if (!handoffDirHandle) return false;
+    if (!(await handoffPermission(handoffDirHandle, true))) return false;
+    try {
+      const payload = buildBackupPayload();
+      payload.handoff = {
+        savedAt: new Date().toISOString(),
+        savedBy: officerInput.value || 'Unknown',
+        post: postInput.value || 'Unit'
+      };
+      const fh = await handoffDirHandle.getFileHandle(handoffFileName(), { create: true });
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify(payload, null, 2));
+      await w.close();
+      if (!silent) await appAlert(`Shift state saved to ${handoffDirHandle.name}. The next deputy will be offered it when they open the app.`);
+      return true;
+    } catch (e) {
+      if (!silent) await appAlert("Couldn't write the handoff file: " + (e && e.message ? e.message : e));
+      return false;
+    }
+  }
+
+  async function readHandoffPayload() {
+    if (!handoffDirHandle) return null;
+    try {
+      const fh = await handoffDirHandle.getFileHandle(handoffFileName());
+      const text = await (await fh.getFile()).text();
+      const parsed = JSON.parse(text);
+      return (parsed && parsed.data) ? parsed : null;
+    } catch (e) { return null; }   // no file yet is the normal first-run case
+  }
+
+  window.dismissHandoffPrompt = function() {
+    document.getElementById('handoffPrompt').style.display = 'none';
+    if (pendingHandoff && pendingHandoff.handoff) {
+      storageSet('jail_handoff_seen', pendingHandoff.handoff.savedAt);
+    }
+    pendingHandoff = null;
+  }
+
+  let pendingHandoff = null;
+  window.loadHandoff = async function() {
+    const payload = pendingHandoff || await readHandoffPayload();
+    if (!payload) { await appAlert("No handoff file found in the linked folder."); return; }
+    const meta = payload.handoff || {};
+    const when = meta.savedAt ? new Date(meta.savedAt).toLocaleString() : 'an earlier shift';
+    if (!(await appConfirm(`Pick up the shift saved ${when}${meta.savedBy ? ' by ' + meta.savedBy : ''}? Anything currently in this app will be replaced.`, "Pick Up Shift", true))) return;
+
+    appStorageKeys().forEach(k => localStorage.removeItem(k));
+    Object.entries(payload.data).forEach(([k, v]) => { if (v != null) storageSet(k, v); });
+    if (meta.savedAt) storageSet('jail_handoff_seen', meta.savedAt);
+    await appAlert("Shift picked up. Reloading...");
+    location.reload();
+  }
+
+  // On startup, offer the handoff only if the shared folder holds a state we haven't
+  // already taken -- so it appears for the incoming shift and not on every reload.
+  async function checkForHandoff() {
+    if (!HANDOFF_SUPPORTED) return;
+    if (!handoffDirHandle) handoffDirHandle = await readDirHandle();
+    if (!handoffDirHandle) return;
+    setHandoffStatus(handoffDirHandle.name);
+    // Permission can't be requested without a click, so only auto-peek when already granted.
+    let opts = { mode: 'read' };
+    let granted = false;
+    try { granted = (await handoffDirHandle.queryPermission(opts)) === 'granted'; } catch (e) { granted = false; }
+    if (!granted) {
+      setHandoffStatus(handoffDirHandle.name + ' (click Link to re-allow)');
+      return;
+    }
+    const payload = await readHandoffPayload();
+    if (!payload || !payload.handoff) return;
+    if (storageGet('jail_handoff_seen') === payload.handoff.savedAt) return;
+    pendingHandoff = payload;
+    const meta = payload.handoff;
+    document.getElementById('handoffPromptText').textContent =
+      `\u21bb Previous shift state available -- saved ${new Date(meta.savedAt).toLocaleString()}${meta.savedBy ? ' by ' + meta.savedBy : ''}.`;
+    document.getElementById('handoffPrompt').style.display = 'block';
+  }
+
+  function initHandoffUI() {
+    const row = document.getElementById('handoffRow');
+    const cap = document.getElementById('handoffCaption');
+    if (HANDOFF_SUPPORTED) {
+      row.style.display = 'flex';
+      cap.style.display = 'block';
+      document.getElementById('handoffSaveBtn').style.display = 'inline-block';
+    }
+    checkForHandoff();
   }
 
   // ==========================================
@@ -3801,6 +3986,7 @@
     loadAlertStyle();
     loadAlarmVolume();
     loadAutoBackupPref();
+    initHandoffUI();
     loadMovementLog();
     loadActiveEscorts();
 
