@@ -526,7 +526,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.20</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.21</div>
 
 </div>
 
@@ -1139,6 +1139,19 @@
     await downloadWorkbook(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
   }
 
+  // The two deputies on the floor. Handles either entry style: one name in each of the
+  // ACO/BCO fields, or both in a single field the way the ACO placeholder suggests
+  // ("Simms/Payne"), so the movement sheet fills in correctly without re-typing.
+  function onDutyNames() {
+    const aco = (acoNameInput.value || '').trim();
+    const bco = (bcoNameInput.value || '').trim();
+    if (aco && bco) return [aco, bco];
+    const combined = aco || bco;
+    const parts = combined.split(/\s*[\/,&]\s*|\s+and\s+/i).filter(Boolean);
+    if (parts.length >= 2) return [parts[0], parts[1]];
+    return [combined, ''];
+  }
+
   // Matches the paper "SHR-CC-25 Inmate Movement Accountability" form: a 3-shift duty
   // block up top, then a 25-row movement log (Time In/Out, Destination, Name, Cell, Remarks).
   window.exportMovementSheetXLSX = async function() {
@@ -1158,8 +1171,7 @@
     }
 
     const post = postInput.value || "Unit";
-    const acoName = acoNameInput.value || "";
-    const bcoName = bcoNameInput.value || "";
+    const [onDuty1, onDuty2] = onDutyNames();
     const todayStr = new Date().toLocaleDateString('en-US');
     const onDutyCount = currentRoster.length;
 
@@ -1177,9 +1189,9 @@
     ws.mergeCells('A5:B5'); ws.mergeCells('C5:D5'); ws.mergeCells('E5:F5');
     writeRow(6, [`Date: ${todayStr}`, "", "Date:", "", "Date:", ""], { bold: true, size: 10, align: 'center' });
     ws.mergeCells('A6:B6'); ws.mergeCells('C6:D6'); ws.mergeCells('E6:F6');
-    writeRow(7, [`On Duty 1. ${acoName}`, "", "On Duty 1.", "", "On Duty 1.", ""], { bold: true, size: 10, align: 'center' });
+    writeRow(7, [`On Duty 1. ${onDuty1}`, "", "On Duty 1.", "", "On Duty 1.", ""], { bold: true, size: 10, align: 'center' });
     ws.mergeCells('A7:B7'); ws.mergeCells('C7:D7'); ws.mergeCells('E7:F7');
-    writeRow(8, [`On Duty 2. ${bcoName}`, "", "On Duty 2.", "", "On Duty 2.", ""], { bold: true, size: 10, align: 'center' });
+    writeRow(8, [`On Duty 2. ${onDuty2}`, "", "On Duty 2.", "", "On Duty 2.", ""], { bold: true, size: 10, align: 'center' });
     ws.mergeCells('A8:B8'); ws.mergeCells('C8:D8'); ws.mergeCells('E8:F8');
     writeRow(9, [`Floor Count on Duty ${onDutyCount}\nFloor Count off Duty ____`, "", "Floor Count on Duty ____\nFloor Count off Duty ____", "", "Floor Count on Duty ____\nFloor Count off Duty ____", ""], { bold: true, size: 10, align: 'center', wrap: true });
     ws.mergeCells('A9:B9'); ws.mergeCells('C9:D9'); ws.mergeCells('E9:F9');
