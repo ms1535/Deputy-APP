@@ -633,7 +633,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.32</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.33</div>
 
 </div>
 
@@ -1561,7 +1561,12 @@
     }
 
     const post = postInput.value || "Unit";
-    const [acoName, bcoName] = onDutyNames();
+    // Both deputies work the same shift, so their names go together in that shift's slot
+    // rather than being split one per slot -- ACO for days, BCO for afternoons.
+    const dutyNames = (dutyNamesInput.value || '').trim();
+    const onBco = currentShiftColumn() === 2;
+    const acoName = onBco ? '' : dutyNames;
+    const bcoName = onBco ? dutyNames : '';
 
     writeRow(1, ["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", ""], { bold: true, size: 10, align: 'center' });
     ws.mergeCells('A1:E1');
