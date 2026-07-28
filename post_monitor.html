@@ -268,6 +268,10 @@
   .cs-state.on[data-v="na"]   { background: #22292f; color: var(--text); border-color: var(--muted); }
   .cs-comment { grid-column: 1 / -1; display: none; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 5px 8px; border-radius: 4px; font-size: 11px; font-family: inherit; }
   .cs-comment.show { display: block; }
+  .cs-sig-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .cs-sig-pad { background: #fff; border: 1px solid var(--panel-edge); border-radius: 6px; touch-action: none; cursor: crosshair; width: 100%; height: 90px; display: block; }
+  .cs-sig-row { display: flex; gap: 8px; align-items: center; }
+  .cs-sig-hint { font-size: 10px; color: var(--muted); flex: 1; }
   .cs-actions { padding: 12px 16px; border-top: 1px solid var(--panel-edge); display: flex; gap: 8px; justify-content: flex-end; }
   @media (max-width: 560px) { .cs-grid { grid-template-columns: 1fr; } }
   /* IN-APP MODAL (replaces native alert/confirm/prompt) */
@@ -373,12 +377,8 @@
       <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Target rotation: 120 mins. Shows projected real-time completion.</div>
       <div class="profile-panel" style="padding:0; margin-bottom:8px;">
         <div class="profile-group">
-          <label>ACO Name</label>
-          <input type="text" id="acoNameInput" placeholder="e.g., Simms/Payne" oninput="saveAcoBcoDebounced()">
-        </div>
-        <div class="profile-group">
-          <label>BCO Name</label>
-          <input type="text" id="bcoNameInput" placeholder="e.g., Deputy Name" oninput="saveAcoBcoDebounced()">
+          <label>Deputies on Duty</label>
+          <input type="text" id="dutyNamesInput" placeholder="e.g., Simms/Payne" oninput="saveAcoBcoDebounced()">
         </div>
       </div>
       <div style="display:flex; gap:8px; margin-bottom:8px;">
@@ -633,7 +633,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.30</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.31</div>
 
 </div>
 
@@ -658,6 +658,18 @@
 
       <div class="cs-field"><label>Description of Articles Found During Search / Inspection</label><textarea id="csArticles" placeholder="No contraband located."></textarea></div>
       <div class="cs-field"><label>Warning / Action Taken</label><textarea id="csAction"></textarea></div>
+
+      <div class="cs-field cs-sig-wrap">
+        <label>Reporting Deputy Signature</label>
+        <canvas class="cs-sig-pad" id="csSigPad"></canvas>
+        <div class="cs-sig-row">
+          <span class="cs-sig-hint">Sign above with a finger or mouse. The supervisor line is left blank to sign after printing.</span>
+          <label style="font-size:10px; color:var(--muted); display:flex; align-items:center; gap:4px; white-space:nowrap;">
+            <input type="checkbox" id="csSigRemember" checked> Remember
+          </label>
+          <button type="button" class="modal-btn" style="padding:5px 10px;" onclick="clearSignature()">Clear</button>
+        </div>
+      </div>
     </div>
     <div class="cs-actions">
       <button class="modal-btn" onclick="closeCellSearch()">Cancel</button>
@@ -1450,18 +1462,23 @@
   }
 
   // ACO / BCO header names
-  const acoNameInput = document.getElementById('acoNameInput');
-  const bcoNameInput = document.getElementById('bcoNameInput');
+  const dutyNamesInput = document.getElementById('dutyNamesInput');
   let acoBcoTimeout = null;
   window.saveAcoBcoDebounced = function() {
     clearTimeout(acoBcoTimeout);
     acoBcoTimeout = setTimeout(() => {
-      storageSet('jail_aco_bco_names', JSON.stringify({ aco: acoNameInput.value, bco: bcoNameInput.value }));
+      storageSet('jail_aco_bco_names', JSON.stringify({ names: dutyNamesInput.value }));
     }, 400);
   }
   function loadAcoBco() {
     const saved = storageGet('jail_aco_bco_names');
-    if (saved) { try { const v = JSON.parse(saved); acoNameInput.value = v.aco || ''; bcoNameInput.value = v.bco || ''; } catch(e) {} }
+    if (saved) {
+      try {
+        const v = JSON.parse(saved);
+        // Older saves held separate aco/bco fields; fold them into the single box.
+        dutyNamesInput.value = v.names != null ? v.names : [v.aco, v.bco].filter(Boolean).join('/');
+      } catch(e) {}
+    }
   }
 
   // Splits a cell id like "1A" or "01-A" into { pod: "1", letter: "A" } for grouping in the export.
@@ -1540,8 +1557,7 @@
     }
 
     const post = postInput.value || "Unit";
-    const acoName = acoNameInput.value || "";
-    const bcoName = bcoNameInput.value || "";
+    const [acoName, bcoName] = onDutyNames();
 
     writeRow(1, ["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", ""], { bold: true, size: 10, align: 'center' });
     ws.mergeCells('A1:E1');
@@ -1591,10 +1607,7 @@
   // ACO/BCO fields, or both in a single field the way the ACO placeholder suggests
   // ("Simms/Payne"), so the movement sheet fills in correctly without re-typing.
   function onDutyNames() {
-    const aco = (acoNameInput.value || '').trim();
-    const bco = (bcoNameInput.value || '').trim();
-    if (aco && bco) return [aco, bco];
-    const combined = aco || bco;
+    const combined = (dutyNamesInput.value || '').trim();
     const parts = combined.split(/\s*[\/,&]\s*|\s+and\s+/i).filter(Boolean);
     if (parts.length >= 2) return [parts[0], parts[1]];
     return [combined, ''];
@@ -2546,7 +2559,7 @@
 
     if (shiftIsUnderway()) {
       const t = fmtHHMM(new Date());
-      movementLog.push({ timeIn: t, timeOut: t, destination: `IJM from ${fromCell} to ${toCell}`,
+      movementLog.push({ timeIn: t, timeOut: t, destination: `IFM from ${fromCell} to ${toCell}`,
                          name: inmate.name, cell: toCell, remarks: String(currentRoster.length) });
       saveMovementLog();
     }
@@ -3531,6 +3544,87 @@
     renderCellSearchItems();
   }
 
+
+  // ---- Reporting deputy signature ---------------------------------------------------
+  // The form has no signature form-field, just a printed line, so the drawn signature is
+  // stamped onto the page as an image at that line's coordinates.
+  const SIG_BOX = { x: 225, y: 78, w: 170, h: 28 };   // PDF points, origin bottom-left
+  let sigCtx = null, sigDrawing = false, sigHasInk = false;
+
+  function initSignaturePad() {
+    const c = document.getElementById('csSigPad');
+    if (!c) return;
+    // Match the backing store to the displayed size so strokes aren't stretched.
+    const r = c.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(1, Math.round(r.width * dpr));
+    c.height = Math.max(1, Math.round(r.height * dpr));
+    sigCtx = c.getContext('2d');
+    sigCtx.scale(dpr, dpr);
+    sigCtx.lineWidth = 2;
+    sigCtx.lineCap = 'round';
+    sigCtx.lineJoin = 'round';
+    sigCtx.strokeStyle = '#101418';
+    sigCtx.clearRect(0, 0, c.width, c.height);
+    sigHasInk = false;
+
+    const pos = (e) => {
+      const b = c.getBoundingClientRect();
+      const p = e.touches ? e.touches[0] : e;
+      return { x: p.clientX - b.left, y: p.clientY - b.top };
+    };
+    const start = (e) => { e.preventDefault(); sigDrawing = true; const p = pos(e); sigCtx.beginPath(); sigCtx.moveTo(p.x, p.y); };
+    const move = (e) => { if (!sigDrawing) return; e.preventDefault(); const p = pos(e); sigCtx.lineTo(p.x, p.y); sigCtx.stroke(); sigHasInk = true; };
+    const end = () => { sigDrawing = false; };
+
+    c.onpointerdown = start; c.onpointermove = move;
+    c.onpointerup = end; c.onpointerleave = end; c.onpointercancel = end;
+  }
+
+  window.clearSignature = function() {
+    const c = document.getElementById('csSigPad');
+    if (!c || !sigCtx) return;
+    sigCtx.clearRect(0, 0, c.width, c.height);
+    sigHasInk = false;
+  }
+
+  function signatureDataUrl() {
+    const c = document.getElementById('csSigPad');
+    return (c && sigHasInk) ? c.toDataURL('image/png') : null;
+  }
+
+  async function storedSignature(dataUrl) {
+    const db = await handoffDB();
+    if (dataUrl !== undefined) {
+      await new Promise((res, rej) => {
+        const tx = db.transaction('handles', 'readwrite');
+        const st = tx.objectStore('handles');
+        if (dataUrl === null) st.delete('signature'); else st.put(dataUrl, 'signature');
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+      return dataUrl;
+    }
+    return new Promise((res) => {
+      const tx = db.transaction('handles', 'readonly');
+      const rq = tx.objectStore('handles').get('signature');
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    });
+  }
+
+  async function loadSavedSignature() {
+    const saved = await storedSignature().catch(() => null);
+    if (!saved) return;
+    const c = document.getElementById('csSigPad');
+    const img = new Image();
+    img.onload = () => {
+      const r = c.getBoundingClientRect();
+      sigCtx.drawImage(img, 0, 0, r.width, r.height);
+      sigHasInk = true;
+    };
+    img.src = saved;
+  }
+
   window.openCellSearch = async function(prefillCell) {
     csState = CS_ITEMS.map(() => ({ v: 'good', c: '' }));
     const now = new Date();
@@ -3548,6 +3642,10 @@
     document.getElementById('csFunction').value = 'Search';
     renderCellSearchItems();
     document.getElementById('cellSearchOverlay').classList.add('open');
+    // Sized from the laid-out canvas, so this has to happen after it's visible.
+    initSignaturePad();
+    document.getElementById('csSigRemember').checked = true;
+    loadSavedSignature();
   }
 
   window.closeCellSearch = function() {
@@ -3658,6 +3756,17 @@
       wrap(document.getElementById('csArticles').value, 'Description of Articles Found During SearchInspection', 3);
       wrap(document.getElementById('csAction').value, 'WarningAction Taken', 2);
 
+      const sigUrl = signatureDataUrl();
+      if (sigUrl) {
+        const png = await doc.embedPng(sigUrl);
+        // Fit inside the signature line's box without distorting the strokes.
+        const scale = Math.min(SIG_BOX.w / png.width, SIG_BOX.h / png.height);
+        doc.getPage(0).drawImage(png, {
+          x: SIG_BOX.x, y: SIG_BOX.y,
+          width: png.width * scale, height: png.height * scale
+        });
+      }
+
       bytes = await doc.save();
     } catch (e) {
       await appAlert("Couldn't fill the form: " + (e && e.message ? e.message : e));
@@ -3696,6 +3805,10 @@
       text: `CELL ${fn.toUpperCase()} CONDUCTED: ${loc}${flagged.length ? ' -- ' + flagged.join('; ') : ' -- all conditions good'}` });
     if (cellOnly) { searchHistory.push({ cell: cellOnly, timestamp: Date.now() }); saveSearches(); }
     renderLog(); saveState();
+
+    const url = signatureDataUrl();
+    if (document.getElementById('csSigRemember').checked && url) storedSignature(url).catch(() => {});
+    else if (!document.getElementById('csSigRemember').checked) storedSignature(null).catch(() => {});
 
     closeCellSearch();
     await appAlert(`Completed ${fn.toLowerCase()} form saved to ${savedTo} as ${fileName}.`);
