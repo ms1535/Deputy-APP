@@ -525,6 +525,14 @@
   </div>
 
   <div class="interval-row sidebar-col">
+    <label>Auto-Backup at Shift End</label>
+    <select id="autoBackupToggle" class="custom-select">
+      <option value="on" selected>On (Recommended)</option>
+      <option value="off">Off</option>
+    </select>
+  </div>
+
+  <div class="interval-row sidebar-col">
     <label>Alarm Volume</label>
     <div style="display:flex; align-items:center; gap:8px; flex:1;">
       <input type="range" id="alarmVolumeInput" min="0" max="100" value="100" style="flex:1;">
@@ -532,6 +540,8 @@
     </div>
   </div>
   <div class="alert-style-caption sidebar-col" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+  <div class="log-empty full-span" id="storageAlert" style="display:none; background:#3a1515; border:1px solid var(--over); color:var(--over); padding:8px 10px; border-radius:8px; font-weight:700; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
@@ -579,7 +589,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.25</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.26</div>
 
 </div>
 
@@ -778,7 +788,29 @@
   // 3. LOCAL STORAGE HELPERS
   // ==========================================
   function storageGet(key) { return localStorage.getItem(key); }
-  function storageSet(key, value) { localStorage.setItem(key, value); }
+
+  // Browser storage is finite and setItem throws once it's full. Unguarded, a full quota
+  // would silently stop saves mid-shift, so surface it loudly and once.
+  let storageFull = false;
+  function storageSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      if (storageFull) { storageFull = false; updateStorageAlert(); }
+      return true;
+    } catch (e) {
+      console.error('Storage write failed for ' + key, e);
+      if (!storageFull) { storageFull = true; updateStorageAlert(); }
+      return false;
+    }
+  }
+  function updateStorageAlert() {
+    const el = document.getElementById('storageAlert');
+    if (!el) return;
+    el.style.display = storageFull ? 'block' : 'none';
+    if (storageFull) {
+      el.textContent = '\u26a0 STORAGE FULL -- new changes are NOT being saved. Download a backup now, then use "Reset Shift" to clear old activity history.';
+    }
+  }
 
   // OVERDUE ALERT STYLE (glow default / strobe opt-in)
   let alertStyle = 'glow';
@@ -800,34 +832,49 @@
   });
 
   // FULL BACKUP / RESTORE ENGINE
-  window.exportFullBackup = function() {
-    const backupData = {
-      profile: storageGet('jail_timer_profile'),
-      shiftInfo: storageGet('jail_shift_info_final'),
-      roster: storageGet('jail_universal_roster'),
-      offlineCells: storageGet('jail_offline_cells'),
-      directory: storageGet('jak_jail_directory_final'),
-      visits: storageGet('jail_video_visits'),
-      searches: storageGet('jail_search_targets'),
-      searchHistory: storageGet('jail_search_history'),
-      timerState: storageGet('jail_timer_state_final'),
-      warningVal: storageGet('jail_timer_warning_val'),
-      alertStyle: storageGet('jail_alert_style'),
-      exportDate: new Date().toISOString()
-    };
-    
-    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+  // Backs up every app key rather than a hand-listed subset, so features added later are
+  // covered automatically -- the old fixed list had silently stopped capturing the movement
+  // sheet, rec data, tag memory and intercom directory.
+  const APP_KEY_PREFIXES = ['jail_', 'jak_'];
+  function appStorageKeys() {
+    return Object.keys(localStorage).filter(k => APP_KEY_PREFIXES.some(p => k.startsWith(p)));
+  }
+
+  function buildBackupPayload() {
+    const data = {};
+    appStorageKeys().forEach(k => { data[k] = storageGet(k); });
+    return { format: 2, exportDate: new Date().toISOString(), data };
+  }
+
+  function downloadBackup(filename) {
+    const blob = new Blob([JSON.stringify(buildBackupPayload(), null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `Post_Monitor_Backup_${new Date().toISOString().split('T')[0]}.json`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  window.exportFullBackup = function() {
+    const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
+    downloadBackup(`Post_Monitor_Backup_${post}_${new Date().toISOString().split('T')[0]}.json`);
   }
 
   window.importFullBackup = function() {
     document.getElementById('backupFileInput').click();
   }
+
+  // Pre-v2 backups stored a fixed set of named fields; map them back to their keys.
+  const LEGACY_BACKUP_KEYS = {
+    profile: 'jail_timer_profile', shiftInfo: 'jail_shift_info_final',
+    roster: 'jail_universal_roster', offlineCells: 'jail_offline_cells',
+    directory: 'jak_jail_directory_final', visits: 'jail_video_visits',
+    searches: 'jail_search_targets', searchHistory: 'jail_search_history',
+    timerState: 'jail_timer_state_final', warningVal: 'jail_timer_warning_val',
+    alertStyle: 'jail_alert_style'
+  };
 
   window.handleBackupFileSelect = function(event) {
     const file = event.target.files[0];
@@ -835,26 +882,64 @@
     const reader = new FileReader();
     reader.onload = async function(e) {
       try {
-        const data = JSON.parse(e.target.result);
-        if (data.profile) storageSet('jail_timer_profile', data.profile);
-        if (data.shiftInfo) storageSet('jail_shift_info_final', data.shiftInfo);
-        if (data.roster) storageSet('jail_universal_roster', data.roster);
-        if (data.offlineCells) storageSet('jail_offline_cells', data.offlineCells);
-        if (data.directory) storageSet('jak_jail_directory_final', data.directory);
-        if (data.visits) storageSet('jail_video_visits', data.visits);
-        if (data.searches) storageSet('jail_search_targets', data.searches);
-        if (data.searchHistory) storageSet('jail_search_history', data.searchHistory);
-        if (data.timerState) storageSet('jail_timer_state_final', data.timerState);
-        if (data.warningVal) storageSet('jail_timer_warning_val', data.warningVal);
-        if (data.alertStyle) storageSet('jail_alert_style', data.alertStyle);
+        const parsed = JSON.parse(e.target.result);
+        let entries;
+        if (parsed && parsed.format === 2 && parsed.data) {
+          entries = Object.entries(parsed.data);
+        } else if (parsed && typeof parsed === 'object') {
+          entries = Object.entries(LEGACY_BACKUP_KEYS)
+            .filter(([field]) => parsed[field] != null)
+            .map(([field, key]) => [key, parsed[field]]);
+        }
+        if (!entries || entries.length === 0) { await appAlert("That file doesn't contain any Post Monitor data."); return; }
+        if (!(await appConfirm(`Restore ${entries.length} saved item(s) from this backup? Everything currently in the app will be replaced.`, "Restore", true))) return;
 
-        await appAlert("Backup restored successfully! Reloading workspace...");
+        appStorageKeys().forEach(k => localStorage.removeItem(k));
+        entries.forEach(([k, v]) => { if (v != null) storageSet(k, v); });
+        await appAlert("Backup restored. Reloading workspace...");
         location.reload();
-      } catch(err) {
+      } catch (err) {
         await appAlert("Invalid or corrupted backup file.");
+      } finally {
+        event.target.value = '';
       }
     };
     reader.readAsText(file);
+  }
+
+  // ---- Automatic end-of-shift backup -------------------------------------------------
+  // Everything lives in browser storage, which a cache clear wipes without warning. Once
+  // the shift's end time passes, drop a dated snapshot in Downloads so there's always a
+  // recent copy without anyone having to remember to make one.
+  let autoBackupEnabled = true;
+  const autoBackupToggle = document.getElementById('autoBackupToggle');
+  function loadAutoBackupPref() {
+    autoBackupEnabled = storageGet('jail_auto_backup') !== 'off';
+    if (autoBackupToggle) autoBackupToggle.value = autoBackupEnabled ? 'on' : 'off';
+  }
+  if (autoBackupToggle) {
+    autoBackupToggle.addEventListener('change', () => {
+      autoBackupEnabled = autoBackupToggle.value === 'on';
+      storageSet('jail_auto_backup', autoBackupEnabled ? 'on' : 'off');
+    });
+  }
+
+  function maybeAutoBackup() {
+    if (!autoBackupEnabled) return;
+    const shiftEnd = getShiftEndDate();
+    if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
+    // Nothing worth saving yet.
+    if (log.length === 0 && currentRoster.length === 0) return;
+    // One snapshot per shift, keyed by that shift's end time -- also covers the case where
+    // the app was closed at shift end and is only reopened later.
+    const shiftId = shiftEnd.toISOString();
+    if (storageGet('jail_last_auto_backup') === shiftId) return;
+    storageSet('jail_last_auto_backup', shiftId);
+    const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
+    const stamp = shiftEnd.toISOString().split('T')[0];
+    downloadBackup(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
+    log.push({ type: 'event', text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED', time: new Date() });
+    renderLog();
   }
 
   // ==========================================
@@ -2908,7 +2993,24 @@
     }
   }
 
+  // The activity log is the only unbounded structure here -- without a cap it would grow
+  // every shift until it filled localStorage. A month is far more history than the paper
+  // log ever needs, and the entry cap is a hard backstop.
+  const LOG_RETENTION_DAYS = 30;
+  const LOG_MAX_ENTRIES = 2000;
+  function pruneLog() {
+    const cutoff = Date.now() - LOG_RETENTION_DAYS * 86400000;
+    const before = log.length;
+    log = log.filter(e => {
+      const t = (e.time instanceof Date ? e.time : new Date(e.time)).getTime();
+      return !isFinite(t) || t >= cutoff;
+    });
+    if (log.length > LOG_MAX_ENTRIES) log = log.slice(-LOG_MAX_ENTRIES);
+    return before - log.length;
+  }
+
   function saveState() {
+    pruneLog();
     const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
   }
@@ -3211,6 +3313,7 @@
 
   function tick() {
     const now = Date.now();
+    maybeAutoBackup();
 
     // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app
     // was never reloaded (loadRecRoundLog/loadRecData only check the date at load time).
@@ -3633,6 +3736,7 @@
     loadShiftInfo();
     loadAlertStyle();
     loadAlarmVolume();
+    loadAutoBackupPref();
     loadMovementLog();
     loadActiveEscorts();
 
