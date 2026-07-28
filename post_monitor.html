@@ -522,7 +522,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.16</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.17</div>
 
 </div>
 
@@ -1063,46 +1063,44 @@
     const acoName = acoNameInput.value || "";
     const bcoName = bcoNameInput.value || "";
 
-    writeRow(1, ["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", "", "", ""], { bold: true, size: 10, align: 'center' });
-    ws.mergeCells('A1:G1');
-    writeRow(2, ["RECREATION ACCOUNTABILITY", "", "", "", "", "", ""], { bold: true, size: 9, align: 'center' });
-    ws.mergeCells('A2:G2');
-    writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
-    ws.mergeCells('A3:G3');
-    writeRow(4, [{ formula: 'TODAY()', result: new Date() }, "", "", "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    writeRow(1, ["FRANKLIN COUNTY SHERIFF'S OFFICE", "", "", "", ""], { bold: true, size: 10, align: 'center' });
+    ws.mergeCells('A1:E1');
+    writeRow(2, ["RECREATION ACCOUNTABILITY", "", "", "", ""], { bold: true, size: 9, align: 'center' });
+    ws.mergeCells('A2:E2');
+    writeRow(3, [`HOUSING UNIT   ${post}                    Aco - ${acoName}   Bco - ${bcoName}`, "", "", "", ""], { bold: false, size: 9, align: 'left' });
+    ws.mergeCells('A3:E3');
+    writeRow(4, [{ formula: 'TODAY()', result: new Date() }, "", "", "", ""], { bold: false, size: 9, align: 'left' });
     ws.getCell('A4').numFmt = 'm/d/yyyy';
-    ws.mergeCells('A4:G4');
+    ws.mergeCells('A4:E4');
 
-    writeRow(6, ["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN", "", "COUNTDOWN"], { bold: true, size: 8, align: 'center', fill: HEADER_FILL });
+    writeRow(6, ["CELL", "NAME", "REMARKS/PRECAUTIONS", "TIME OUT", "TIME IN"], { bold: true, size: 8, align: 'center', fill: HEADER_FILL });
 
     let rowNum = 7;
     podKeys.forEach(pod => {
       const cells = groups[pod].sort((a,b) => a.letter.localeCompare(b.letter));
       cells.forEach(r => {
         const entry = recRoundLog[r.cell];
-        let remarks = "", timeOut = "", timeIn = "", countdown = "";
+        let remarks = "", timeOut = "", timeIn = "";
         if (entry) {
           remarks = entry.reason || "";
           timeOut = entry.timeOut || "";
           timeIn = entry.timeIn || "";
         }
-        const activeEntry = activeRec.find(a => a.cell === r.cell);
-        if (activeEntry) {
-          const mins = Math.floor((Date.now() - activeEntry.startTime) / 60000);
-          if (mins >= 120) countdown = "REC OVER";
-        }
-        writeRow(rowNum, [r.cell, r.name, remarks, timeOut, timeIn, "", countdown], { bold: true, size: 8, align: 'center' });
+        writeRow(rowNum, [r.cell, r.name, remarks, timeOut, timeIn], { bold: true, size: 8, align: 'center' });
         rowNum++;
       });
       rowNum++; // blank separator row between pods, matching the paper sheet
     });
 
-    writeRow(rowNum++, ["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", "", "", ""], { bold: false, size: 11, align: null });
-    writeRow(rowNum++, ["ACO:B/D/F/G", "", "", "ACO:A/C/E", "", "", ""], { bold: false, size: 11, align: null });
-    writeRow(rowNum++, ["BCO:A/C/E", "", "", "BCO:B/D/F/G", "", "", ""], { bold: false, size: 11, align: null });
+    writeRow(rowNum, ["TUES/THUR/SAT", "", "", "SUN/MON/WED/FRI", ""], { bold: false, size: 8, align: null });
+    ws.mergeCells(rowNum, 1, rowNum, 2); ws.mergeCells(rowNum, 4, rowNum, 5); rowNum++;
+    writeRow(rowNum, ["ACO:B/D/F/G", "", "", "ACO:A/C/E", ""], { bold: false, size: 8, align: null });
+    ws.mergeCells(rowNum, 1, rowNum, 2); ws.mergeCells(rowNum, 4, rowNum, 5); rowNum++;
+    writeRow(rowNum, ["BCO:A/C/E", "", "", "BCO:B/D/F/G", ""], { bold: false, size: 8, align: null });
+    ws.mergeCells(rowNum, 1, rowNum, 2); ws.mergeCells(rowNum, 4, rowNum, 5); rowNum++;
 
     ws.columns = [
-      { width: 10 }, { width: 22 }, { width: 38 }, { width: 10 }, { width: 10 }, { width: 4 }, { width: 12 }
+      { width: 10 }, { width: 22 }, { width: 38 }, { width: 10 }, { width: 10 }
     ];
 
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
