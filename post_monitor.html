@@ -661,7 +661,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.34</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.35</div>
 
 </div>
 
@@ -3741,8 +3741,10 @@
         const font = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
         const draw = (t, x, y, size) => page.drawText(String(t), { x: x, y: y, size: size || 9, font: font });
         ordered.forEach(it => { if (it.x != null && it.y != null) draw(supReqQty[it.n], it.x, it.y); });
-        if (by) draw(by, 120, 690, 10);
-        if (loc) draw(loc, 400, 690, 10);
+        // Measured from the blank: both header rules sit at y=675.9, running x 117-315
+        // (Requested By) and x 418.6-580.6 (Location). Sit the text just on the line.
+        if (by) draw(by, 121, 678.5, 10);
+        if (loc) draw(loc, 423, 678.5, 10);
       }
       bytes = await doc.save();
     } catch (e) {
