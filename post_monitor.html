@@ -333,7 +333,10 @@
         <button class="quick-btn" onclick="clearRoster()" style="background:var(--over-dim); color:var(--over); border-color:var(--over); width:60px;">Wipe</button>
       </div>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportFloorboardXLSX()">📥 Export Housing Floorboard (.xlsx)</button>
-      <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportMovementSheetDOCX()">📥 Export Movement Sheet (.docx)</button>
+      <div style="display:flex; gap:6px; margin-top:4px;">
+        <button class="quick-btn" style="flex:1; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportMovementSheetDOCX()">📥 Export Movement Sheet (.docx)</button>
+        <button class="quick-btn" style="width:auto; padding:6px 10px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetMovementLog()" title="Start a fresh movement sheet">🔄</button>
+      </div>
 
       <div class="import-panel" id="importPanel">
         <label>Method 1: Upload PDF Roster</label>
@@ -515,7 +518,8 @@
         <button class="util-link excel-btn" id="exportBtn">📊 Export CSV</button>
         <button class="util-link backup-btn" onclick="exportFullBackup()" title="Download complete app memory state">💾 Backup</button>
         <button class="util-link restore-btn" onclick="importFullBackup()" title="Restore app state from backup file">📂 Restore</button>
-        <button class="util-link clear-btn" id="clearBtn">Reset All</button>
+        <button class="util-link clear-btn" id="clearBtn">Reset Shift</button>
+        <button class="util-link clear-btn" onclick="factoryReset()" title="Wipe everything and start over as a brand-new install">🧹 Start Fresh</button>
       </div>
     </div>
     <div class="log-list" id="logList">
@@ -526,7 +530,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.22</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.23</div>
 
 </div>
 
@@ -906,6 +910,10 @@
   // round of the shift has started, matching the paper Inmate Movement Accountability form.
   let movementLog = [];
   let activeEscorts = [];
+  // Head count as it stood when the shift's first round started. The paper form wants two
+  // different figures -- count coming on duty vs. going off -- so the starting number has
+  // to be captured at the time; the live roster only ever knows the current one.
+  let shiftStartRosterCount = null;
   // Whether the shift is actually underway (vs. still doing initial roster setup).
   // Derived from live timer state rather than a stored flag, so it reads correctly for a
   // session that was already running before this feature existed, and correctly resets to
@@ -989,6 +997,34 @@
     recRoundLog = {};
     saveRecRoundLog();
     await appAlert("New rec sheet started.");
+  }
+
+  window.resetMovementLog = async function() {
+    if (movementLog.length === 0 && activeEscorts.length === 0) {
+      await appAlert("The movement sheet is already empty.");
+      return;
+    }
+    const escortWarning = activeEscorts.length
+      ? ` ${activeEscorts.length} inmate(s) currently escorted out will also be cleared.`
+      : '';
+    if (!(await appConfirm(`Start a fresh movement sheet? This clears all ${movementLog.length} logged movement(s).${escortWarning} Your roster and activity log are not affected.`, "Confirm", true))) return;
+    movementLog = [];
+    activeEscorts = [];
+    saveMovementLog();
+    saveActiveEscorts();
+    renderActiveEscorts();
+    await appAlert("New movement sheet started.");
+  }
+
+  // Wipes every trace of app data so the next load behaves exactly like a first-ever
+  // install -- for handing the app to someone else, or starting a post over clean.
+  window.factoryReset = async function() {
+    if (!(await appConfirm("Erase ALL app data -- roster, cell tracker, activity log, rec sheet, movement sheet, visits, searches, saved names and settings -- and start over as a brand-new install?\n\nThis cannot be undone. Download a backup first if you might want any of it back.", "Start Fresh", true))) return;
+    if (!(await appConfirm("Last check: everything will be erased. Continue?", "Start Fresh", true))) return;
+    Object.keys(localStorage)
+      .filter(k => k.startsWith('jail_') || k.startsWith('jak_'))
+      .forEach(k => localStorage.removeItem(k));
+    location.reload();
   }
 
   window.logRecReasonForInmate = function(cell, name, reason) {
@@ -1244,7 +1280,7 @@
       DATE: new Date().toLocaleDateString('en-US'),
       DUTY1: onDuty1,
       DUTY2: onDuty2,
-      COUNTON: String(currentRoster.length),
+      COUNTON: String(shiftStartRosterCount ?? currentRoster.length),
       COUNTOFF: String(currentRoster.length)
     };
 
@@ -2015,7 +2051,7 @@
       if (shiftIsUnderway()) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
         if (origin && origin.trim()) {
-          movementLog.push({ timeIn: fmtHHMM(new Date()), timeOut: '', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: '' });
+          movementLog.push({ timeIn: fmtHHMM(new Date()), timeOut: '', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
           saveMovementLog();
         }
       }
@@ -2055,7 +2091,7 @@
     if (shiftIsUnderway()) {
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`, "", "Log Movement");
       if (destination && destination.trim()) {
-        movementLog.push({ timeIn: '', timeOut: fmtHHMM(new Date()), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: '' });
+        movementLog.push({ timeIn: '', timeOut: fmtHHMM(new Date()), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
         saveMovementLog();
       }
     }
@@ -2791,7 +2827,7 @@
   }
 
   function saveState() {
-    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive };
+    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
   }
 
@@ -2815,6 +2851,7 @@
       isTraysActive = state.isTraysActive || false;
       isMedsActive = state.isMedsActive || false;
       isCountActive = state.isCountActive || false;
+      shiftStartRosterCount = (state.shiftStartRosterCount ?? null);
       
       log = state.log ? state.log.map(e => ({ ...e, time: new Date(e.time) })) : [];
       
@@ -3003,7 +3040,7 @@
     activeEscorts.push(escort);
     saveActiveEscorts();
 
-    movementLog.push({ timeIn: '', timeOut: fmtHHMM(now), destination: escort.destination, name, cell: cellClean, remarks: '', escortId: escort.id });
+    movementLog.push({ timeIn: '', timeOut: fmtHHMM(now), destination: escort.destination, name, cell: cellClean, remarks: String(currentRoster.length), escortId: escort.id });
     saveMovementLog();
 
     log.push({ type: 'event', text: `ESCORT OUT: ${name} (${cellClean}) to ${escort.destination}`, time: now });
@@ -3143,6 +3180,7 @@
     initAudio(); 
     const now = new Date();
     if (!isOnRound) {
+      if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
       isOnRound = true;
       roundStartTime = now;
       roundHasTrays = false;
@@ -3194,7 +3232,7 @@
       storageSet('jail_timer_state_final', JSON.stringify({}));
       if (tickHandle) clearInterval(tickHandle);
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
-      roundHasTrays = false; roundHasMeds = false; roundHasCount = false;
+      roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
       
       isTraysActive = false; isMedsActive = false; isCountActive = false;
       document.getElementById('btnTrays').textContent = "🍱 TRAYS"; document.getElementById('btnTrays').style.background = ""; document.getElementById('btnTrays').style.color = "";
@@ -3320,6 +3358,7 @@
     if (!timeVal) { await appAlert("Enter the time the previous shift last completed a round."); return; }
     const handoffTime = timeStringToDate(timeVal);
 
+    if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
     log.push({ type: 'handoff', time: handoffTime });
     lastRoundCompleteTime = handoffTime;
 
