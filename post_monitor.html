@@ -530,7 +530,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.23</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.24</div>
 
 </div>
 
@@ -2855,9 +2855,7 @@
       
       log = state.log ? state.log.map(e => ({ ...e, time: new Date(e.time) })) : [];
       
-      if (isTraysActive) { const b = document.getElementById('btnTrays'); b.textContent = "✅ FIN TRAYS"; b.style.background = "var(--warn)"; b.style.color = "#000"; }
-      if (isMedsActive) { const b = document.getElementById('btnNurse'); b.textContent = "✅ FIN MEDS"; b.style.background = "var(--warn)"; b.style.color = "#000"; }
-      if (isCountActive) { const b = document.getElementById('btnCount'); b.textContent = "✅ FIN COUNT"; b.style.background = "var(--warn)"; b.style.color = "#000"; }
+      refreshActivityButtons();
 
     } catch(e) { console.error(e); }
   }
@@ -2926,53 +2924,61 @@
     }).reverse().join('');
   }
 
-  window.handleToggle = function(type) {
-      const now = new Date();
-      const btn = type === 'TRAYS' ? document.getElementById('btnTrays') :
-                  type === 'MEDS' ? document.getElementById('btnNurse') :
-                  document.getElementById('btnCount');
+  // Trays / Meds / Count are concurrent activities that share one floor round: whichever
+  // starts first opens the round, and the round only closes once the last one finishes.
+  const ROUND_ACTIVITIES = {
+    TRAYS: { btnId: 'btnTrays', idle: '🍱 Trays', busy: '✅ FIN TRAYS',
+             startLog: 'TRAYS ON POST, TRAY PASS STARTED',
+             get active() { return isTraysActive; }, set active(v) { isTraysActive = v; },
+             set had(v) { roundHasTrays = v; } },
+    MEDS:  { btnId: 'btnNurse', idle: '💊 Meds', busy: '✅ FIN MEDS',
+             startLog: 'NURSE ON POST FOR MED PASS, MED PASS STARTED',
+             get active() { return isMedsActive; }, set active(v) { isMedsActive = v; },
+             set had(v) { roundHasMeds = v; } },
+    COUNT: { btnId: 'btnCount', idle: '📋 Count', busy: '✅ FIN COUNT',
+             startLog: 'HEADCOUNT STARTED',
+             get active() { return isCountActive; }, set active(v) { isCountActive = v; },
+             set had(v) { roundHasCount = v; } }
+  };
 
-      if (type === 'TRAYS') {
-          if (!isTraysActive) {
-              isTraysActive = true;
-              btn.textContent = "✅ FIN TRAYS";
-              btn.style.background = "var(--warn)"; btn.style.color = "#000";
-              log.push({ type: 'event', text: "TRAYS ON POST, TRAY PASS STARTED", time: now });
-              if (!isOnRound) document.getElementById('masterBtn').click(); 
-              roundHasTrays = true;
-          } else {
-              isTraysActive = false;
-              btn.textContent = "🍱 TRAYS";
-              btn.style.background = ""; btn.style.color = "";
-              if (isOnRound) document.getElementById('masterBtn').click();
-          }
-      } else if (type === 'MEDS') {
-          if (!isMedsActive) {
-              isMedsActive = true;
-              btn.textContent = "✅ FIN MEDS";
-              btn.style.background = "var(--warn)"; btn.style.color = "#000";
-              log.push({ type: 'event', text: "NURSE ON POST FOR MED PASS, MED PASS STARTED", time: now });
-              if (!isOnRound) document.getElementById('masterBtn').click();
-              roundHasMeds = true;
-          } else {
-              isMedsActive = false;
-              btn.textContent = "💊 MEDS";
-              btn.style.background = ""; btn.style.color = "";
-              if (isOnRound) document.getElementById('masterBtn').click();
-          }
-      } else if (type === 'COUNT') {
-          if (!isCountActive) {
-              isCountActive = true;
-              btn.textContent = "✅ FIN COUNT";
-              btn.style.background = "var(--warn)"; btn.style.color = "#000";
-              log.push({ type: 'event', text: "HEADCOUNT STARTED", time: now });
-              if (!isOnRound) document.getElementById('masterBtn').click();
-              roundHasCount = true;
-          } else {
-              isCountActive = false;
-              btn.textContent = "📋 COUNT";
-              btn.style.background = ""; btn.style.color = "";
-              if (isOnRound) document.getElementById('masterBtn').click();
+  function otherActivityStillRunning(exceptType) {
+    return Object.keys(ROUND_ACTIVITIES).some(t => t !== exceptType && ROUND_ACTIVITIES[t].active);
+  }
+
+  // Repaint all three activity buttons from their current flags -- used after a round
+  // closes, after a reset, and when restoring saved state on load.
+  function refreshActivityButtons() {
+    Object.values(ROUND_ACTIVITIES).forEach(act => {
+      const btn = document.getElementById(act.btnId);
+      if (!btn) return;
+      btn.textContent = act.active ? act.busy : act.idle;
+      btn.style.background = act.active ? "var(--warn)" : "";
+      btn.style.color = act.active ? "#000" : "";
+    });
+  }
+
+  window.handleToggle = function(type) {
+      const act = ROUND_ACTIVITIES[type];
+      if (!act) return;
+      const btn = document.getElementById(act.btnId);
+      const now = new Date();
+
+      if (!act.active) {
+          act.active = true;
+          btn.textContent = act.busy;
+          btn.style.background = "var(--warn)"; btn.style.color = "#000";
+          log.push({ type: 'event', text: act.startLog, time: now });
+          // Opening the round resets the round's activity flags, so mark this one after.
+          if (!isOnRound) document.getElementById('masterBtn').click();
+          act.had = true;
+      } else {
+          act.active = false;
+          btn.textContent = act.idle;
+          btn.style.background = ""; btn.style.color = "";
+          // Only close the round once nothing else is still on the floor -- otherwise
+          // finishing one activity would end the round and clear the others' buttons.
+          if (isOnRound && !otherActivityStillRunning(type)) {
+            document.getElementById('masterBtn').click();
           }
       }
       renderLog();
@@ -2981,17 +2987,46 @@
 
   window.handleArchibusClick = async function() {
     const woNum = await appPrompt("Enter Archibus Work Order # (e.g. WO-40912):");
-    if (woNum && woNum.trim() !== "") {
-      const textDesc = `ARCHIBUS WORK ORDER SUBMITTED (${woNum.trim().toUpperCase()})`;
-      const now = new Date();
-      let finalLogTime = now;
-      if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?")) {
-        finalLogTime = roundStartTime;
+    if (!woNum || woNum.trim() === "") return;
+    const wo = woNum.trim().toUpperCase();
+
+    // A work order is often (not always) for a specific cell. When it is, tie the number to
+    // that cell in the Cell Tracker so it carries through to the Floorboard export, and
+    // offer to take the cell down if the fault makes it unusable.
+    const cellRaw = await appPrompt("Which cell is this work order for? (leave blank if it isn't cell-specific)", "", "Archibus Work Order");
+    const cell = cellRaw ? normalizeCellId(cellRaw.trim()) : '';
+    let cellNote = '';
+
+    if (cell) {
+      const occupant = currentRoster.find(r => r.cell === cell);
+      if (occupant) {
+        await appAlert(`Cell ${cell} still has ${occupant.name} in it, so it can't be closed. The work order is logged against the cell -- move or remove the inmate first, then set the cell to MAINTENANCE in the Cell Tracker.`);
+        cellNote = ` -- CELL ${cell}`;
+      } else if (await appConfirm(`Close cell ${cell} for maintenance under this work order?`, "Close Cell", true)) {
+        const existing = offlineCells.find(c => c.cell === cell);
+        if (existing) {
+          existing.status = 'MAINTENANCE';
+          existing.archibus = wo;
+        } else {
+          offlineCells.push({ cell, status: 'MAINTENANCE', archibus: wo });
+          offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
+        }
+        saveOfflineCells();
+        renderOfflineCells();
+        cellNote = ` -- CELL ${cell} CLOSED FOR MAINTENANCE`;
+      } else {
+        cellNote = ` -- CELL ${cell}`;
       }
-      log.push({ type: 'event', text: textDesc, time: finalLogTime });
-      renderLog();
-      saveState();
     }
+
+    const now = new Date();
+    let finalLogTime = now;
+    if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?")) {
+      finalLogTime = roundStartTime;
+    }
+    log.push({ type: 'event', text: `ARCHIBUS WORK ORDER SUBMITTED (${wo})${cellNote}`, time: finalLogTime });
+    renderLog();
+    saveState();
   }
 
   window.handleAdHocSearchClick = async function() {
@@ -3198,9 +3233,7 @@
       deadline = calculateSmartDeadline(roundStartTime, now);
 
       isTraysActive = false; isMedsActive = false; isCountActive = false;
-      document.getElementById('btnTrays').textContent = "🍱 TRAYS"; document.getElementById('btnTrays').style.background = ""; document.getElementById('btnTrays').style.color = "";
-      document.getElementById('btnNurse').textContent = "💊 MEDS"; document.getElementById('btnNurse').style.background = ""; document.getElementById('btnNurse').style.color = "";
-      document.getElementById('btnCount').textContent = "📋 COUNT"; document.getElementById('btnCount').style.background = ""; document.getElementById('btnCount').style.color = "";
+      refreshActivityButtons();
     }
     renderLog();
     startTicker();
@@ -3235,9 +3268,7 @@
       roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
       
       isTraysActive = false; isMedsActive = false; isCountActive = false;
-      document.getElementById('btnTrays').textContent = "🍱 TRAYS"; document.getElementById('btnTrays').style.background = ""; document.getElementById('btnTrays').style.color = "";
-      document.getElementById('btnNurse').textContent = "💊 MEDS"; document.getElementById('btnNurse').style.background = ""; document.getElementById('btnNurse').style.color = "";
-      document.getElementById('btnCount').textContent = "📋 COUNT"; document.getElementById('btnCount').style.background = ""; document.getElementById('btnCount').style.color = "";
+      refreshActivityButtons();
       
       renderLog();
       tick();
