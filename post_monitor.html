@@ -249,6 +249,7 @@
   .sup-tabs { display: flex; gap: 6px; }
   .sup-tab { flex: 1; background: #12161a; border: 1px solid var(--panel-edge); color: var(--muted); border-radius: 6px; padding: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; cursor: pointer; font-family: inherit; }
   .sup-tab.on { background: var(--info-dim); color: var(--info); border-color: var(--info); }
+  .sup-chips .sup-tab { padding: 4px; font-size: 10px; text-transform: none; font-weight: 600; }
   .sup-list { display: flex; flex-direction: column; gap: 3px; max-height: 340px; overflow-y: auto; padding-right: 4px; }
   .sup-row { display: grid; grid-template-columns: 1fr 58px 58px; gap: 6px; align-items: center; background: #161b22; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 5px 8px; }
   .sup-row.low { border-color: var(--warn); }
@@ -515,7 +516,12 @@
         <button class="sup-tab on" id="supTabHouse" onclick="setSupplyKind('house')">Housekeeping</button>
         <button class="sup-tab" id="supTabOffice" onclick="setSupplyKind('office')">Office</button>
       </div>
-      <input type="text" class="dir-search" id="supplySearch" placeholder="Filter items..." oninput="renderSupply()" style="margin-bottom:0;">
+      <input type="text" class="dir-search" id="supplySearch" placeholder="Filter items... (type E for the E## chemicals)" oninput="renderSupply()" style="margin-bottom:0;">
+      <div class="sup-tabs sup-chips" style="margin-top:4px;">
+        <button class="sup-tab" data-q="" onclick="supplyQuickFilter('')">All Items</button>
+        <button class="sup-tab" data-q="e" onclick="supplyQuickFilter('E')">E## Chemicals</button>
+        <button class="sup-tab" data-q="spray bottle" onclick="supplyQuickFilter('spray bottle')">Spray Bottles</button>
+      </div>
       <div class="sup-head"><span>Item</span><span style="text-align:center;">Have</span><span style="text-align:center;">Par</span></div>
       <div class="sup-list" id="supplyList"></div>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="openSupplyRequest()">📝 Build Supply Request</button>
@@ -661,7 +667,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.35</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.36</div>
 
 </div>
 
@@ -3579,7 +3585,7 @@
   // fields at all, so its quantities are drawn onto the page -- each item carries the
   // page coordinates measured from the blank, placed just past its own printed label.
   const SUPPLY_CATALOG = {
-    house: [{"n": "Bath Soap (Case)", "x": 182.2, "y": 623.7}, {"n": "E16 Acid Cleaner (Each)", "x": 377.1, "y": 623.7}, {"n": "Pad Brillo (Kitchen Only/Box)", "x": 549.7, "y": 623.7}, {"n": "Bleach (Kitchen Only/Gal)", "x": 174.6, "y": 602.1}, {"n": "E16 Spray Bottle (Each)", "x": 377.0, "y": 602.1}, {"n": "Paper Bag Large (Bundle)", "x": 564.0, "y": 602.1}, {"n": "Bowl Brush (Each)", "x": 180.0, "y": 580.5}, {"n": "E23 Neutral Disinfectant (Each)", "x": 377.1, "y": 580.5}, {"n": "Paper Bag Medium (Bundle)", "x": 558.4, "y": 580.5}, {"n": "Broom Angle (Each)", "x": 178.1, "y": 558.9}, {"n": "E23 Spray Bottle (Each)", "x": 377.0, "y": 558.9}, {"n": "Paper Bag Small (Bundle)", "x": 564.0, "y": 558.9}, {"n": "Broom Push (Each)", "x": 178.3, "y": 537.3}, {"n": "E33 Floor Cleaner (Each)", "x": 377.0, "y": 537.3}, {"n": "Paper Towel C - Fold (Case)", "x": 557.6, "y": 537.3}, {"n": "Deck Scrub Brush (Each)", "x": 184.4, "y": 515.7}, {"n": "Extraction Carpet Cleaner (Gal)", "x": 383.8, "y": 515.7}, {"n": "Roll Towel s White (Case)", "x": 553.4, "y": 515.7}, {"n": "Disinfectant Wipes (Each)", "x": 190.8, "y": 494.1}, {"n": "Hand Sani tizer (Each)", "x": 386.7, "y": 494.1}, {"n": "Roll Towel s White (Kit ./Case)", "x": 551.8, "y": 494.1}, {"n": "Dust Mop Frame 18\u201d (Each) Hand Soap Liquid", "x": 313.5, "y": 472.5}, {"n": "Sink Zep (Gal)", "x": 375.4, "y": 472.5}, {"n": "Scrub Brush (Each)", "x": 553.1, "y": 472.5}, {"n": "Dust Mop Frame 36\u201d (Each) Hand Soap Liquid Wall Betco (Gal)", "x": 389.3, "y": 450.9}, {"n": "Spray Bottle Trigger 10\u201d (Each)", "x": 575.3, "y": 450.9}, {"n": "Dust Mop H andle (Each)", "x": 175.8, "y": 429.3}, {"n": "Lice Spray (Each)", "x": 375.5, "y": 429.3}, {"n": "Stainless Steel Cleaner (Each)", "x": 578.3, "y": 429.3}, {"n": "Dust Mop Head 18\u201d (Each)", "x": 175.8, "y": 407.7}, {"n": "Maxi Pad (Case)", "x": 375.9, "y": 407.7}, {"n": "Tampons (Case)", "x": 553.6, "y": 407.7}, {"n": "Dust Mop Head 36\u201d (Each)", "x": 175.8, "y": 386.1}, {"n": "Microfiber Cloth (Box)", "x": 389.5, "y": 386.1}, {"n": "Tide Pods Packet (Pail)", "x": 570.0, "y": 386.1}, {"n": "Dustpan (Each) Mop", "x": 250.2, "y": 364.5}, {"n": "Bucket & Wringer (Combo)", "x": 380.3, "y": 364.5}, {"n": "Toilet Paper Standard (Case)", "x": 553.6, "y": 364.5}, {"n": "E12 Glass Cleaner (Each)", "x": 175.7, "y": 342.9}, {"n": "Mop Handle (Each)", "x": 377.1, "y": 342.9}, {"n": "Toilet Paper Jumbo (Case)", "x": 567.3, "y": 342.9}, {"n": "E12 Spray Bottle (Each)", "x": 175.7, "y": 321.3}, {"n": "Mop Head (Case)", "x": 377.7, "y": 321.3}, {"n": "Toilet Seat Cover (Each)", "x": 569.5, "y": 321.3}, {"n": "E14 Muscle Cleaner (Each)", "x": 175.8, "y": 299.7}, {"n": "Nitrile Gloves 2X Large (Case)", "x": 393.0, "y": 299.7}, {"n": "Trash Bag Large (Case)", "x": 563.5, "y": 299.7}, {"n": "E14 Spray Bottle (Each) Nitrile Gloves Extra Large (Case)", "x": 398.5, "y": 278.1}, {"n": "Trash Bag Medium (Case)", "x": 557.9, "y": 278.1}, {"n": "(Each)", "x": 175.7, "y": 256.5}, {"n": "Nitrile Gloves Large (Case)", "x": 392.8, "y": 256.5}, {"n": "Trash Bag Small (Case)", "x": 563.5, "y": 256.5}, {"n": "E15 Spray Bottle (Each)", "x": 175.7, "y": 234.9}, {"n": "Nitrile Gloves Medium (Case)", "x": 391.2, "y": 234.9}, {"n": "Vacuum Belt (Each)", "x": 557.1, "y": 234.9}, {"n": "Nitrile Gloves Small (Case)", "x": 392.8, "y": 210.9}, {"n": "Water Soluble Bags (Box)", "x": 560.4, "y": 210.9}],
+    house: [{"n": "Bath Soap (Case)", "x": 187.2, "y": 623.6}, {"n": "Bleach (Kitchen Only/Gal)", "x": 187.2, "y": 602.0}, {"n": "Bowl Brush (Each)", "x": 187.2, "y": 580.4}, {"n": "Broom Angle (Each)", "x": 187.2, "y": 558.8}, {"n": "Broom Push (Each)", "x": 187.2, "y": 537.2}, {"n": "Deck Scrub Brush (Each)", "x": 187.2, "y": 515.6}, {"n": "Disinfectant Wipes (Each)", "x": 187.2, "y": 494.0}, {"n": "Dust Mop Frame 18\u201d (Each)", "x": 187.2, "y": 472.4}, {"n": "Dust Mop Frame 36\u201d (Each)", "x": 187.2, "y": 450.8}, {"n": "Dust Mop Handle (Each)", "x": 187.2, "y": 429.2}, {"n": "Dust Mop Head 18\u201d (Each)", "x": 187.2, "y": 407.6}, {"n": "Dust Mop Head 36\u201d (Each)", "x": 187.2, "y": 386.0}, {"n": "Dustpan (Each)", "x": 187.2, "y": 364.4}, {"n": "E12 Glass Cleaner (Each)", "x": 187.2, "y": 342.7}, {"n": "E12 Spray Bottle (Each)", "x": 187.2, "y": 321.1}, {"n": "E14 Muscle Cleaner (Each)", "x": 187.2, "y": 299.6}, {"n": "E14 Spray Bottle (Each)", "x": 187.2, "y": 277.9}, {"n": "E15 Hydrogen Peroxide (Each)", "x": 187.2, "y": 256.3}, {"n": "E15 Spray Bottle (Each)", "x": 187.2, "y": 234.7}, {"n": "E16 Acid Cleaner (Each)", "x": 386.9, "y": 623.6}, {"n": "E16 Spray Bottle (Each)", "x": 386.9, "y": 602.0}, {"n": "E23 Neutral Disinfectant (Each)", "x": 386.9, "y": 580.4}, {"n": "E23 Spray Bottle (Each)", "x": 386.9, "y": 558.8}, {"n": "E33 Floor Cleaner (Each)", "x": 386.9, "y": 537.2}, {"n": "Extraction Carpet Cleaner (Gal)", "x": 386.9, "y": 515.6}, {"n": "Hand Sanitizer (Each)", "x": 386.9, "y": 494.0}, {"n": "Hand Soap Liquid Sink Zep (Gal)", "x": 386.9, "y": 472.4}, {"n": "Hand Soap Liquid Wall Betco (Gal)", "x": 386.9, "y": 450.8}, {"n": "Lice Spray (Each)", "x": 386.9, "y": 429.2}, {"n": "Maxi Pad (Case)", "x": 386.9, "y": 407.6}, {"n": "Microfiber Cloth (Box)", "x": 386.9, "y": 386.0}, {"n": "Mop Bucket & Wringer (Combo)", "x": 386.9, "y": 364.4}, {"n": "Mop Handle (Each)", "x": 386.9, "y": 342.7}, {"n": "Mop Head (Case)", "x": 386.9, "y": 321.1}, {"n": "Nitrile Gloves 2X Large (Case)", "x": 386.9, "y": 299.6}, {"n": "Nitrile Gloves Extra Large (Case)", "x": 386.9, "y": 277.9}, {"n": "Nitrile Gloves Large (Case)", "x": 386.9, "y": 256.3}, {"n": "Nitrile Gloves Medium (Case)", "x": 386.9, "y": 234.7}, {"n": "Nitrile Gloves Small (Case)", "x": 386.9, "y": 210.7}, {"n": "Pad Brillo (Kitchen Only/Box)", "x": 567.0, "y": 623.6}, {"n": "Paper Bag Large (Bundle)", "x": 567.0, "y": 602.0}, {"n": "Paper Bag Medium (Bundle)", "x": 567.0, "y": 580.4}, {"n": "Paper Bag Small (Bundle)", "x": 567.0, "y": 558.8}, {"n": "Paper Towel C-Fold (Case)", "x": 567.0, "y": 537.2}, {"n": "Roll Towels White (Case)", "x": 567.0, "y": 515.6}, {"n": "Roll Towels White (Kit./Case)", "x": 567.0, "y": 494.0}, {"n": "Scrub Brush (Each)", "x": 567.0, "y": 472.4}, {"n": "Spray Bottle Trigger 10\u201d (Each)", "x": 567.0, "y": 450.8}, {"n": "Stainless Steel Cleaner (Each)", "x": 567.0, "y": 429.2}, {"n": "Tampons (Case)", "x": 567.0, "y": 407.6}, {"n": "Tide Pods Packet (Pail)", "x": 567.0, "y": 386.0}, {"n": "Toilet Paper Standard (Case)", "x": 567.0, "y": 364.4}, {"n": "Toilet Paper Jumbo (Case)", "x": 567.0, "y": 342.7}, {"n": "Toilet Seat Cover (Each)", "x": 567.0, "y": 321.1}, {"n": "Trash Bag Large (Case)", "x": 567.0, "y": 299.6}, {"n": "Trash Bag Medium (Case)", "x": 567.0, "y": 277.9}, {"n": "Trash Bag Small (Case)", "x": 567.0, "y": 256.3}, {"n": "Vacuum Belt (Each)", "x": 567.0, "y": 234.7}, {"n": "Water Soluble Bags (Box)", "x": 567.0, "y": 210.7}],
     office: [{"n": "Binder Clip Large"}, {"n": "Binder Clip Medium"}, {"n": "Binder Clip Small"}, {"n": "Checkers"}, {"n": "Chess"}, {"n": "Clear Property Bags"}, {"n": "Clip Board Legal"}, {"n": "Clip Board Letter"}, {"n": "Copy Paper 8 \u00bd x 11"}, {"n": "Copy Paper 8 \u00bd x 14"}, {"n": "Cornhole Bags"}, {"n": "Correction Tape"}, {"n": "Court Tx Pink Slips"}, {"n": "Domino Set"}, {"n": "Dry Erase Eraser"}, {"n": "Dry Erase Markers"}, {"n": "Envelope 2x4"}, {"n": "Envelope 6x9"}, {"n": "Envelope Inter Office"}, {"n": "Envelope Plain White"}, {"n": "Erasers"}, {"n": "Folder Legal Straight"}, {"n": "Highlighter Blue"}, {"n": "Highlighter Green"}, {"n": "Highlighter Orange"}, {"n": "Highlighter Pink"}, {"n": "Highlighter Yellow"}, {"n": "Ink Pad Black"}, {"n": "Ink Pad Red"}, {"n": "Log Book"}, {"n": "Manilla Property Tags"}, {"n": "Miscellaneous Supplies 1"}, {"n": "Miscellaneous Supplies 2"}, {"n": "Miscellaneous Supplies 3"}, {"n": "Packing Tape"}, {"n": "Paper Clips Large"}, {"n": "Paper Clips Small"}, {"n": "Pencils"}, {"n": "Pens Ballpoint Black"}, {"n": "Pens Ballpoint Red"}, {"n": "Pens Gel Black"}, {"n": "Pens Gel Red"}, {"n": "Pens Sharpie Black"}, {"n": "Pens Sharpie Red"}, {"n": "Pens Uniball Black"}, {"n": "Pens Uniball Red"}, {"n": "Phase 10"}, {"n": "Post Its Large"}, {"n": "Post Its Medium"}, {"n": "Post Its Small"}, {"n": "Scissors"}, {"n": "Scotch Tape"}, {"n": "Scrabble"}, {"n": "Standard Staples"}, {"n": "Table Tennis Balls"}, {"n": "Table Tennis Paddle"}, {"n": "Toothbrush"}, {"n": "Toothpaste"}, {"n": "UPS Shipping Labels"}, {"n": "Uno"}, {"n": "White Zip Ties"}, {"n": "Whiteboard Cleaner"}, {"n": "Yellow Barcode Zip Ties"}]
   };
   const SUPPLY_KINDS = {
@@ -3592,9 +3598,41 @@
   let supReqQty = {};
   let supReqAll = false;
 
+  // The first housekeeping catalog was read straight off the printed form, which ran a few
+  // two-column rows together ("E14 Spray Bottle (Each) Nitrile Gloves Extra Large (Case)")
+  // and split others. Counts already entered under the old names move to the corrected ones.
+  const SUPPLY_RENAMES = {
+    'Hand Sani tizer (Each)': 'Hand Sanitizer (Each)',
+    'Roll Towel s White (Case)': 'Roll Towels White (Case)',
+    'Roll Towel s White (Kit ./Case)': 'Roll Towels White (Kit./Case)',
+    'Paper Towel C - Fold (Case)': 'Paper Towel C-Fold (Case)',
+    'Dust Mop Frame 18” (Each) Hand Soap Liquid': 'Dust Mop Frame 18” (Each)',
+    'Dust Mop Frame 36” (Each) Hand Soap Liquid Wall Betco (Gal)': 'Dust Mop Frame 36” (Each)',
+    'Sink Zep (Gal)': 'Hand Soap Liquid Sink Zep (Gal)',
+    'Dust Mop H andle (Each)': 'Dust Mop Handle (Each)',
+    'Dustpan (Each) Mop': 'Dustpan (Each)',
+    'Bucket & Wringer (Combo)': 'Mop Bucket & Wringer (Combo)',
+    'E14 Spray Bottle (Each) Nitrile Gloves Extra Large (Case)': 'E14 Spray Bottle (Each)',
+    '(Each)': 'E15 Hydrogen Peroxide (Each)'
+  };
+
+  function migrateSupplyNames() {
+    let changed = false;
+    Object.keys(SUPPLY_RENAMES).forEach(oldName => {
+      const from = supKey('house', oldName), to = supKey('house', SUPPLY_RENAMES[oldName]);
+      if (!(from in supplyStock)) return;
+      // Never let a stale name overwrite a count already kept under the correct one.
+      if (!(to in supplyStock)) supplyStock[to] = supplyStock[from];
+      delete supplyStock[from];
+      changed = true;
+    });
+    if (changed) saveSupply();
+  }
+
   function loadSupply() {
     const saved = storageGet('jail_supply_stock');
     if (saved) { try { supplyStock = JSON.parse(saved) || {}; } catch (e) { supplyStock = {}; } }
+    migrateSupplyNames();
   }
   function saveSupply() { storageSet('jail_supply_stock', JSON.stringify(supplyStock)); }
 
@@ -3625,11 +3663,34 @@
     renderSupply();
   }
 
+  // Typing "E" is how you ask for the E-numbered chemicals, but plain substring matching
+  // buries them under every item with an "e" in it. So an E-code query matches on the code
+  // only -- "e" gives all of them, "e1" narrows to E12/E14/E15/E16, "e14" to that pair.
+  function supplyFilter(kind, q) {
+    const items = SUPPLY_CATALOG[kind];
+    q = (q || '').trim().toLowerCase();
+    if (!q) return items;
+    if (/^e\d*$/.test(q)) {
+      const coded = items.filter(it => {
+        const m = it.n.match(/^E\d+/i);
+        return m && m[0].toLowerCase().startsWith(q);
+      });
+      // Office supplies carry no E codes -- fall back rather than show an empty list.
+      if (coded.length) return coded;
+    }
+    return items.filter(it => it.n.toLowerCase().includes(q));
+  }
+
+  window.supplyQuickFilter = function(q) {
+    document.getElementById('supplySearch').value = q;
+    renderSupply();
+  }
+
   window.renderSupply = function() {
     const list = document.getElementById('supplyList');
     if (!list) return;
-    const q = (document.getElementById('supplySearch').value || '').toLowerCase();
-    const items = SUPPLY_CATALOG[supplyKind].filter(it => it.n.toLowerCase().includes(q));
+    const q = document.getElementById('supplySearch').value || '';
+    const items = supplyFilter(supplyKind, q);
     list.innerHTML = items.length ? items.map(it => {
       const e = supEntry(supplyKind, it.n);
       const low = supShortfall(supplyKind, it.n) > 0;
@@ -3639,6 +3700,8 @@
         '<input type="number" min="0" value="' + e.par + '" onchange="setSupplyValue(this.dataset.n,\'par\',this.value)" data-n="' + escapeHTML(it.n) + '">' +
         '</div>';
     }).join('') : '<div class="log-empty" style="text-align:center;">No matching item.</div>';
+    const active = q.trim().toLowerCase();
+    document.querySelectorAll('.sup-chips .sup-tab').forEach(btn => btn.classList.toggle('on', btn.dataset.q === active));
     updateSupplyLowCount();
   }
 
@@ -3740,7 +3803,12 @@
         const page = doc.getPage(0);
         const font = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
         const draw = (t, x, y, size) => page.drawText(String(t), { x: x, y: y, size: size || 9, font: font });
-        ordered.forEach(it => { if (it.x != null && it.y != null) draw(supReqQty[it.n], it.x, it.y); });
+        // Each item's x is the centre of its own ruled quantity box, so centre the number in it.
+        const drawCentered = (t, cx, y, size) => {
+          const s = size || 10, str = String(t);
+          draw(str, cx - font.widthOfTextAtSize(str, s) / 2, y, s);
+        };
+        ordered.forEach(it => { if (it.x != null && it.y != null) drawCentered(supReqQty[it.n], it.x, it.y); });
         // Measured from the blank: both header rules sit at y=675.9, running x 117-315
         // (Requested By) and x 418.6-580.6 (Location). Sit the text just on the line.
         if (by) draw(by, 121, 678.5, 10);
