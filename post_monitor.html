@@ -732,7 +732,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.40</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.41</div>
 
 </div>
 
@@ -5676,8 +5676,29 @@
     }
 
     const durationSeconds = Math.round((manualEndTime.getTime() - manualStartTime.getTime()) / 1000);
-    const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
-    const gapSeconds = trackingAnchor ? Math.round((manualStartTime - trackingAnchor.time) / 1000) : 0;
+    // Measured from the round that actually precedes this one in time. Taking the last
+    // entry in the array instead gave a nonsense gap whenever an older round was filled in.
+    const priorComplete = log
+      .filter(e => e.type === 'complete' && new Date(e.time).getTime() < manualStartTime.getTime())
+      .sort((a, b) => new Date(a.time) - new Date(b.time)).pop();
+    const gapSeconds = priorComplete
+      ? Math.round((manualStartTime.getTime() - new Date(priorComplete.time).getTime()) / 1000) : 0;
+
+    // A round running right now is either the one being written up, or a separate round
+    // that must be left alone -- only the deputy knows which, and guessing loses a round.
+    let closeLiveRound = false;
+    if (isOnRound && roundStartTime) {
+      closeLiveRound = await appConfirm(
+        `A round is running now, started ${String(roundStartTime.getHours()).padStart(2,'0')}:${String(roundStartTime.getMinutes()).padStart(2,'0')}.\n\n` +
+        `OK -- this entry IS that round, close it with the times above.\n` +
+        `Cancel -- leave it running and just add this missed round to the log.`,
+        'Round In Progress');
+      if (closeLiveRound) {
+        const liveIdx = log.findIndex(e => e.type === 'start' && !e.isManual &&
+          new Date(e.time).getTime() === roundStartTime.getTime());
+        if (liveIdx >= 0) log.splice(liveIdx, 1);   // the manual pair replaces it
+      }
+    }
 
     log.push({ type: 'start', time: manualStartTime, isManual: true });
     log.push({
@@ -5687,11 +5708,16 @@
     });
     log.sort((a, b) => a.time - b.time);
 
-    isOnRound = false;
-    lastRoundCompleteTime = manualEndTime;
-    
-    roundStartTime = manualStartTime;
-    deadline = calculateSmartDeadline(roundStartTime, manualEndTime);
+    // Filling in an older missed round must not drag the countdown back to that round's
+    // schedule -- the timer only follows the most recent round.
+    const hasLaterRound = log.some(e => e.type === 'complete' &&
+      new Date(e.time).getTime() > manualEndTime.getTime());
+    if (closeLiveRound || (!isOnRound && !hasLaterRound)) {
+      isOnRound = false;
+      lastRoundCompleteTime = manualEndTime;
+      roundStartTime = manualStartTime;
+      deadline = calculateSmartDeadline(manualStartTime, manualEndTime);
+    }
 
     document.getElementById('manualStartTimeInput').value = '';
     document.getElementById('manualTimeInput').value = '';
