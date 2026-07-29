@@ -430,7 +430,7 @@
 
   <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('recContent', 'recArrow')">
-      <span>⏱️ Active Floor Tracker <span style="font-size:10px; color:var(--text);">[ <span id="recCountDisplay">0</span> OUT ]</span></span>
+      <span>⏱️ Active Floor Tracker <span style="font-size:10px; color:var(--text);">[ <span id="floorOutSummary">0 OUT</span> ]</span></span>
       <span id="recArrow">▶</span>
     </div>
     <div class="accordion-content" id="recContent">
@@ -445,6 +445,11 @@
         <button class="quick-btn" style="flex:1; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportRecSheetXLSX()">📥 Export Rec Sheet (.xlsx)</button>
         <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()" title="Start a fresh rec sheet (new day)">🔄 New Sheet</button>
       </div>
+      <div id="escortGroup" style="display:none; margin-bottom:8px;">
+        <div class="sup-head" style="grid-template-columns:1fr;"><span>Out of the Unit</span></div>
+        <div class="list-container" id="activeEscortsList"></div>
+      </div>
+      <div class="sup-head" style="grid-template-columns:1fr;" id="recGroupLabel"><span>Out for Rec</span></div>
       <div class="list-container" id="recListContainer"></div>
     </div>
   </div>
@@ -697,7 +702,6 @@
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
   </div>
 
-  <div class="list-container sidebar-col" id="activeEscortsList" style="display:none;"></div>
 
   <button class="util-link sidebar-col" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
   <div class="add-form manual sidebar-col" id="manualEntryForm" style="display:none; margin-top:0;">
@@ -732,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.43</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.44</div>
 
 </div>
 
@@ -2314,11 +2318,10 @@
 
   function renderRecTracker() {
     const list = document.getElementById('recListContainer');
-    const countDisplay = document.getElementById('recCountDisplay');
-    countDisplay.textContent = activeRec.length;
+    updateFloorOutSummary();
 
     if(activeRec.length === 0) {
-        list.innerHTML = '<div class="log-empty" style="text-align:center;">No inmates currently out of cell.</div>';
+        list.innerHTML = '<div class="log-empty" style="text-align:center;">Nobody out for rec.</div>';
         return;
     }
 
@@ -5291,8 +5294,15 @@
 
   function renderActiveEscorts() {
     const list = document.getElementById('activeEscortsList');
-    if (activeEscorts.length === 0) { list.style.display = 'none'; list.innerHTML = ''; return; }
-    list.style.display = 'flex';
+    const group = document.getElementById('escortGroup');
+    if (!list) return;
+    if (activeEscorts.length === 0) {
+      if (group) group.style.display = 'none';
+      list.innerHTML = '';
+      updateFloorOutSummary();
+      return;
+    }
+    if (group) group.style.display = 'block';
     list.innerHTML = activeEscorts.map(e => {
       const d = new Date(e.timeOutMs);
       const outTime = formatAmPm(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`);
@@ -5308,6 +5318,20 @@
       </div>
       `;
     }).join('');
+    updateFloorOutSummary();
+  }
+
+  // One count for everyone off the floor, kept apart because they mean different things:
+  // out of the unit is gone from your population, out for rec is still yours.
+  function updateFloorOutSummary() {
+    const el = document.getElementById('floorOutSummary');
+    if (!el) return;
+    const away = (typeof activeEscorts !== 'undefined' ? activeEscorts.length : 0);
+    const rec = (typeof activeRec !== 'undefined' ? activeRec.length : 0);
+    const parts = [];
+    if (away) parts.push(away + ' OUT OF UNIT');
+    if (rec) parts.push(rec + ' REC');
+    el.textContent = parts.length ? parts.join(' \u00b7 ') : '0 OUT';
   }
 
   function startTicker() {
