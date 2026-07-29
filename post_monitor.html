@@ -736,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.47</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.48</div>
 
 </div>
 
@@ -3346,16 +3346,49 @@
 
   // Every intercom in this directory is a cell, so the roster can say who is behind it --
   // which means the extension is reachable by the name you actually have in your head.
+  // The two sides are typed by different people at different times, so match on the cell
+  // itself rather than the exact string: "1A", "01-A", "E5-1A" and "Cell 1A" are one cell.
+  // Roster cells are already tidy; a directory location is whatever someone typed.
+  function cellKeyFrom(value) {
+    const t = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const m = t.match(/^(\d{1,2})([A-Z])$/);
+    return m ? String(parseInt(m[1], 10)) + m[2] : t;
+  }
+
+  // Keep separators -- they are what says "E5-1A" is cell 1A of unit E5 and not cell 51A.
+  // Where a location runs together with no separator the split is genuinely ambiguous
+  // ("E52C" is unit E5 cell 2C, or unit E cell 52C), so offer both and let the roster
+  // decide which one actually exists.
+  function cellKeyCandidates(value) {
+    const toks = String(value || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    const out = new Set();
+    if (!toks.length) return out;
+    const last = toks[toks.length - 1];
+    const prev = toks.length > 1 ? toks[toks.length - 2] : '';
+    let m = last.match(/^(\d{1,2})([A-Z])$/);                 // "1A", "01A", "E5 1A"
+    if (m) out.add(String(parseInt(m[1], 10)) + m[2]);
+    if (/^[A-Z]$/.test(last) && /^\d{1,2}$/.test(prev))        // "1 - A", "01-A"
+      out.add(String(parseInt(prev, 10)) + last);
+    m = last.match(/^[A-Z]+(\d{1,2})([A-Z])$/);               // "E51A" / "E52C"
+    if (m) {
+      out.add(String(parseInt(m[1], 10)) + m[2]);
+      if (m[1].length === 2) out.add(String(parseInt(m[1][1], 10)) + m[2]);
+    }
+    if (!out.size) out.add(toks.join(''));                    // "DAYROOM", matched as-is
+    return out;
+  }
+
   function intercomOccupants(location) {
-    const cell = normalizeCellId(String(location || ''));
-    if (!cell) return [];
-    return currentRoster.filter(r => normalizeCellId(r.cell) === cell).map(r => r.name);
+    const keys = cellKeyCandidates(location);
+    if (!keys.size) return [];
+    return currentRoster.filter(r => keys.has(cellKeyFrom(r.cell))).map(r => r.name);
   }
 
   window.displayIntercomResults = function() {
     const searchTerm = document.getElementById('intercomSearch').value.toLowerCase();
     const list = document.getElementById('intercomList');
     list.innerHTML = '';
+    let matched = 0;
 
     intercomData.forEach((item, index) => {
       let highlightedLocation = escapeHTML(item.location);
@@ -3370,6 +3403,7 @@
         if (item.extension) { highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`); }
         if (highlightedNames) { highlightedNames = highlightedNames.replace(regex, match => `<span class="highlight">${match}</span>`); }
       }
+      matched += intercomOccupants(item.location).length ? 1 : 0;
       list.innerHTML += `
         <div class="item-row">
             <div class="item-content">
@@ -3383,6 +3417,15 @@
         </div>
       `;
     });
+
+    // If the roster is loaded but not one intercom lines up with it, say so with both
+    // formats side by side -- otherwise a name search just quietly returns nothing.
+    if (!matched && currentRoster.length && intercomData.length) {
+      list.innerHTML += `<div class="log-empty" style="margin-top:6px; color:var(--warn);">
+        No roster cell matches any intercom location, so names can't be shown.
+        Directory has "${escapeHTML(intercomData[0].location)}", roster has "${escapeHTML(currentRoster[0].cell)}".
+        Edit an entry so the cell matches.</div>`;
+    }
   }
 
   window.saveIntercomContact = function() {
