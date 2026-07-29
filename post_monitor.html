@@ -732,7 +732,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.41</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.42</div>
 
 </div>
 
@@ -2402,8 +2402,17 @@
     }
   }
 
+  // The Pod Worksheet repeats a page header on every page -- date, time, "2 of 2", the
+  // user's name, "Franklin County Pod Worksheet". Page 2's header follows straight after
+  // the last cell of page 1, so left in it gets read as that cell's occupant: the date
+  // becomes an SO# and the clock time becomes a name. Cut the whole block, date through
+  // "Pod Worksheet", bounded so a stray date can't eat the roster.
+  function stripPageFurniture(text) {
+    return String(text || '').replace(/\d{1,2}\/\d{1,2}\/\d{2,4}[\s\S]{0,220}?Pod\s*Worksheet/gi, ' ');
+  }
+
   window.processPastedRoster = async function() {
-    const text = document.getElementById('rosterPasteArea').value;
+    const text = stripPageFurniture(document.getElementById('rosterPasteArea').value);
     if(!text || text.trim() === "") return;
 
     const tokens = text.split(/\s+/).filter(t => t.trim() !== "");
@@ -2430,6 +2439,9 @@
         let soNum = "";
         let nameIdx = i + 1;
         for (let scan = 1; scan <= 4; scan++) {
+            // Slashes or colons mean a date or a clock time; stripping them out turns
+            // 07/29/2026 into a plausible-looking 8 digit SO#.
+            if (tokens[i + scan] && /[\/:]/.test(tokens[i + scan])) continue;
             if (tokens[i + scan] && /^\d{5,9}$/.test(tokens[i + scan].replace(/[^0-9]/g, ''))) {
                 soNum = tokens[i + scan].replace(/[^0-9]/g, '');
                 if (scan === 1) {
@@ -2458,6 +2470,10 @@
             isGhost = true;
         } else if (upperClean.length <= 2) {
             isGhost = true;
+        } else if (/[0-9:]/.test(lastTok)) {
+            isGhost = true;   // "8:35" is a clock, not a surname
+        } else if (!/[A-Za-z]{2}/.test(lastTok)) {
+            isGhost = true;   // needs at least two letters to be a name at all
         }
 
         if (isGhost) {
