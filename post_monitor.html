@@ -77,7 +77,11 @@
     --over-dim: #4a2422;
     --info: #3b82f6;
     --info-dim: #1e3a8a;
-    --highlight: #7c3aed; 
+    --highlight: #7c3aed;
+    /* Native controls -- the clock and calendar picker icons, their popups, the number
+       spinners, scrollbars -- are drawn by the browser for a light page unless told
+       otherwise, which left a black clock icon on a black input. */
+    color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   
@@ -741,7 +745,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.51</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.52</div>
 
 </div>
 
