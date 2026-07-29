@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Topaz Signature Pad — Connection Check</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --edge:#30363d; --text:#e6edf3; --muted:#8b949e;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --info:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+         font-family: -apple-system, "Segoe UI", Roboto, sans-serif; line-height:1.5; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .card { background:var(--panel); border:1px solid var(--edge); border-radius:10px;
+          padding:16px; margin-bottom:14px; }
+  .card h2 { font-size:14px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.05em; color:var(--info); }
+  button { background:#21262d; color:var(--text); border:1px solid var(--edge); border-radius:6px;
+           padding:9px 16px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; margin-right:8px; }
+  button.primary { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  pre { background:#0d1117; border:1px solid var(--edge); border-radius:6px; padding:12px;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size:12px;
+        white-space:pre-wrap; word-break:break-word; max-height:340px; overflow:auto; margin:10px 0 0; }
+  .row { display:flex; align-items:center; gap:8px; font-size:13px; padding:4px 0; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); flex:none; }
+  .dot.ok{background:var(--ok);} .dot.bad{background:var(--bad);} .dot.warn{background:var(--warn);}
+  canvas { background:#fff; border:1px solid var(--edge); border-radius:6px; display:block; margin-top:10px; max-width:100%; }
+  .note { font-size:12px; color:var(--muted); margin-top:10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Topaz Signature Pad — Connection Check</h1>
+  <div class="sub">Diagnostic only. Reads nothing, saves nothing, changes nothing on this machine.</div>
+
+  <div class="card">
+    <h2>1. This page</h2>
+    <div id="envRows"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. SigWeb (local service on port 47289)</h2>
+    <button class="primary" onclick="probeSigWeb()">Test SigWeb</button>
+    <button onclick="captureSigWeb()">Try a signature via SigWeb</button>
+    <div class="note">If Edge shows a "local network access" prompt, choose <strong>Allow</strong>.</div>
+    <pre id="sigwebOut">Not run yet.</pre>
+  </div>
+
+  <div class="card">
+    <h2>3. SigPlusExtLite (browser extension)</h2>
+    <button class="primary" onclick="probeExtension()">Test extension</button>
+    <div class="note">Needs the Topaz extension installed, and "Allow access to file URLs" enabled for it.</div>
+    <pre id="extOut">Not run yet.</pre>
+  </div>
+
+  <div class="card">
+    <h2>4. Captured signature</h2>
+    <div class="note">Anything either method returns gets drawn here.</div>
+    <canvas id="sigCanvas" width="500" height="130"></canvas>
+  </div>
+
+  <div class="card">
+    <h2>5. Send this back</h2>
+    <button class="primary" onclick="copyAll()">Copy full report</button>
+    <span id="copied" style="color:var(--ok); font-size:13px;"></span>
+    <pre id="report">Run the tests above, then copy.</pre>
+  </div>
+</div>
+
+<script>
+const LOG = [];
+function log(section, msg) {
+  const line = `[${section}] ${msg}`;
+  LOG.push(line);
+  document.getElementById('report').textContent = LOG.join('\n');
+  return line;
+}
+function out(id, text) { document.getElementById(id).textContent = text; }
+
+// ---------- 1. environment ----------
+(function () {
+  const rows = [
+    ['Page address', location.href],
+    ['Protocol', location.protocol + (location.protocol === 'file:' ? '  (running from a local file — the case that matters)' : '')],
+    ['Browser', navigator.userAgent]
+  ];
+  document.getElementById('envRows').innerHTML = rows.map(([k, v]) =>
+    `<div class="row"><span class="dot"></span><strong>${k}:</strong> <span style="color:var(--muted); word-break:break-all;">${v}</span></div>`).join('');
+  rows.forEach(([k, v]) => log('env', `${k}: ${v}`));
+})();
+
+// ---------- 2. SigWeb ----------
+// Topaz's own SigWeb.js talks to this base. We only probe reachability here -- what we need
+// to learn is whether a file:// page is allowed to reach it at all, not how to drive the pad.
+const SIGWEB = 'http://localhost:47289/SigWeb/';
+const PROBES = ['SigWebVersion', 'TabletState', 'TabletModelNumber', ''];
+
+async function probeSigWeb() {
+  const lines = ['Probing ' + SIGWEB + ' ...\n'];
+  out('sigwebOut', lines.join('\n'));
+  for (const path of PROBES) {
+    const url = SIGWEB + path;
+    // A normal (cors) request tells us the status and the body when it is allowed through.
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      const body = (await r.text()).slice(0, 200);
+      lines.push(`OK   ${path || '(base)'} -> HTTP ${r.status}  ${JSON.stringify(body)}`);
+    } catch (e) {
+      // A no-cors probe still succeeds if something is listening, even when the browser
+      // hides the response -- that distinguishes "blocked by CORS" from "nothing there".
+      let second = '';
+      try {
+        await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+        second = ' | no-cors probe reached something -> service IS running, response blocked by CORS';
+      } catch (e2) {
+        second = ' | no-cors probe also failed -> nothing listening, or blocked before it left the browser';
+      }
+      lines.push(`FAIL ${path || '(base)'} -> ${e.name}: ${e.message}${second}`);
+    }
+    out('sigwebOut', lines.join('\n'));
+  }
+  lines.push('\nDone.');
+  out('sigwebOut', lines.join('\n'));
+  lines.forEach(l => log('sigweb', l));
+}
+
+async function captureSigWeb() {
+  const lines = ['Asking SigWeb to start a capture...\n'];
+  out('sigwebOut', lines.join('\n'));
+  try {
+    await fetch(SIGWEB + 'TabletState?1', { cache: 'no-store' });
+    lines.push('Sign on the pad now, then press DONE on the pad if it has one.');
+    out('sigwebOut', lines.join('\n'));
+    await new Promise(r => setTimeout(r, 6000));
+    const img = await fetch(SIGWEB + 'SigImage/0', { cache: 'no-store' });
+    const blob = await img.blob();
+    drawBlob(blob);
+    lines.push(`Image request -> HTTP ${img.status}, ${blob.size} bytes, type ${blob.type}`);
+  } catch (e) {
+    lines.push(`Capture failed -> ${e.name}: ${e.message}`);
+    lines.push('If the probe above said the service is running, the endpoint names here are the thing to correct.');
+  }
+  out('sigwebOut', lines.join('\n'));
+  lines.forEach(l => log('sigweb-capture', l));
+}
+
+// ---------- 3. SigPlusExtLite ----------
+// The extension listens for a DOM event and answers with one. If nothing answers inside the
+// timeout, either the extension is not installed or it is not permitted on file:// pages.
+function probeExtension() {
+  const lines = ['Dispatching capture request to the extension...\n'];
+  out('extOut', lines.join('\n'));
+
+  let answered = false;
+  const heard = [];
+  const names = ['SignatureCaptureEvent', 'SigPlusExtLiteEvent', 'SigCaptureEvent'];
+  const onAny = (ev) => {
+    answered = true;
+    heard.push(`${ev.type}: ${JSON.stringify(ev.detail || {}).slice(0, 300)}`);
+    lines.push('ANSWERED -> ' + heard[heard.length - 1]);
+    out('extOut', lines.join('\n'));
+    const d = ev.detail || {};
+    const b64 = d.imageData || d.sigImage || d.image;
+    if (b64) drawBase64(b64);
+  };
+  ['SignatureCaptureEventResponse', 'SigPlusExtLiteResponse', 'SigCaptureResponse'].forEach(n =>
+    document.addEventListener(n, onAny, { once: false }));
+
+  names.forEach(n => {
+    try {
+      document.dispatchEvent(new CustomEvent(n, { detail: {
+        firstName: 'Test', lastName: 'Deputy', imageFormat: 2, imageX: 500, imageY: 130,
+        imageTransparency: false, imageScaling: false, maxUpScalePercent: 0,
+        rawDataFormat: 'ENC', minSigPoints: 25
+      }}));
+      lines.push(`sent ${n}`);
+    } catch (e) { lines.push(`could not send ${n}: ${e.message}`); }
+  });
+  out('extOut', lines.join('\n'));
+
+  setTimeout(() => {
+    if (!answered) {
+      lines.push('\nNothing answered in 8 seconds.');
+      lines.push('Means one of: extension not installed, not enabled for file:// pages,');
+      lines.push('or it uses different event names than the three tried above.');
+    } else {
+      lines.push('\nExtension is present and talking.');
+    }
+    out('extOut', lines.join('\n'));
+    lines.forEach(l => log('extension', l));
+  }, 8000);
+}
+
+// ---------- 4. draw whatever came back ----------
+function drawBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.getElementById('sigCanvas'), x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, Math.min(img.width, c.width), Math.min(img.height, c.height));
+    URL.revokeObjectURL(url);
+    log('image', `drew ${img.width}x${img.height}`);
+  };
+  img.onerror = () => log('image', 'returned data was not a usable image');
+  img.src = url;
+}
+function drawBase64(b64) {
+  const img = new Image();
+  img.onload = () => {
+    const c = document.getElementById('sigCanvas'), x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, Math.min(img.width, c.width), Math.min(img.height, c.height));
+    log('image', `drew ${img.width}x${img.height} from base64`);
+  };
+  img.onerror = () => log('image', 'base64 payload was not a usable image');
+  img.src = b64.startsWith('data:') ? b64 : 'data:image/png;base64,' + b64;
+}
+
+// ---------- 5. report ----------
+function copyAll() {
+  const text = LOG.join('\n');
+  navigator.clipboard.writeText(text).then(
+    () => { document.getElementById('copied').textContent = 'Copied.'; },
+    () => { document.getElementById('copied').textContent = 'Copy failed — select the text below by hand.'; }
+  );
+}
+</script>
+</body>
+</html>
