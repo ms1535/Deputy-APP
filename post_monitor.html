@@ -691,6 +691,7 @@
     <button class="quick-btn" id="btnArchibus" onclick="handleArchibusClick()">🔧 Archibus</button>
     <button class="quick-btn" id="btnSearch" onclick="openCellSearch()">🔍 Cell Search</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
+    <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
   </div>
 
@@ -729,7 +730,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.38</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.39</div>
 
 </div>
 
@@ -798,6 +799,42 @@
     <div class="cs-actions">
       <button class="modal-btn" onclick="closeCellSearch()">Cancel</button>
       <button class="modal-btn primary" onclick="submitCellSearch()">Save Completed PDF</button>
+    </div>
+  </div>
+</div>
+
+<div class="cs-overlay" id="miscOverlay">
+  <div class="cs-panel" style="max-width:640px;">
+    <div class="cs-head">📄 Miscellaneous Update <span style="color:var(--muted); font-weight:400; text-transform:none; letter-spacing:0;">— SHR-CC-56, to Slating</span></div>
+    <div class="cs-body">
+      <div class="cs-field"><label>Inmate</label>
+        <select id="muInmate" class="custom-select" onchange="muInmatePicked()"><option value="" selected>-- Select from Roster --</option></select>
+      </div>
+      <div class="cs-grid">
+        <div class="cs-field"><label>Inmate's Name</label><input type="text" id="muName"></div>
+        <div class="cs-field"><label>Slate Number</label><input type="text" id="muSlate"></div>
+      </div>
+      <div class="cs-field"><label>Common Updates</label>
+        <div class="vio-chips">
+          <button type="button" class="vio-chip" onclick="muPreset('move')">Cell Move</button>
+          <button type="button" class="vio-chip" onclick="muPreset('violation')">Jail Violation</button>
+          <button type="button" class="vio-chip" onclick="muPreset('keepsep')">Keep Separate</button>
+        </div>
+      </div>
+      <div class="cs-field"><label>Field to be Updated</label><input type="text" id="muField" placeholder="Remarks"></div>
+      <div class="cs-field"><label>Information</label>
+        <textarea id="muInfo" style="min-height:96px;" oninput="updateMiscNote()"></textarea>
+        <div class="vio-note" id="muNote"></div>
+      </div>
+      <div class="cs-grid">
+        <div class="cs-field"><label>Originator</label><input type="text" id="muOriginator"></div>
+        <div class="cs-field"><label>Date</label><input type="date" id="muDate"></div>
+      </div>
+      <div class="vio-note">"Updated By" and its date are left blank — Slating fills those when they action it.</div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="closeMiscUpdate()">Cancel</button>
+      <button class="modal-btn primary" onclick="submitMiscUpdate()">Save Completed PDF</button>
     </div>
   </div>
 </div>
@@ -2804,6 +2841,17 @@
     filterRoster();
     populateVisitDropdown();
     renderRecTracker();
+
+    // Slating won't know about an in-unit move unless someone tells them.
+    if (await appConfirm(`Send a Miscellaneous Update to Slating for this move?`, 'Update Slating')) {
+      const post = postInput.value || '';
+      const where = post ? `${post}-${fromCell} to ${post}-${toCell}` : `${fromCell} to ${toCell}`;
+      openMiscUpdate({
+        inmate: inmate, field: 'Remarks',
+        info: `Inmate moved from ${where}` +
+              (vacatedStatus === 'CLEANING' ? ' due to unsanitary conditions of their old cell.' : '.')
+      });
+    }
   }
 
   window.deleteInmate = async function(index) {
@@ -4781,9 +4829,237 @@
     const url = signatureDataUrl('cnSigPad');
     if (document.getElementById('cnSigRemember').checked && url) storedSignature(url).catch(() => {});
 
+    const codes = cnPicked.slice();
     closeConductNotice();
     await appAlert(`Conduct notice saved to ${savedTo} as ${fileName}.` +
       (overflow ? '\n\nThe narrative ran past seven lines, so "Continuation page used" is ticked -- carry the rest onto a second sheet.' : ''));
+
+    if (await appConfirm('Send a Miscellaneous Update to Slating for this charge?', 'Update Slating')) {
+      openMiscUpdate({
+        inmate: { name: name, id: so }, field: 'Remarks',
+        info: `Inmate charged with jail violation(s) ${codes.join(', ')} on ${usDate(dateVal) || new Date().toLocaleDateString('en-US')}. ` +
+              `Inmate Conduct Notice completed and forwarded.`
+      });
+    }
+  }
+
+
+  // ==========================================
+  // MISCELLANEOUS UPDATE DOCUMENT (SHR-CC-56)
+  // Sent to Slating so the system reflects what the unit did -- a cell move, a violation
+  // charge, a new keep-separate. Straight text fields, no checkboxes.
+  // ==========================================
+  const MISC_BLANK_NAMES = ['SHR-CC-56.pdf', 'SHR-CC-56 Miscellaneous Update.pdf', 'Miscellaneous_Update.pdf', 'Miscellaneous Update.pdf', 'Misc_Update.pdf'];
+  // "Information 1" starts to the right of the printed label so it holds less; 2-7 are full width.
+  const MU_LINE1 = 80, MU_LINE = 100, MU_LINES = 7;
+
+  let muPending = null;   // context handed in by the cell-move / conduct-notice hooks
+
+  function wrapMiscInfo(text) {
+    const out = [];
+    String(text || '').split(/\n/).forEach(para => {
+      let line = '';
+      const limit = () => (out.length === 0 ? MU_LINE1 : MU_LINE);
+      para.split(/\s+/).filter(Boolean).forEach(word => {
+        if (!line) { line = word; return; }
+        if ((line + ' ' + word).length <= limit()) line += ' ' + word;
+        else { out.push(line); line = word; }
+      });
+      out.push(line);
+    });
+    return out.filter((l, i, a) => l !== '' || i < a.length - 1);
+  }
+
+  window.updateMiscNote = function() {
+    const note = document.getElementById('muNote');
+    if (!note) return;
+    const lines = wrapMiscInfo(document.getElementById('muInfo').value);
+    note.textContent = lines.length > MU_LINES
+      ? `${lines.length} lines — the form only has ${MU_LINES}, so the rest would be dropped.`
+      : `${lines.length} of ${MU_LINES} lines used.`;
+    note.style.color = lines.length > MU_LINES ? 'var(--over)' : 'var(--muted)';
+  }
+
+  window.muInmatePicked = function() {
+    const r = currentRoster[Number(document.getElementById('muInmate').value)];
+    if (!r) return;
+    document.getElementById('muName').value = r.name || '';
+    document.getElementById('muSlate').value = (r.id && r.id !== 'N/A') ? r.id : '';
+  }
+
+  // Starting points, not finished sentences -- the deputy edits before saving.
+  window.muPreset = function(kind) {
+    const post = postInput.value || 'E5';
+    const name = document.getElementById('muName').value || 'the inmate';
+    const field = document.getElementById('muField'), info = document.getElementById('muInfo');
+    if (kind === 'move') {
+      field.value = 'Remarks';
+      info.value = `Inmate moved from ${post}-XX to ${post}-XX due to unsanitary conditions of their old cell.`;
+    } else if (kind === 'violation') {
+      field.value = 'Remarks';
+      info.value = `Inmate charged with jail violation(s) X.X on ${new Date().toLocaleDateString('en-US')}. Inmate Conduct Notice completed and forwarded.`;
+    } else if (kind === 'keepsep') {
+      field.value = 'Keep Separate';
+      info.value = `${name} is to be kept separate from NAME (Slate #XXXXXXX).`;
+    }
+    updateMiscNote();
+  }
+
+  window.openMiscUpdate = async function(ctx) {
+    muPending = ctx || null;
+    const sel = document.getElementById('muInmate');
+    sel.innerHTML = '<option value="" selected>-- Select from Roster --</option>' +
+      currentRoster.map((r, i) => `<option value="${i}">${escapeHTML(r.cell)} - ${escapeHTML(r.name)}</option>`).join('');
+    const now = new Date();
+    document.getElementById('muName').value = '';
+    document.getElementById('muSlate').value = '';
+    document.getElementById('muField').value = '';
+    document.getElementById('muInfo').value = '';
+    document.getElementById('muOriginator').value = officerInput.value || onDutyNames()[0] || '';
+    document.getElementById('muDate').value =
+      `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+
+    if (ctx && ctx.inmate) {
+      const idx = currentRoster.findIndex(r => r.name === ctx.inmate.name);
+      if (idx >= 0) { sel.value = String(idx); muInmatePicked(); }
+      else {
+        document.getElementById('muName').value = ctx.inmate.name || '';
+        document.getElementById('muSlate').value = (ctx.inmate.id && ctx.inmate.id !== 'N/A') ? ctx.inmate.id : '';
+      }
+    }
+    if (ctx && ctx.field) document.getElementById('muField').value = ctx.field;
+    if (ctx && ctx.info) document.getElementById('muInfo').value = ctx.info;
+
+    updateMiscNote();
+    document.getElementById('miscOverlay').classList.add('open');
+  }
+
+  window.closeMiscUpdate = function() {
+    document.getElementById('miscOverlay').classList.remove('open');
+    muPending = null;
+  }
+
+  async function cachedMiscBlank(bytes) {
+    const db = await handoffDB();
+    if (bytes) {
+      await new Promise((res, rej) => {
+        const tx = db.transaction('handles', 'readwrite');
+        tx.objectStore('handles').put(bytes, 'muBlank');
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+      return bytes;
+    }
+    return new Promise((res) => {
+      const tx = db.transaction('handles', 'readonly');
+      const rq = tx.objectStore('handles').get('muBlank');
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    });
+  }
+
+  async function getBlankMiscPdf() {
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
+      for (const name of MISC_BLANK_NAMES) {
+        try {
+          const fh = await handoffDirHandle.getFileHandle(name);
+          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+          cachedMiscBlank(buf).catch(() => {});
+          return buf;
+        } catch (e) { /* try the next name */ }
+      }
+    }
+    const cached = await cachedMiscBlank(null).catch(() => null);
+    if (cached) return new Uint8Array(cached);
+    await appAlert("Locate the blank SHR-CC-56 Miscellaneous Update PDF. It'll be remembered for next time -- or drop it in your unit's linked share folder so nobody has to pick it again.");
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'application/pdf';
+      inp.onchange = async () => {
+        const f = inp.files[0];
+        if (!f) return resolve(null);
+        const buf = new Uint8Array(await f.arrayBuffer());
+        cachedMiscBlank(buf).catch(() => {});
+        resolve(buf);
+      };
+      inp.click();
+    });
+  }
+
+  window.submitMiscUpdate = async function() {
+    if (!ensurePdfLib()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
+    const val = (id) => document.getElementById(id).value.trim();
+    const name = val('muName'), field = val('muField'), infoText = val('muInfo');
+    if (!name) { await appAlert("Enter the inmate's name."); return; }
+    if (!field) { await appAlert("Enter which field Slating should update."); return; }
+    if (!infoText) { await appAlert("Enter the information for Slating."); return; }
+
+    const lines = wrapMiscInfo(infoText);
+    if (lines.length > MU_LINES) {
+      if (!await appConfirm(`The information runs to ${lines.length} lines but the form only has ${MU_LINES}. Save anyway and lose the rest?`)) return;
+    }
+
+    const blank = await getBlankMiscPdf();
+    if (!blank) return;
+
+    const dateVal = val('muDate');
+    const usDate = (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-US') : '';
+
+    let bytes;
+    try {
+      const doc = await PDFLib.PDFDocument.load(blank);
+      const form = doc.getForm();
+      // The blank's fields are auto-size, which varies line to line; pin a size instead.
+      // The date boxes are only ~43pt wide, so 11pt clips "7/29/2026" to "7/29/202".
+      const setText = (n, v, size) => {
+        try {
+          const f = form.getTextField(n);
+          f.setText(String(v || ''));
+          f.setFontSize(size || 11);
+        } catch (e) {}
+      };
+      form.getFields().forEach(f => { try { if (typeof f.setText === 'function') f.setText(''); } catch (e) {} });
+
+      setText('Inmates Name', name);
+      setText('Slate Number', val('muSlate'));
+      setText('Field to be Updated', field);
+      for (let i = 0; i < MU_LINES; i++) setText('Information ' + (i + 1), lines[i] || '');
+      setText('Originator', val('muOriginator'));
+      setText('Date', usDate(dateVal), 8);
+      // "Updated By" / "Date_2" belong to Slating -- deliberately left blank.
+
+      bytes = await doc.save();
+    } catch (e) {
+      await appAlert("Couldn't fill the update form: " + (e && e.message ? e.message : e));
+      return;
+    }
+
+    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+    const safeName = name.replace(/[^a-zA-Z0-9]+/g, '_');
+    const fileName = `MiscUpdate_${safeName}_${stamp}.pdf`;
+
+    let savedTo = 'Downloads';
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
+      try {
+        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const w = await fh.createWritable();
+        await w.write(bytes); await w.close();
+        savedTo = handoffDirHandle.name;
+      } catch (e) { savedTo = 'Downloads'; }
+    }
+    if (savedTo === 'Downloads') {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      link.download = fileName;
+      document.body.appendChild(link); link.click(); document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    log.push({ type: 'event', time: new Date(),
+      text: `MISC UPDATE TO SLATING: ${name} -- ${field}` });
+    renderLog(); saveState();
+
+    closeMiscUpdate();
+    await appAlert(`Miscellaneous Update saved to ${savedTo} as ${fileName}.`);
   }
 
   window.handleArchibusClick = async function() {
