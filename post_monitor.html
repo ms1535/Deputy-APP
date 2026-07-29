@@ -736,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.48</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.49</div>
 
 </div>
 
@@ -5389,6 +5389,24 @@
     saveState();
   }
 
+  // Court pulls happen before the shift that logs them, so an escort time has to be
+  // enterable rather than always stamped "now". Accepts 0530, 5:30 or 05:30; a time
+  // later than the clock is read as yesterday, which is what CCO needs after midnight.
+  function parseTimeToPast(text) {
+    const m = String(text || '').trim().match(/^(\d{1,2}):?(\d{2})$/);
+    if (!m) return null;
+    const hh = Number(m[1]), mm = Number(m[2]);
+    if (hh > 23 || mm > 59) return null;
+    const now = new Date();
+    const d = new Date(now);
+    d.setHours(hh, mm, 0, 0);
+    if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 1);
+    return d;
+  }
+  function hhmmColon(d) {
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
   window.handleEscortClick = async function() {
     const cellInput = await appPrompt("Which cell is being escorted out?", "", "Escort Out");
     if (!cellInput || !cellInput.trim()) return;
@@ -5400,18 +5418,45 @@
     if (!destination || !destination.trim()) return;
 
     const now = new Date();
-    const escort = { id: Date.now(), name, cell: cellClean, destination: destination.trim(), timeOutMs: now.getTime() };
+    const timeRaw = await appPrompt(`What time did ${name} go out? Leave as-is if it's now.`,
+                                    hhmmColon(now), 'Time Out');
+    if (timeRaw === null) return;
+    const outAt = parseTimeToPast(timeRaw) || now;
+
+    const escort = { id: Date.now(), name, cell: cellClean, destination: destination.trim(), timeOutMs: outAt.getTime() };
     activeEscorts.push(escort);
     saveActiveEscorts();
 
-    movementLog.push({ timeIn: '', timeOut: fmtHHMM(now), destination: escort.destination, name, cell: cellClean, remarks: String(currentRoster.length), escortId: escort.id });
+    movementLog.push({ timeIn: '', timeOut: fmtHHMM(outAt), destination: escort.destination, name, cell: cellClean, remarks: String(currentRoster.length), escortId: escort.id });
     saveMovementLog();
 
-    log.push({ type: 'event', text: `ESCORT OUT: ${name} (${cellClean}) to ${escort.destination}`, time: now });
+    log.push({ type: 'event', text: `ESCORT OUT: ${name} (${cellClean}) to ${escort.destination} at ${hhmmColon(outAt)}`, time: now });
     renderLog();
     saveState();
     renderActiveEscorts();
     filterRoster();   // the roster row has to pick up that he's gone
+  }
+
+  window.editEscortTime = async function(id) {
+    const escort = activeEscorts.find(e => e.id === id);
+    if (!escort) return;
+    const raw = await appPrompt(`What time did ${escort.name} actually go out? (24h, e.g. 0530)`,
+                                hhmmColon(new Date(escort.timeOutMs)), 'Time Out');
+    if (raw === null) return;
+    const when = parseTimeToPast(raw);
+    if (!when) { await appAlert('Use 24 hour time, e.g. 0530 or 05:30.'); return; }
+
+    escort.timeOutMs = when.getTime();
+    saveActiveEscorts();
+    // The movement sheet carries the same time and has to follow.
+    const entry = movementLog.find(m => m.escortId === id);
+    if (entry) { entry.timeOut = fmtHHMM(when); saveMovementLog(); }
+
+    log.push({ type: 'event', time: new Date(),
+      text: `ESCORT TIME EDITED: ${escort.name} (${escort.cell}) out-time set to ${hhmmColon(when)}` });
+    renderLog(); saveState();
+    renderActiveEscorts();
+    filterRoster();
   }
 
   window.returnEscort = function(id) {
@@ -5462,6 +5507,7 @@
               <div class="visit-status">${status}</div>
           </div>
           <div class="item-actions">
+              <button class="quick-btn" style="background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="editEscortTime(${e.id})" title="Correct the time they went out">EDIT</button>
               <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnEscort(${e.id})">RETURNED</button>
           </div>
       </div>
