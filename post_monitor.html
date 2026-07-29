@@ -736,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.46</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.47</div>
 
 </div>
 
@@ -4275,6 +4275,12 @@
   // each have their own and must not share ink.
   const sigPads = {};
 
+  // A signature drawn as straight lines at one fixed width reads as a scribble. Two things
+  // fix most of that: curve through the sampled points instead of cornering at each one, and
+  // vary the stroke width -- by real pen pressure when the device reports it, otherwise by
+  // speed, since a pen naturally lays down less ink the faster it moves.
+  const SIG_MIN_W = 0.6, SIG_MAX_W = 2.9, SIG_V_MAX = 1.15;   // px/ms at which the line is thinnest
+
   function initSignaturePad(padId) {
     const id = padId || 'csSigPad';
     const c = document.getElementById(id);
@@ -4286,21 +4292,82 @@
     c.height = Math.max(1, Math.round(r.height * dpr));
     const ctx = c.getContext('2d');
     ctx.scale(dpr, dpr);
-    ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#101418';
+    ctx.fillStyle = '#101418';
     ctx.clearRect(0, 0, c.width, c.height);
-    const pad = sigPads[id] = { ctx: ctx, hasInk: false, drawing: false };
+    const pad = sigPads[id] = { ctx: ctx, hasInk: false, drawing: false, pts: [], w: SIG_MAX_W };
 
     const pos = (e) => {
       const b = c.getBoundingClientRect();
       const p = e.touches ? e.touches[0] : e;
-      return { x: p.clientX - b.left, y: p.clientY - b.top };
+      return { x: p.clientX - b.left, y: p.clientY - b.top, t: e.timeStamp || Date.now(),
+               // A mouse reports a flat 0.5 while held, which says nothing; a pen or a
+               // touchscreen reports something real.
+               p: (e.pointerType && e.pointerType !== 'mouse' && e.pressure > 0) ? e.pressure : null };
     };
-    const start = (e) => { e.preventDefault(); pad.drawing = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
-    const move = (e) => { if (!pad.drawing) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); pad.hasInk = true; };
-    const end = () => { pad.drawing = false; };
+    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+    const widthFor = (a, b) => {
+      if (b.p != null) return SIG_MIN_W + (SIG_MAX_W - SIG_MIN_W) * Math.min(1, b.p * 1.4);
+      const dt = Math.max(1, b.t - a.t);
+      const v = Math.hypot(b.x - a.x, b.y - a.y) / dt;
+      const target = SIG_MAX_W - (SIG_MAX_W - SIG_MIN_W) * Math.min(1, v / SIG_V_MAX);
+      return pad.w + (target - pad.w) * 0.45;   // ease, or the line pulses between samples
+    };
+
+    const start = (e) => {
+      e.preventDefault();
+      pad.drawing = true;
+      const p = pos(e);
+      pad.pts = [p];
+      pad.w = SIG_MAX_W;
+      // A tap with no movement should still leave a mark.
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, SIG_MAX_W / 2, 0, Math.PI * 2);
+      ctx.fill();
+      pad.hasInk = true;
+    };
+
+    const move = (e) => {
+      if (!pad.drawing) return;
+      e.preventDefault();
+      const p = pos(e);
+      const pts = pad.pts;
+      const last = pts[pts.length - 1];
+      if (last && Math.hypot(p.x - last.x, p.y - last.y) < 0.7) return;   // ignore jitter
+      pts.push(p);
+      if (pts.length < 3) return;
+      const [p0, p1, p2] = pts.slice(-3);
+      pad.w = widthFor(p1, p2);
+      // Curve through p1 using the midpoints either side, so consecutive segments join
+      // smoothly instead of showing a corner at every sample.
+      ctx.beginPath();
+      ctx.lineWidth = pad.w;
+      const m1 = mid(p0, p1), m2 = mid(p1, p2);
+      ctx.moveTo(m1.x, m1.y);
+      ctx.quadraticCurveTo(p1.x, p1.y, m2.x, m2.y);
+      ctx.stroke();
+      pad.hasInk = true;
+      if (pts.length > 64) pts.splice(0, pts.length - 8);   // only the tail is ever needed
+    };
+
+    const end = () => {
+      if (pad.drawing && pad.pts.length >= 2) {
+        // Run the curve out to the final sample; without this every stroke stops half a
+        // segment short of where the pen was lifted.
+        const [a, b] = pad.pts.slice(-2);
+        ctx.beginPath();
+        ctx.lineWidth = pad.w;
+        const m = mid(a, b);
+        ctx.moveTo(m.x, m.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      pad.drawing = false;
+      pad.pts = [];
+    };
 
     c.onpointerdown = start; c.onpointermove = move;
     c.onpointerup = end; c.onpointerleave = end; c.onpointercancel = end;
