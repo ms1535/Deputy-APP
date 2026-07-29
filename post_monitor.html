@@ -687,6 +687,11 @@
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:4px;" onclick="dismissHandoffPrompt()">Dismiss</button>
   </div>
 
+  <div class="log-empty full-span" id="postLockBar" style="display:none; background:#332715; border:1px solid var(--warn); color:var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
+    <span id="postLockText"></span>
+    <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px; background:var(--warn); color:#000; border-color:var(--warn);" onclick="takeOverPost()">Take Over</button>
+  </div>
+
   <div class="log-empty full-span" id="storageAlert" style="display:none; background:#3a1515; border:1px solid var(--over); color:var(--over); padding:8px 10px; border-radius:8px; font-weight:700; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
@@ -736,7 +741,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.50</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.51</div>
 
 </div>
 
@@ -1387,13 +1392,138 @@
       // Remembering the folder across sessions is a nicety -- if IndexedDB is unavailable
       // the link still works for now, it just has to be re-picked next time.
       try { await storeDirHandle(handle); } catch (e) { console.warn('Could not remember handoff folder', e); }
+      await evaluatePost();
       await appAlert(`Linked to "${handle.name}". Your shift state will be saved there at shift end, and the next deputy will be offered it when they open the app on this computer.`);
     } catch (e) {
       if (e && e.name !== 'AbortError') await appAlert("Couldn't link that folder: " + (e && e.message ? e.message : e));
     }
   }
 
+  // ==========================================
+  // ONE POST, ONE DRIVER
+  // ==========================================
+  // Two computers share the unit folder, so "sync" is the wrong idea -- the post has one
+  // timer and one log, and two people writing it produces a wrong record however cleverly
+  // it merges. Instead one instance holds the post and only that one writes. Everyone else
+  // watches until they deliberately take it.
+  const LEASE_FILE = 'PostMonitor_Post.json';
+  const LEASE_STALE_MS = 5 * 60 * 1000;   // no heartbeat this long means they've gone home
+  const LEASE_BEAT_MS = 45 * 1000;
+  let postRole = 'none';                  // 'holder' | 'viewer' | 'none'
+  let heldBy = null;                      // the other instance's lease, when we're a viewer
+  let leaseTimer = null, stateSaveTimer = null;
+
+  function myInstance() {
+    let v = storageGet('jail_instance_id');
+    if (!v) { v = 'i' + Math.random().toString(36).slice(2, 10); storageSet('jail_instance_id', v); }
+    return v;
+  }
+  function browserLabel() {
+    const ua = navigator.userAgent;
+    if (/Edg\//.test(ua)) return 'Edge';
+    if (/OPR\//.test(ua)) return 'Opera';
+    if (/Firefox\//.test(ua)) return 'Firefox';
+    if (/Chrome\//.test(ua)) return 'Chrome';
+    return 'this browser';
+  }
+  function agoText(ms) {
+    const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    return m < 1 ? 'just now' : m === 1 ? '1 minute ago' : m + ' minutes ago';
+  }
+
+  async function readLease() {
+    if (!handoffDirHandle) return null;
+    try {
+      const fh = await handoffDirHandle.getFileHandle(LEASE_FILE);
+      return JSON.parse(await (await fh.getFile()).text());
+    } catch (e) { return null; }
+  }
+  async function writeLease() {
+    if (!handoffDirHandle) return false;
+    try {
+      const fh = await handoffDirHandle.getFileHandle(LEASE_FILE, { create: true });
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify({ holder: myInstance(), name: officerInput.value || 'Unknown',
+        browser: browserLabel(), post: postInput.value || '', at: Date.now() }));
+      await w.close();
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function updatePostLockUI() {
+    const bar = document.getElementById('postLockBar');
+    if (!bar) return;
+    if (postRole === 'viewer' && heldBy) {
+      document.getElementById('postLockText').textContent =
+        `\u26a0 ${heldBy.post || 'This post'} is being run in ${heldBy.browser || 'another browser'}` +
+        `${heldBy.name && heldBy.name !== 'Unknown' ? ' by ' + heldBy.name : ''} -- active ${agoText(heldBy.at)}. ` +
+        `You're viewing only; nothing here is being saved to the folder.`;
+      bar.style.display = 'block';
+    } else {
+      bar.style.display = 'none';
+    }
+    if (handoffDirHandle) {
+      setHandoffStatus(handoffDirHandle.name + (postRole === 'viewer' ? ' (view only)' : ''));
+    }
+  }
+
+  async function claimPost() {
+    await writeLease();
+    postRole = 'holder';
+    heldBy = null;
+    if (leaseTimer) clearInterval(leaseTimer);
+    leaseTimer = setInterval(heartbeat, LEASE_BEAT_MS);
+    updatePostLockUI();
+  }
+
+  // Also how a holder finds out someone else took the post: read before writing.
+  async function heartbeat() {
+    if (!handoffDirHandle) return;
+    const lease = await readLease();
+    if (lease && lease.holder !== myInstance() && (Date.now() - lease.at) < LEASE_STALE_MS) {
+      postRole = 'viewer';
+      heldBy = lease;
+      if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+      updatePostLockUI();
+      return;
+    }
+    if (postRole === 'holder') await writeLease();
+  }
+
+  async function evaluatePost() {
+    if (!handoffDirHandle) { postRole = 'none'; updatePostLockUI(); return; }
+    const lease = await readLease();
+    const free = !lease || lease.holder === myInstance() || (Date.now() - lease.at) > LEASE_STALE_MS;
+    if (free) { await claimPost(); }
+    else { postRole = 'viewer'; heldBy = lease; updatePostLockUI(); }
+  }
+
+  window.takeOverPost = async function() {
+    const who = heldBy ? `${heldBy.name && heldBy.name !== 'Unknown' ? heldBy.name : 'the other deputy'} (${heldBy.browser || '?'})` : 'the current holder';
+    if (!await appConfirm(
+      `Take over ${heldBy && heldBy.post ? heldBy.post : 'this post'} from ${who}?\n\n` +
+      `Their app drops to view only, and this one loads whatever they last saved. ` +
+      `Only do this if they've finished with it.`, 'Take Over', true)) return;
+    await claimPost();
+    const payload = await readHandoffPayload();
+    if (payload && payload.data) { applyHandoffPayload(payload); return; }
+    await appAlert('Post taken over. Nothing was saved to the folder yet, so this app keeps what it already has.');
+    updatePostLockUI();
+  }
+
+  // The holder keeps the folder copy current, so taking over lands on real state rather
+  // than whatever was there at shift start. Debounced -- saveState fires constantly.
+  function scheduleStateSave() {
+    if (postRole !== 'holder' || !handoffDirHandle) return;
+    clearTimeout(stateSaveTimer);
+    stateSaveTimer = setTimeout(() => { saveHandoff(true); }, 20000);
+  }
+
   async function saveHandoff(silent) {
+    if (postRole === 'viewer') {
+      if (!silent) await appAlert("You're viewing this post, not running it. Take over first if you mean to save.");
+      return false;
+    }
     if (!handoffDirHandle) return false;
     if (!(await handoffPermission(handoffDirHandle, true))) return false;
     try {
@@ -1401,7 +1531,8 @@
       payload.handoff = {
         savedAt: new Date().toISOString(),
         savedBy: officerInput.value || 'Unknown',
-        post: postInput.value || 'Unit'
+        post: postInput.value || 'Unit',
+        instanceId: myInstance()
       };
       const fh = await handoffDirHandle.getFileHandle(handoffFileName(), { create: true });
       const w = await fh.createWritable();
@@ -1441,10 +1572,17 @@
     const when = meta.savedAt ? new Date(meta.savedAt).toLocaleString() : 'an earlier shift';
     if (!(await appConfirm(`Pick up the shift saved ${when}${meta.savedBy ? ' by ' + meta.savedBy : ''}? Anything currently in this app will be replaced.`, "Pick Up Shift", true))) return;
 
+    applyHandoffPayload(payload);
+  }
+
+  function applyHandoffPayload(payload) {
+    const meta = payload.handoff || {};
+    const keep = storageGet('jail_instance_id');
     appStorageKeys().forEach(k => localStorage.removeItem(k));
     Object.entries(payload.data).forEach(([k, v]) => { if (v != null) storageSet(k, v); });
+    // This browser's identity must survive, or it would claim the post as a stranger.
+    if (keep) storageSet('jail_instance_id', keep);
     if (meta.savedAt) storageSet('jail_handoff_seen', meta.savedAt);
-    await appAlert("Shift picked up. Reloading...");
     location.reload();
   }
 
@@ -1463,8 +1601,11 @@
       setHandoffStatus(handoffDirHandle.name + ' (click Link to re-allow)');
       return;
     }
+    await evaluatePost();
+
     const payload = await readHandoffPayload();
     if (!payload || !payload.handoff) return;
+    if (payload.handoff.instanceId === myInstance()) return;   // our own autosave
     if (storageGet('jail_handoff_seen') === payload.handoff.savedAt) return;
     pendingHandoff = payload;
     const meta = payload.handoff;
@@ -3810,6 +3951,7 @@
   }
 
   function saveState() {
+    scheduleStateSave();
     pruneLog();
     const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
@@ -6087,6 +6229,16 @@
     else applyDesktopColumns(mode);   // re-running also handles two <-> three
     layoutMode = mode;
   }
+
+  // Switching browsers is exactly a hide/show pair, so that is where the baton moves.
+  document.addEventListener('visibilitychange', () => {
+    if (!handoffDirHandle) return;
+    if (document.visibilityState === 'hidden') {
+      if (postRole === 'holder') { clearTimeout(stateSaveTimer); saveHandoff(true); }
+    } else {
+      heartbeat().then(updatePostLockUI);
+    }
+  });
 
   let responsiveResizeTimeout = null;
   function initResponsiveLayout() {
