@@ -732,7 +732,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.42</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.43</div>
 
 </div>
 
@@ -3650,8 +3650,11 @@
     return d;
   }
 
-  function calculateSmartDeadline(startObj, compObj) {
-    let deadMs = startObj.getTime() + (intervalMinutes * 60 * 1000);
+  // The interval runs from the time the round was logged in, not from when it was started
+  // -- that is how the count is kept on the post, so a long tray or med pass doesn't eat
+  // into the next window.
+  function calculateSmartDeadline(compObj) {
+    let deadMs = compObj.getTime() + (intervalMinutes * 60 * 1000);
     const sEnd = getShiftEndDate();
     if (sEnd) {
       const shiftEndMs = sEnd.getTime();
@@ -3669,8 +3672,8 @@
 
   function updateIntervalDisplay() {
     intervalDisplay.textContent = intervalMinutes;
-    if (!isOnRound && deadline && roundStartTime && lastRoundCompleteTime) {
-      deadline = calculateSmartDeadline(roundStartTime, lastRoundCompleteTime);
+    if (!isOnRound && deadline && lastRoundCompleteTime) {
+      deadline = calculateSmartDeadline(lastRoundCompleteTime);
     }
     saveState();
   }
@@ -5417,7 +5420,7 @@
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
       log.push({ type: 'complete', time: now, durationSeconds, gapSeconds, allowedMinutes: intervalMinutes, hadTrays: roundHasTrays, hadMeds: roundHasMeds, hadCount: roundHasCount });
       
-      deadline = calculateSmartDeadline(roundStartTime, now);
+      deadline = calculateSmartDeadline(now);
 
       isTraysActive = false; isMedsActive = false; isCountActive = false;
       refreshActivityButtons();
@@ -5581,7 +5584,7 @@
     lastRoundCompleteTime = handoffTime;
 
     roundStartTime = handoffTime;
-    deadline = calculateSmartDeadline(roundStartTime, handoffTime);
+    deadline = calculateSmartDeadline(handoffTime);
     isOnRound = false;
 
     document.getElementById('handoffTimeInput').value = '';
@@ -5732,7 +5735,7 @@
       isOnRound = false;
       lastRoundCompleteTime = manualEndTime;
       roundStartTime = manualStartTime;
-      deadline = calculateSmartDeadline(manualStartTime, manualEndTime);
+      deadline = calculateSmartDeadline(manualEndTime);
     }
 
     document.getElementById('manualStartTimeInput').value = '';
