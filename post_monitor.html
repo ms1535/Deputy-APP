@@ -110,11 +110,30 @@
      so each side hugs its own content height instead of both being stretched to match
      whichever column happens to be taller for a given row. */
   #desktopColumns { display: none; }
+  /* Widths track the viewport rather than snapping between two presets, so a 1366 laptop, a
+     1920 desktop and a 2560 ultrawide each fill what they have instead of showing the same
+     block with more black beside it. clamp() floors keep it usable on a small laptop. */
   @media (min-width: 900px) {
-    .wrap { max-width: 1280px; padding: 28px 28px 48px; }
-    #desktopColumns { display: flex; align-items: flex-start; gap: 28px; }
-    #desktopSidebar { flex: 0 0 360px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-    #desktopMain { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .wrap { max-width: min(2100px, 97vw); padding: clamp(16px, 1.6vw, 28px) clamp(16px, 1.8vw, 28px) 48px; }
+    #desktopColumns { display: flex; align-items: flex-start; gap: clamp(14px, 1.5vw, 28px); }
+    #desktopSidebar { flex: 0 0 clamp(320px, 22vw, 400px); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    #desktopMain { flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    #desktopLog { display: none; }
+  }
+  /* Wide enough for a third column: the activity log moves out from under the sections into
+     its own full-height column. It sticks to the viewport and scrolls inside itself, so the
+     log stays on screen through a whole shift instead of being capped at 180px and buried. */
+  @media (min-width: 1500px) {
+    #desktopLog {
+      display: flex; flex-direction: column; gap: 12px; min-width: 0;
+      flex: 0 0 clamp(360px, 24vw, 560px);
+      position: sticky; top: clamp(16px, 1.6vw, 28px);
+      max-height: calc(100vh - clamp(32px, 3.2vw, 56px));
+    }
+    /* Narrower than the full width the title row was built for, so stack it. */
+    #desktopLog .log-title-row { flex-direction: column; align-items: flex-start; gap: 6px; }
+    #desktopLog .log-section { flex: 1 1 auto; min-height: 0; }
+    #desktopLog .log-list { max-height: none; flex: 1 1 auto; min-height: 0; }
   }
 
   .loading-overlay { position: fixed; inset: 0; background: var(--bg); z-index: 9999; display: flex; align-items: center; justify-content: center; transition: opacity 0.3s; }
@@ -146,9 +165,11 @@
 
   .profile-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .accordion-search { width: calc(100% - 24px); margin: 0 12px 10px; display: block; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 12px; }
-  .profile-group { display: flex; flex-direction: column; gap: 4px; }
+  /* min-width:0 on both -- a grid item defaults to min-width:auto, which lets the input's
+     intrinsic width push the column past its 1fr share and overflow the panel. */
+  .profile-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .profile-group label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
-  .profile-group input { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 12px; font-family: inherit; }
+  .profile-group input { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 12px; font-family: inherit; min-width: 0; width: 100%; box-sizing: border-box; }
 
   .accordion-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; overflow: hidden; }
   .accordion-header { background: #22292f; padding: 12px; font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--info); cursor: pointer; display: flex; justify-content: space-between; align-items: center; letter-spacing: 0.04em; }
@@ -226,7 +247,7 @@
   .helper-body { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #c9d1d9; background: #161b22; padding: 8px; border-radius: 4px; max-height: 80px; overflow-y: auto; white-space: pre-wrap; border: 1px solid var(--panel-edge); }
 
   .log-section { flex: 1; display: flex; flex-direction: column; }
-  .log-title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .log-title-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
   .log-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
   .util-row { display: flex; gap: 8px; flex-wrap: wrap; }
   .util-link { background: none; border: none; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; padding: 0; }
@@ -239,7 +260,10 @@
   .log-empty { font-size: 11px; color: var(--muted); font-style: italic; }
   .log-item { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 6px; padding: 6px 10px; font-family: 'JetBrains Mono', monospace; font-size: 11px; cursor: pointer; transition: background 0.1s; display: flex; justify-content: space-between; align-items: center; }
   .log-item:hover { background: #222a31; border-color: var(--muted); }
-  .click-to-load-tip { font-size: 9px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+  /* The entry text takes the slack and wraps; the tip keeps its own space so a long line
+     can't run underneath it. */
+  .log-item > span:first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .click-to-load-tip { flex: 0 0 auto; margin-left: 10px; white-space: nowrap; font-size: 9px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
 
   .import-panel { background: #161b22; padding: 10px; border-radius: 6px; margin-top: 10px; border: 1px solid #3b4854; display: none; flex-direction: column; gap: 8px; }
   .import-panel label { font-size: 10px; font-weight: bold; color: var(--info); text-transform: uppercase; }
@@ -337,6 +361,7 @@
   <div id="desktopColumns">
     <div id="desktopSidebar"></div>
     <div id="desktopMain"></div>
+    <div id="desktopLog"></div>
   </div>
 
   <div class="sticky-controls sidebar-col">
@@ -684,7 +709,7 @@
     <div class="helper-body" id="paperVerbatim">No activities logged yet. Click an action button or any previous entry below to load text.</div>
   </div>
 
-  <div class="log-section main-col">
+  <div class="log-section log-col">
     <div class="log-title-row">
       <div class="log-title">Shift Activity History</div>
       <div class="util-row">
@@ -704,7 +729,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.37</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.38</div>
 
 </div>
 
@@ -5370,21 +5395,28 @@
   // Below the breakpoint they're moved back to their exact original position, so the
   // phone layout is unaffected either way.
   const DESKTOP_BREAKPOINT = 900;
-  let desktopLayoutActive = false;
+  const THREE_COL_BREAKPOINT = 1500;   // matches the CSS media query that reveals #desktopLog
+  let layoutMode = 'mobile';           // 'mobile' | 'two' | 'three'
   let columnedElements = [];
 
   function captureColumnedElements() {
     const wrap = document.querySelector('.wrap');
     columnedElements = Array.from(wrap.children)
-      .filter(el => el.classList.contains('sidebar-col') || el.classList.contains('main-col'))
+      .filter(el => el.classList.contains('sidebar-col') || el.classList.contains('main-col') || el.classList.contains('log-col'))
       .map(el => ({ el, parent: wrap, nextSibling: el.nextElementSibling }));
   }
 
-  function applyDesktopColumns() {
+  function applyDesktopColumns(mode) {
     const sidebar = document.getElementById('desktopSidebar');
     const main = document.getElementById('desktopMain');
+    const logCol = document.getElementById('desktopLog');
     columnedElements.forEach(({ el }) => {
-      (el.classList.contains('sidebar-col') ? sidebar : main).appendChild(el);
+      let target = main;
+      if (el.classList.contains('sidebar-col')) target = sidebar;
+      // Only wide enough to be worth its own column above the three-column breakpoint;
+      // below that the log sits under the sections as it always has.
+      else if (el.classList.contains('log-col')) target = (mode === 'three') ? logCol : main;
+      target.appendChild(el);
     });
   }
 
@@ -5397,15 +5429,17 @@
     }
   }
 
+  function currentLayoutMode() {
+    if (window.innerWidth < DESKTOP_BREAKPOINT) return 'mobile';
+    return window.innerWidth >= THREE_COL_BREAKPOINT ? 'three' : 'two';
+  }
+
   function updateResponsiveLayout() {
-    const shouldBeDesktop = window.innerWidth >= DESKTOP_BREAKPOINT;
-    if (shouldBeDesktop && !desktopLayoutActive) {
-      applyDesktopColumns();
-      desktopLayoutActive = true;
-    } else if (!shouldBeDesktop && desktopLayoutActive) {
-      restoreMobileColumns();
-      desktopLayoutActive = false;
-    }
+    const mode = currentLayoutMode();
+    if (mode === layoutMode) return;
+    if (mode === 'mobile') restoreMobileColumns();
+    else applyDesktopColumns(mode);   // re-running also handles two <-> three
+    layoutMode = mode;
   }
 
   let responsiveResizeTimeout = null;
