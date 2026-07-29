@@ -736,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.49</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.50</div>
 
 </div>
 
@@ -5389,6 +5389,11 @@
     saveState();
   }
 
+  // Picked rather than typed, so the movement sheet reads the same every time -- "Pro Visit",
+  // "pro visit" and "PV" are the same trip and shouldn't be three strings on a document
+  // somebody else has to read.
+  const ESCORT_DESTINATIONS = ['Court', 'Pro Visit', 'Medical', 'Hospital', 'Programs'];
+
   // Court pulls happen before the shift that logs them, so an escort time has to be
   // enterable rather than always stamped "now". Accepts 0530, 5:30 or 05:30; a time
   // later than the clock is read as yesterday, which is what CCO needs after midnight.
@@ -5414,8 +5419,16 @@
     const inmate = currentRoster.find(r => r.cell === cellClean);
     const name = inmate ? inmate.name : cellClean;
 
-    const destination = await appPrompt(`Where is ${name} being escorted to? (e.g., Court, Hospital)`, "", "Escort Destination");
-    if (!destination || !destination.trim()) return;
+    const picked = await appSelect(`Where is ${name} being escorted to?`,
+      ESCORT_DESTINATIONS.map(d => ({ value: d, label: d })).concat([{ value: '__other', label: 'Other...' }]),
+      'Escort Destination');
+    if (picked === null) return;
+    let destination = picked;
+    if (picked === '__other') {
+      const typed = await appPrompt(`Where is ${name} being escorted to?`, '', 'Escort Destination');
+      if (!typed || !typed.trim()) return;
+      destination = typed.trim();
+    }
 
     const now = new Date();
     const timeRaw = await appPrompt(`What time did ${name} go out? Leave as-is if it's now.`,
@@ -5423,7 +5436,7 @@
     if (timeRaw === null) return;
     const outAt = parseTimeToPast(timeRaw) || now;
 
-    const escort = { id: Date.now(), name, cell: cellClean, destination: destination.trim(), timeOutMs: outAt.getTime() };
+    const escort = { id: Date.now(), name, cell: cellClean, destination: destination, timeOutMs: outAt.getTime() };
     activeEscorts.push(escort);
     saveActiveEscorts();
 
