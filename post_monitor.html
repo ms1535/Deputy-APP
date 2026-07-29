@@ -549,7 +549,7 @@
       <span>🔔 Intercom Directory</span>
       <span id="intercomArrow">▶</span>
     </div>
-    <input type="text" class="accordion-search" id="intercomSearch" placeholder="Search cell or extension… (works without opening this)" oninput="handleIntercomSearch()">
+    <input type="text" class="accordion-search" id="intercomSearch" placeholder="Search cell, extension or inmate name… (works without opening this)" oninput="handleIntercomSearch()">
     <div class="accordion-content" id="intercomContent">
       <div class="list-container" id="intercomList"></div>
       <div class="add-form dir">
@@ -736,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.45</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.46</div>
 
 </div>
 
@@ -2848,6 +2848,10 @@
 
   window.filterRoster = function() {
     renderRoster(document.getElementById('rosterSearch').value);
+    // The intercom directory names its occupants off the roster, so it goes stale
+    // whenever the roster moves -- an import, an add, a delete, a cell change.
+    const ic = document.getElementById('intercomList');
+    if (ic && ic.children.length) displayIntercomResults();
   }
 
   window.addInmate = async function() {
@@ -3340,6 +3344,14 @@
     displayIntercomResults();
   }
 
+  // Every intercom in this directory is a cell, so the roster can say who is behind it --
+  // which means the extension is reachable by the name you actually have in your head.
+  function intercomOccupants(location) {
+    const cell = normalizeCellId(String(location || ''));
+    if (!cell) return [];
+    return currentRoster.filter(r => normalizeCellId(r.cell) === cell).map(r => r.name);
+  }
+
   window.displayIntercomResults = function() {
     const searchTerm = document.getElementById('intercomSearch').value.toLowerCase();
     const list = document.getElementById('intercomList');
@@ -3348,16 +3360,20 @@
     intercomData.forEach((item, index) => {
       let highlightedLocation = escapeHTML(item.location);
       let highlightedExtension = item.extension ? escapeHTML(String(item.extension)) : '';
+      let highlightedNames = escapeHTML(intercomOccupants(item.location).join(', '));
       if (searchTerm) {
         const regex = new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-        if(!highlightedLocation.toLowerCase().match(regex) && !highlightedExtension.toLowerCase().match(regex)) return;
+        if(!highlightedLocation.toLowerCase().match(regex) &&
+           !highlightedExtension.toLowerCase().match(regex) &&
+           !highlightedNames.toLowerCase().match(regex)) return;
         highlightedLocation = highlightedLocation.replace(regex, match => `<span class="highlight">${match}</span>`);
         if (item.extension) { highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`); }
+        if (highlightedNames) { highlightedNames = highlightedNames.replace(regex, match => `<span class="highlight">${match}</span>`); }
       }
       list.innerHTML += `
         <div class="item-row">
             <div class="item-content">
-                <div class="title-text">${highlightedLocation}</div>
+                <div class="title-text">${highlightedLocation}${highlightedNames ? ` <span style="font-weight:600; color:var(--muted);">— ${highlightedNames}</span>` : ''}</div>
                 <div class="sub-text">Ext: ${highlightedExtension || 'N/A'}</div>
             </div>
             <div class="item-actions">
