@@ -736,7 +736,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.44</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.45</div>
 
 </div>
 
@@ -2773,9 +2773,11 @@
           ksString = ` | K/S FROM: ${escapeHTML(ksList(r).map(k => k.name).join(', '))}`;
       }
 
-      // Rec status for this cell: out for rec, logged a no-rec reason, or already
-      // returned/completed today. Drives both the inline status tag and which
-      // action (OUT+NO-REC vs UNDO) shows on the right.
+      // Out of the building beats any rec state -- you can't send a man to rec who
+      // isn't here, and the roster was showing rec buttons for him as if you could.
+      // Matched on cell and name together: two inmates can share a surname.
+      const escortEntry = activeEscorts.find(e => e.cell === r.cell && e.name === r.name);
+
       let recStatusHtml = '';
       const activeEntry = activeRec.find(a => a.cell === r.cell);
       const logEntry = recRoundLog[r.cell];
@@ -2795,7 +2797,16 @@
       }
 
       let actionsHtml;
-      if (hasRecAction) {
+      if (escortEntry) {
+          const d = new Date(escortEntry.timeOutMs);
+          const outAt = formatAmPm(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`);
+          const mins = Math.floor((Date.now() - escortEntry.timeOutMs) / 60000);
+          const late = mins >= ESCORT_LONG_MINS;
+          recStatusHtml = `<span style="color:${late ? 'var(--over)' : 'var(--warn)'}; font-weight:800; margin-left:8px;">` +
+              `[ ${escapeHTML(escortEntry.destination.toUpperCase())} -- OUT SINCE ${outAt}` +
+              `${late ? ` -- ${Math.floor(mins/60)}H ${mins%60}M` : ''} ]</span>`;
+          actionsHtml = `<button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnEscort(${escortEntry.id})" title="Bring back from ${escapeHTML(escortEntry.destination)}">RETURNED</button>`;
+      } else if (hasRecAction) {
           actionsHtml = `<button class="quick-btn" style="background:var(--over-dim); color:var(--over); border:1px solid var(--over);" onclick="undoRecActionFromRoster('${escapeHTML(r.cell)}')" title="Undo Rec Status">UNDO</button>`;
       } else {
           actionsHtml = `<button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRec('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}')" title="Send out for Rec">OUT</button>
@@ -5274,6 +5285,7 @@
     renderLog();
     saveState();
     renderActiveEscorts();
+    filterRoster();   // the roster row has to pick up that he's gone
   }
 
   window.returnEscort = function(id) {
@@ -5290,7 +5302,12 @@
     renderLog();
     saveState();
     renderActiveEscorts();
+    filterRoster();   // ...and that he's back
   }
+
+  // Court is court and they come back when they come back, so this is a visual cue
+  // only -- no alarm, nothing to silence.
+  const ESCORT_LONG_MINS = 180;
 
   function renderActiveEscorts() {
     const list = document.getElementById('activeEscortsList');
@@ -5303,14 +5320,20 @@
       return;
     }
     if (group) group.style.display = 'block';
+    const nowMs = Date.now();
     list.innerHTML = activeEscorts.map(e => {
       const d = new Date(e.timeOutMs);
       const outTime = formatAmPm(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`);
+      const mins = Math.floor((nowMs - e.timeOutMs) / 60000);
+      const late = mins >= ESCORT_LONG_MINS;
+      const status = late
+        ? `${escapeHTML(e.destination)} -- out since ${outTime} | ${Math.floor(mins/60)}h ${mins%60}m`
+        : `${escapeHTML(e.destination)} -- out since ${outTime}`;
       return `
-      <div class="item-row visit-item warn">
+      <div class="item-row visit-item ${late ? 'over' : 'warn'}">
           <div class="item-content">
               <div class="title-text">${escapeHTML(e.name)} (${escapeHTML(e.cell)})</div>
-              <div class="visit-status">${escapeHTML(e.destination)} -- out since ${outTime}</div>
+              <div class="visit-status">${status}</div>
           </div>
           <div class="item-actions">
               <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnEscort(${e.id})">RETURNED</button>
@@ -5357,7 +5380,7 @@
     }
 
     if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
-    if (document.getElementById('recContent').style.display === 'flex') renderRecTracker();
+    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); }
     
     updateShiftEndAlert();
     updateRoundsRemaining();
