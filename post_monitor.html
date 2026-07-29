@@ -207,6 +207,7 @@
   .tag-NR { background: #3a2510; color: #f97316; border: 1px solid #f97316; } 
   .tag-SP { background: #152a3a; color: #7dd3fc; border: 1px solid #7dd3fc; } 
   .tag-DIET { background: #153a22; color: #34d399; border: 1px solid #34d399; }
+  .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
 
   .tag-add-select { background: #12161a; color: var(--muted); border: 1px dashed var(--muted); border-radius: 4px; font-size: 9px; font-weight: 800; padding: 2px 4px; cursor: pointer; outline: none; appearance: none; -webkit-appearance: none; text-align: center; }
 
@@ -494,6 +495,7 @@
           <option value="NR">No Razor</option>
           <option value="SP">Safety P.</option>
           <option value="DIET">Diet</option>
+          <option value="KS">Keep Separate</option>
         </select>
         <button onclick="addInmate()">Add</button>
       </div>
@@ -730,7 +732,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.39</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.40</div>
 
 </div>
 
@@ -947,6 +949,7 @@
     <div class="modal-title" id="modalTitle">Notice</div>
     <div class="modal-message" id="modalMessage"></div>
     <input type="text" class="modal-input" id="modalInput" style="display:none;">
+    <select class="modal-input custom-select" id="modalSelect" style="display:none;"></select>
     <div class="modal-actions" id="modalActions"></div>
   </div>
 </div>
@@ -1010,38 +1013,46 @@
   const modalTitleEl = document.getElementById('modalTitle');
   const modalMessageEl = document.getElementById('modalMessage');
   const modalInputEl = document.getElementById('modalInput');
+  const modalSelectEl = document.getElementById('modalSelect');
   const modalActionsEl = document.getElementById('modalActions');
   let modalResolve = null;
 
   function resolveModal(value) {
     modalOverlay.classList.remove('open');
     modalInputEl.style.display = 'none';
+    modalSelectEl.style.display = 'none';
     const r = modalResolve;
     modalResolve = null;
     if (r) r(value);
   }
 
-  function openModal({ title, message, showInput = false, defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
+  function openModal({ title, message, showInput = false, showSelect = false, options = [], defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
     return new Promise(resolve => {
       modalResolve = resolve;
       modalTitleEl.textContent = title;
       modalMessageEl.textContent = message;
       modalInputEl.style.display = showInput ? 'block' : 'none';
       modalInputEl.value = defaultValue || '';
+      modalSelectEl.style.display = showSelect ? 'block' : 'none';
+      if (showSelect) {
+        modalSelectEl.innerHTML = options.map(o =>
+          `<option value="${escapeHTML(String(o.value))}">${escapeHTML(o.label)}</option>`).join('');
+        if (defaultValue) modalSelectEl.value = defaultValue;
+      }
       modalActionsEl.innerHTML = '';
 
       if (showCancel) {
         const cancelBtn = document.createElement('button');
         cancelBtn.className = 'modal-btn';
         cancelBtn.textContent = 'Cancel';
-        cancelBtn.onclick = () => resolveModal(showInput ? null : false);
+        cancelBtn.onclick = () => resolveModal((showInput || showSelect) ? null : false);
         modalActionsEl.appendChild(cancelBtn);
       }
 
       const okBtn = document.createElement('button');
       okBtn.className = danger ? 'modal-btn danger' : 'modal-btn primary';
       okBtn.textContent = okText;
-      okBtn.onclick = () => resolveModal(showInput ? modalInputEl.value : true);
+      okBtn.onclick = () => resolveModal(showSelect ? modalSelectEl.value : (showInput ? modalInputEl.value : true));
       modalActionsEl.appendChild(okBtn);
 
       modalInputEl.onkeydown = (e) => {
@@ -1050,7 +1061,7 @@
       };
 
       modalOverlay.classList.add('open');
-      (showInput ? modalInputEl : okBtn).focus();
+      (showSelect ? modalSelectEl : showInput ? modalInputEl : okBtn).focus();
       if (showInput) modalInputEl.select();
     });
   }
@@ -1070,6 +1081,12 @@
   }
   function appPrompt(message, defaultValue = '', title = 'Enter Value') {
     return openModal({ title, message, showInput: true, defaultValue, showCancel: true, okText: 'OK' });
+  }
+  // Options are [{ value, label }]; resolves to the chosen value, or null on cancel.
+  function appSelect(message, options, title = 'Select') {
+    if (!options || !options.length) return Promise.resolve(null);
+    return openModal({ title, message, showSelect: true, options, defaultValue: String(options[0].value),
+                       showCancel: true, okText: 'OK' });
   }
 
   // ==========================================
@@ -2452,6 +2469,7 @@
                 entry.tags = remembered.tags.slice();
                 entry.dietType = remembered.dietType || '';
                 entry.dietExp = remembered.dietExp || '';
+                entry.ksWith = (remembered.ksWith || []).slice();
             }
             extracted.push(entry);
         }
@@ -2517,7 +2535,8 @@
     const key = memoryKeyFor(r);
     if (!key) return;
     if (r.tags && r.tags.length > 0) {
-      knownInmates[key] = { tags: r.tags.slice(), dietType: r.dietType || '', dietExp: r.dietExp || '' };
+      knownInmates[key] = { tags: r.tags.slice(), dietType: r.dietType || '', dietExp: r.dietExp || '',
+                            ksWith: ksList(r).slice() };
     } else {
       delete knownInmates[key];
     }
@@ -2590,10 +2609,65 @@
     storageSet('jail_universal_roster', JSON.stringify(currentRoster));
   }
 
+  // ---- KEEP SEPARATE ------------------------------------------------------------
+  // A K/S is a relationship, not a property: tagging one inmate always tags the other,
+  // and each side remembers who the tag is about.
+  const KS_TAG = 'KS';
+  function ksList(r) { return Array.isArray(r.ksWith) ? r.ksWith : []; }
+  function ksKey(r) { return (r.id && r.id !== 'N/A') ? 'SO:' + r.id : 'NM:' + String(r.name || '').toUpperCase(); }
+
+  function linkKeepSeparate(a, b) {
+    [[a, b], [b, a]].forEach(([x, y]) => {
+      if (!x.ksWith) x.ksWith = [];
+      if (!x.ksWith.some(k => k.key === ksKey(y))) x.ksWith.push({ key: ksKey(y), name: y.name, id: y.id });
+      if (!x.tags) x.tags = [];
+      if (!x.tags.includes(KS_TAG)) x.tags.push(KS_TAG);
+    });
+  }
+
+  // Dropping the tag has to clear the other side too, or they keep pointing at nobody.
+  function unlinkKeepSeparate(inmate) {
+    ksList(inmate).forEach(k => {
+      const other = currentRoster.find(r => ksKey(r) === k.key);
+      if (!other) return;
+      other.ksWith = ksList(other).filter(x => x.key !== ksKey(inmate));
+      if (!other.ksWith.length) other.tags = (other.tags || []).filter(t => t !== KS_TAG);
+      rememberInmateTags(other);
+    });
+    inmate.ksWith = [];
+  }
+
+  async function promptKeepSeparate(inmate) {
+    const others = currentRoster.filter(r => r !== inmate && !ksList(inmate).some(k => k.key === ksKey(r)));
+    if (!others.length) { await appAlert('Nobody else on the roster to keep separate from.'); return false; }
+    const pick = await appSelect(`Keep ${inmate.name} separate from:`,
+      others.map(r => ({ value: String(currentRoster.indexOf(r)), label: `${r.cell} - ${r.name}` })), 'Keep Separate');
+    if (pick === null) return false;
+    const other = currentRoster[Number(pick)];
+    if (!other) return false;
+
+    linkKeepSeparate(inmate, other);
+    saveRosterData();
+    rememberInmateTags(inmate); rememberInmateTags(other);
+    filterRoster();
+    log.push({ type: 'event', time: new Date(), text: `KEEP SEPARATE SET: ${inmate.name} / ${other.name}` });
+    renderLog(); saveState();
+
+    if (await appConfirm('Send a Miscellaneous Update to Slating for this keep separate?', 'Update Slating')) {
+      const slate = (other.id && other.id !== 'N/A') ? ` (Slate #${other.id})` : '';
+      openMiscUpdate({ inmate: inmate, field: 'Remarks',
+        info: `Inmate is to be kept separate from ${other.name}${slate}.` });
+    }
+    return true;
+  }
+
   window.addTagToInmate = async function(index, tagValue) {
       if (!tagValue || tagValue === 'NONE') return;
       let inmate = currentRoster[index];
       if (!inmate.tags) inmate.tags = [];
+
+      // Handled before the "already tagged" guard -- an inmate can be K/S from more than one.
+      if (tagValue === KS_TAG) { await promptKeepSeparate(inmate); return; }
 
       if (!inmate.tags.includes(tagValue)) {
           if (tagValue === 'DIET') {
@@ -2613,8 +2687,15 @@
       }
   }
 
-  window.removeTagFromInmate = function(index, tagValue) {
+  window.removeTagFromInmate = async function(index, tagValue) {
       let inmate = currentRoster[index];
+      if (tagValue === KS_TAG && ksList(inmate).length) {
+          const who = ksList(inmate).map(k => k.name).join(', ');
+          if (!await appConfirm(`Remove the keep separate between ${inmate.name} and ${who}? It comes off both.`, 'Keep Separate', true)) return;
+          unlinkKeepSeparate(inmate);
+          log.push({ type: 'event', time: new Date(), text: `KEEP SEPARATE REMOVED: ${inmate.name} / ${who}` });
+          renderLog(); saveState();
+      }
       inmate.tags = inmate.tags.filter(t => t !== tagValue);
       if (tagValue === 'DIET') {
           inmate.dietType = '';
@@ -2668,6 +2749,10 @@
       if ((r.tags || []).includes('DIET') && r.dietType) {
           dietString = ` | DIET: ${escapeHTML(r.dietType)} (Exp: ${escapeHTML(r.dietExp)})`;
       }
+      let ksString = '';
+      if (ksList(r).length) {
+          ksString = ` | K/S FROM: ${escapeHTML(ksList(r).map(k => k.name).join(', '))}`;
+      }
 
       // Rec status for this cell: out for rec, logged a no-rec reason, or already
       // returned/completed today. Drives both the inline status tag and which
@@ -2715,10 +2800,11 @@
                   <option value="NR">NR</option>
                   <option value="SP">SP</option>
                   <option value="DIET">DIET</option>
+                  <option value="KS">K/S</option>
                 </select>
             </div>
           </div>
-          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${recStatusHtml}</div>
+          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${ksString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
            ${actionsHtml}
@@ -2741,8 +2827,11 @@
     const stat = document.getElementById('newStatus').value;
     if(c && n) {
       let newTags = [];
+      let ks = [];
       let dt = '', de = '';
-      if (stat !== 'NONE') {
+      // K/S needs the inmate on the roster before a partner can be picked, so it's
+      // handled after the push rather than here.
+      if (stat !== 'NONE' && stat !== 'KS') {
           if (stat === 'DIET') {
               dt = (await appPrompt("Enter Diet Type:")) || "Unknown";
               de = (await appPrompt("Enter Diet Expiration Date:")) || "N/A";
@@ -2754,9 +2843,10 @@
               newTags = remembered.tags.slice();
               dt = remembered.dietType || '';
               de = remembered.dietExp || '';
+              ks = (remembered.ksWith || []).slice();
           }
       }
-      const newInmate = {cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de};
+      const newInmate = {cell: c, name: n, id: s || "N/A", tags: newTags, dietType: dt, dietExp: de, ksWith: ks};
       currentRoster.push(newInmate);
       rememberInmateTags(newInmate);
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
@@ -2783,6 +2873,9 @@
       document.getElementById('newStatus').value = 'NONE';
       filterRoster();
       populateVisitDropdown();
+
+      // Now that they're on the roster there's someone to pick a partner against.
+      if (stat === 'KS') await promptKeepSeparate(newInmate);
     }
   }
 
@@ -4899,7 +4992,7 @@
       field.value = 'Remarks';
       info.value = `Inmate charged with jail violation(s) X.X on ${new Date().toLocaleDateString('en-US')}. Inmate Conduct Notice completed and forwarded.`;
     } else if (kind === 'keepsep') {
-      field.value = 'Keep Separate';
+      field.value = 'Remarks';
       info.value = `${name} is to be kept separate from NAME (Slate #XXXXXXX).`;
     }
     updateMiscNote();
