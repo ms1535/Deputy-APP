@@ -787,7 +787,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.56</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.57</div>
 
 </div>
 
@@ -1140,8 +1140,19 @@
       modalInputEl.value = defaultValue || '';
       modalSelectEl.style.display = showSelect ? 'block' : 'none';
       if (showSelect) {
-        modalSelectEl.innerHTML = options.map(o =>
-          `<option value="${escapeHTML(String(o.value))}">${escapeHTML(o.label)}</option>`).join('');
+        // Options may carry a `group`; consecutive matching groups become one <optgroup>.
+        let html = '', open = null;
+        options.forEach(o => {
+          const grp = o.group || null;
+          if (grp !== open) {
+            if (open !== null) html += '</optgroup>';
+            if (grp !== null) html += `<optgroup label="${escapeHTML(grp)}">`;
+            open = grp;
+          }
+          html += `<option value="${escapeHTML(String(o.value))}">${escapeHTML(o.label)}</option>`;
+        });
+        if (open !== null) html += '</optgroup>';
+        modalSelectEl.innerHTML = html;
         if (defaultValue) modalSelectEl.value = defaultValue;
       }
       modalActionsEl.innerHTML = '';
@@ -6048,15 +6059,41 @@
     saveState();
   }
 
+  // ==========================================
+  // SUPERVISOR LIST
+  // ==========================================
+  // Both facilities, because Pike supervisors pick up overtime here. E5 is JAK, so JAK
+  // comes first and this shift's company first of all -- but the whole list is reachable
+  // without hunting, and anyone not on it can still be typed.
+  const SUPERVISORS = [{"n": "Chief Geoffrey Stobart", "b": "", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Major Andrew Eing", "b": "M-2", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Captain Vincent Brammer", "b": "C-4", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Captain Fran Taylor", "b": "C-14", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Lt. Matthew Stice", "b": "L-48", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Sgt. Ronald Rhoads", "b": "S-77", "o": "F/S", "f": "JAK", "g": "Professional Services"}, {"n": "Sgt. Jennilee Muncy", "b": "S-92", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Lt. Andrew Hutchings", "b": "L-5", "o": "S/S", "f": "JAK", "g": "Classifications"}, {"n": "Sgt. Lewis Schrader", "b": "S-38", "o": "S/S", "f": "JAK", "g": "Classifications"}, {"n": "Sgt. Debra Thompson", "b": "S-88", "o": "R/F", "f": "JAK", "g": "Classifications"}, {"n": "Lt. Amber Reed", "b": "L-21", "o": "F/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Shannon Clyburn", "b": "S-75", "o": "S/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Matthew Kish", "b": "S-98", "o": "F/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Roy Lyons", "b": "S-16", "o": "R/F", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Ryan Osborn", "b": "S-91", "o": "M/T", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. James Stratton", "b": "S-36", "o": "W/R", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. John Young", "b": "S-93", "o": "S/M", "f": "JAK", "g": "A Company (1st)"}, {"n": "Lt. Dustin Little", "b": "S-61", "o": "S/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Steven Hulet", "b": "S-125", "o": "R/F", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Amanda McNally", "b": "S-117", "o": "F/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Jonathan Moore", "b": "S-68", "o": "W/R", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Cory Oakley", "b": "S-111", "o": "S/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Jonathan Shoopman", "b": "S-118", "o": "S/M", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. James Swaim", "b": "S-141", "o": "T/W", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Lt. Joseph Wiley", "b": "L-56", "o": "F/S", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Ben Damschroder", "b": "S-148", "o": "T/W", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. James Groves", "b": "S-107", "o": "S/M", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Christopher Gyke", "b": "S-100", "o": "R/F", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Nikki Hopson", "b": "S-119", "o": "W/R", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. David Knight", "b": "S-59", "o": "S/S", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Thomas Williams", "b": "S-154", "o": "R/F", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Major Carl Trowbridge", "b": "M-10", "o": "S/S", "f": "PIKE", "g": "Administration"}, {"n": "Captain Griffin Bluestone", "b": "C-17", "o": "S/S", "f": "PIKE", "g": "Administration"}, {"n": "Lt. Tony Hopson", "b": "L-26", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Wayne Ferrell", "b": "S-89", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Charlie Frizzell", "b": "S-109", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Joe Frazier", "b": "S-3", "o": "S/S", "f": "PIKE", "g": "Classifications"}, {"n": "Sgt. Jason Badertscher", "b": "S-102", "o": "W/R", "f": "PIKE", "g": "Classifications"}, {"n": "Lt. Charles Vanvlack", "b": "L-25", "o": "S/S", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Matthew Andrews", "b": "S-49", "o": "F/S", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Richard Brown", "b": "S-95", "o": "S/M", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Patrick Cremeans", "b": "S-85", "o": "R/F", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Shawn Gilliam", "b": "S-136", "o": "M/T", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Mark Montrose", "b": "S-22", "o": "T/W", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Lt. Jill Brady", "b": "L-35", "o": "F/S", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Skyler Gist", "b": "S-113", "o": "S/M", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Andrew Massie", "b": "S-129", "o": "R/F", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Damien Neely", "b": "S-64", "o": "S/S", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Jordan Riley", "b": "S-132", "o": "W/R", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Heather Riley", "b": "S-144", "o": "T/W", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Lt. Stan Moran", "b": "L-59", "o": "F/S", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Zackaryah Lewis", "b": "S-139", "o": "W/R", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Troy Meek", "b": "S-135", "o": "S/S", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Corbin Quire", "b": "S-116", "o": "R/F", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Chad Parsley", "b": "S-141", "o": "S/M", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Alena Griffin", "b": "S-150", "o": "R/F", "f": "PIKE", "g": "C Company (3rd)"}];
+
+  function supervisorOptions() {
+    const shiftCo = { 1: 'A Company (1st)', 2: 'B Company (2nd)', 3: 'C Company (3rd)' }[currentShiftColumn()];
+    const rank = (s) => (s.f === 'JAK' ? 0 : 100) + (s.g === shiftCo ? -10 : 0);
+    const sorted = SUPERVISORS.slice().sort((a, b) =>
+      (rank(a) - rank(b)) || a.g.localeCompare(b.g) || a.n.localeCompare(b.n));
+    return sorted.map(s => ({
+      value: s.n + (s.b ? ' ' + s.b : ''),
+      label: s.n + (s.b ? ' ' + s.b : '') + (s.o ? '  \u2014 off ' + s.o : ''),
+      group: s.f + ' \u00b7 ' + s.g + (s.g === shiftCo && s.f === 'JAK' ? '  (your shift)' : '')
+    })).concat([{ value: '__other', label: 'Someone else / not listed\u2026', group: 'Other' }]);
+  }
+
   window.handleSupervisorClick = async function() {
-    const supName = await appPrompt("Supervisor on post (name/badge):");
-    if (supName === null || supName.trim() === "") return;
+    const picked = await appSelect('Which supervisor is on post?', supervisorOptions(), 'Supervisor');
+    if (picked === null) return;
+    let supName = picked;
+    if (picked === '__other') {
+      const typed = await appPrompt('Supervisor on post (name/badge):', '', 'Supervisor');
+      if (typed === null || typed.trim() === '') return;
+      supName = typed.trim();
+    }
     const now = new Date();
     let finalLogTime = now;
     if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?")) {
       finalLogTime = roundStartTime;
     }
-    log.push({ type: 'event', text: `SUPERVISOR ON POST: ${supName.trim()}`, time: finalLogTime });
+    log.push({ type: 'event', text: `SUPERVISOR ON POST: ${supName}`, time: finalLogTime });
     renderLog();
     saveState();
   }
@@ -6651,6 +6688,32 @@
       }
     }
 
+    // Punching the round in and then fixing the time is the same two clicks as writing up a
+    // round missed hours ago, and the app cannot tell them apart -- but the answers are
+    // opposite. One should move the countdown, the other must not. Refusing to move it and
+    // saying nothing, which is what this used to do, is the worst of the three.
+    const later = log.filter(e => e.type === 'complete' &&
+      new Date(e.time).getTime() > manualEndTime.getTime())
+      .sort((a, b) => new Date(a.time) - new Date(b.time));
+    let correcting = false;
+    if (later.length && !isOnRound) {
+      const target = later[0];
+      correcting = await appConfirm(
+        `A round is already logged as finishing at ${hhmmColon(new Date(target.time))}.\n\n` +
+        `OK -- this corrects that round. The countdown re-runs from the time you entered.\n` +
+        `Cancel -- this is a separate round you missed. The logged round and the countdown stay put.`,
+        'Correct That Round?');
+      if (correcting) {
+        const ci = log.indexOf(target);
+        if (ci >= 0) {
+          let si = -1;
+          for (let i = ci - 1; i >= 0; i--) { if (log[i].type === 'start') { si = i; break; } }
+          log.splice(ci, 1);
+          if (si >= 0) log.splice(si, 1);   // its own start goes with it
+        }
+      }
+    }
+
     log.push({ type: 'start', time: manualStartTime, isManual: true });
     log.push({
       type: 'complete', time: manualEndTime, durationSeconds: durationSeconds, gapSeconds,
@@ -6663,7 +6726,7 @@
     // schedule -- the timer only follows the most recent round.
     const hasLaterRound = log.some(e => e.type === 'complete' &&
       new Date(e.time).getTime() > manualEndTime.getTime());
-    if (closeLiveRound || (!isOnRound && !hasLaterRound)) {
+    if (closeLiveRound || correcting || (!isOnRound && !hasLaterRound)) {
       isOnRound = false;
       lastRoundCompleteTime = manualEndTime;
       roundStartTime = manualStartTime;
