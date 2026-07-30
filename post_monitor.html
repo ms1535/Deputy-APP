@@ -330,6 +330,21 @@
   .cs-sig-hint { font-size: 10px; color: var(--muted); flex: 1; }
   .cs-actions { padding: 12px 16px; border-top: 1px solid var(--panel-edge); display: flex; gap: 8px; justify-content: flex-end; }
   @media (max-width: 560px) { .cs-grid { grid-template-columns: 1fr; } }
+  /* POST INVENTORY */
+  .inv-head, .inv-row { display: grid; grid-template-columns: 1fr 74px 74px 1.1fr; gap: 6px; align-items: center; }
+  .inv-head { font-size: 9px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; padding: 0 8px 3px; }
+  .inv-row { background: #161b22; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 5px 8px; margin-bottom: 3px; }
+  .inv-row.short { border-color: var(--over); background: var(--over-dim); }
+  .inv-name { font-size: 11px; font-weight: 600; color: var(--text); }
+  .inv-row input, .inv-row select { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text);
+    padding: 4px 6px; border-radius: 4px; font-size: 11px; font-family: inherit; width: 100%; }
+  .inv-num { text-align: center; }
+  .inv-row.short .inv-num { border-color: var(--over); color: var(--over); font-weight: 800; }
+  .inv-extras { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .inv-extras input { width: auto; flex: 1 1 96px; min-width: 0; }
+  .inv-list { max-height: 300px; overflow-y: auto; padding-right: 4px; }
+  @media (max-width: 560px) { .inv-head { display: none; } .inv-row { grid-template-columns: 1fr 60px 60px; } .inv-row .inv-note { grid-column: 1 / -1; } }
+
   /* JAIL VIOLATIONS / CONDUCT NOTICE */
   .vio-list { display: flex; flex-direction: column; gap: 3px; max-height: 300px; overflow-y: auto; padding-right: 4px; }
   .vio-row { display: grid; grid-template-columns: auto 34px 1fr; gap: 8px; align-items: start; background: #161b22; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 6px 8px; cursor: pointer; }
@@ -731,6 +746,7 @@
     <button class="quick-btn" id="btnArchibus" onclick="handleArchibusClick()">🔧 Archibus</button>
     <button class="quick-btn" id="btnSearch" onclick="openCellSearch()">🔍 Cell Search</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
+    <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" style="grid-column: span 3;">📋 Post Inventory (SHR-CC-136)</button>
     <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
   </div>
@@ -769,7 +785,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.54</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.55</div>
 
 </div>
 
@@ -838,6 +854,56 @@
     <div class="cs-actions">
       <button class="modal-btn" onclick="closeCellSearch()">Cancel</button>
       <button class="modal-btn primary" onclick="submitCellSearch()">Save Completed PDF</button>
+    </div>
+  </div>
+</div>
+
+<div class="cs-overlay" id="invOverlay">
+  <div class="cs-panel">
+    <div class="cs-head">📋 Post Inventory <span style="color:var(--muted); font-weight:400; text-transform:none; letter-spacing:0;">— SHR-CC-136</span></div>
+    <div class="cs-body">
+      <div class="cs-grid">
+        <div class="cs-field"><label>Date</label><input type="date" id="invDate"></div>
+        <div class="cs-field"><label>Housing Unit</label><input type="text" id="invUnit"></div>
+        <div class="cs-field"><label>Shift</label><input type="text" id="invShift"></div>
+        <div class="cs-field"><label>Deputy — Print Name &amp; Badge</label><input type="text" id="invDeputy"></div>
+      </div>
+
+      <div class="cs-field">
+        <label style="display:flex; align-items:center; gap:8px;">
+          <span style="flex:1;">Count what's on the post — assigned numbers are yours and are remembered</span>
+          <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="invAllPresent()">All Present</button>
+        </label>
+        <div class="vio-note" id="invShortNote"></div>
+      </div>
+
+      <div class="cs-field"><label>Cleaning Supplies</label><div class="inv-list" id="invCleaning"></div></div>
+      <div class="cs-field"><label>Equipment</label><div class="inv-list" id="invEquipment"></div></div>
+      <div class="cs-field"><label>Quantity / Inspected</label><div id="invCounts"></div></div>
+
+      <div class="cs-field">
+        <label style="display:flex; align-items:center; gap:8px;">
+          <span style="flex:1;">Security Inspection</span>
+          <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="invCheckAllSecurity()">Check All</button>
+        </label>
+        <div class="vio-check" id="invSecurity"></div>
+      </div>
+
+      <div class="cs-field cs-sig-wrap">
+        <label>Deputy Signature</label>
+        <canvas class="cs-sig-pad" id="invSigPad"></canvas>
+        <div class="cs-sig-row">
+          <span class="cs-sig-hint">The supervisor line is left blank to sign after printing.</span>
+          <label style="font-size:10px; color:var(--muted); display:flex; align-items:center; gap:4px; white-space:nowrap;">
+            <input type="checkbox" id="invSigRemember" checked> Remember
+          </label>
+          <button type="button" class="modal-btn" style="padding:5px 10px;" onclick="clearSignature('invSigPad')">Clear</button>
+        </div>
+      </div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="closePostInventory()">Cancel</button>
+      <button class="modal-btn primary" onclick="submitPostInventory()">Save Completed PDF</button>
     </div>
   </div>
 </div>
@@ -4701,7 +4767,32 @@
   function signatureDataUrl(padId) {
     const id = padId || 'csSigPad';
     const c = document.getElementById(id), pad = sigPads[id];
-    return (c && pad && pad.hasInk) ? c.toDataURL('image/png') : null;
+    if (!c || !pad || !pad.hasInk) return null;
+    // Trim to the ink before handing it over. The pad is much wider than a name, and
+    // embedding the empty part of it means the scale-to-fit on each form shrinks the
+    // signature to a fraction of the line it should be sitting on.
+    let d;
+    try { d = pad.ctx.getImageData(0, 0, c.width, c.height).data; } catch (e) { return c.toDataURL('image/png'); }
+    let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        if (d[(y * c.width + x) * 4 + 3] > 8) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return null;
+    const m = 6;
+    minX = Math.max(0, minX - m); minY = Math.max(0, minY - m);
+    maxX = Math.min(c.width - 1, maxX + m); maxY = Math.min(c.height - 1, maxY + m);
+    const w = maxX - minX + 1, h = maxY - minY + 1;
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    out.getContext('2d').drawImage(c, minX, minY, w, h, 0, 0, w, h);
+    return out.toDataURL('image/png');
   }
 
   async function storedSignature(dataUrl) {
@@ -4732,7 +4823,9 @@
     const img = new Image();
     img.onload = () => {
       const r = c.getBoundingClientRect();
-      pad.ctx.drawImage(img, 0, 0, r.width, r.height);
+      // Stored trimmed, so fit it rather than stretching it across the whole pad.
+      const s = Math.min((r.width - 16) / img.width, (r.height - 8) / img.height, 1);
+      pad.ctx.drawImage(img, 10, (r.height - img.height * s) / 2, img.width * s, img.height * s);
       pad.hasInk = true;
     };
     img.src = saved;
@@ -5588,6 +5681,281 @@
     await appAlert(`Miscellaneous Update saved to ${savedTo} as ${fileName}.`);
   }
 
+
+  // ==========================================
+  // POST INVENTORY (SHR-CC-136)
+  // ==========================================
+  // Done before the first round: everything issued to the post is counted against what it
+  // should be. The assigned numbers are the unit's, not the form's, so they're editable and
+  // remembered -- the shipped values are E5's.
+  const INVENTORY = {"cleaning": [{"l": "Straight Broom", "a": 6, "fa": " AssignedStraight Broom", "fc": " Accounted ForStraight Broom", "fm": "CommentsSerial Straight Broom"}, {"l": "Push Broom", "a": 6, "fa": " AssignedPush Broom", "fc": " Accounted ForPush Broom", "fm": "CommentsSerial Push Broom"}, {"l": "Dust Mop", "a": 1, "fa": " AssignedDust Mop", "fc": " Accounted ForDust Mop", "fm": "CommentsSerial Dust Mop"}, {"l": "Dustpan", "a": 6, "fa": " AssignedDustpan", "fc": " Accounted ForDustpan", "fm": "CommentsSerial Dustpan"}, {"l": "Scrub Brush", "a": 6, "fa": " AssignedScrub Brush", "fc": " Accounted ForScrub Brush", "fm": "CommentsSerial Scrub Brush"}, {"l": "Toilet Bowl Brush", "a": 6, "fa": " AssignedToilet Bowl Brush", "fc": " Accounted ForToilet Bowl Brush", "fm": "CommentsSerial Toilet Bowl Brush"}, {"l": "Mop Head", "a": 6, "fa": " AssignedMop Head", "fc": " Accounted ForMop Head", "fm": "CommentsSerial Mop Head"}, {"l": "Mop Handle", "a": 6, "fa": " AssignedMop Handle", "fc": " Accounted ForMop Handle", "fm": "CommentsSerial Mop Handle"}, {"l": "Mop Bucket", "a": 6, "fa": " AssignedMop Bucket", "fc": " Accounted ForMop Bucket", "fm": "CommentsSerial Mop Bucket"}, {"l": "Mop Wringer", "a": 6, "fa": " AssignedMop Wringer", "fc": " Accounted ForMop Wringer", "fm": "CommentsSerial Mop Wringer"}, {"l": "Vacuum", "a": 1, "fa": " AssignedVacuum", "fc": " Accounted ForVacuum", "fm": "CommentsSerial Vacuum"}, {"l": "Spray Bottle", "a": 9, "fa": " AssignedSpray Bottle", "fc": " Accounted ForSpray Bottle", "fm": "CommentsSerial Spray Bottle"}], "equipment": [{"l": "Keys (FCCC II only)", "a": "0", "fa": " AssignedKeys FCCCII only", "fc": " Accounted ForKeys FCCCII only", "fm": "CommentsSerial Keys FCCCII only"}, {"l": "Watch Tour Pipe", "a": "2", "fa": " AssignedWatch Tour Pipe", "fc": " Accounted ForWatch Tour Pipe", "fm": "CommentsSerial Watch Tour Pipe"}, {"l": "Radios", "a": "2", "fa": " AssignedRadios", "fc": " Accounted ForRadios", "x": [{"f": "undefined 1", "p": "Radio #"}, {"f": "undefined 2", "p": "Radio #"}, {"f": "undefined 3", "p": "Radio #"}, {"f": "undefined 4", "p": "Radio #"}, {"f": "undefined 5", "p": "Radio #"}, {"f": "undefined 6", "p": "Radio #"}, {"f": "undefined 7", "p": "Radio #"}, {"f": "undefined 8", "p": "Radio #"}]}, {"l": "Tablets", "a": "8", "fa": " AssignedTablets", "fc": " Accounted ForTablets", "fm": "CommentsSerial ForTablets"}, {"l": "911 Tool", "a": "0", "fa": " Assigned911 Tool", "fc": " Accounted For911 Tool", "fm": "CommentsSerial For911 Tool"}, {"l": "Handcuffs", "a": "4", "fa": " AssignedHandcuffs", "fc": " Accounted ForHandcuffs", "fm": "CommentsSerial ForHandcuffs"}, {"l": "Leg Irons", "a": "4", "fa": " AssignedLeg Irons", "fc": " Accounted ForLeg Irons", "fm": "CommentsSerial ForLeg Irons"}, {"l": "Flashlight", "a": "2", "fa": " AssignedFlashlight", "fc": " Accounted ForFlashlight", "fm": "CommentsSerial ForFlashlight"}, {"l": "Narcan", "a": "2 Doses", "fa": " AssignedNarcan", "fc": " Accounted ForNarcan", "fm": "CommentsSerial ForNarcan"}, {"l": "First Aid Kit", "a": "0", "fa": " AssignedFirst Aid Kit", "fc": " Accounted ForFirst Aid Kit", "fm": "CommentsSerial ForFirst Aid Kit"}, {"l": "Fire Extinguisher", "a": "1", "fa": " AssignedFire Extinguisher", "fc": " Accounted ForFire Extinguisher", "fm": "CommentsSerial ForFire Extinguisher"}, {"l": "SCBA", "a": "2", "fa": " AssignedSCBA", "fc": " Accounted ForSCBA", "x": [{"f": "PSI 1", "p": "PSI"}, {"f": "PSI 2", "p": "PSI"}, {"f": "PSI 3", "p": "PSI"}]}, {"l": "AED", "a": "1", "fa": " AssignedAED", "fc": " Accounted ForAED", "x": [{"f": "Text1", "p": "Serial #"}]}, {"l": "Safety Restraint Chair", "a": "1", "fa": " AssignedSafety Restraint Chair", "fc": " Accounted ForSafety Restraint Chair", "fm": "CommentsSerial ForSafety Restraint Chair"}, {"l": "Small Clippers", "a": "4", "fa": " AssignedSmall Clippers", "fc": " Accounted ForSmall Clippers", "fm": "CommentsSerial ForSmall Clippers"}, {"l": "Large Clippers", "a": "4", "fa": " AssignedLarge Clippers", "fc": " Accounted ForLarge Clippers", "fm": "CommentsSerial ForLarge Clippers"}, {"l": "Table Tennis Accessories", "a": "0", "fa": " AssignedTable Tennis Accessories", "fc": " Accounted ForTable Tennis Accessories", "fm": "CommentsSerial ForTable Tennis Accessories"}, {"l": "Cornhole Board/Bags", "a": "0", "fa": " AssignedCornhole BoardBags", "fc": " Accounted ForCornhole BoardBags", "fm": "CommentsSerial ForCornhole BoardBags"}], "counts": [{"l": "Inmate Razors", "a": "0", "fq": "Quantity Inmate Razors", "fi": "Inspected YNInmate Razors", "fm": "CommentsInmate Razors"}, {"l": "Disinfected Mattresses", "a": "4", "fq": "Quantity Mattresses Disinfected", "fi": "Inspected YNMattresses Disinfected", "fm": "CommentsMattresses Disinfected"}], "security": [{"l": "Holding Cell", "f": "Check Box2"}, {"l": "Class/Programming Room", "f": "Check Box3"}, {"l": "Meeting Rooms", "f": "Check Box4"}, {"l": "Take 10 Room", "f": "Check Box5"}, {"l": "Recreation Room", "f": "Check Box6"}, {"l": "Professional Video Visitation", "f": "Check Box7"}, {"l": "Supply Closet", "f": "Check Box8"}, {"l": "Custodial Closet", "f": "Check Box9"}, {"l": "Locks/Doors", "f": "Check Box10"}, {"l": "Windows", "f": "Check Box11"}, {"l": "Lights", "f": "Check Box12"}, {"l": "Electrical/Data Ports", "f": "Check Box13"}]};
+  const INV_ALL_ROWS = () => INVENTORY.cleaning.concat(INVENTORY.equipment);
+  const INV_SIG_BOX = { x: 338, y: 80, w: 218, h: 24 };   // measured off the blank
+  const INV_BLANK_NAMES = ['SHR-CC-136.pdf', 'SHR-CC-136 Inventory.pdf', 'Post_Inventory.pdf', 'Post Inventory.pdf', 'Inventory.pdf'];
+
+  let invState = {};   // label -> { c: accounted, m: comment, x: [extras] }
+
+  function loadInvAssigned() {
+    const saved = storageGet('jail_inventory_assigned');
+    let map = {};
+    if (saved) { try { map = JSON.parse(saved) || {}; } catch (e) { map = {}; } }
+    INV_ALL_ROWS().forEach(r => { if (map[r.l] == null) map[r.l] = r.a; });
+    INVENTORY.counts.forEach(r => { if (map[r.l] == null) map[r.l] = r.a; });
+    return map;
+  }
+  function saveInvAssigned(map) { storageSet('jail_inventory_assigned', JSON.stringify(map)); }
+
+  function invShiftLabel() {
+    const c = currentShiftColumn();
+    return c === 1 ? 'Aco' : c === 2 ? 'Bco' : 'Cco';
+  }
+
+  window.openPostInventory = async function() {
+    const assigned = loadInvAssigned();
+    invState = {};
+    const now = new Date();
+    document.getElementById('invDate').value =
+      `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+    document.getElementById('invUnit').value = postInput.value || '';
+    document.getElementById('invShift').value = invShiftLabel();
+    document.getElementById('invDeputy').value = officerInput.value || '';
+    renderInventory(assigned);
+    document.getElementById('invOverlay').classList.add('open');
+    initSignaturePad('invSigPad');
+    loadSavedSignature('invSigPad');
+  }
+
+  window.closePostInventory = function() {
+    document.getElementById('invOverlay').classList.remove('open');
+  }
+
+  function invRowHtml(r, assigned) {
+    const st = invState[r.l] || (invState[r.l] = { c: '', m: '', x: [] });
+    const short = (assigned[r.l] !== '' && st.c !== '' && String(st.c) !== String(assigned[r.l]));
+    return '<div class="inv-row' + (short ? ' short' : '') + '">' +
+      '<div class="inv-name">' + escapeHTML(r.l) + '</div>' +
+      '<input type="text" class="inv-num" value="' + escapeHTML(String(assigned[r.l] == null ? '' : assigned[r.l])) +
+        '" title="How many this post is assigned" onchange="setInvAssigned(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' +
+      '<input type="text" class="inv-num" value="' + escapeHTML(String(st.c)) +
+        '" title="How many you actually counted" onchange="setInvCount(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' +
+      (r.fm ? '<input type="text" class="inv-note" placeholder="Comments / serial #" value="' + escapeHTML(st.m) +
+        '" onchange="setInvNote(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' : '<span></span>') +
+      (r.x ? '<div class="inv-extras">' + r.x.map((x, i) =>
+        '<input type="text" placeholder="' + escapeHTML(x.p) + '" value="' + escapeHTML((st.x || [])[i] || '') +
+        '" onchange="setInvExtra(this.dataset.l, ' + i + ', this.value)" data-l="' + escapeHTML(r.l) + '">').join('') + '</div>' : '') +
+      '</div>';
+  }
+
+  window.renderInventory = function(assigned) {
+    assigned = assigned || loadInvAssigned();
+    const head = '<div class="inv-head"><span>Item</span><span>Assigned</span><span>Counted</span><span>Comments / Serial #</span></div>';
+    document.getElementById('invCleaning').innerHTML = head + INVENTORY.cleaning.map(r => invRowHtml(r, assigned)).join('');
+    document.getElementById('invEquipment').innerHTML = head + INVENTORY.equipment.map(r => invRowHtml(r, assigned)).join('');
+    document.getElementById('invCounts').innerHTML =
+      '<div class="inv-head"><span>Item</span><span>Quantity</span><span>Inspected</span><span>Comments</span></div>' +
+      INVENTORY.counts.map(r => {
+        const st = invState[r.l] || (invState[r.l] = { c: '', m: '', i: 'Y' });
+        return '<div class="inv-row">' +
+          '<div class="inv-name">' + escapeHTML(r.l) + '</div>' +
+          '<input type="text" class="inv-num" value="' + escapeHTML(String(assigned[r.l] == null ? '' : assigned[r.l])) +
+            '" onchange="setInvAssigned(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' +
+          '<select class="inv-num" onchange="setInvInspected(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' +
+            ['Y','N'].map(v => '<option value="' + v + '"' + (st.i === v ? ' selected' : '') + '>' + v + '</option>').join('') +
+          '</select>' +
+          '<input type="text" class="inv-note" placeholder="Comments" value="' + escapeHTML(st.m) +
+            '" onchange="setInvNote(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' +
+          '</div>';
+      }).join('');
+    document.getElementById('invSecurity').innerHTML = INVENTORY.security.map((s, i) =>
+      '<label class="vio-cb"><input type="checkbox" id="invSec' + i + '"> ' + escapeHTML(s.l) + '</label>').join('');
+    updateInvShortNote();
+  }
+
+  window.setInvAssigned = function(label, v) {
+    const map = loadInvAssigned(); map[label] = v.trim(); saveInvAssigned(map); renderInventory(map);
+  }
+  window.setInvCount = function(label, v) {
+    (invState[label] || (invState[label] = {})).c = v.trim(); renderInventory();
+  }
+  window.setInvNote = function(label, v) { (invState[label] || (invState[label] = {})).m = v; updateInvShortNote(); }
+  window.setInvInspected = function(label, v) { (invState[label] || (invState[label] = {})).i = v; }
+  window.setInvExtra = function(label, i, v) {
+    const st = invState[label] || (invState[label] = {});
+    if (!st.x) st.x = [];
+    st.x[i] = v;
+  }
+
+  // The overwhelmingly common outcome is everything present, so make that one button and
+  // let the deputy correct the exceptions rather than typing thirty identical numbers.
+  window.invAllPresent = function() {
+    const map = loadInvAssigned();
+    INV_ALL_ROWS().forEach(r => { (invState[r.l] || (invState[r.l] = {})).c = String(map[r.l] == null ? '' : map[r.l]); });
+    renderInventory(map);
+  }
+  window.invCheckAllSecurity = function() {
+    INVENTORY.security.forEach((s, i) => { const el = document.getElementById('invSec' + i); if (el) el.checked = true; });
+  }
+
+  function invShortages() {
+    const map = loadInvAssigned();
+    return INV_ALL_ROWS().filter(r => {
+      const st = invState[r.l] || {};
+      return st.c !== '' && st.c != null && String(st.c) !== String(map[r.l]);
+    }).map(r => `${r.l}: assigned ${map[r.l]}, counted ${invState[r.l].c}`);
+  }
+
+  function updateInvShortNote() {
+    const el = document.getElementById('invShortNote');
+    if (!el) return;
+    const s = invShortages();
+    el.textContent = s.length ? `${s.length} item${s.length === 1 ? '' : 's'} not matching the assigned count.` : '';
+    el.style.color = s.length ? 'var(--over)' : 'var(--muted)';
+  }
+
+  async function cachedInvBlank(bytes) {
+    const db = await handoffDB();
+    if (bytes) {
+      await new Promise((res, rej) => {
+        const tx = db.transaction('handles', 'readwrite');
+        tx.objectStore('handles').put(bytes, 'invBlank');
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+      return bytes;
+    }
+    return new Promise((res) => {
+      const tx = db.transaction('handles', 'readonly');
+      const rq = tx.objectStore('handles').get('invBlank');
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    });
+  }
+
+  async function getBlankInventoryPdf() {
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
+      for (const name of INV_BLANK_NAMES) {
+        try {
+          const fh = await handoffDirHandle.getFileHandle(name);
+          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+          cachedInvBlank(buf).catch(() => {});
+          return buf;
+        } catch (e) { /* next */ }
+      }
+    }
+    const cached = await cachedInvBlank(null).catch(() => null);
+    if (cached) return new Uint8Array(cached);
+    await appAlert("Locate the blank SHR-CC-136 Inventory PDF. It'll be remembered -- or drop it in your unit's linked share folder so nobody has to pick it again.");
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'application/pdf';
+      inp.onchange = async () => {
+        const f = inp.files[0];
+        if (!f) return resolve(null);
+        const buf = new Uint8Array(await f.arrayBuffer());
+        cachedInvBlank(buf).catch(() => {});
+        resolve(buf);
+      };
+      inp.click();
+    });
+  }
+
+  window.submitPostInventory = async function() {
+    if (!ensurePdfLib()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
+    const counted = INV_ALL_ROWS().filter(r => (invState[r.l] || {}).c !== '' && (invState[r.l] || {}).c != null).length;
+    if (!counted) { await appAlert('Nothing counted yet. "All Present" fills every line with its assigned number.'); return; }
+
+    const blank = await getBlankInventoryPdf();
+    if (!blank) return;
+    const map = loadInvAssigned();
+    const shortages = invShortages();
+    const dateVal = document.getElementById('invDate').value;
+
+    let bytes;
+    try {
+      const doc = await PDFLib.PDFDocument.load(blank);
+      const form = doc.getForm();
+      const setText = (n, v) => { try { const f = form.getTextField(n); f.setText(String(v == null ? '' : v)); } catch (e) {} };
+      const check = (n, yes) => { try { if (yes) form.getCheckBox(n).check(); else form.getCheckBox(n).uncheck(); } catch (e) {} };
+      form.getFields().forEach(f => {
+        try {
+          if (typeof f.uncheck === 'function') f.uncheck();
+          else if (typeof f.setText === 'function') f.setText('');
+        } catch (e) {}
+      });
+
+      setText('Date', dateVal ? new Date(dateVal + 'T00:00:00').toLocaleDateString('en-US') : '');
+      setText('Housing Unit', document.getElementById('invUnit').value.trim());
+      setText('Shift', document.getElementById('invShift').value.trim());
+      setText('Deputy', document.getElementById('invDeputy').value.trim());
+
+      INV_ALL_ROWS().forEach(r => {
+        const st = invState[r.l] || {};
+        setText(r.fa, map[r.l]);
+        setText(r.fc, st.c);
+        if (r.fm) setText(r.fm, st.m);
+        if (r.x) r.x.forEach((x, i) => setText(x.f, (st.x || [])[i] || ''));
+      });
+      INVENTORY.counts.forEach(r => {
+        const st = invState[r.l] || {};
+        setText(r.fq, map[r.l]);
+        setText(r.fi, st.i || 'Y');
+        setText(r.fm, st.m);
+      });
+      INVENTORY.security.forEach((s, i) => {
+        const el = document.getElementById('invSec' + i);
+        check(s.f, !!(el && el.checked));
+      });
+
+      const sigUrl = signatureDataUrl('invSigPad');
+      if (sigUrl) {
+        const png = await doc.embedPng(sigUrl);
+        const scale = Math.min(INV_SIG_BOX.w / png.width, INV_SIG_BOX.h / png.height);
+        doc.getPage(0).drawImage(png, { x: INV_SIG_BOX.x, y: INV_SIG_BOX.y,
+          width: png.width * scale, height: png.height * scale });
+      }
+      bytes = await doc.save();
+    } catch (e) {
+      await appAlert("Couldn't fill the inventory form: " + (e && e.message ? e.message : e));
+      return;
+    }
+
+    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+    const unit = (document.getElementById('invUnit').value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
+    const fileName = `PostInventory_${unit}_${stamp}_${document.getElementById('invShift').value || ''}.pdf`;
+
+    let savedTo = 'Downloads';
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
+      try {
+        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const w = await fh.createWritable();
+        await w.write(bytes); await w.close();
+        savedTo = handoffDirHandle.name;
+      } catch (e) { savedTo = 'Downloads'; }
+    }
+    if (savedTo === 'Downloads') {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      link.download = fileName;
+      document.body.appendChild(link); link.click(); document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    // A shortage is the whole point of counting, so it goes on the log by name rather than
+    // as a total -- and it rides the handoff to the next shift.
+    log.push({ type: 'event', time: new Date(),
+      text: shortages.length
+        ? `POST INVENTORY -- DISCREPANCY: ${shortages.join('; ')}`
+        : 'POST INVENTORY COMPLETE: all items accounted for' });
+    renderLog(); saveState();
+    storageSet('jail_inventory_done', todayKey() + '|' + invShiftLabel());
+
+    const url = signatureDataUrl('invSigPad');
+    if (document.getElementById('invSigRemember').checked && url) storedSignature(url).catch(() => {});
+
+    closePostInventory();
+    await appAlert(`Inventory saved to ${savedTo} as ${fileName}.` +
+      (shortages.length ? `\n\nNot matching:\n` + shortages.join('\n') : ''));
+  }
+
   window.handleArchibusClick = async function() {
     const woNum = await appPrompt("Enter Archibus Work Order # (e.g. WO-40912):");
     if (!woNum || woNum.trim() === "") return;
@@ -5929,7 +6297,14 @@
   }
 
   masterBtn.addEventListener('click', () => {
-    initAudio(); 
+    initAudio();
+    // The inventory is done before the first round, so offer it there rather than relying
+    // on anyone remembering. Once per shift, and declining doesn't ask again.
+    if (!shiftIsUnderway() && storageGet('jail_inventory_done') !== todayKey() + '|' + invShiftLabel()) {
+      storageSet('jail_inventory_done', todayKey() + '|' + invShiftLabel());
+      appConfirm('Run the post inventory before this first round?', 'Post Inventory')
+        .then(yes => { if (yes) openPostInventory(); });
+    }
     const now = new Date();
     if (!isOnRound) {
       if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
