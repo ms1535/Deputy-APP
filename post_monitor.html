@@ -442,7 +442,7 @@
       <div class="profile-panel" style="padding:0; margin-bottom:8px;">
         <div class="profile-group">
           <label>Deputies on Duty</label>
-          <input type="text" id="dutyNamesInput" placeholder="e.g., Simms/Payne" oninput="saveAcoBcoDebounced()">
+          <input type="text" id="dutyNamesInput" placeholder="e.g., Smith/Jones" oninput="saveAcoBcoDebounced()">
         </div>
       </div>
       <div style="display:flex; gap:8px; margin-bottom:8px;">
@@ -630,60 +630,68 @@
     </div>
   </div>
 
-  <div class="interval-row sidebar-col">
-    <label>Observation Interval</label>
-    <div class="stepper">
-      <button id="decBtn">–</button>
-      <div class="interval-value" id="intervalDisplay" title="Tap to enter custom minutes">52</div>
-      <button id="incBtn">+</button>
+  <div class="accordion-box sidebar-col">
+    <div class="accordion-header" onclick="toggleAccordion('settingsContent', 'settingsArrow')">
+      <span>⚙️ Post Settings <span id="settingsHint" style="font-size:10px; color:var(--warn);"></span></span>
+      <span id="settingsArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="settingsContent">
+      <div class="interval-row">
+        <label>Observation Interval</label>
+        <div class="stepper">
+          <button id="decBtn">–</button>
+          <div class="interval-value" id="intervalDisplay" title="Tap to enter custom minutes">52</div>
+          <button id="incBtn">+</button>
+        </div>
+      </div>
+
+      <div class="interval-row">
+        <label>Early Warning Alert</label>
+        <select id="warningSelect" class="custom-select">
+          <option value="10">10 Minutes Prior</option>
+          <option value="5" selected>5 Minutes Prior</option>
+          <option value="3">3 Minutes Prior</option>
+          <option value="0">Off (No Warning)</option>
+        </select>
+      </div>
+
+      <div class="interval-row">
+        <label>Overdue Alert Style</label>
+        <select id="alertStyleSelect" class="custom-select">
+          <option value="glow" selected>Glow (Recommended)</option>
+          <option value="strobe">Strobe (Intense)</option>
+        </select>
+      </div>
+      <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+      <div class="interval-row" id="handoffRow" style="display:none;">
+        <label>Shift Handoff Folder</label>
+        <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+          <span id="handoffStatus" style="font-size:10px; color:var(--muted);">Not linked</span>
+          <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="linkHandoffFolder()">Link</button>
+        </div>
+      </div>
+      <div class="alert-style-caption" id="handoffCaption" style="display:none; color:var(--muted);">
+        Point this at your unit's folder on the county share so the next shift picks up where you left off.
+      </div>
+
+      <div class="interval-row">
+        <label>Auto-Backup at Shift End</label>
+        <select id="autoBackupToggle" class="custom-select">
+          <option value="on" selected>On (Recommended)</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+
+      <div class="interval-row">
+        <label>Alarm Volume</label>
+        <div style="display:flex; align-items:center; gap:8px; flex:1;">
+          <input type="range" id="alarmVolumeInput" min="0" max="100" value="100" style="flex:1;">
+          <span id="alarmVolumeDisplay" style="font-size:11px; color:var(--muted); min-width:32px; text-align:right;">100%</span>
+        </div>
+      </div>
     </div>
   </div>
-
-  <div class="interval-row sidebar-col">
-    <label>Early Warning Alert</label>
-    <select id="warningSelect" class="custom-select">
-      <option value="10">10 Minutes Prior</option>
-      <option value="5" selected>5 Minutes Prior</option>
-      <option value="3">3 Minutes Prior</option>
-      <option value="0">Off (No Warning)</option>
-    </select>
-  </div>
-
-  <div class="interval-row sidebar-col">
-    <label>Overdue Alert Style</label>
-    <select id="alertStyleSelect" class="custom-select">
-      <option value="glow" selected>Glow (Recommended)</option>
-      <option value="strobe">Strobe (Intense)</option>
-    </select>
-  </div>
-
-  <div class="interval-row sidebar-col" id="handoffRow" style="display:none;">
-    <label>Shift Handoff Folder</label>
-    <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
-      <span id="handoffStatus" style="font-size:10px; color:var(--muted);">Not linked</span>
-      <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="linkHandoffFolder()">Link</button>
-    </div>
-  </div>
-  <div class="alert-style-caption sidebar-col" id="handoffCaption" style="display:none; color:var(--muted);">
-    Point this at your unit's folder on the county share so the next shift picks up where you left off.
-  </div>
-
-  <div class="interval-row sidebar-col">
-    <label>Auto-Backup at Shift End</label>
-    <select id="autoBackupToggle" class="custom-select">
-      <option value="on" selected>On (Recommended)</option>
-      <option value="off">Off</option>
-    </select>
-  </div>
-
-  <div class="interval-row sidebar-col">
-    <label>Alarm Volume</label>
-    <div style="display:flex; align-items:center; gap:8px; flex:1;">
-      <input type="range" id="alarmVolumeInput" min="0" max="100" value="100" style="flex:1;">
-      <span id="alarmVolumeDisplay" style="font-size:11px; color:var(--muted); min-width:32px; text-align:right;">100%</span>
-    </div>
-  </div>
-  <div class="alert-style-caption sidebar-col" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
 
   <div class="log-empty full-span" id="handoffPrompt" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
     <span id="handoffPromptText"></span>
@@ -745,7 +753,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.52</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.53</div>
 
 </div>
 
@@ -932,7 +940,7 @@
       </div>
 
       <div class="cs-grid">
-        <div class="cs-field"><label>Reporting Staff</label><input type="text" id="cnStaff" placeholder="Dep. Simms #402"></div>
+        <div class="cs-field"><label>Reporting Staff</label><input type="text" id="cnStaff" placeholder="Dep. Smith #402"></div>
         <div class="cs-field"><label>Staff Type</label>
           <select id="cnStaffType" class="custom-select"><option value="uniformed" selected>Uniformed</option><option value="civilian">Civilian</option></select>
         </div>
@@ -1382,6 +1390,13 @@
     } catch (e) { return false; }
   }
 
+  // The Link button now lives inside a collapsed section, so the header has to say when
+  // it still needs pressing -- otherwise a deputy on a new browser never finds it.
+  function updateSettingsHint() {
+    const el = document.getElementById('settingsHint');
+    if (el) el.textContent = (HANDOFF_SUPPORTED && !handoffDirHandle) ? '[ FOLDER NOT LINKED ]' : '';
+  }
+
   function setHandoffStatus(text) {
     const el = document.getElementById('handoffStatus');
     if (el) el.textContent = text;
@@ -1393,6 +1408,7 @@
       const handle = await window.showDirectoryPicker({ id: 'postMonitorHandoff', mode: 'readwrite' });
       handoffDirHandle = handle;
       setHandoffStatus(handle.name);
+      updateSettingsHint();
       // Remembering the folder across sessions is a nicety -- if IndexedDB is unavailable
       // the link still works for now, it just has to be re-picked next time.
       try { await storeDirHandle(handle); } catch (e) { console.warn('Could not remember handoff folder', e); }
@@ -1469,6 +1485,7 @@
     if (handoffDirHandle) {
       setHandoffStatus(handoffDirHandle.name + (postRole === 'viewer' ? ' (view only)' : ''));
     }
+    updateSettingsHint();
   }
 
   async function claimPost() {
@@ -1626,6 +1643,7 @@
       cap.style.display = 'block';
       document.getElementById('handoffSaveBtn').style.display = 'inline-block';
     }
+    updateSettingsHint();
     checkForHandoff();
   }
 
@@ -2042,7 +2060,7 @@
 
   // The two deputies on the floor. Handles either entry style: one name in each of the
   // ACO/BCO fields, or both in a single field the way the ACO placeholder suggests
-  // ("Simms/Payne"), so the movement sheet fills in correctly without re-typing.
+  // ("Smith/Jones"), so the movement sheet fills in correctly without re-typing.
   function onDutyNames() {
     const combined = (dutyNamesInput.value || '').trim();
     const parts = combined.split(/\s*[\/,&]\s*|\s+and\s+/i).filter(Boolean);
