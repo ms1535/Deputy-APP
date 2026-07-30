@@ -225,6 +225,8 @@
 
   .visit-item.warn { border-color: var(--warn); background: #332715; }
   .visit-item.over { border-color: var(--over); background: #331515; animation: pulse 1.5s infinite; }
+  .visit-item.long { border-color: var(--over); background: #2b1719; }
+  .visit-item.long .visit-status { color: var(--over); }
   .visit-status { font-size: 9px; text-transform: uppercase; font-weight: 800; margin-top: 4px; color: var(--muted); }
   .visit-item.warn .visit-status { color: var(--warn); }
   .visit-item.over .visit-status { color: var(--over); }
@@ -787,7 +789,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.57</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.58</div>
 
 </div>
 
@@ -1055,6 +1057,7 @@
     <div class="modal-message" id="modalMessage"></div>
     <input type="text" class="modal-input" id="modalInput" style="display:none;">
     <select class="modal-input custom-select" id="modalSelect" style="display:none;"></select>
+    <input type="datetime-local" class="modal-input" id="modalWhen" style="display:none;">
     <div class="modal-actions" id="modalActions"></div>
   </div>
 </div>
@@ -1119,6 +1122,7 @@
   const modalMessageEl = document.getElementById('modalMessage');
   const modalInputEl = document.getElementById('modalInput');
   const modalSelectEl = document.getElementById('modalSelect');
+  const modalWhenEl = document.getElementById('modalWhen');
   const modalActionsEl = document.getElementById('modalActions');
   let modalResolve = null;
 
@@ -1126,18 +1130,21 @@
     modalOverlay.classList.remove('open');
     modalInputEl.style.display = 'none';
     modalSelectEl.style.display = 'none';
+    modalWhenEl.style.display = 'none';
     const r = modalResolve;
     modalResolve = null;
     if (r) r(value);
   }
 
-  function openModal({ title, message, showInput = false, showSelect = false, options = [], defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
+  function openModal({ title, message, showInput = false, showSelect = false, showWhen = false, options = [], defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
     return new Promise(resolve => {
       modalResolve = resolve;
       modalTitleEl.textContent = title;
       modalMessageEl.textContent = message;
       modalInputEl.style.display = showInput ? 'block' : 'none';
       modalInputEl.value = defaultValue || '';
+      modalWhenEl.style.display = showWhen ? 'block' : 'none';
+      if (showWhen) modalWhenEl.value = defaultValue || '';
       modalSelectEl.style.display = showSelect ? 'block' : 'none';
       if (showSelect) {
         // Options may carry a `group`; consecutive matching groups become one <optgroup>.
@@ -1161,14 +1168,15 @@
         const cancelBtn = document.createElement('button');
         cancelBtn.className = 'modal-btn';
         cancelBtn.textContent = 'Cancel';
-        cancelBtn.onclick = () => resolveModal((showInput || showSelect) ? null : false);
+        cancelBtn.onclick = () => resolveModal((showInput || showSelect || showWhen) ? null : false);
         modalActionsEl.appendChild(cancelBtn);
       }
 
       const okBtn = document.createElement('button');
       okBtn.className = danger ? 'modal-btn danger' : 'modal-btn primary';
       okBtn.textContent = okText;
-      okBtn.onclick = () => resolveModal(showSelect ? modalSelectEl.value : (showInput ? modalInputEl.value : true));
+      okBtn.onclick = () => resolveModal(
+        showWhen ? modalWhenEl.value : showSelect ? modalSelectEl.value : (showInput ? modalInputEl.value : true));
       modalActionsEl.appendChild(okBtn);
 
       modalInputEl.onkeydown = (e) => {
@@ -1177,7 +1185,7 @@
       };
 
       modalOverlay.classList.add('open');
-      (showSelect ? modalSelectEl : showInput ? modalInputEl : okBtn).focus();
+      (showWhen ? modalWhenEl : showSelect ? modalSelectEl : showInput ? modalInputEl : okBtn).focus();
       if (showInput) modalInputEl.select();
     });
   }
@@ -1198,6 +1206,15 @@
   function appPrompt(message, defaultValue = '', title = 'Enter Value') {
     return openModal({ title, message, showInput: true, defaultValue, showCancel: true, okText: 'OK' });
   }
+  // A date as well as a time, because a court pull the previous shift never logged can be
+  // hours old and on the day before -- a time on its own can only ever mean today.
+  function appDateTime(message, when, title = 'When') {
+    const d = when || new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const val = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return openModal({ title, message, showWhen: true, defaultValue: val, showCancel: true, okText: 'OK' });
+  }
+
   // Options are [{ value, label }]; resolves to the chosen value, or null on cancel.
   function appSelect(message, options, title = 'Select') {
     if (!options || !options.length) return Promise.resolve(null);
@@ -6140,10 +6157,14 @@
     }
 
     const now = new Date();
-    const timeRaw = await appPrompt(`What time did ${name} go out? Leave as-is if it's now.`,
-                                    hhmmColon(now), 'Time Out');
-    if (timeRaw === null) return;
-    const outAt = parseTimeToPast(timeRaw) || now;
+    const whenRaw = await appDateTime(`When did ${name} go out? Leave as-is if it's now.`, now, 'Time Out');
+    if (whenRaw === null) return;
+    const outAt = whenRaw ? new Date(whenRaw) : now;
+    if (isNaN(outAt.getTime())) { await appAlert('That date and time could not be read.'); return; }
+    if (outAt.getTime() > Date.now() + 60000) {
+      await appAlert("That's in the future. Pick when they actually went out.");
+      return;
+    }
 
     const escort = { id: Date.now(), name, cell: cellClean, destination: destination, timeOutMs: outAt.getTime() };
     activeEscorts.push(escort);
@@ -6162,11 +6183,12 @@
   window.editEscortTime = async function(id) {
     const escort = activeEscorts.find(e => e.id === id);
     if (!escort) return;
-    const raw = await appPrompt(`What time did ${escort.name} actually go out? (24h, e.g. 0530)`,
-                                hhmmColon(new Date(escort.timeOutMs)), 'Time Out');
+    const raw = await appDateTime(`When did ${escort.name} actually go out?`,
+                                  new Date(escort.timeOutMs), 'Time Out');
     if (raw === null) return;
-    const when = parseTimeToPast(raw);
-    if (!when) { await appAlert('Use 24 hour time, e.g. 0530 or 05:30.'); return; }
+    const when = raw ? new Date(raw) : null;
+    if (!when || isNaN(when.getTime())) { await appAlert('That date and time could not be read.'); return; }
+    if (when.getTime() > Date.now() + 60000) { await appAlert("That's in the future."); return; }
 
     escort.timeOutMs = when.getTime();
     saveActiveEscorts();
@@ -6223,7 +6245,7 @@
         ? `${escapeHTML(e.destination)} -- out since ${outTime} | ${Math.floor(mins/60)}h ${mins%60}m`
         : `${escapeHTML(e.destination)} -- out since ${outTime}`;
       return `
-      <div class="item-row visit-item ${late ? 'over' : 'warn'}">
+      <div class="item-row visit-item ${late ? 'long' : 'warn'}">
           <div class="item-content">
               <div class="title-text">${escapeHTML(e.name)} (${escapeHTML(e.cell)})</div>
               <div class="visit-status">${status}</div>
