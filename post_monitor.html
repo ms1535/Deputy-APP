@@ -789,7 +789,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.59</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.60</div>
 
 </div>
 
@@ -1532,6 +1532,55 @@
   // lease, every filled form -- goes to the output folder.
   function readDir()  { return formsDirHandle || handoffDirHandle; }
   function writeDir() { return outDirHandle  || handoffDirHandle; }
+
+  // Blanks get saved under whatever name whoever downloaded them felt like using --
+  // "Inmate Conduct Notice.pdf", "Post inventory-E5.pdf", "SHR-CC-56.pdf". Guessing exact
+  // spellings is a losing game, so read what is actually in the forms folder and take the
+  // PDF whose name carries either the form number or the words that name the form.
+  function normalizeFormName(name) {
+    return String(name || '').replace(/\.[a-z0-9]+$/i, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // Word-start match, so "misc" finds "Miscellaneous" and "inventor" finds "inventory".
+  function hasWords(s, words) { return words.every(w => new RegExp('\\b' + w).test(s)); }
+  function hasCode(s, n) { return new RegExp('\\bshr\\s*cc\\s*' + n + '\\b').test(s); }
+
+  const BLANK_FORMS = {
+    cellSearch: { names: ['SHR-CC-41.pdf', 'SHR-CC-41 Cell Search.pdf', 'Cell_Search.pdf', 'Cell Search.pdf'],
+                  match: (s) => hasCode(s, 41) || hasWords(s, ['cell', 'search']) },
+    house:      { names: ['SHR-CC-81.pdf', 'Housekeeping_Supply_Request.pdf', 'Housekeeping Supply Request.pdf'],
+                  match: (s) => hasCode(s, 81) || hasWords(s, ['housekeep']) },
+    office:     { names: ['Office_Supply_Request.pdf', 'Office Supply Request.pdf'],
+                  match: (s) => hasWords(s, ['office', 'suppl']) },
+    conduct:    { names: ['SHR-CC-155.pdf', 'SHR-CC-155 Inmate Conduct Notice.pdf', 'Conduct_Notice.pdf', 'Conduct Notice.pdf', 'Inmate_Conduct_Notice.pdf'],
+                  match: (s) => hasCode(s, 155) || hasWords(s, ['conduct', 'notice']) },
+    misc:       { names: ['SHR-CC-56.pdf', 'SHR-CC-56 Miscellaneous Update.pdf', 'Miscellaneous_Update.pdf', 'Miscellaneous Update.pdf', 'Misc_Update.pdf'],
+                  match: (s) => hasCode(s, 56) || hasWords(s, ['misc', 'update']) },
+    inventory:  { names: ['SHR-CC-136.pdf', 'SHR-CC-136 Inventory.pdf', 'Post_Inventory.pdf', 'Post Inventory.pdf', 'Inventory.pdf'],
+                  match: (s) => hasCode(s, 136) || hasWords(s, ['inventor']) }
+  };
+
+  async function findBlankPdf(key) {
+    const spec = BLANK_FORMS[key];
+    const dir = readDir();
+    if (!spec || !dir) return null;
+    // Exact names first: cheap, and it still works where the folder can't be listed.
+    for (const name of spec.names) {
+      try {
+        const fh = await dir.getFileHandle(name);
+        return new Uint8Array(await (await fh.getFile()).arrayBuffer());
+      } catch (e) { /* try the next candidate name */ }
+    }
+    if (typeof dir.entries !== 'function') return null;
+    try {
+      for await (const [name, handle] of dir.entries()) {
+        if (!handle || handle.kind !== 'file' || !/\.pdf$/i.test(name)) continue;
+        if (!spec.match(normalizeFormName(name))) continue;
+        return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      }
+    } catch (e) { /* folder can't be listed; nothing further to try */ }
+    return null;
+  }
 
   function unitFolderLabel() {
     if (!handoffDirHandle) return 'Not linked';
@@ -4331,8 +4380,8 @@
     office: [{"n": "Binder Clip Large"}, {"n": "Binder Clip Medium"}, {"n": "Binder Clip Small"}, {"n": "Checkers"}, {"n": "Chess"}, {"n": "Clear Property Bags"}, {"n": "Clip Board Legal"}, {"n": "Clip Board Letter"}, {"n": "Copy Paper 8 \u00bd x 11"}, {"n": "Copy Paper 8 \u00bd x 14"}, {"n": "Cornhole Bags"}, {"n": "Correction Tape"}, {"n": "Court Tx Pink Slips"}, {"n": "Domino Set"}, {"n": "Dry Erase Eraser"}, {"n": "Dry Erase Markers"}, {"n": "Envelope 2x4"}, {"n": "Envelope 6x9"}, {"n": "Envelope Inter Office"}, {"n": "Envelope Plain White"}, {"n": "Erasers"}, {"n": "Folder Legal Straight"}, {"n": "Highlighter Blue"}, {"n": "Highlighter Green"}, {"n": "Highlighter Orange"}, {"n": "Highlighter Pink"}, {"n": "Highlighter Yellow"}, {"n": "Ink Pad Black"}, {"n": "Ink Pad Red"}, {"n": "Log Book"}, {"n": "Manilla Property Tags"}, {"n": "Miscellaneous Supplies 1"}, {"n": "Miscellaneous Supplies 2"}, {"n": "Miscellaneous Supplies 3"}, {"n": "Packing Tape"}, {"n": "Paper Clips Large"}, {"n": "Paper Clips Small"}, {"n": "Pencils"}, {"n": "Pens Ballpoint Black"}, {"n": "Pens Ballpoint Red"}, {"n": "Pens Gel Black"}, {"n": "Pens Gel Red"}, {"n": "Pens Sharpie Black"}, {"n": "Pens Sharpie Red"}, {"n": "Pens Uniball Black"}, {"n": "Pens Uniball Red"}, {"n": "Phase 10"}, {"n": "Post Its Large"}, {"n": "Post Its Medium"}, {"n": "Post Its Small"}, {"n": "Scissors"}, {"n": "Scotch Tape"}, {"n": "Scrabble"}, {"n": "Standard Staples"}, {"n": "Table Tennis Balls"}, {"n": "Table Tennis Paddle"}, {"n": "Toothbrush"}, {"n": "Toothpaste"}, {"n": "UPS Shipping Labels"}, {"n": "Uno"}, {"n": "White Zip Ties"}, {"n": "Whiteboard Cleaner"}, {"n": "Yellow Barcode Zip Ties"}]
   };
   const SUPPLY_KINDS = {
-    house:  { label: 'Housekeeping', files: ['SHR-CC-81.pdf', 'Housekeeping_Supply_Request.pdf', 'Housekeeping Supply Request.pdf'], fillable: false },
-    office: { label: 'Office',       files: ['Office_Supply_Request.pdf', 'Office Supply Request.pdf'], fillable: true }
+    house:  { label: 'Housekeeping', fillable: false },
+    office: { label: 'Office',       fillable: true }
   };
 
   let supplyKind = 'house';
@@ -4498,12 +4547,8 @@
   async function getBlankSupplyPdf(kind) {
     const cfg = SUPPLY_KINDS[kind];
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      for (const name of cfg.files) {
-        try {
-          const fh = await (readDir()).getFileHandle(name);
-          return new Uint8Array(await (await fh.getFile()).arrayBuffer());
-        } catch (e) { /* try the next candidate name */ }
-      }
+      const found = await findBlankPdf(kind);
+      if (found) return found;
     }
     await appAlert('Locate the blank ' + cfg.label + ' Supply Request PDF. Put a copy in your unit\'s linked share folder so it\'s found automatically next time.');
     return new Promise((resolve) => {
@@ -4956,7 +5001,6 @@
   // The blank form is 2.6MB, so it isn't baked into this file. Preference order: the unit's
   // linked share folder (drop it in once for everyone), then a copy the deputy picked
   // before and we cached, then a one-time file picker.
-  const CS_BLANK_NAMES = ['SHR-CC-41.pdf', 'SHR-CC-41 Cell Search.pdf', 'Cell_Search.pdf', 'Cell Search.pdf'];
 
   async function cachedBlank(bytes) {
     const db = await handoffDB();
@@ -4979,14 +5023,8 @@
   async function getBlankCellSearchPdf() {
     // 1. the linked share folder
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      for (const name of CS_BLANK_NAMES) {
-        try {
-          const fh = await (readDir()).getFileHandle(name);
-          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
-          cachedBlank(buf).catch(() => {});
-          return buf;
-        } catch (e) { /* try the next name */ }
-      }
+      const buf = await findBlankPdf('cellSearch');
+      if (buf) { cachedBlank(buf).catch(() => {}); return buf; }
     }
     // 2. a copy cached from a previous pick
     const cached = await cachedBlank(null).catch(() => null);
@@ -5368,7 +5406,6 @@
 
   window.clearConductSignature = function() { clearSignature('cnSigPad'); }
 
-  const CN_BLANK_NAMES = ['SHR-CC-155.pdf', 'SHR-CC-155 Inmate Conduct Notice.pdf', 'Conduct_Notice.pdf', 'Conduct Notice.pdf', 'Inmate_Conduct_Notice.pdf'];
 
   async function cachedConductBlank(bytes) {
     const db = await handoffDB();
@@ -5390,14 +5427,8 @@
 
   async function getBlankConductPdf() {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      for (const name of CN_BLANK_NAMES) {
-        try {
-          const fh = await (readDir()).getFileHandle(name);
-          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
-          cachedConductBlank(buf).catch(() => {});
-          return buf;
-        } catch (e) { /* try the next name */ }
-      }
+      const buf = await findBlankPdf('conduct');
+      if (buf) { cachedConductBlank(buf).catch(() => {}); return buf; }
     }
     const cached = await cachedConductBlank(null).catch(() => null);
     if (cached) return new Uint8Array(cached);
@@ -5561,7 +5592,6 @@
   // Sent to Slating so the system reflects what the unit did -- a cell move, a violation
   // charge, a new keep-separate. Straight text fields, no checkboxes.
   // ==========================================
-  const MISC_BLANK_NAMES = ['SHR-CC-56.pdf', 'SHR-CC-56 Miscellaneous Update.pdf', 'Miscellaneous_Update.pdf', 'Miscellaneous Update.pdf', 'Misc_Update.pdf'];
   // "Information 1" starts to the right of the printed label so it holds less; 2-7 are full width.
   const MU_LINE1 = 80, MU_LINE = 100, MU_LINES = 7;
 
@@ -5671,14 +5701,8 @@
 
   async function getBlankMiscPdf() {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      for (const name of MISC_BLANK_NAMES) {
-        try {
-          const fh = await (readDir()).getFileHandle(name);
-          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
-          cachedMiscBlank(buf).catch(() => {});
-          return buf;
-        } catch (e) { /* try the next name */ }
-      }
+      const buf = await findBlankPdf('misc');
+      if (buf) { cachedMiscBlank(buf).catch(() => {}); return buf; }
     }
     const cached = await cachedMiscBlank(null).catch(() => null);
     if (cached) return new Uint8Array(cached);
@@ -5784,7 +5808,6 @@
   const INVENTORY = {"cleaning": [{"l": "Straight Broom", "a": 6, "fa": " AssignedStraight Broom", "fc": " Accounted ForStraight Broom", "fm": "CommentsSerial Straight Broom"}, {"l": "Push Broom", "a": 6, "fa": " AssignedPush Broom", "fc": " Accounted ForPush Broom", "fm": "CommentsSerial Push Broom"}, {"l": "Dust Mop", "a": 1, "fa": " AssignedDust Mop", "fc": " Accounted ForDust Mop", "fm": "CommentsSerial Dust Mop"}, {"l": "Dustpan", "a": 6, "fa": " AssignedDustpan", "fc": " Accounted ForDustpan", "fm": "CommentsSerial Dustpan"}, {"l": "Scrub Brush", "a": 6, "fa": " AssignedScrub Brush", "fc": " Accounted ForScrub Brush", "fm": "CommentsSerial Scrub Brush"}, {"l": "Toilet Bowl Brush", "a": 6, "fa": " AssignedToilet Bowl Brush", "fc": " Accounted ForToilet Bowl Brush", "fm": "CommentsSerial Toilet Bowl Brush"}, {"l": "Mop Head", "a": 6, "fa": " AssignedMop Head", "fc": " Accounted ForMop Head", "fm": "CommentsSerial Mop Head"}, {"l": "Mop Handle", "a": 6, "fa": " AssignedMop Handle", "fc": " Accounted ForMop Handle", "fm": "CommentsSerial Mop Handle"}, {"l": "Mop Bucket", "a": 6, "fa": " AssignedMop Bucket", "fc": " Accounted ForMop Bucket", "fm": "CommentsSerial Mop Bucket"}, {"l": "Mop Wringer", "a": 6, "fa": " AssignedMop Wringer", "fc": " Accounted ForMop Wringer", "fm": "CommentsSerial Mop Wringer"}, {"l": "Vacuum", "a": 1, "fa": " AssignedVacuum", "fc": " Accounted ForVacuum", "fm": "CommentsSerial Vacuum"}, {"l": "Spray Bottle", "a": 9, "fa": " AssignedSpray Bottle", "fc": " Accounted ForSpray Bottle", "fm": "CommentsSerial Spray Bottle"}], "equipment": [{"l": "Keys (FCCC II only)", "a": "0", "fa": " AssignedKeys FCCCII only", "fc": " Accounted ForKeys FCCCII only", "fm": "CommentsSerial Keys FCCCII only"}, {"l": "Watch Tour Pipe", "a": "2", "fa": " AssignedWatch Tour Pipe", "fc": " Accounted ForWatch Tour Pipe", "fm": "CommentsSerial Watch Tour Pipe"}, {"l": "Radios", "a": "2", "fa": " AssignedRadios", "fc": " Accounted ForRadios", "x": [{"f": "undefined 1", "p": "Radio #"}, {"f": "undefined 2", "p": "Radio #"}, {"f": "undefined 3", "p": "Radio #"}, {"f": "undefined 4", "p": "Radio #"}, {"f": "undefined 5", "p": "Radio #"}, {"f": "undefined 6", "p": "Radio #"}, {"f": "undefined 7", "p": "Radio #"}, {"f": "undefined 8", "p": "Radio #"}]}, {"l": "Tablets", "a": "8", "fa": " AssignedTablets", "fc": " Accounted ForTablets", "fm": "CommentsSerial ForTablets"}, {"l": "911 Tool", "a": "0", "fa": " Assigned911 Tool", "fc": " Accounted For911 Tool", "fm": "CommentsSerial For911 Tool"}, {"l": "Handcuffs", "a": "4", "fa": " AssignedHandcuffs", "fc": " Accounted ForHandcuffs", "fm": "CommentsSerial ForHandcuffs"}, {"l": "Leg Irons", "a": "4", "fa": " AssignedLeg Irons", "fc": " Accounted ForLeg Irons", "fm": "CommentsSerial ForLeg Irons"}, {"l": "Flashlight", "a": "2", "fa": " AssignedFlashlight", "fc": " Accounted ForFlashlight", "fm": "CommentsSerial ForFlashlight"}, {"l": "Narcan", "a": "2 Doses", "fa": " AssignedNarcan", "fc": " Accounted ForNarcan", "fm": "CommentsSerial ForNarcan"}, {"l": "First Aid Kit", "a": "0", "fa": " AssignedFirst Aid Kit", "fc": " Accounted ForFirst Aid Kit", "fm": "CommentsSerial ForFirst Aid Kit"}, {"l": "Fire Extinguisher", "a": "1", "fa": " AssignedFire Extinguisher", "fc": " Accounted ForFire Extinguisher", "fm": "CommentsSerial ForFire Extinguisher"}, {"l": "SCBA", "a": "2", "fa": " AssignedSCBA", "fc": " Accounted ForSCBA", "x": [{"f": "PSI 1", "p": "PSI"}, {"f": "PSI 2", "p": "PSI"}, {"f": "PSI 3", "p": "PSI"}]}, {"l": "AED", "a": "1", "fa": " AssignedAED", "fc": " Accounted ForAED", "x": [{"f": "Text1", "p": "Serial #"}]}, {"l": "Safety Restraint Chair", "a": "1", "fa": " AssignedSafety Restraint Chair", "fc": " Accounted ForSafety Restraint Chair", "fm": "CommentsSerial ForSafety Restraint Chair"}, {"l": "Small Clippers", "a": "4", "fa": " AssignedSmall Clippers", "fc": " Accounted ForSmall Clippers", "fm": "CommentsSerial ForSmall Clippers"}, {"l": "Large Clippers", "a": "4", "fa": " AssignedLarge Clippers", "fc": " Accounted ForLarge Clippers", "fm": "CommentsSerial ForLarge Clippers"}, {"l": "Table Tennis Accessories", "a": "0", "fa": " AssignedTable Tennis Accessories", "fc": " Accounted ForTable Tennis Accessories", "fm": "CommentsSerial ForTable Tennis Accessories"}, {"l": "Cornhole Board/Bags", "a": "0", "fa": " AssignedCornhole BoardBags", "fc": " Accounted ForCornhole BoardBags", "fm": "CommentsSerial ForCornhole BoardBags"}], "counts": [{"l": "Inmate Razors", "a": "0", "fq": "Quantity Inmate Razors", "fi": "Inspected YNInmate Razors", "fm": "CommentsInmate Razors"}, {"l": "Disinfected Mattresses", "a": "4", "fq": "Quantity Mattresses Disinfected", "fi": "Inspected YNMattresses Disinfected", "fm": "CommentsMattresses Disinfected"}], "security": [{"l": "Holding Cell", "f": "Check Box2"}, {"l": "Class/Programming Room", "f": "Check Box3"}, {"l": "Meeting Rooms", "f": "Check Box4"}, {"l": "Take 10 Room", "f": "Check Box5"}, {"l": "Recreation Room", "f": "Check Box6"}, {"l": "Professional Video Visitation", "f": "Check Box7"}, {"l": "Supply Closet", "f": "Check Box8"}, {"l": "Custodial Closet", "f": "Check Box9"}, {"l": "Locks/Doors", "f": "Check Box10"}, {"l": "Windows", "f": "Check Box11"}, {"l": "Lights", "f": "Check Box12"}, {"l": "Electrical/Data Ports", "f": "Check Box13"}]};
   const INV_ALL_ROWS = () => INVENTORY.cleaning.concat(INVENTORY.equipment);
   const INV_SIG_BOX = { x: 338, y: 80, w: 218, h: 24 };   // measured off the blank
-  const INV_BLANK_NAMES = ['SHR-CC-136.pdf', 'SHR-CC-136 Inventory.pdf', 'Post_Inventory.pdf', 'Post Inventory.pdf', 'Inventory.pdf'];
 
   let invState = {};   // label -> { c: accounted, m: comment, x: [extras] }
 
@@ -5925,14 +5948,8 @@
 
   async function getBlankInventoryPdf() {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      for (const name of INV_BLANK_NAMES) {
-        try {
-          const fh = await (readDir()).getFileHandle(name);
-          const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
-          cachedInvBlank(buf).catch(() => {});
-          return buf;
-        } catch (e) { /* next */ }
-      }
+      const buf = await findBlankPdf('inventory');
+      if (buf) { cachedInvBlank(buf).catch(() => {}); return buf; }
     }
     const cached = await cachedInvBlank(null).catch(() => null);
     if (cached) return new Uint8Array(cached);
