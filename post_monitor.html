@@ -789,7 +789,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.58</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.59</div>
 
 </div>
 
@@ -1509,6 +1509,38 @@
     if (el) el.textContent = (HANDOFF_SUPPORTED && !handoffDirHandle) ? '[ FOLDER NOT LINKED ]' : '';
   }
 
+  // The unit folder is usually organised rather than flat -- blanks in one subfolder,
+  // saved work and the handoff in another. Matched on what the folder is called rather
+  // than an exact name, so people can name them how they think of them. Falls back to the
+  // linked folder itself, which is what a flat setup is.
+  let formsDirHandle = null, outDirHandle = null;
+
+  async function resolveUnitSubfolders() {
+    formsDirHandle = null; outDirHandle = null;
+    if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
+    try {
+      for await (const [name, handle] of handoffDirHandle.entries()) {
+        if (!handle || handle.kind !== 'directory') continue;
+        const n = String(name).toLowerCase();
+        if (!formsDirHandle && /(form|blank|template)/.test(n)) formsDirHandle = handle;
+        if (!outDirHandle && /(handoff|backup|complete|saved|output)/.test(n)) outDirHandle = handle;
+      }
+    } catch (e) { /* no permission to enumerate; flat it is */ }
+  }
+
+  // Blanks are read from the forms folder; everything the app writes -- the handoff, the
+  // lease, every filled form -- goes to the output folder.
+  function readDir()  { return formsDirHandle || handoffDirHandle; }
+  function writeDir() { return outDirHandle  || handoffDirHandle; }
+
+  function unitFolderLabel() {
+    if (!handoffDirHandle) return 'Not linked';
+    const bits = [];
+    if (formsDirHandle) bits.push('forms');
+    if (outDirHandle) bits.push('saved');
+    return handoffDirHandle.name + (bits.length ? ' (' + bits.join(' + ') + ')' : '');
+  }
+
   function setHandoffStatus(text) {
     const el = document.getElementById('handoffStatus');
     if (el) el.textContent = text;
@@ -1524,6 +1556,8 @@
       // Remembering the folder across sessions is a nicety -- if IndexedDB is unavailable
       // the link still works for now, it just has to be re-picked next time.
       try { await storeDirHandle(handle); } catch (e) { console.warn('Could not remember handoff folder', e); }
+      await resolveUnitSubfolders();
+      setHandoffStatus(unitFolderLabel());
       await evaluatePost();
       await appAlert(`Linked to "${handle.name}". Your shift state will be saved there at shift end, and the next deputy will be offered it when they open the app on this computer.`);
     } catch (e) {
@@ -1566,14 +1600,14 @@
   async function readLease() {
     if (!handoffDirHandle) return null;
     try {
-      const fh = await handoffDirHandle.getFileHandle(LEASE_FILE);
+      const fh = await (writeDir()).getFileHandle(LEASE_FILE);
       return JSON.parse(await (await fh.getFile()).text());
     } catch (e) { return null; }
   }
   async function writeLease() {
     if (!handoffDirHandle) return false;
     try {
-      const fh = await handoffDirHandle.getFileHandle(LEASE_FILE, { create: true });
+      const fh = await (writeDir()).getFileHandle(LEASE_FILE, { create: true });
       const w = await fh.createWritable();
       await w.write(JSON.stringify({ holder: myInstance(), name: officerInput.value || 'Unknown',
         browser: browserLabel(), post: postInput.value || '', at: Date.now() }));
@@ -1595,7 +1629,7 @@
       bar.style.display = 'none';
     }
     if (handoffDirHandle) {
-      setHandoffStatus(handoffDirHandle.name + (postRole === 'viewer' ? ' (view only)' : ''));
+      setHandoffStatus(unitFolderLabel() + (postRole === 'viewer' ? ' \u2014 view only' : ''));
     }
     updateSettingsHint();
   }
@@ -1667,7 +1701,7 @@
         post: postInput.value || 'Unit',
         instanceId: myInstance()
       };
-      const fh = await handoffDirHandle.getFileHandle(handoffFileName(), { create: true });
+      const fh = await (writeDir()).getFileHandle(handoffFileName(), { create: true });
       const w = await fh.createWritable();
       await w.write(JSON.stringify(payload, null, 2));
       await w.close();
@@ -1682,7 +1716,7 @@
   async function readHandoffPayload() {
     if (!handoffDirHandle) return null;
     try {
-      const fh = await handoffDirHandle.getFileHandle(handoffFileName());
+      const fh = await (writeDir()).getFileHandle(handoffFileName());
       const text = await (await fh.getFile()).text();
       const parsed = JSON.parse(text);
       return (parsed && parsed.data) ? parsed : null;
@@ -1725,7 +1759,8 @@
     if (!HANDOFF_SUPPORTED) return;
     if (!handoffDirHandle) handoffDirHandle = await readDirHandle();
     if (!handoffDirHandle) return;
-    setHandoffStatus(handoffDirHandle.name);
+    await resolveUnitSubfolders();
+    setHandoffStatus(unitFolderLabel());
     // Permission can't be requested without a click, so only auto-peek when already granted.
     let opts = { mode: 'read' };
     let granted = false;
@@ -4465,7 +4500,7 @@
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
       for (const name of cfg.files) {
         try {
-          const fh = await handoffDirHandle.getFileHandle(name);
+          const fh = await (readDir()).getFileHandle(name);
           return new Uint8Array(await (await fh.getFile()).arrayBuffer());
         } catch (e) { /* try the next candidate name */ }
       }
@@ -4532,7 +4567,7 @@
     let savedTo = 'Downloads';
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const fh = await (writeDir()).getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
         savedTo = handoffDirHandle.name;
@@ -4946,7 +4981,7 @@
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
       for (const name of CS_BLANK_NAMES) {
         try {
-          const fh = await handoffDirHandle.getFileHandle(name);
+          const fh = await (readDir()).getFileHandle(name);
           const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
           cachedBlank(buf).catch(() => {});
           return buf;
@@ -5046,7 +5081,7 @@
     let savedTo = 'Downloads';
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const fh = await (writeDir()).getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
         savedTo = handoffDirHandle.name;
@@ -5357,7 +5392,7 @@
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
       for (const name of CN_BLANK_NAMES) {
         try {
-          const fh = await handoffDirHandle.getFileHandle(name);
+          const fh = await (readDir()).getFileHandle(name);
           const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
           cachedConductBlank(buf).catch(() => {});
           return buf;
@@ -5476,7 +5511,7 @@
     let savedTo = 'Downloads';
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const fh = await (writeDir()).getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
         savedTo = handoffDirHandle.name;
@@ -5638,7 +5673,7 @@
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
       for (const name of MISC_BLANK_NAMES) {
         try {
-          const fh = await handoffDirHandle.getFileHandle(name);
+          const fh = await (readDir()).getFileHandle(name);
           const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
           cachedMiscBlank(buf).catch(() => {});
           return buf;
@@ -5717,7 +5752,7 @@
     let savedTo = 'Downloads';
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const fh = await (writeDir()).getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
         savedTo = handoffDirHandle.name;
@@ -5892,7 +5927,7 @@
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
       for (const name of INV_BLANK_NAMES) {
         try {
-          const fh = await handoffDirHandle.getFileHandle(name);
+          const fh = await (readDir()).getFileHandle(name);
           const buf = new Uint8Array(await (await fh.getFile()).arrayBuffer());
           cachedInvBlank(buf).catch(() => {});
           return buf;
@@ -5983,7 +6018,7 @@
     let savedTo = 'Downloads';
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const fh = await handoffDirHandle.getFileHandle(fileName, { create: true });
+        const fh = await (writeDir()).getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
         savedTo = handoffDirHandle.name;
