@@ -717,6 +717,9 @@
           <option value="off">Off</option>
         </select>
       </div>
+      <div class="alert-style-caption" style="color:var(--muted);">
+        A dated snapshot of the whole shift, saved to the linked folder once your shift end time passes. Goes to Downloads if no folder is linked.
+      </div>
 
       <div class="interval-row">
         <label>Alarm Volume</label>
@@ -789,7 +792,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.60</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.61</div>
 
 </div>
 
@@ -1413,7 +1416,7 @@
 
   // ---- Automatic end-of-shift backup -------------------------------------------------
   // Everything lives in browser storage, which a cache clear wipes without warning. Once
-  // the shift's end time passes, drop a dated snapshot in Downloads so there's always a
+  // the shift's end time passes, drop a dated snapshot on the share so there's always a
   // recent copy without anyone having to remember to make one.
   let autoBackupEnabled = true;
   const autoBackupToggle = document.getElementById('autoBackupToggle');
@@ -1428,22 +1431,45 @@
     });
   }
 
-  function maybeAutoBackup() {
+  // The snapshot belongs next to the handoff on the share rather than in one machine's
+  // Downloads: either post computer can restore from it there, and it outlives the machine.
+  // Downloads stays the fallback for a browser with no folder linked.
+  async function writeBackupFile(filename) {
+    const dir = writeDir();
+    if (dir && handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
+      try {
+        const fh = await dir.getFileHandle(filename, { create: true });
+        const w = await fh.createWritable();
+        await w.write(JSON.stringify(buildBackupPayload(), null, 2));
+        await w.close();
+        return 'share';
+      } catch (e) { /* share unreachable mid-shift; a download is better than nothing */ }
+    }
+    downloadBackup(filename);
+    return 'download';
+  }
+
+  async function maybeAutoBackup() {
     if (!autoBackupEnabled) return;
     const shiftEnd = getShiftEndDate();
     if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
     // Nothing worth saving yet.
     if (log.length === 0 && currentRoster.length === 0) return;
     // One snapshot per shift, keyed by that shift's end time -- also covers the case where
-    // the app was closed at shift end and is only reopened later.
+    // the app was closed at shift end and is only reopened later. Claimed before the first
+    // await, since the ticker calls this every second.
     const shiftId = shiftEnd.toISOString();
     if (storageGet('jail_last_auto_backup') === shiftId) return;
     storageSet('jail_last_auto_backup', shiftId);
     const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
-    const stamp = shiftEnd.toISOString().split('T')[0];
-    downloadBackup(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
-    saveHandoff(true);
-    log.push({ type: 'event', text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED', time: new Date() });
+    // Shift end time is part of the name, not just the date: three shifts land on the same
+    // day, and on the share a repeated name overwrites rather than being renamed for you.
+    const stamp = shiftEnd.toISOString().split('T')[0] + '_' +
+      String(shiftEnd.getHours()).padStart(2, '0') + String(shiftEnd.getMinutes()).padStart(2, '0');
+    const where = await writeBackupFile(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
+    await saveHandoff(true);
+    log.push({ type: 'event', time: new Date(),
+      text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share' ? ' TO THE SHARE FOLDER' : ' TO DOWNLOADS') });
     renderLog();
   }
 
@@ -6354,7 +6380,7 @@
 
   function tick() {
     const now = Date.now();
-    maybeAutoBackup();
+    maybeAutoBackup().catch(() => {});
 
     // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app
     // was never reloaded (loadRecRoundLog/loadRecData only check the date at load time).
