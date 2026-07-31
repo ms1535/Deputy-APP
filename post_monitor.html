@@ -803,7 +803,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.70</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.71</div>
 
 </div>
 
@@ -2140,11 +2140,14 @@
     });
   }
 
-  // The daily sheets belong to a shift, not to a calendar date. Third shift runs 2300-0700,
-  // so a date-keyed sheet was thrown out at midnight and took the first hour of that shift
-  // with it. Keyed to when the shift ends instead: it lives through midnight and is only
-  // cleared once the window it belongs to has actually gone by. Sheets written before this
-  // existed have no stamp, so they fall back to the old date test and roll over once.
+  // The movement sheet belongs to a shift, not to a calendar date -- each shift exports its
+  // own copy with only its block filled in. Third shift runs 2300-0700, so a date-keyed
+  // sheet was thrown out at midnight and took the first hour of that shift with it. Keyed
+  // to when the shift ends instead: it lives through midnight and is cleared only once that
+  // window has gone by. Sheets written before this have no stamp, so they fall back to the
+  // old date test and roll over once.
+  // The rec sheet is deliberately NOT keyed this way: rec is a day's business that first and
+  // second shift share, and an inmate still out at the relief has to stay out.
   function stampSheet(untilKey, dateKey) {
     const end = getShiftEndDate();
     storageSet(untilKey, end ? String(end.getTime()) : '');
@@ -2212,7 +2215,8 @@
   function todayKey() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`; }
 
   function loadRecRoundLog() {
-    if (sheetExpired('jail_rec_round_log_until', 'jail_rec_round_log_date')) {
+    const savedDate = storageGet('jail_rec_round_log_date');
+    if (savedDate !== todayKey()) {
       recRoundLog = {};
       saveRecRoundLog();
       return;
@@ -2222,7 +2226,7 @@
   }
   function saveRecRoundLog() {
     storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
-    stampSheet('jail_rec_round_log_until', 'jail_rec_round_log_date');
+    storageSet('jail_rec_round_log_date', todayKey());
   }
   window.resetRecRoundLog = async function() {
     if (!(await appConfirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log)."))) return;
@@ -2749,7 +2753,8 @@
   }
 
   function loadRecData() {
-    if (sheetExpired('jail_active_rec_until', 'jail_active_rec_date')) {
+    const savedDate = storageGet('jail_active_rec_date');
+    if (savedDate !== todayKey()) {
       activeRec = [];
       saveRecData();
       return;
@@ -2759,7 +2764,7 @@
   }
   function saveRecData() {
     storageSet('jail_active_rec', JSON.stringify(activeRec));
-    stampSheet('jail_active_rec_until', 'jail_active_rec_date');
+    storageSet('jail_active_rec_date', todayKey());
   }
 
   window.sendToRec = function(cell, name) {
@@ -6670,11 +6675,11 @@
     const now = Date.now();
     maybeAutoBackup().catch(() => {});
 
-    // Shift-change sweep: a new shift means a fresh rec sheet even if the app was never
-    // reloaded (the load functions only test this at startup). A minute's grace past the
-    // window so the end-of-shift backup has written before anything is cleared -- and so
-    // it no longer fires at midnight, which used to gut third shift's sheet mid-shift.
-    if (sheetExpired('jail_rec_round_log_until', 'jail_rec_round_log_date', 60000)) {
+    // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app was
+    // never reloaded (loadRecRoundLog/loadRecData only check the date at load time). Rec is
+    // a day's business shared by first and second shift, so this one really is date-keyed
+    // -- third shift doesn't run rec, so crossing midnight costs it nothing.
+    if (currentAppDate !== todayKey()) {
       currentAppDate = todayKey();
       recRoundLog = {};
       activeRec = [];
