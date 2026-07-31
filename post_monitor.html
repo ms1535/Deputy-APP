@@ -803,7 +803,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.69</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.70</div>
 
 </div>
 
@@ -2140,15 +2140,30 @@
     });
   }
 
+  // The daily sheets belong to a shift, not to a calendar date. Third shift runs 2300-0700,
+  // so a date-keyed sheet was thrown out at midnight and took the first hour of that shift
+  // with it. Keyed to when the shift ends instead: it lives through midnight and is only
+  // cleared once the window it belongs to has actually gone by. Sheets written before this
+  // existed have no stamp, so they fall back to the old date test and roll over once.
+  function stampSheet(untilKey, dateKey) {
+    const end = getShiftEndDate();
+    storageSet(untilKey, end ? String(end.getTime()) : '');
+    storageSet(dateKey, todayKey());
+  }
+  function sheetExpired(untilKey, dateKey, graceMs) {
+    const until = Number(storageGet(untilKey));
+    if (until) return Date.now() > until + (graceMs || 0);
+    return storageGet(dateKey) !== todayKey();
+  }
+
   function loadMovementLog() {
-    const savedDate = storageGet('jail_movement_log_date');
-    if (savedDate !== todayKey()) { movementLog = []; saveMovementLog(); return; }
+    if (sheetExpired('jail_movement_log_until', 'jail_movement_log_date')) { movementLog = []; saveMovementLog(); return; }
     const saved = storageGet('jail_movement_log');
     if (saved) { try { movementLog = JSON.parse(saved); } catch(e) { movementLog = []; } }
   }
   function saveMovementLog() {
     storageSet('jail_movement_log', JSON.stringify(movementLog));
-    storageSet('jail_movement_log_date', todayKey());
+    stampSheet('jail_movement_log_until', 'jail_movement_log_date');
   }
   function loadActiveEscorts() {
     const saved = storageGet('jail_active_escorts');
@@ -2197,8 +2212,7 @@
   function todayKey() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`; }
 
   function loadRecRoundLog() {
-    const savedDate = storageGet('jail_rec_round_log_date');
-    if (savedDate !== todayKey()) {
+    if (sheetExpired('jail_rec_round_log_until', 'jail_rec_round_log_date')) {
       recRoundLog = {};
       saveRecRoundLog();
       return;
@@ -2208,7 +2222,7 @@
   }
   function saveRecRoundLog() {
     storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
-    storageSet('jail_rec_round_log_date', todayKey());
+    stampSheet('jail_rec_round_log_until', 'jail_rec_round_log_date');
   }
   window.resetRecRoundLog = async function() {
     if (!(await appConfirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log)."))) return;
@@ -2735,8 +2749,7 @@
   }
 
   function loadRecData() {
-    const savedDate = storageGet('jail_active_rec_date');
-    if (savedDate !== todayKey()) {
+    if (sheetExpired('jail_active_rec_until', 'jail_active_rec_date')) {
       activeRec = [];
       saveRecData();
       return;
@@ -2746,7 +2759,7 @@
   }
   function saveRecData() {
     storageSet('jail_active_rec', JSON.stringify(activeRec));
-    storageSet('jail_active_rec_date', todayKey());
+    stampSheet('jail_active_rec_until', 'jail_active_rec_date');
   }
 
   window.sendToRec = function(cell, name) {
@@ -4344,9 +4357,12 @@
     const startVal = shiftStartInput.value;
     if (startVal) {
       const [sh, sm] = startVal.split(':').map(Number);
-      if ((hh * 60 + mm) <= (sh * 60 + sm)) {
-        d.setDate(d.getDate() + 1);
-      }
+      const endMin = hh * 60 + mm, startMin = sh * 60 + sm;
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      // Third shift crosses midnight, so its end is tomorrow only while we're still on the
+      // near side of midnight. Past midnight it ends later today -- without that, 0100 on
+      // a 2300-0700 shift read as ending 0700 *tomorrow*, a day and six hours out.
+      if (endMin <= startMin && nowMin >= startMin) d.setDate(d.getDate() + 1);
     }
     return d;
   }
@@ -6654,9 +6670,11 @@
     const now = Date.now();
     maybeAutoBackup().catch(() => {});
 
-    // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app
-    // was never reloaded (loadRecRoundLog/loadRecData only check the date at load time).
-    if (currentAppDate !== todayKey()) {
+    // Shift-change sweep: a new shift means a fresh rec sheet even if the app was never
+    // reloaded (the load functions only test this at startup). A minute's grace past the
+    // window so the end-of-shift backup has written before anything is cleared -- and so
+    // it no longer fires at midnight, which used to gut third shift's sheet mid-shift.
+    if (sheetExpired('jail_rec_round_log_until', 'jail_rec_round_log_date', 60000)) {
       currentAppDate = todayKey();
       recRoundLog = {};
       activeRec = [];
