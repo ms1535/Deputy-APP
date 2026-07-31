@@ -415,6 +415,12 @@
 
 <div class="wrap">
 
+  <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
+    <span>📱 <strong>Phone mode.</strong> This device can't reach the unit's share folder, so nothing saves there and no forms can be filled. Work the post as normal &mdash; when you're back at the desk, press <strong>Backup</strong> here, then <strong>Merge Device</strong> on the post computer to fold these rounds into its record.</span>
+    <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px;" onclick="dismissPhoneMode()">Got it</button>
+  </div>
+
+
   <!-- Populated by JS at >=900px: sidebar-col/main-col elements below get moved in here
        so each column packs to its own content height. Left empty (invisible) below that
        width -- the elements simply stay in their normal top-to-bottom position instead. -->
@@ -790,11 +796,6 @@
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:4px;" onclick="dismissHandoffPrompt()">Dismiss</button>
   </div>
 
-  <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
-    <span>📱 <strong>Phone mode.</strong> This device can't reach the unit's share folder, so nothing saves there and no forms can be filled. Work the post as normal &mdash; when you're back at the desk, press <strong>Backup</strong> here, then <strong>Merge Device</strong> on the post computer to fold these rounds into its record.</span>
-    <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px;" onclick="dismissPhoneMode()">Got it</button>
-  </div>
-
   <div class="log-empty full-span" id="postLockBar" style="display:none; background:#332715; border:1px solid var(--warn); color:var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
     <span id="postLockText"></span>
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px; background:var(--warn); color:#000; border-color:var(--warn);" onclick="takeOverPost()">Take Over</button>
@@ -858,7 +859,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.79</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.80</div>
 
 </div>
 
@@ -2105,6 +2106,12 @@
       row.style.display = 'flex';
       cap.style.display = 'block';
       document.getElementById('handoffSaveBtn').style.display = 'inline-block';
+    } else {
+      // The folder row is hidden on a phone, which leaves a gap that reads as a bug.
+      // Say what the device can't do, and where the way back is.
+      cap.style.display = 'block';
+      cap.textContent = 'Phone mode -- this device can\'t reach the share folder, so no forms and no handoff. '
+                      + 'Use Backup here, then Merge Device on the post computer.';
     }
     updateSettingsHint();
     checkForHandoff();
