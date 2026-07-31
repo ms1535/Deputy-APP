@@ -529,6 +529,33 @@
       </div>
       <div class="sup-head" style="grid-template-columns:1fr;" id="recGroupLabel"><span>Out for Rec</span></div>
       <div class="list-container" id="recListContainer"></div>
+      <div id="cleanGroup" style="display:none; margin-top:8px;">
+        <div class="sup-head" style="grid-template-columns:1fr;"><span>Cleaning Supplies Out</span></div>
+        <div class="list-container" id="cleanList"></div>
+      </div>
+      <button class="quick-btn" style="width:100%; margin-top:6px;" onclick="openCleanOut()">\ud83e\uddf9 Cleaning Supplies Out</button>
+    </div>
+  </div>
+
+  <div class="cs-overlay" id="cleanOverlay">
+    <div class="cs-box">
+      <div class="cs-title" id="cleanTitle">\ud83e\uddf9 Cleaning Supplies Out</div>
+      <div class="cs-field" id="cleanWhoField">
+        <label>Cell or inmate</label>
+        <input type="text" id="cleanWho" placeholder="Cell, or any part of their name">
+      </div>
+      <div class="cs-field">
+        <label style="display:flex; align-items:center; gap:8px;">
+          <span style="flex:1;" id="cleanListLabel">What went out</span>
+          <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="cleanCheckAll()" id="cleanAllBtn">Everything</button>
+        </label>
+        <div class="vio-check" id="cleanItems"></div>
+      </div>
+      <div class="vio-note" id="cleanNote"></div>
+      <div class="cs-actions">
+        <button class="modal-btn" onclick="closeCleanOut()">Cancel</button>
+        <button class="modal-btn primary" id="cleanSubmitBtn" onclick="submitCleanOut()">Log It Out</button>
+      </div>
     </div>
   </div>
 
@@ -860,7 +887,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.82</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.83</div>
 
 </div>
 
@@ -3277,6 +3304,147 @@
             await appAlert("Invalid format. Please use standard military time (e.g., 14:30).");
         }
     }
+  }
+
+
+  // ---- Cleaning supplies out ------------------------------------------------------------
+  // A mop bucket and a broom go into a cell and come back when they come back. Nothing on
+  // paper says who has what, so on a busy afternoon a toilet brush stays in a cell. Tracked
+  // per cell, several items at once, and checked back in item by item -- a partial return is
+  // the normal case, and the ones still out have to stay on screen.
+  const CLEAN_ITEMS = ['Mop bucket w/ wringer', 'Broom', 'Dust pan', 'Trash can',
+                       'Yellow scrub brush', 'Toilet brush', 'Window cleaner', 'Disinfectant'];
+  let activeClean = [];
+  let cleanEditId = null;      // null = handing out, otherwise the row being checked back in
+
+  function loadCleanData() {
+    const saved = storageGet('jail_active_clean');
+    if (saved) { try { activeClean = JSON.parse(saved); } catch (e) { activeClean = []; } }
+  }
+  function saveCleanData() { storageSet('jail_active_clean', JSON.stringify(activeClean)); }
+
+  function renderCleanItems(checked) {
+    document.getElementById('cleanItems').innerHTML = CLEAN_ITEMS.map((it, i) =>
+      `<label class="vio-cb"><input type="checkbox" id="cleanItem${i}"${(checked || []).includes(it) ? ' checked' : ''}> ${escapeHTML(it)}</label>`
+    ).join('');
+  }
+  // Handing out, the list is the whole catalogue; checking back in, it's only what that
+  // cell actually has -- so everything working off the boxes has to ask which.
+  function cleanPool() {
+    return document.getElementById('cleanOverlay').__items || CLEAN_ITEMS;
+  }
+  function cleanPicked() {
+    return cleanPool().filter((it, i) => {
+      const cb = document.getElementById('cleanItem' + i);
+      return cb && cb.checked;
+    });
+  }
+  window.cleanCheckAll = function() {
+    // "Everything" is one press, and pressing it again clears the lot.
+    const pool = cleanPool();
+    const all = cleanPicked().length === pool.length;
+    pool.forEach((it, i) => {
+      const cb = document.getElementById('cleanItem' + i);
+      if (cb) cb.checked = !all;
+    });
+    document.getElementById('cleanAllBtn').textContent = all ? 'Everything' : 'Clear';
+  }
+
+  window.openCleanOut = function() {
+    cleanEditId = null;
+    document.getElementById('cleanTitle').textContent = '🧹 Cleaning Supplies Out';
+    document.getElementById('cleanWhoField').style.display = '';
+    document.getElementById('cleanWho').value = '';
+    document.getElementById('cleanListLabel').textContent = 'What went out';
+    document.getElementById('cleanAllBtn').textContent = 'Everything';
+    document.getElementById('cleanSubmitBtn').textContent = 'Log It Out';
+    document.getElementById('cleanNote').textContent = '';
+    document.getElementById('cleanOverlay').__items = null;
+    renderCleanItems([]);
+    document.getElementById('cleanOverlay').classList.add('open');
+  }
+
+  // Checking back in: the boxes start clear and you tick what you have in your hands.
+  window.openCleanReturn = function(id) {
+    const row = activeClean.find(r => r.id === id);
+    if (!row) return;
+    cleanEditId = id;
+    document.getElementById('cleanTitle').textContent = '🧹 Supplies Back In -- ' + row.name + ' (' + row.cell + ')';
+    document.getElementById('cleanWhoField').style.display = 'none';
+    document.getElementById('cleanListLabel').textContent = 'Tick what you have back';
+    document.getElementById('cleanAllBtn').textContent = 'Everything';
+    document.getElementById('cleanSubmitBtn').textContent = 'Check In';
+    document.getElementById('cleanNote').textContent = 'Anything left unticked stays out and stays on the tracker.';
+    document.getElementById('cleanItems').innerHTML = row.items.map((it, i) =>
+      `<label class="vio-cb"><input type="checkbox" id="cleanItem${i}"> ${escapeHTML(it)}</label>`).join('');
+    // The check-in list is this row's items, not the full catalogue.
+    document.getElementById('cleanOverlay').__items = row.items;
+    document.getElementById('cleanOverlay').classList.add('open');
+  }
+
+  window.closeCleanOut = function() {
+    document.getElementById('cleanOverlay').classList.remove('open');
+    document.getElementById('cleanOverlay').__items = null;
+    cleanEditId = null;
+  }
+
+  window.submitCleanOut = async function() {
+    const picked = cleanPicked();
+
+    if (cleanEditId === null) {
+      if (!picked.length) { await appAlert('Tick what went out.'); return; }
+      const typed = document.getElementById('cleanWho').value;
+      if (!typed.trim()) { await appAlert('Which cell or inmate?'); return; }
+      const hit = await pickRosterInmate(typed);
+      if (hit.cancelled) return;
+      if (hit.none && currentRoster.length && !(await appConfirm(
+          `Nobody on the roster matches "${typed.trim()}".\n\nLog the supplies against "${normalizeCellId(typed.trim())}" anyway?`,
+          'Supplies Out'))) return;
+      const cell = hit.inmate ? hit.inmate.cell : normalizeCellId(typed.trim());
+      const name = hit.inmate ? hit.inmate.name : cell;
+      activeClean.push({ id: Date.now(), cell, name, items: picked.slice(), outMs: Date.now() });
+      saveCleanData();
+      log.push({ type: 'event', time: new Date(),
+        text: `CLEANING SUPPLIES OUT: ${name} (${cell}) -- ${picked.join(', ')}` });
+    } else {
+      const row = activeClean.find(r => r.id === cleanEditId);
+      if (!row) { closeCleanOut(); return; }
+      if (!picked.length) { await appAlert('Nothing ticked. Cancel if none of it is back yet.'); return; }
+      row.items = row.items.filter(it => !picked.includes(it));
+      log.push({ type: 'event', time: new Date(),
+        text: `CLEANING SUPPLIES BACK: ${row.name} (${row.cell}) -- ${picked.join(', ')}` +
+              (row.items.length ? ` | STILL OUT: ${row.items.join(', ')}` : '') });
+      if (!row.items.length) activeClean = activeClean.filter(r => r.id !== row.id);
+      saveCleanData();
+    }
+    closeCleanOut();
+    renderCleanTracker();
+    renderLog(); saveState();
+  }
+
+  function renderCleanTracker() {
+    const list = document.getElementById('cleanList');
+    const group = document.getElementById('cleanGroup');
+    if (!list) return;
+    updateFloorOutSummary();
+    if (!activeClean.length) { group.style.display = 'none'; list.innerHTML = ''; return; }
+    group.style.display = 'block';
+    const now = Date.now();
+    list.innerHTML = activeClean.map(r => {
+      const mins = Math.floor((now - r.outMs) / 60000);
+      const late = mins >= 60;
+      return `
+      <div class="item-row visit-item ${late ? 'long' : 'warn'}">
+        <div class="item-content">
+          <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(r.cell)})</div>
+          <div class="visit-status">${escapeHTML(r.items.join(', '))}</div>
+          <div class="visit-status">out ${mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm'}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="openCleanReturn(${r.id})">BACK IN</button>
+        </div>
+      </div>`;
+    }).join('');
   }
 
   function renderRecTracker() {
@@ -7253,13 +7421,17 @@
     const away = (typeof activeEscorts !== 'undefined' ? activeEscorts.length : 0);
     const rec = (typeof activeRec !== 'undefined' ? activeRec.length : 0);
     const tablets = (typeof activeRec !== 'undefined' ? activeRec.filter(r => r.tablet).length : 0);
+    const cleanRows = (typeof activeClean !== 'undefined' ? activeClean.length : 0);
+    const cleanItems = (typeof activeClean !== 'undefined'
+      ? activeClean.reduce((n, r) => n + r.items.length, 0) : 0);
     const parts = [];
     if (away) parts.push(away + ' OUT OF UNIT');
     if (rec) parts.push(rec + ' REC');
     if (tablets) parts.push(tablets + ' TABLET' + (tablets === 1 ? '' : 'S'));
+    if (cleanItems) parts.push(cleanItems + ' SUPPL' + (cleanItems === 1 ? 'Y' : 'IES'));
     el.textContent = parts.length ? parts.join(' \u00b7 ') : '0 OUT';
-    el.style.color = tablets ? 'var(--warn)' : '';
-    autoToggleFloorTracker((away + rec) > 0);
+    el.style.color = (tablets || cleanItems) ? 'var(--warn)' : '';
+    autoToggleFloorTracker((away + rec + cleanRows) > 0);
   }
 
   function startTicker() {
@@ -7288,7 +7460,7 @@
 
     updateVisitHeader();   // the badge is the whole point when the section is closed
     if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
-    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); }
+    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); }
     
     updateShiftEndAlert();
     updateRoundsRemaining();
@@ -7765,6 +7937,7 @@
     initHandoffUI();
     loadMovementLog();
     loadActiveEscorts();
+    loadCleanData();
     loadBoardFix();
     loadPassdown();
     initWakeLock();
@@ -7779,6 +7952,7 @@
     renderSearches();
     filterRoster();
     renderRecTracker();
+    renderCleanTracker();
     renderOfflineCells();
     populateVisitDropdown();
     renderActiveEscorts();
