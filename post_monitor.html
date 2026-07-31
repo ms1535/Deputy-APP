@@ -217,6 +217,7 @@
   .tag-DIET { background: #153a22; color: #34d399; border: 1px solid #34d399; }
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
   .tag-PC { background: #14303a; color: #67e8f9; border: 1px solid #67e8f9; }
+  .tag-TABLET { background: #3a3115; color: #fbbf24; border: 1px solid #fbbf24; }
   /* The browser's own clear button, sized up and lightened -- at its default it's a dark
      speck on a dark field and nobody finds it. */
   input[type="search"]::-webkit-search-cancel-button {
@@ -859,7 +860,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.81</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.82</div>
 
 </div>
 
@@ -3186,10 +3187,32 @@
     saveState();
   }
 
-  window.returnFromRec = function(index) {
+  // A tablet handed out at rec is the thing that goes missing on a busy afternoon -- it
+  // leaves with someone who's already out of their cell and there's nothing on paper about
+  // it. Marked on their rec row, and asked about before they're secured.
+  window.toggleRecTablet = function(index) {
     const target = activeRec[index];
+    if (!target) return;
+    target.tablet = !target.tablet;
+    saveRecData();
+    renderRecTracker();
+    log.push({ type: 'event', time: new Date(),
+      text: target.tablet ? `TABLET OUT: ${target.name} (${target.cell})`
+                          : `TABLET MARK REMOVED: ${target.name} (${target.cell})` });
+    renderLog(); saveState();
+  }
+
+  window.returnFromRec = async function(index) {
+    const target = activeRec[index];
+    // Cancel means it isn't back yet, so they stay on the tracker -- that's the reminder.
+    if (target && target.tablet && !(await appConfirm(
+        `${target.name} (${target.cell}) took a tablet out.\n\nHave you got it back?`,
+        'Tablet Back?'))) return;
     if(target) {
         const minsOut = Math.floor((Date.now() - target.startTime) / 60000);
+        if (target.tablet) {
+          log.push({ type: 'event', time: new Date(), text: `TABLET RETURNED: ${target.name} (${target.cell})` });
+        }
         log.push({ type: 'event', text: `REC TIME ENDED: ${target.name} (${target.cell}) - Out for ${minsOut} mins`, time: new Date() });
         renderLog();
         saveState();
@@ -3287,13 +3310,19 @@
             statusText = `MANDATORY ROTATION | OUT FOR ${elapsedMins} MINS | WAS DUE: ${endTimeStr}`;
         }
 
+        const tabletTag = r.tablet
+          ? `<span class="status-tag tag-TABLET" style="margin-left:6px; cursor:default;">\ud83d\udcf1 TABLET OUT</span>` : '';
+
         return `
         <div class="${rowClass}">
             <div class="item-content">
-                <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(r.cell)})</div>
+                <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(r.cell)})${tabletTag}</div>
                 <div class="visit-status" style="color: ${isOver ? 'var(--over)' : 'var(--highlight)'};">${statusText}</div>
             </div>
             <div class="item-actions" style="display:flex; gap:6px;">
+                <button class="quick-btn" style="${r.tablet
+                    ? 'background:var(--warn-dim); color:var(--warn); border-color:var(--warn);'
+                    : ''}" onclick="toggleRecTablet(${i})" title="${r.tablet ? 'They have a tablet out -- press when it is back' : 'They asked for a tablet'}">\ud83d\udcf1</button>
                 <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="undoSendToRec(${i})" title="Undo an accidental OUT click (no log entry)">UNDO</button>
                 <button class="quick-btn" style="background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="editRecTime(${i})" title="Edit Start Time">EDIT</button>
                 <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnFromRec(${i})">SECURE</button>
@@ -7223,10 +7252,13 @@
     if (!el) return;
     const away = (typeof activeEscorts !== 'undefined' ? activeEscorts.length : 0);
     const rec = (typeof activeRec !== 'undefined' ? activeRec.length : 0);
+    const tablets = (typeof activeRec !== 'undefined' ? activeRec.filter(r => r.tablet).length : 0);
     const parts = [];
     if (away) parts.push(away + ' OUT OF UNIT');
     if (rec) parts.push(rec + ' REC');
+    if (tablets) parts.push(tablets + ' TABLET' + (tablets === 1 ? '' : 'S'));
     el.textContent = parts.length ? parts.join(' \u00b7 ') : '0 OUT';
+    el.style.color = tablets ? 'var(--warn)' : '';
     autoToggleFloorTracker((away + rec) > 0);
   }
 
