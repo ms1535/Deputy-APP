@@ -792,7 +792,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.63</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.64</div>
 
 </div>
 
@@ -5642,17 +5642,58 @@
     if (document.getElementById('cnSigRemember').checked && url) storedSignature(url).catch(() => {});
 
     const codes = cnPicked.slice();
+    const sanctions = conductSanctionLines();   // read before the form is cleared
     closeConductNotice();
     await appAlert(`Conduct notice saved to ${savedTo} as ${fileName}.` +
       (overflow ? '\n\nThe narrative ran past seven lines, so "Continuation page used" is ticked -- carry the rest onto a second sheet.' : ''));
 
     if (await appConfirm('Send a Miscellaneous Update to Slating for this charge?', 'Update Slating')) {
-      openMiscUpdate({
-        inmate: { name: name, id: so }, field: 'Remarks',
-        info: `Inmate charged with jail violation(s) ${codes.join(', ')} on ${usDate(dateVal) || new Date().toLocaleDateString('en-US')}. ` +
-              `Inmate Conduct Notice completed and forwarded.`
-      });
+      openMiscUpdate({ inmate: { name: name, id: so }, field: 'Remarks',
+                       info: chargeMiscInfo(codes, sanctions) });
     }
+  }
+
+  // Written the way the unit writes them: the charge line, then one line per violation
+  // giving its class and the rule text, then whatever sanction was handed down. Taken from
+  // the notices actually sent to Slating rather than invented.
+  const CLASS_WORD = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four' };
+  function chargeMiscInfo(codes, sanctions) {
+    const lines = ['Inmate being charged with;'];
+    codes.forEach(c => {
+      const v = VIOLATIONS.find(x => x.c === c);
+      lines.push(v ? `Class ${CLASS_WORD[v.k]} Violation (${v.c}): ${v.t}` : `Violation ${c}`);
+    });
+    (sanctions || []).forEach(s => lines.push(s));
+    return lines.join('\n');
+  }
+
+  // The sanction belongs in the update too -- "48 Hr bunk restriction starting 2/27 till
+  // 3/1 @0700". Read straight off the notice's action boxes.
+  function conductSanctionLines() {
+    const on = (id) => { const el = document.getElementById(id); return !!(el && el.checked); };
+    const val = (id) => { const el = document.getElementById(id); return el ? String(el.value).trim() : ''; };
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    const lines = [];
+    if (on('cnAct3')) {
+      const hrs = parseInt(val('cnAct3Hrs'), 10);
+      if (hrs > 0) {
+        const end = new Date(Date.now() + hrs * 3600000);
+        lines.push(`${hrs} Hr bunk restriction starting ${md(new Date())} till ${md(end)} @${fmtHHMM(end)}`);
+      } else lines.push('Bunk restriction');
+    }
+    if (on('cnAct4')) {
+      const hrs = parseInt(val('cnAct4Hrs'), 10);
+      lines.push(hrs > 0 ? `${hrs} Hr tablet restriction` : 'Tablet restriction');
+    }
+    if (on('cnAct5')) {
+      const raw = val('cnAct5Date');
+      const d = raw ? new Date(raw + 'T00:00:00').toLocaleDateString('en-US') : '';
+      lines.push(d ? `Loss of next commissary ${d}` : 'Loss of next commissary');
+    }
+    if (on('cnAct2')) lines.push('Extra housing unit duties');
+    if (on('cnRec1')) lines.push('Recommended for removal from current housing unit');
+    if (on('cnRec2')) lines.push('Recommended for classification review');
+    return lines;
   }
 
 
@@ -5708,7 +5749,7 @@
       info.value = `Inmate moved from ${post}-XX to ${post}-XX due to unsanitary conditions of their old cell.`;
     } else if (kind === 'violation') {
       field.value = 'Remarks';
-      info.value = `Inmate charged with jail violation(s) X.X on ${new Date().toLocaleDateString('en-US')}. Inmate Conduct Notice completed and forwarded.`;
+      info.value = 'Inmate being charged with;\nClass Four Violation (4.X): ';
     } else if (kind === 'keepsep') {
       field.value = 'Remarks';
       info.value = `${name} is to be kept separate from NAME (Slate #XXXXXXX).`;
@@ -5794,6 +5835,7 @@
     if (!ensurePdfLib()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
     const val = (id) => document.getElementById(id).value.trim();
     const name = val('muName'), field = val('muField'), infoText = val('muInfo');
+    const slate = val('muSlate');   // read now; the form is cleared before the email offer
     if (!name) { await appAlert("Enter the inmate's name."); return; }
     if (!field) { await appAlert("Enter which field Slating should update."); return; }
     if (!infoText) { await appAlert("Enter the information for Slating."); return; }
@@ -5864,7 +5906,40 @@
     renderLog(); saveState();
 
     closeMiscUpdate();
-    await appAlert(`Miscellaneous Update saved to ${savedTo} as ${fileName}.`);
+    if (await appConfirm(
+        `Miscellaneous Update saved to ${savedTo} as ${fileName}.\n\n` +
+        `Open an email to Slating? It comes up addressed and written -- you attach the PDF ` +
+        `and send. A page can't attach a file to an email for you.`, 'Email Slating', true)) {
+      emailSlating({ name, slate, field, info: infoText, fileName });
+    }
+  }
+
+  // Slating takes these by email. The address is the JAK slating desk; anything else about
+  // the message is only a starting point, since the deputy still reads it before sending.
+  const SLATING_EMAIL = 'JAKSlate@franklincountyohio.gov';
+
+  function emailSlating({ name, slate, field, info, fileName }) {
+    const who = officerInput.value || '';
+    const post = postInput.value || '';
+    const subject = `Miscellaneous Update - ${name}${slate ? ' ' + slate : ''}`;
+    const body = [
+      `Miscellaneous Update attached for ${name}${slate ? ` (Slate #${slate})` : ''}.`,
+      '',
+      `Field to be Updated: ${field}`,
+      '',
+      info,
+      '',
+      [who, post].filter(Boolean).join(', '),
+      '',
+      `Attachment: ${fileName}`
+    ].join('\n');
+    // An anchor rather than location.href: the mail client opens without the app's own
+    // window being navigated at, which on a file:// page can lose the running post.
+    const a = document.createElement('a');
+    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    log.push({ type: 'event', time: new Date(), text: `EMAIL TO SLATING STARTED: ${name}` });
+    renderLog(); saveState();
   }
 
 
