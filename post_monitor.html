@@ -792,7 +792,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.61</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.62</div>
 
 </div>
 
@@ -2022,6 +2022,43 @@
     return isOnRound || !!deadline || !!lastRoundCompleteTime;
   }
 
+  // Bare HHMM is fine while everything on the sheet happened today. A hospital run can go
+  // on for days, so a time that isn't from today carries its date: "7/31 -1900".
+  function fmtMoveTime(d) {
+    if (!d || isNaN(d.getTime())) return '';
+    const hhmm = fmtHHMM(d), now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return sameDay ? hhmm : `${d.getMonth() + 1}/${d.getDate()} -${hhmm}`;
+  }
+  // Formatted from the stored timestamp, so a row written yesterday grows its date as the
+  // days pass. Rows from before timestamps were recorded keep the text they were given,
+  // as do the 'X' markers the paper form uses for "not applicable".
+  function moveTimeText(entry, which) {
+    const ms = which === 'in' ? entry.inMs : entry.outMs;
+    if (ms) return fmtMoveTime(new Date(ms));
+    return (which === 'in' ? entry.timeIn : entry.timeOut) || '';
+  }
+
+  // Same idea on screen: "out since 7:00 PM" reads as this evening when it was two days ago.
+  function escortOutLabel(ms) {
+    const d = new Date(ms), now = new Date();
+    const t = formatAmPm(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return sameDay ? t : `${d.getMonth() + 1}/${d.getDate()} ${t}`;
+  }
+
+  // The sheet is per-day but an escort isn't. When the day rolls over, put a row back for
+  // everyone still out -- otherwise they return to a sheet with no line to complete and
+  // the trip goes unrecorded entirely.
+  function reseedEscortRows() {
+    activeEscorts.forEach(e => {
+      if (movementLog.some(m => m.escortId === e.id)) return;
+      movementLog.push({ timeIn: '', timeOut: fmtHHMM(new Date(e.timeOutMs)), outMs: e.timeOutMs,
+        destination: e.destination, name: e.name, cell: e.cell,
+        remarks: String(currentRoster.length), escortId: e.id });
+    });
+  }
+
   function loadMovementLog() {
     const savedDate = storageGet('jail_movement_log_date');
     if (savedDate !== todayKey()) { movementLog = []; saveMovementLog(); return; }
@@ -2411,7 +2448,7 @@
     for (let i = 0; i < ROWS; i++) {
       const e = movementLog[i];
       const cells = e
-        ? [e.timeIn, e.timeOut, e.destination, e.name, e.cell, e.remarks]
+        ? [moveTimeText(e, 'in'), moveTimeText(e, 'out'), e.destination, e.name, e.cell, e.remarks]
         : ['', '', '', '', '', ''];
       rowsXml += DOCX_ROW.replace(/\{\{C(\d)\}\}/g, (m, j) => escapeXml(cells[+j]));
     }
@@ -2457,8 +2494,8 @@
     // Real sheet convention: the qualifier keyword itself is appended to the name text
     // (e.g. "ZERVIS, M (WORKS) (SP)"), and Excel's own conditional formatting -- not a
     // static color -- watches for those keywords. Order matches the real examples.
-    const KEYWORD_TEXT = { WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)' };
-    const KEYWORD_ORDER = ['WM', '2DM', 'NR', 'DIET', 'SP'];
+    const KEYWORD_TEXT = { WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)', PC: '(PC)' };
+    const KEYWORD_ORDER = ['WM', '2DM', 'NR', 'DIET', 'SP', 'PC'];
 
     // Returns a plain string when the inmate has no tags, or an ExcelJS rich-text value
     // (name normal weight, tag keywords bold) when they do -- the underlying text is the
@@ -2497,11 +2534,12 @@
 
     // Real conditional-formatting rules (keyword, color) extracted from the reference
     // workbook's actual dxf fills, added in the same top-to-bottom priority order as
-    // its Rules Manager. PC has no equivalent app tag, so it's not replicated.
+    // its Rules Manager -- including PC, which sits between NO RAZOR and WORKS there.
     const CF_RULES = [
       { text: '(SP)', argb: 'FFBDD7EE' },
       { text: '(DIET)', argb: 'FFC6EFCE' },
       { text: '(NO RAZOR)', argb: 'FFED7D31' },
+      { text: '(PC)', argb: 'FFFF66CC' },
       { text: '(WORKS)', argb: 'FFFF5050' },
       { text: 'CLOSED', argb: 'FF000000', fontColor: 'FFFFFFFF' },
       { text: '(2 DEP)', argb: 'FFCCCC00' },
@@ -3187,8 +3225,7 @@
 
       let actionsHtml;
       if (escortEntry) {
-          const d = new Date(escortEntry.timeOutMs);
-          const outAt = formatAmPm(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`);
+          const outAt = escortOutLabel(escortEntry.timeOutMs);
           const mins = Math.floor((Date.now() - escortEntry.timeOutMs) / 60000);
           const late = mins >= ESCORT_LONG_MINS;
           recStatusHtml = `<span style="color:${late ? 'var(--over)' : 'var(--warn)'}; font-weight:800; margin-left:8px;">` +
@@ -3278,7 +3315,7 @@
       if (shiftIsUnderway()) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
         if (origin && origin.trim()) {
-          movementLog.push({ timeIn: fmtHHMM(new Date()), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
+          movementLog.push({ timeIn: fmtHHMM(new Date()), inMs: Date.now(), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
           saveMovementLog();
         }
       }
@@ -3346,8 +3383,8 @@
     saveActiveEscorts();
 
     if (shiftIsUnderway()) {
-      const t = fmtHHMM(new Date());
-      movementLog.push({ timeIn: t, timeOut: t, destination: `IFM from ${fromCell} to ${toCell}`,
+      const t = fmtHHMM(new Date()), tMs = Date.now();
+      movementLog.push({ timeIn: t, timeOut: t, inMs: tMs, outMs: tMs, destination: `IFM from ${fromCell} to ${toCell}`,
                          name: inmate.name, cell: toCell, remarks: String(currentRoster.length) });
       saveMovementLog();
     }
@@ -3389,7 +3426,7 @@
     if (shiftIsUnderway()) {
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`, "", "Log Movement");
       if (destination && destination.trim()) {
-        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date()), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
+        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date()), outMs: Date.now(), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
         saveMovementLog();
       }
     }
@@ -6248,7 +6285,7 @@
     activeEscorts.push(escort);
     saveActiveEscorts();
 
-    movementLog.push({ timeIn: '', timeOut: fmtHHMM(outAt), destination: escort.destination, name, cell: cellClean, remarks: String(currentRoster.length), escortId: escort.id });
+    movementLog.push({ timeIn: '', timeOut: fmtHHMM(outAt), outMs: outAt.getTime(), destination: escort.destination, name, cell: cellClean, remarks: String(currentRoster.length), escortId: escort.id });
     saveMovementLog();
 
     log.push({ type: 'event', text: `ESCORT OUT: ${name} (${cellClean}) to ${escort.destination} at ${hhmmColon(outAt)}`, time: now });
@@ -6272,7 +6309,7 @@
     saveActiveEscorts();
     // The movement sheet carries the same time and has to follow.
     const entry = movementLog.find(m => m.escortId === id);
-    if (entry) { entry.timeOut = fmtHHMM(when); saveMovementLog(); }
+    if (entry) { entry.timeOut = fmtHHMM(when); entry.outMs = when.getTime(); saveMovementLog(); }
 
     log.push({ type: 'event', time: new Date(),
       text: `ESCORT TIME EDITED: ${escort.name} (${escort.cell}) out-time set to ${hhmmColon(when)}` });
@@ -6289,7 +6326,7 @@
     saveActiveEscorts();
 
     const entry = movementLog.find(m => m.escortId === id);
-    if (entry) { entry.timeIn = fmtHHMM(new Date()); saveMovementLog(); }
+    if (entry) { entry.timeIn = fmtHHMM(new Date()); entry.inMs = Date.now(); saveMovementLog(); }
 
     log.push({ type: 'event', text: `ESCORT RETURNED: ${escort.name} (${escort.cell}) from ${escort.destination}`, time: new Date() });
     renderLog();
@@ -6315,8 +6352,7 @@
     if (group) group.style.display = 'block';
     const nowMs = Date.now();
     list.innerHTML = activeEscorts.map(e => {
-      const d = new Date(e.timeOutMs);
-      const outTime = formatAmPm(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`);
+      const outTime = escortOutLabel(e.timeOutMs);
       const mins = Math.floor((nowMs - e.timeOutMs) / 60000);
       const late = mins >= ESCORT_LONG_MINS;
       const status = late
@@ -6868,6 +6904,9 @@
     initHandoffUI();
     loadMovementLog();
     loadActiveEscorts();
+    // Anyone still out from an earlier day needs their line back on today's sheet.
+    reseedEscortRows();
+    saveMovementLog();
 
     intervalDisplay.textContent = intervalMinutes;
     renderLog();
