@@ -803,7 +803,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.68</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.69</div>
 
 </div>
 
@@ -1947,6 +1947,28 @@
     return `closed ${Math.floor(mins / 60)}h ${mins % 60}m -- since ${when}`;
   }
 
+  // Slating is told when a cell goes out of service and told again when it comes back, so
+  // both transitions offer the draft. Subject only, same as the misc update -- the deputy's
+  // own signature is the body.
+  async function offerCellEmail(cell, status, note, closing) {
+    const unit = (postInput.value || 'E5').trim();
+    const why = status === 'DEEPCLEAN' ? 'Deep Clean'
+              : status === 'MAINTENANCE' ? (note ? `Maintenance (Archibus #${note})` : 'Maintenance')
+              : '';
+    const subject = closing
+      ? `${unit} Cell ${cell} Temporarily Closed${why ? ' - ' + why : ''}`
+      : `${unit} Cell ${cell} Back Open`;
+    if (!await appConfirm(
+        `${subject}\n\nOpen an email to Slating? It comes up addressed with the subject filled in.`,
+        'Email Slating')) return;
+    const a = document.createElement('a');
+    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    log.push({ type: 'event', time: new Date(),
+      text: `EMAIL TO SLATING STARTED: cell ${cell} ${closing ? 'closed' : 'back open'}` });
+    renderLog(); saveState();
+  }
+
   window.toggleNewOfflineArchibus = function() {
     const status = document.getElementById('newOfflineStatus').value;
     const archibusInput = document.getElementById('newOfflineArchibus');
@@ -1970,13 +1992,17 @@
       document.getElementById('newOfflineStatus').value = 'EMPTY';
       saveOfflineCells();
       renderOfflineCells();
+      if (isClosedStatus(statusInput)) offerCellEmail(cellInput, statusInput, archibusInput, true);
     }
   }
 
   window.removeOfflineCell = function(index) {
+    const removed = offlineCells[index];
     offlineCells.splice(index, 1);
     saveOfflineCells();
     renderOfflineCells();
+    // Clearing the row is the other way a cell goes back into service.
+    if (removed && isClosedStatus(removed.status)) offerCellEmail(removed.cell, 'EMPTY', '', false);
   }
 
   window.updateOfflineCellStatus = async function(index, newStatus) {
@@ -1999,6 +2025,10 @@
     }
     saveOfflineCells();
     renderOfflineCells();
+    // Going in or coming out of service is news for Slating; swapping between the two
+    // closed states isn't -- the cell never reopened.
+    if (!wasClosed && isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, cell.archibus, true);
+    else if (wasClosed && !isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, '', false);
   }
 
   function renderOfflineCells() {
@@ -6353,15 +6383,17 @@
       } else if (await appConfirm(`Close cell ${cell} for maintenance under this work order?`, "Close Cell", true)) {
         const existing = offlineCells.find(c => c.cell === cell);
         if (existing) {
+          if (!isClosedStatus(existing.status) || !existing.since) existing.since = Date.now();
           existing.status = 'MAINTENANCE';
           existing.archibus = wo;
         } else {
-          offlineCells.push({ cell, status: 'MAINTENANCE', archibus: wo });
+          offlineCells.push({ cell, status: 'MAINTENANCE', archibus: wo, since: Date.now() });
           offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
         }
         saveOfflineCells();
         renderOfflineCells();
         cellNote = ` -- CELL ${cell} CLOSED FOR MAINTENANCE`;
+        await offerCellEmail(cell, 'MAINTENANCE', wo, true);
       } else {
         cellNote = ` -- CELL ${cell}`;
       }
