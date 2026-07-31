@@ -163,6 +163,14 @@
   .clock.warn { color: var(--warn); }
   .clock.over { color: var(--over); }
   .clock.active-round { color: var(--info); }
+  /* Shift over: the post's deadline is still shown, it just isn't anybody's alarm yet. */
+  .clock.held { color: var(--muted); }
+  .held-note { font-size: 11px; line-height: 1.4; color: var(--warn); background: #332715;
+    border: 1px solid var(--warn); border-radius: 8px; padding: 7px 9px; margin-top: 10px; text-align: left; }
+  /* Quiet is fine while the post is inside its window. Once the round is actually late and
+     nobody has taken the timer, silence is not fine -- it goes red without making noise. */
+  .held-note.late { color: var(--over); background: #331a1a; border-color: var(--over); }
+  .held-note button { margin-top: 6px; }
   .clock.pulse { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.6; } }
   .sub { margin-top: 8px; font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
@@ -438,6 +446,10 @@
       <div class="clock ok" id="clockDisplay">00:00</div>
       <div class="sub" id="clockSub">No active shift data</div>
       <div class="sub" id="roundsRemaining" style="display:none; margin-top:2px;"></div>
+      <div class="held-note" id="shiftHeldNote" style="display:none;">
+        <span id="shiftHeldText"></span>
+        <button class="quick-btn" style="width:auto; padding:5px 10px;" onclick="resumeAfterShiftEnd()">Still on post</button>
+      </div>
     </div>
     <button class="action-btn" id="masterBtn">Start First Round</button>
   </div>
@@ -888,7 +900,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.86</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.87</div>
 
 </div>
 
@@ -3124,8 +3136,11 @@
       return cell;
     }
 
-    setCell(1, 1, `${unit.toUpperCase()} HOUSING FLOORBOARD`, { size: 10, bold: true, align: 'left' });
-    ws.mergeCells(1, 1, 1, 4);
+    // Centred over the board rather than sitting in the corner. The board runs A..O and the
+    // date holds O1, so the title merges across everything up to it -- half a column left of
+    // dead centre, which doesn't read as off at this width.
+    setCell(1, 1, `${unit.toUpperCase()} HOUSING FLOORBOARD`, { size: 10, bold: true, align: 'center' });
+    ws.mergeCells(1, 1, 1, 14);
 
     setCell(1, 15, { formula: 'TODAY()', result: new Date() }, { align: null });
     ws.getCell(1, 15).numFmt = 'm/d/yyyy';
@@ -5102,6 +5117,7 @@
   let deadline = null;
   let roundStartTime = null;
   let lastRoundCompleteTime = null;
+  let heldOverShiftMs = null;     // shift end the deputy chose to keep working past
   let log = [];
   let tickHandle = null;
 
@@ -5181,6 +5197,32 @@
     return deadMs;
   }
 
+  // Once the shift end passes, the countdown stops being this deputy's alarm -- they've done
+  // their rounds and the next shift owns the next one. It is NOT stopped, though: the post is
+  // manned around the clock, so the deadline stays on screen for whoever picks it up. All that
+  // goes quiet is the tone and the strobe, so a finished desk isn't screaming at an empty chair.
+  function shiftIsOver() {
+    const end = getShiftEndDate();
+    if (!end) return false;
+    if (heldOverShiftMs && heldOverShiftMs === end.getTime()) return false;   // working past it
+    return Date.now() > end.getTime();
+  }
+
+  function timerHeld() { return !isOnRound && !!deadline && shiftIsOver(); }
+
+  // Held over, covering someone, or simply still at the desk -- put the alarm back exactly as
+  // it was. Tied to this shift end, so setting a new shift starts clean.
+  function keepTimerLive() {
+    const end = getShiftEndDate();
+    heldOverShiftMs = end ? end.getTime() : null;
+    saveState();
+  }
+
+  window.resumeAfterShiftEnd = function() {
+    keepTimerLive();
+    tick();
+  };
+
   function updateIntervalDisplay() {
     intervalDisplay.textContent = intervalMinutes;
     if (!isOnRound && deadline && lastRoundCompleteTime) {
@@ -5250,7 +5292,7 @@
   function saveState() {
     scheduleStateSave();
     pruneLog();
-    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, shiftStartRosterCount };
+    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
   }
 
@@ -5267,6 +5309,7 @@
       deadline = state.deadline;
       roundStartTime = state.roundStartTime ? new Date(state.roundStartTime) : null;
       lastRoundCompleteTime = state.lastRoundCompleteTime ? new Date(state.lastRoundCompleteTime) : null;
+      heldOverShiftMs = state.heldOverShiftMs || null;
       roundHasTrays = state.roundHasTrays || false;
       roundHasMeds = state.roundHasMeds || false;
       roundHasCount = state.roundHasCount || false;
@@ -7488,6 +7531,7 @@
     
     updateShiftEndAlert();
     updateRoundsRemaining();
+    updateHeldNote();
 
     if (isOnRound) {
       document.body.classList.remove('flash-bg');
@@ -7503,10 +7547,23 @@
       if (roundHasMeds) indicators.push("MEDS");
       if (roundHasTrays) indicators.push("TRAYS");
       clockSub.textContent = `Left desk at ${fmtTime(roundStartTime)} ${indicators.length ? '['+indicators.join('+')+']' : ''}`;
+    } else if (deadline && timerHeld()) {
+      // Shift's rounds are done. Show the post's real deadline, quietly.
+      const remainingSeconds = Math.round((deadline - now) / 1000);
+      document.body.classList.remove('flash-bg');
+      clockPanel.classList.remove('overdue-glow');
+      clockDisplay.textContent = fmtClock(remainingSeconds);
+      clockDisplay.className = 'clock held';
+      statusLabel.textContent = remainingSeconds <= 0
+        ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'SHIFT COMPLETE — TIMER HELD';
+      masterBtn.textContent = "Start Next Round (Get Up)";
+      masterBtn.className = "action-btn";
+      clockSub.textContent = lastRoundCompleteTime
+        ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : 'Rounds complete';
     } else if (deadline) {
       const remainingSeconds = Math.round((deadline - now) / 1000);
       clockDisplay.textContent = fmtClock(remainingSeconds);
-      
+
       let warningSecs = parseInt(warningSelect.value, 10) * 60;
       let state = 'ok';
       if (remainingSeconds <= 0) {
@@ -7563,6 +7620,10 @@
     }
     const now = new Date();
     if (!isOnRound) {
+      // Getting up past your shift end means somebody is still covering this post -- either
+      // held over or the next deputy who hasn't set their shift yet. Either way the alarm
+      // should be live again, without anyone having to find the button for it.
+      if (shiftIsOver()) keepTimerLive();
       if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
       isOnRound = true;
       roundStartTime = now;
@@ -7617,6 +7678,7 @@
       storageSet('jail_timer_state_final', JSON.stringify({}));
       if (tickHandle) clearInterval(tickHandle);
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
+      heldOverShiftMs = null;
       roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
       
       isTraysActive = false; isMedsActive = false; isCountActive = false;
@@ -7672,6 +7734,27 @@
     el.textContent = `~${roundsLeft} round${roundsLeft === 1 ? '' : 's'} left in shift (est., ${intervalMinutes}-min pace)`;
   }
 
+  // The one thing this must never do is read as "the post is finished". It says whose turn
+  // the next round is, and how long is left on it.
+  function updateHeldNote() {
+    const note = document.getElementById('shiftHeldNote');
+    if (!note) return;
+    if (!timerHeld()) { note.style.display = 'none'; return; }
+    const end = getShiftEndDate();
+    const leftMin = Math.round((deadline - Date.now()) / 60000);
+    const late = deadline - Date.now() <= 0;
+    note.classList.toggle('late', late);
+    const lateBy = Math.abs(leftMin) < 1 ? 'is OVERDUE' : `is OVERDUE by ${Math.abs(leftMin)} min`;
+    document.getElementById('shiftHeldText').textContent = late
+      ? `The post's round ${lateBy} and nobody has taken the timer. `
+        + `Your shift ended at ${fmtTime(end)}, so it isn't sounding -- but this round still has to be walked. `
+        + `Still at the desk?`
+      : `Shift ended at ${fmtTime(end)} -- your rounds are done, so the alarm is off. `
+        + `The next round is due in about ${leftMin} min and belongs to the next shift: the timer sounds again `
+        + `the moment they press their shift. Still at the desk?`;
+    note.style.display = 'block';
+  }
+
   function updateShiftSummary() {
     const s = shiftStartInput.value;
     const e = shiftEndInput.value;
@@ -7724,7 +7807,12 @@
     if (!preset) return;
     shiftStartInput.value = preset.start;
     shiftEndInput.value = preset.end;
+    // Taking the post is what puts a held timer back on the alarm -- it's keyed to a shift
+    // end, so a new shift drops it, and this makes that explicit rather than incidental.
+    heldOverShiftMs = null;
     saveShiftInfoDebounced();
+    saveState();
+    tick();
   }
 
   function timeStringToDate(timeVal) {
@@ -7744,6 +7832,7 @@
     if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
     log.push({ type: 'handoff', time: handoffTime });
     lastRoundCompleteTime = handoffTime;
+    heldOverShiftMs = null;         // taking the post from the last shift, not working past ours
 
     roundStartTime = handoffTime;
     deadline = calculateSmartDeadline(handoffTime);
