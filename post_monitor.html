@@ -833,6 +833,7 @@
         <button class="util-link backup-btn" onclick="exportFullBackup()" title="Download complete app memory state">💾 Backup</button>
         <button class="util-link backup-btn" id="handoffSaveBtn" style="display:none;" onclick="saveHandoff(false)" title="Save shift state to the shared folder for the next deputy">🔁 Save Handoff</button>
         <button class="util-link restore-btn" onclick="importFullBackup()" title="Restore app state from backup file">📂 Restore</button>
+        <button class="util-link backup-btn" onclick="importMergeBackup()" title="Add rounds and movements recorded on another device -- keeps everything already here">🔗 Merge Device</button>
         <button class="util-link clear-btn" id="clearBtn">Reset Shift</button>
         <button class="util-link clear-btn" onclick="factoryReset()" title="Wipe everything and start over as a brand-new install">🧹 Start Fresh</button>
       </div>
@@ -844,8 +845,9 @@
 
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
+  <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.77</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.78</div>
 
 </div>
 
@@ -1435,6 +1437,113 @@
     timerState: 'jail_timer_state_final', warningVal: 'jail_timer_warning_val',
     alertStyle: 'jail_alert_style'
   };
+
+
+  // ---- Merging a spell worked on another device -----------------------------------------
+  // Power goes, the post computer doesn't come back, and the rounds get kept on a phone.
+  // A phone can't write to the share, so it comes back as a backup file -- but *restoring*
+  // that would replace this machine's record with the phone's, which is backwards: the
+  // phone only holds the outage. So take the parts that are purely additive, key them by
+  // when they happened, and leave the roster, tags and cell tracker here alone.
+  window.importMergeBackup = function() { document.getElementById('mergeFileInput').click(); }
+
+  function mergeFromBackup(data) {
+    const added = { rounds: 0, events: 0, movement: 0, rec: 0 };
+    const parse = (k, fallback) => {
+      try { const v = data[k]; return v == null ? fallback : JSON.parse(v); } catch (e) { return fallback; }
+    };
+
+    // Activity log, including the rounds. Two entries are the same entry if they share a
+    // type, a timestamp to the minute and their text.
+    const theirState = parse('jail_timer_state_final', null);
+    const theirLog = theirState && Array.isArray(theirState.log) ? theirState.log : [];
+    const logKey = (e) => [e.type, Math.floor(new Date(e.time).getTime() / 60000), e.text || ''].join('|');
+    const seen = new Set(log.map(logKey));
+    theirLog.forEach(e => {
+      if (!e || !e.time || seen.has(logKey(e))) return;
+      seen.add(logKey(e));
+      log.push(e);
+      added.events++;
+      if (e.type === 'complete') added.rounds++;
+    });
+    log.sort((a, b) => new Date(a.time) - new Date(b.time));
+
+    const theirMove = parse('jail_movement_log', []) || [];
+    const moveKey = (m) => [m.name, m.cell, m.destination, m.timeIn, m.timeOut].join('|');
+    const seenMove = new Set(movementLog.map(moveKey));
+    theirMove.forEach(m => {
+      if (!m || seenMove.has(moveKey(m))) return;
+      seenMove.add(moveKey(m));
+      movementLog.push(m);
+      added.movement++;
+    });
+
+    // Rec is per cell; only fill a cell this machine has nothing for, so a completed entry
+    // here is never overwritten by a half-finished one from the phone.
+    const theirRec = parse('jail_rec_round_log', {}) || {};
+    Object.keys(theirRec).forEach(cell => {
+      if (recRoundLog[cell]) return;
+      recRoundLog[cell] = theirRec[cell];
+      added.rec++;
+    });
+
+    // The countdown has to follow the newest round, whichever device logged it.
+    const lastDone = log.filter(e => e.type === 'complete')
+                        .sort((a, b) => new Date(a.time) - new Date(b.time)).pop();
+    let movedClock = false;
+    if (lastDone) {
+      const t = new Date(lastDone.time);
+      if (!lastRoundCompleteTime || t.getTime() > new Date(lastRoundCompleteTime).getTime()) {
+        lastRoundCompleteTime = t;
+        deadline = calculateSmartDeadline(t);
+        movedClock = true;
+      }
+    }
+    return { added, movedClock, lastDone };
+  }
+
+  window.handleMergeFileSelect = function(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async function(e) {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        const data = (parsed && parsed.format === 2 && parsed.data) ? parsed.data : null;
+        if (!data) { await appAlert("That doesn't look like a Post Monitor backup. Use the Backup button on the other device to make one."); return; }
+
+        const preview = mergeFromBackup(JSON.parse(JSON.stringify(data)));
+        // mergeFromBackup already applied it -- so describe what changed and let it be undone
+        // by declining, rather than pretending to preview and running it twice.
+        const a = preview.added;
+        if (!a.events && !a.movement && !a.rec) {
+          await appAlert("Nothing new in that file -- everything in it is already here.");
+          return;
+        }
+        saveState(); saveMovementLog(); saveRecRoundLog();
+        renderLog(); filterRoster(); renderRecTracker(); updateVisitHeader();
+        log.push({ type: 'event', time: new Date(),
+          text: `MERGED FROM ANOTHER DEVICE: ${a.rounds} round(s), ${a.events} log entr${a.events === 1 ? 'y' : 'ies'}, ${a.movement} movement row(s)` });
+        renderLog(); saveState();
+
+        await appAlert(
+          `Merged in:\n` +
+          `  ${a.rounds} round${a.rounds === 1 ? '' : 's'}\n` +
+          `  ${a.events} activity log entr${a.events === 1 ? 'y' : 'ies'}\n` +
+          `  ${a.movement} movement sheet row${a.movement === 1 ? '' : 's'}\n` +
+          `  ${a.rec} rec entr${a.rec === 1 ? 'y' : 'ies'}\n\n` +
+          (preview.movedClock
+            ? `The countdown now runs from the newest round, ${hhmmColon(new Date(preview.lastDone.time))}.`
+            : `The countdown is unchanged -- this machine already had the newest round.`) +
+          `\n\nYour roster, tags and cell tracker were left as they are.`);
+      } catch (err) {
+        await appAlert("Couldn't read that file: " + (err && err.message ? err.message : err));
+      } finally {
+        event.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }
 
   window.handleBackupFileSelect = function(event) {
     const file = event.target.files[0];
@@ -2060,7 +2169,7 @@
   // Slating is told when a cell goes out of service and told again when it comes back, so
   // both transitions offer the draft. Subject only, same as the misc update -- the deputy's
   // own signature is the body.
-  async function offerCellEmail(cell, status, note, closing) {
+  async function offerCellEmail(cell, status, note, closing, sinceMs) {
     const unit = (postInput.value || 'E5').trim();
     const why = status === 'DEEPCLEAN' ? 'Deep Clean'
               : status === 'MAINTENANCE' ? (note ? `Maintenance (Archibus #${note})` : 'Maintenance')
@@ -2068,11 +2177,27 @@
     const subject = closing
       ? `${unit} Cell ${cell} Temporarily Closed${why ? ' - ' + why : ''}`
       : `${unit} Cell ${cell} Back Open`;
+    // Unlike the misc update there's no PDF going with this, so the message itself has to
+    // carry it. Left short and unsigned -- Outlook adds the deputy's own block underneath.
+    const stamp = (ms) => new Date(ms || Date.now()).toLocaleString();
+    const body = (closing
+      ? [`${unit} cell ${cell} is temporarily closed${status === 'DEEPCLEAN' ? ' for a deep clean' : status === 'MAINTENANCE' ? ' for maintenance' : ''}.`,
+         '',
+         status === 'MAINTENANCE' && note ? `Archibus work order: ${note}` : (note ? `Reason: ${note}` : ''),
+         `Closed: ${stamp(sinceMs)}`,
+         '',
+         'We will let you know when it is back open.']
+      : [`${unit} cell ${cell} is back open and available.`,
+         '',
+         sinceMs ? `Closed: ${stamp(sinceMs)}` : '',
+         `Reopened: ${stamp()}`]
+    ).filter((line, i, all) => line !== '' || (all[i - 1] !== '' && i !== all.length - 1)).join('\n');
+
     if (!await appConfirm(
-        `${subject}\n\nOpen an email to Slating? It comes up addressed with the subject filled in.`,
+        `${subject}\n\n${body}\n\nOpen an email to Slating with this in it?`,
         'Email Slating')) return;
     const a = document.createElement('a');
-    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
+    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     log.push({ type: 'event', time: new Date(),
       text: `EMAIL TO SLATING STARTED: cell ${cell} ${closing ? 'closed' : 'back open'}` });
@@ -2102,7 +2227,7 @@
       document.getElementById('newOfflineStatus').value = 'EMPTY';
       saveOfflineCells();
       renderOfflineCells();
-      if (isClosedStatus(statusInput)) offerCellEmail(cellInput, statusInput, archibusInput, true);
+      if (isClosedStatus(statusInput)) offerCellEmail(cellInput, statusInput, archibusInput, true, Date.now());
     }
   }
 
@@ -2112,12 +2237,13 @@
     saveOfflineCells();
     renderOfflineCells();
     // Clearing the row is the other way a cell goes back into service.
-    if (removed && isClosedStatus(removed.status)) offerCellEmail(removed.cell, 'EMPTY', '', false);
+    if (removed && isClosedStatus(removed.status)) offerCellEmail(removed.cell, 'EMPTY', '', false, removed.since);
   }
 
   window.updateOfflineCellStatus = async function(index, newStatus) {
     const cell = offlineCells[index];
     const wasClosed = isClosedStatus(cell.status);
+    const closedAt = cell.since;      // cleared below, but the reopen email still wants it
     cell.status = newStatus;
     if (isClosedStatus(newStatus)) {
       // Reopening and re-closing restarts the clock; switching between the two closed
@@ -2137,8 +2263,8 @@
     renderOfflineCells();
     // Going in or coming out of service is news for Slating; swapping between the two
     // closed states isn't -- the cell never reopened.
-    if (!wasClosed && isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, cell.archibus, true);
-    else if (wasClosed && !isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, '', false);
+    if (!wasClosed && isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, cell.archibus, true, cell.since);
+    else if (wasClosed && !isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, '', false, closedAt);
   }
 
   function renderOfflineCells() {
@@ -6756,7 +6882,7 @@
         saveOfflineCells();
         renderOfflineCells();
         cellNote = ` -- CELL ${cell} CLOSED FOR MAINTENANCE`;
-        await offerCellEmail(cell, 'MAINTENANCE', wo, true);
+        await offerCellEmail(cell, 'MAINTENANCE', wo, true, Date.now());
       } else {
         cellNote = ` -- CELL ${cell}`;
       }
