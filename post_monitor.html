@@ -230,6 +230,7 @@
   .cell-status-dropdown.cell-EMPTY { color: #34d399; border: 1px solid #34d399; background: rgba(52, 211, 153, 0.1); }
   .cell-status-dropdown.cell-CLEANING { color: #facc15; border: 1px solid #facc15; background: rgba(250, 204, 21, 0.1); }
   .cell-status-dropdown.cell-MAINTENANCE { color: #ff6b6b; border: 1px solid #ff6b6b; background: rgba(255, 107, 107, 0.1); }
+  .cell-status-dropdown.cell-DEEPCLEAN { color: #fb923c; border: 1px solid #fb923c; background: rgba(251, 146, 60, 0.12); }
 
   .visit-item.warn { border-color: var(--warn); background: #332715; }
   .visit-item.over { border-color: var(--over); background: #331515; animation: pulse 1.5s infinite; }
@@ -560,13 +561,14 @@
       <span id="cellTrackerArrow">▶</span>
     </div>
     <div class="accordion-content" id="cellTrackerContent">
-      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Track cells that are open, closed for bio-hazard cleaning, or hard down for PFM maintenance.</div>
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Track cells that are open, need a wipe-down, are closed for a deep clean, or are hard down for PFM maintenance.</div>
       <div class="list-container" id="offlineCellList"></div>
       <div class="add-form cell">
         <input type="text" id="newOfflineCell" placeholder="Cell #">
         <select id="newOfflineStatus" onchange="toggleNewOfflineArchibus()">
           <option value="EMPTY">OPEN / EMPTY</option>
           <option value="MAINTENANCE">MAINTENANCE (DOWN)</option>
+          <option value="DEEPCLEAN">DEEP CLEAN (CLOSED)</option>
           <option value="CLEANING">NEEDS CLEANING</option>
         </select>
         <button onclick="addOfflineCell()">Log Cell</button>
@@ -801,7 +803,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.67</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.68</div>
 
 </div>
 
@@ -1926,11 +1928,31 @@
     storageSet('jail_offline_cells', JSON.stringify(offlineCells));
   }
 
+  // A cell out for a deep clean is off the count exactly like one down for maintenance --
+  // it just isn't a work order. Both carry a note and the time they were closed, because
+  // the next shift's first question is always "since when, and what for".
+  const CLOSED_STATUSES = ['MAINTENANCE', 'DEEPCLEAN'];
+  function isClosedStatus(s) { return CLOSED_STATUSES.includes(s); }
+  function notePlaceholder(status) {
+    return status === 'DEEPCLEAN' ? 'What needs doing (optional)' : 'Archibus Work Order # (optional)';
+  }
+  function closedSince(c) {
+    if (!c.since) return '';
+    const mins = Math.floor((Date.now() - c.since) / 60000);
+    if (mins < 60) return `closed ${mins}m`;
+    const d = new Date(c.since);
+    const hhmm = String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+    const sameDay = new Date().toDateString() === d.toDateString();
+    const when = sameDay ? hhmm : `${d.getMonth() + 1}/${d.getDate()} -${hhmm}`;
+    return `closed ${Math.floor(mins / 60)}h ${mins % 60}m -- since ${when}`;
+  }
+
   window.toggleNewOfflineArchibus = function() {
     const status = document.getElementById('newOfflineStatus').value;
     const archibusInput = document.getElementById('newOfflineArchibus');
-    archibusInput.style.display = (status === 'MAINTENANCE') ? 'block' : 'none';
-    if (status !== 'MAINTENANCE') archibusInput.value = '';
+    archibusInput.style.display = isClosedStatus(status) ? 'block' : 'none';
+    archibusInput.placeholder = notePlaceholder(status);
+    if (!isClosedStatus(status)) archibusInput.value = '';
   }
 
   window.addOfflineCell = function() {
@@ -1938,7 +1960,9 @@
     const statusInput = document.getElementById('newOfflineStatus').value;
     const archibusInput = document.getElementById('newOfflineArchibus').value.trim();
     if(cellInput) {
-      offlineCells.push({ cell: cellInput, status: statusInput, archibus: statusInput === 'MAINTENANCE' ? archibusInput : '' });
+      offlineCells.push({ cell: cellInput, status: statusInput,
+                          archibus: isClosedStatus(statusInput) ? archibusInput : '',
+                          since: isClosedStatus(statusInput) ? Date.now() : undefined });
       offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
       document.getElementById('newOfflineCell').value = '';
       document.getElementById('newOfflineArchibus').value = '';
@@ -1956,12 +1980,22 @@
   }
 
   window.updateOfflineCellStatus = async function(index, newStatus) {
-    offlineCells[index].status = newStatus;
-    if (newStatus === 'MAINTENANCE' && !offlineCells[index].archibus) {
-      const archibus = await appPrompt(`Enter Archibus Work Order # for cell ${offlineCells[index].cell} (optional):`);
-      offlineCells[index].archibus = (archibus || '').trim();
-    } else if (newStatus !== 'MAINTENANCE') {
-      offlineCells[index].archibus = '';
+    const cell = offlineCells[index];
+    const wasClosed = isClosedStatus(cell.status);
+    cell.status = newStatus;
+    if (isClosedStatus(newStatus)) {
+      // Reopening and re-closing restarts the clock; switching between the two closed
+      // states keeps it, since the cell never came back into service.
+      if (!wasClosed || !cell.since) cell.since = Date.now();
+      if (!cell.archibus) {
+        const note = await appPrompt(newStatus === 'DEEPCLEAN'
+          ? `What does cell ${cell.cell} need? (optional)`
+          : `Enter Archibus Work Order # for cell ${cell.cell} (optional):`);
+        cell.archibus = (note || '').trim();
+      }
+    } else {
+      cell.archibus = '';
+      cell.since = undefined;
     }
     saveOfflineCells();
     renderOfflineCells();
@@ -1973,8 +2007,9 @@
     let openCount = 0, dirtyCount = 0, downCount = 0;
     offlineCells.forEach(c => {
         if (c.status === 'EMPTY') openCount++;
+        // A deep clean counts as down: like maintenance, nobody is going in that cell today.
         else if (c.status === 'CLEANING') dirtyCount++;
-        else if (c.status === 'MAINTENANCE') downCount++;
+        else if (isClosedStatus(c.status)) downCount++;
     });
     
     document.getElementById('cellCountOpen').textContent = openCount;
@@ -1987,7 +2022,13 @@
     }
 
     list.innerHTML = offlineCells.map((c, i) => {
-        const archibusLine = (c.status === 'MAINTENANCE' && c.archibus) ? `<div class="sub-text" style="color:var(--over);">Archibus #${escapeHTML(c.archibus)}</div>` : '';
+        const noteText = c.status === 'MAINTENANCE' ? (c.archibus ? 'Archibus #' + c.archibus : '')
+                       : c.status === 'DEEPCLEAN'   ? (c.archibus || 'Deep clean')
+                       : '';
+        const sinceText = isClosedStatus(c.status) ? closedSince(c) : '';
+        const detail = [noteText, sinceText].filter(Boolean).join(' -- ');
+        const archibusLine = detail
+          ? `<div class="sub-text" style="color:${c.status === 'DEEPCLEAN' ? '#fb923c' : 'var(--over)'};">${escapeHTML(detail)}</div>` : '';
         return `
         <div class="item-row">
             <div class="item-content">
@@ -1996,6 +2037,7 @@
                 <select class="cell-status-dropdown cell-${c.status}" onchange="updateOfflineCellStatus(${i}, this.value)">
                     <option value="EMPTY" ${c.status === 'EMPTY' ? 'selected' : ''}>OPEN / EMPTY</option>
                     <option value="CLEANING" ${c.status === 'CLEANING' ? 'selected' : ''}>NEEDS CLEANING</option>
+                    <option value="DEEPCLEAN" ${c.status === 'DEEPCLEAN' ? 'selected' : ''}>DEEP CLEAN (CLOSED)</option>
                     <option value="MAINTENANCE" ${c.status === 'MAINTENANCE' ? 'selected' : ''}>MAINTENANCE (DOWN)</option>
                 </select>
             </div>
@@ -2535,10 +2577,12 @@
     // inmate headcount, matching the real sheet's CLOSED conditional-formatting rule.
     const closedMap = {};
     offlineCells.forEach(c => {
-      if (c.status !== 'MAINTENANCE') return;
+      if (!isClosedStatus(c.status)) return;
       const { pod, letter } = splitCellId(c.cell);
       if (!closedMap[pod]) closedMap[pod] = {};
-      closedMap[pod][letter] = c.archibus ? `CLOSED Archibus # ${c.archibus}` : 'CLOSED - No Archibus #';
+      closedMap[pod][letter] = c.status === 'DEEPCLEAN'
+        ? (c.archibus ? `CLOSED - Deep Clean (${c.archibus})` : 'CLOSED - Deep Clean')
+        : (c.archibus ? `CLOSED Archibus # ${c.archibus}` : 'CLOSED - No Archibus #');
     });
 
     // Real conditional-formatting rules (keyword, color) extracted from the reference
