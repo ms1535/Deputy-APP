@@ -790,6 +790,11 @@
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:4px;" onclick="dismissHandoffPrompt()">Dismiss</button>
   </div>
 
+  <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
+    <span>📱 <strong>Phone mode.</strong> This device can't reach the unit's share folder, so nothing saves there and no forms can be filled. Work the post as normal &mdash; when you're back at the desk, press <strong>Backup</strong> here, then <strong>Merge Device</strong> on the post computer to fold these rounds into its record.</span>
+    <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px;" onclick="dismissPhoneMode()">Got it</button>
+  </div>
+
   <div class="log-empty full-span" id="postLockBar" style="display:none; background:#332715; border:1px solid var(--warn); color:var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
     <span id="postLockText"></span>
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px; background:var(--warn); color:#000; border-color:var(--warn);" onclick="takeOverPost()">Take Over</button>
@@ -821,8 +826,14 @@
   </div>
 
   <div class="paper-helper-box sidebar-col">
-    <div class="helper-header">📄 Copy This to Your Paper Log Book:</div>
+    <div class="helper-header" style="display:flex; align-items:center; gap:8px;">
+      <span style="flex:1;">📄 Wording for Your Paper Log Book</span>
+      <button class="quick-btn" style="width:auto; padding:2px 8px; font-size:9px;" onclick="copyPaperLine()" id="paperCopyBtn">Copy</button>
+    </div>
     <div class="helper-body" id="paperVerbatim">No activities logged yet. Click an action button or any previous entry below to load text.</div>
+    <div class="alert-style-caption" style="color:var(--muted); margin-top:4px;">
+      Written for you to hand-copy into the book -- click any entry in the log to load its wording here.
+    </div>
   </div>
 
   <div class="log-section log-col">
@@ -847,7 +858,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.78</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.79</div>
 
 </div>
 
@@ -2511,6 +2522,21 @@
     }
     setWakeLockNote();
     acquireWakeLock();
+  }
+
+  // No File System Access API means a phone or tablet: no share folder, no filled forms.
+  // Worth saying once, plainly, with the way back -- otherwise it reads as the app being
+  // broken rather than the device being different.
+  window.dismissPhoneMode = function() {
+    storageSet('jail_phone_mode_seen', '1');
+    const el = document.getElementById('phoneModeBar');
+    if (el) el.style.display = 'none';
+  }
+  function showPhoneModeIfNeeded() {
+    if (HANDOFF_SUPPORTED) return;
+    if (storageGet('jail_phone_mode_seen') === '1') return;
+    const el = document.getElementById('phoneModeBar');
+    if (el) el.style.display = 'block';
   }
 
   function loadMovementLog() {
@@ -5008,6 +5034,27 @@
       refreshActivityButtons();
 
     } catch(e) { console.error(e); }
+  }
+
+  // The box is a suggested wording to hand-copy into the paper book, not somewhere to type.
+  // "Copy this" with no way to copy it is a fair complaint, though -- this puts it on the
+  // clipboard for anyone pasting it into an email or the pass-down instead.
+  window.copyPaperLine = async function() {
+    const text = (document.getElementById('paperVerbatim').textContent || '').trim();
+    const btn = document.getElementById('paperCopyBtn');
+    if (!text || /^No activities logged/.test(text)) { await appAlert('Nothing to copy yet -- finish a round or click an entry in the log.'); return; }
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+    } catch (e) {
+      // Clipboard access is refused on some locked-down setups; select it so Ctrl+C works.
+      const r = document.createRange();
+      r.selectNodeContents(document.getElementById('paperVerbatim'));
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      btn.textContent = 'Ctrl+C';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 2500);
+    }
   }
 
   function generatePaperLogVerbatim(entry) {
@@ -7662,7 +7709,8 @@
     loadActiveEscorts();
     loadBoardFix();
     loadPassdown();
-    initWakeLock();   // may show the incoming note, so it isn't awaited into the boot path
+    initWakeLock();
+    showPhoneModeIfNeeded();   // may show the incoming note, so it isn't awaited into the boot path
     // Anyone still out from an earlier day needs their line back on today's sheet.
     reseedEscortRows();
     saveMovementLog();
