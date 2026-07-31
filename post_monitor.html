@@ -678,7 +678,7 @@
 
   <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('visitContent', 'visitArrow')">
-      <span>📹 Video Visits Tracker</span>
+      <span>📹 Video Visits Tracker <span id="visitCountDisplay" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE TODAY ]</span></span>
       <span id="visitArrow">▶</span>
     </div>
     <div class="accordion-content" id="visitContent">
@@ -845,7 +845,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.76</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.77</div>
 
 </div>
 
@@ -4343,9 +4343,45 @@
   function loadVisits() {
     const saved = storageGet('jail_video_visits');
     if (saved) { try { visits = JSON.parse(saved); } catch(e) { visits = []; } }
+    loadVisitsDone();
   }
   function saveVisits() {
     storageSet('jail_video_visits', JSON.stringify(visits));
+    updateVisitHeader();
+  }
+
+  // Visits are booked a day ahead, so the whole day's list is known before the shift
+  // starts -- but a completed one drops off the pending list, and "2 left" on its own
+  // doesn't say whether that's a quiet day or one that's nearly done. The day's total is
+  // kept alongside so the header can say both. Resets on the calendar day, like the rec
+  // sheet, because that's the day the visits were booked for.
+  let visitsDoneToday = 0;
+
+  function loadVisitsDone() {
+    if (storageGet('jail_visits_done_date') !== todayKey()) { visitsDoneToday = 0; saveVisitsDone(); return; }
+    visitsDoneToday = parseInt(storageGet('jail_visits_done') || '0', 10) || 0;
+  }
+  function saveVisitsDone() {
+    storageSet('jail_visits_done', String(visitsDoneToday));
+    storageSet('jail_visits_done_date', todayKey());
+  }
+
+  function updateVisitHeader() {
+    const el = document.getElementById('visitCountDisplay');
+    if (!el) return;
+    const total = visits.length + visitsDoneToday;
+    if (!total) { el.textContent = '[ NONE TODAY ]'; el.style.color = 'var(--muted)'; return; }
+    if (!visits.length) { el.textContent = `[ ${total} DONE ]`; el.style.color = 'var(--ok)'; return; }
+
+    const now = new Date(), nowMins = now.getHours() * 60 + now.getMinutes();
+    const mins = (t) => { const [h, m] = String(t).split(':'); return parseInt(h, 10) * 60 + parseInt(m, 10); };
+    const next = visits.slice().sort((a, b) => a.time.localeCompare(b.time))[0];
+    const diff = mins(next.time) - nowMins;
+
+    el.textContent = `[ ${visits.length} OF ${total} \u00b7 ` +
+      (diff <= 0 ? 'NOW' : diff <= 5 ? `${diff}M` : formatAmPm(next.time)) + ' ]';
+    // The point of a badge on a closed section is that you don't have to open it.
+    el.style.color = diff <= 0 ? 'var(--over)' : diff <= 5 ? 'var(--warn)' : 'var(--text)';
   }
 
   function formatAmPm(timeString) {
@@ -4518,11 +4554,13 @@
         saveState();
     }
     visits = visits.filter(v => v.id !== id);
+    if (target) { visitsDoneToday++; saveVisitsDone(); }
     saveVisits();
     renderVisits();
   }
 
   function renderVisits() {
+    updateVisitHeader();
     const list = document.getElementById('visitList');
     if(visits.length === 0) {
         list.innerHTML = '<div class="log-empty" style="text-align:center;">No pending visits.</div>';
@@ -6814,11 +6852,35 @@
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
+  // The paperwork wants a cell, but the name is what you remember when someone's at the
+  // door waiting. Takes either -- a cell id, or any part of a name -- and only asks when a
+  // name matches more than one person.
+  async function pickRosterInmate(query) {
+    const q = String(query || '').trim();
+    if (!q) return { none: true };
+    const byCell = currentRoster.find(r => r.cell === normalizeCellId(q));
+    if (byCell) return { inmate: byCell };
+    const needle = q.toLowerCase();
+    const matches = currentRoster.filter(r => String(r.name || '').toLowerCase().includes(needle));
+    if (matches.length === 1) return { inmate: matches[0] };
+    if (matches.length > 1) {
+      const picked = await appSelect(`${matches.length} on the roster match "${q}" -- which one?`,
+        matches.map((r, i) => ({ value: String(i), label: `${r.cell} -- ${r.name}` })), 'Which Inmate');
+      return picked === null ? { cancelled: true } : { inmate: matches[Number(picked)] };
+    }
+    return { none: true };
+  }
+
   window.handleEscortClick = async function() {
-    const cellInput = await appPrompt("Which cell is being escorted out?", "", "Escort Out");
-    if (!cellInput || !cellInput.trim()) return;
-    const cellClean = normalizeCellId(cellInput.trim());
-    const inmate = currentRoster.find(r => r.cell === cellClean);
+    const typed = await appPrompt("Which cell or inmate is being escorted out?", "", "Escort Out");
+    if (!typed || !typed.trim()) return;
+    const hit = await pickRosterInmate(typed);
+    if (hit.cancelled) return;
+    if (hit.none && currentRoster.length && !(await appConfirm(
+        `Nobody on the roster matches "${typed.trim()}".\n\nLog the escort against "${normalizeCellId(typed.trim())}" anyway?`,
+        'Escort Out'))) return;
+    const inmate = hit.inmate || null;
+    const cellClean = inmate ? inmate.cell : normalizeCellId(typed.trim());
     const name = inmate ? inmate.name : cellClean;
 
     const picked = await appSelect(`Where is ${name} being escorted to?`,
@@ -6993,6 +7055,7 @@
       renderRecTracker();
     }
 
+    updateVisitHeader();   // the badge is the whole point when the section is closed
     if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
     if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); }
     
