@@ -888,7 +888,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.85</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.86</div>
 
 </div>
 
@@ -1847,10 +1847,11 @@
   window.linkHandoffFolder = async function() {
     if (!HANDOFF_SUPPORTED) { await appAlert("This browser can't link a folder. Use the Backup and Restore buttons instead."); return; }
     try {
-      // The folder is remembered across sessions, but the browser's permission to use it
-      // isn't -- it drops when the window closes and can only be re-granted from a click.
-      // So try the remembered one first: that's a single Allow, rather than navigating the
-      // whole share again every shift. CHANGE is the way out if the pick was wrong.
+      // Try the remembered folder before the picker. Two reasons: it's one Allow rather
+      // than navigating the whole share again, and it's the only path Edge will remember --
+      // re-granting a handle it has seen before can stick for good, where a fresh pick
+      // never does. That's why this often stops asking entirely after the first time.
+      // CHANGE is the way out if the pick was wrong.
       const known = handoffDirHandle || await readDirHandle().catch(() => null);
       if (known) {
         let ok = false;
@@ -1861,7 +1862,7 @@
           setHandoffStatus(unitFolderLabel());
           updateSettingsHint();
           await evaluatePost();
-          await appAlert(`Reconnected to "${known.name}". Nothing to re-pick -- the browser just needed permission again for this session.`
+          await appAlert(`Reconnected to "${known.name}". Nothing to re-pick -- the browser just needed permission again.`
             + `\n\nWrong folder? Press CHANGE next to it to pick a different one.`);
           return;
         }
