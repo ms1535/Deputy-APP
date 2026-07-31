@@ -859,7 +859,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.80</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.81</div>
 
 </div>
 
@@ -1798,6 +1798,24 @@
   window.linkHandoffFolder = async function() {
     if (!HANDOFF_SUPPORTED) { await appAlert("This browser can't link a folder. Use the Backup and Restore buttons instead."); return; }
     try {
+      // The folder is remembered across sessions, but the browser's permission to use it
+      // isn't -- it drops when the window closes and can only be re-granted from a click.
+      // So try the remembered one first: that's a single Allow, rather than navigating the
+      // whole share again every shift.
+      const known = handoffDirHandle || await readDirHandle().catch(() => null);
+      if (known) {
+        let ok = false;
+        try { ok = (await known.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { ok = false; }
+        if (ok) {
+          handoffDirHandle = known;
+          await resolveUnitSubfolders();
+          setHandoffStatus(unitFolderLabel());
+          updateSettingsHint();
+          await evaluatePost();
+          await appAlert(`Reconnected to "${known.name}". Nothing to re-pick -- the browser just needed permission again for this session.`);
+          return;
+        }
+      }
       const handle = await window.showDirectoryPicker({ id: 'postMonitorHandoff', mode: 'readwrite' });
       handoffDirHandle = handle;
       setHandoffStatus(handle.name);
@@ -2081,7 +2099,8 @@
     let granted = false;
     try { granted = (await handoffDirHandle.queryPermission(opts)) === 'granted'; } catch (e) { granted = false; }
     if (!granted) {
-      setHandoffStatus(handoffDirHandle.name + ' (click Link to re-allow)');
+      setHandoffStatus(handoffDirHandle.name + ' -- press LINK to re-allow (one click)');
+      updateSettingsHint();
       return;
     }
     await evaluatePost();
