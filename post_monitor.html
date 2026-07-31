@@ -524,6 +524,11 @@
         <button class="quick-btn" style="flex:1; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportMovementSheetDOCX()">📥 Export Movement Sheet (.docx)</button>
         <button class="quick-btn" style="width:auto; padding:6px 10px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetMovementLog()" title="Start a fresh movement sheet">🔄</button>
       </div>
+      <button class="quick-btn" id="boardFixBtn" style="width:100%; margin-top:4px;" onclick="toggleBoardFix()"
+              title="Catching the roster up to the board -- corrections don't go on the movement sheet">✏️ Correcting the Board — OFF</button>
+      <div class="alert-style-caption" id="boardFixNote" style="display:none; color:var(--warn);">
+        Roster changes are corrections, not movements. Nothing is written to the movement sheet or offered to Slating until you switch this off.
+      </div>
 
       <div class="import-panel" id="importPanel">
         <label>Method 1: Upload PDF Roster</label>
@@ -803,7 +808,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.71</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.72</div>
 
 </div>
 
@@ -2159,6 +2164,40 @@
     return storageGet(dateKey) !== todayKey();
   }
 
+  // Coming on to a board the last shift didn't keep, the first job is catching the roster
+  // up: adds, removals and cell swaps that already happened and were never logged. Those
+  // aren't movements this shift made, so while this is on they don't reach the movement
+  // sheet -- otherwise the only fix is to correct the board and then bin the sheet.
+  let boardFixMode = false;
+
+  function renderBoardFix() {
+    const btn = document.getElementById('boardFixBtn');
+    const note = document.getElementById('boardFixNote');
+    if (!btn) return;
+    btn.textContent = boardFixMode ? '✏️ Correcting the Board — ON' : '✏️ Correcting the Board — OFF';
+    btn.style.background = boardFixMode ? 'var(--warn-dim)' : '';
+    btn.style.color = boardFixMode ? 'var(--warn)' : '';
+    btn.style.borderColor = boardFixMode ? 'var(--warn)' : '';
+    if (note) note.style.display = boardFixMode ? 'block' : 'none';
+  }
+
+  function setBoardFix(on) {
+    if (boardFixMode === on) return;
+    boardFixMode = on;
+    storageSet('jail_board_fix', on ? 'on' : 'off');
+    renderBoardFix();
+    log.push({ type: 'event', time: new Date(),
+      text: on ? 'CORRECTING THE BOARD -- roster changes not logged as movements'
+               : 'BOARD CORRECTIONS FINISHED -- roster changes logged again' });
+    renderLog(); saveState();
+  }
+  window.toggleBoardFix = function() { setBoardFix(!boardFixMode); }
+
+  function loadBoardFix() {
+    boardFixMode = storageGet('jail_board_fix') === 'on';
+    renderBoardFix();
+  }
+
   function loadMovementLog() {
     if (sheetExpired('jail_movement_log_until', 'jail_movement_log_date')) { movementLog = []; saveMovementLog(); return; }
     const saved = storageGet('jail_movement_log');
@@ -3419,7 +3458,7 @@
       rememberInmateTags(newInmate);
       currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
 
-      if (shiftIsUnderway()) {
+      if (shiftIsUnderway() && !boardFixMode) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
         if (origin && origin.trim()) {
           movementLog.push({ timeIn: fmtHHMM(new Date()), inMs: Date.now(), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
@@ -3489,7 +3528,7 @@
     activeEscorts.forEach(e => { if (e.cell === fromCell) e.cell = toCell; });
     saveActiveEscorts();
 
-    if (shiftIsUnderway()) {
+    if (shiftIsUnderway() && !boardFixMode) {
       const t = fmtHHMM(new Date()), tMs = Date.now();
       movementLog.push({ timeIn: t, timeOut: t, inMs: tMs, outMs: tMs, destination: `IFM from ${fromCell} to ${toCell}`,
                          name: inmate.name, cell: toCell, remarks: String(currentRoster.length) });
@@ -3503,8 +3542,9 @@
     populateVisitDropdown();
     renderRecTracker();
 
-    // Slating won't know about an in-unit move unless someone tells them.
-    if (await appConfirm(`Send a Miscellaneous Update to Slating for this move?`, 'Update Slating')) {
+    // Slating won't know about an in-unit move unless someone tells them -- but a board
+    // correction is a move that already happened, and they were told at the time.
+    if (!boardFixMode && await appConfirm(`Send a Miscellaneous Update to Slating for this move?`, 'Update Slating')) {
       const post = postInput.value || '';
       const where = post ? `${post}-${fromCell} to ${post}-${toCell}` : `${fromCell} to ${toCell}`;
       openMiscUpdate({
@@ -3550,7 +3590,7 @@
         renderOfflineCells();
     }
 
-    if (shiftIsUnderway()) {
+    if (shiftIsUnderway() && !boardFixMode) {
       // Already out somewhere? That's almost certainly where they've gone for good.
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`,
                                           openEscort ? openEscort.destination : "", "Log Movement");
@@ -6123,11 +6163,29 @@
   // Done before the first round: everything issued to the post is counted against what it
   // should be. The assigned numbers are the unit's, not the form's, so they're editable and
   // remembered -- the shipped values are E5's.
-  const INVENTORY = {"cleaning": [{"l": "Straight Broom", "a": 6, "fa": " AssignedStraight Broom", "fc": " Accounted ForStraight Broom", "fm": "CommentsSerial Straight Broom"}, {"l": "Push Broom", "a": 6, "fa": " AssignedPush Broom", "fc": " Accounted ForPush Broom", "fm": "CommentsSerial Push Broom"}, {"l": "Dust Mop", "a": 1, "fa": " AssignedDust Mop", "fc": " Accounted ForDust Mop", "fm": "CommentsSerial Dust Mop"}, {"l": "Dustpan", "a": 6, "fa": " AssignedDustpan", "fc": " Accounted ForDustpan", "fm": "CommentsSerial Dustpan"}, {"l": "Scrub Brush", "a": 6, "fa": " AssignedScrub Brush", "fc": " Accounted ForScrub Brush", "fm": "CommentsSerial Scrub Brush"}, {"l": "Toilet Bowl Brush", "a": 6, "fa": " AssignedToilet Bowl Brush", "fc": " Accounted ForToilet Bowl Brush", "fm": "CommentsSerial Toilet Bowl Brush"}, {"l": "Mop Head", "a": 6, "fa": " AssignedMop Head", "fc": " Accounted ForMop Head", "fm": "CommentsSerial Mop Head"}, {"l": "Mop Handle", "a": 6, "fa": " AssignedMop Handle", "fc": " Accounted ForMop Handle", "fm": "CommentsSerial Mop Handle"}, {"l": "Mop Bucket", "a": 6, "fa": " AssignedMop Bucket", "fc": " Accounted ForMop Bucket", "fm": "CommentsSerial Mop Bucket"}, {"l": "Mop Wringer", "a": 6, "fa": " AssignedMop Wringer", "fc": " Accounted ForMop Wringer", "fm": "CommentsSerial Mop Wringer"}, {"l": "Vacuum", "a": 1, "fa": " AssignedVacuum", "fc": " Accounted ForVacuum", "fm": "CommentsSerial Vacuum"}, {"l": "Spray Bottle", "a": 9, "fa": " AssignedSpray Bottle", "fc": " Accounted ForSpray Bottle", "fm": "CommentsSerial Spray Bottle"}], "equipment": [{"l": "Keys (FCCC II only)", "a": "0", "fa": " AssignedKeys FCCCII only", "fc": " Accounted ForKeys FCCCII only", "fm": "CommentsSerial Keys FCCCII only"}, {"l": "Watch Tour Pipe", "a": "2", "fa": " AssignedWatch Tour Pipe", "fc": " Accounted ForWatch Tour Pipe", "fm": "CommentsSerial Watch Tour Pipe"}, {"l": "Radios", "a": "2", "fa": " AssignedRadios", "fc": " Accounted ForRadios", "x": [{"f": "undefined 1", "p": "Radio #"}, {"f": "undefined 2", "p": "Radio #"}, {"f": "undefined 3", "p": "Radio #"}, {"f": "undefined 4", "p": "Radio #"}, {"f": "undefined 5", "p": "Radio #"}, {"f": "undefined 6", "p": "Radio #"}, {"f": "undefined 7", "p": "Radio #"}, {"f": "undefined 8", "p": "Radio #"}]}, {"l": "Tablets", "a": "8", "fa": " AssignedTablets", "fc": " Accounted ForTablets", "fm": "CommentsSerial ForTablets"}, {"l": "911 Tool", "a": "0", "fa": " Assigned911 Tool", "fc": " Accounted For911 Tool", "fm": "CommentsSerial For911 Tool"}, {"l": "Handcuffs", "a": "4", "fa": " AssignedHandcuffs", "fc": " Accounted ForHandcuffs", "fm": "CommentsSerial ForHandcuffs"}, {"l": "Leg Irons", "a": "4", "fa": " AssignedLeg Irons", "fc": " Accounted ForLeg Irons", "fm": "CommentsSerial ForLeg Irons"}, {"l": "Flashlight", "a": "2", "fa": " AssignedFlashlight", "fc": " Accounted ForFlashlight", "fm": "CommentsSerial ForFlashlight"}, {"l": "Narcan", "a": "2 Doses", "fa": " AssignedNarcan", "fc": " Accounted ForNarcan", "fm": "CommentsSerial ForNarcan"}, {"l": "First Aid Kit", "a": "0", "fa": " AssignedFirst Aid Kit", "fc": " Accounted ForFirst Aid Kit", "fm": "CommentsSerial ForFirst Aid Kit"}, {"l": "Fire Extinguisher", "a": "1", "fa": " AssignedFire Extinguisher", "fc": " Accounted ForFire Extinguisher", "fm": "CommentsSerial ForFire Extinguisher"}, {"l": "SCBA", "a": "2", "fa": " AssignedSCBA", "fc": " Accounted ForSCBA", "x": [{"f": "PSI 1", "p": "PSI"}, {"f": "PSI 2", "p": "PSI"}, {"f": "PSI 3", "p": "PSI"}]}, {"l": "AED", "a": "1", "fa": " AssignedAED", "fc": " Accounted ForAED", "x": [{"f": "Text1", "p": "Serial #"}]}, {"l": "Safety Restraint Chair", "a": "1", "fa": " AssignedSafety Restraint Chair", "fc": " Accounted ForSafety Restraint Chair", "fm": "CommentsSerial ForSafety Restraint Chair"}, {"l": "Small Clippers", "a": "4", "fa": " AssignedSmall Clippers", "fc": " Accounted ForSmall Clippers", "fm": "CommentsSerial ForSmall Clippers"}, {"l": "Large Clippers", "a": "4", "fa": " AssignedLarge Clippers", "fc": " Accounted ForLarge Clippers", "fm": "CommentsSerial ForLarge Clippers"}, {"l": "Table Tennis Accessories", "a": "0", "fa": " AssignedTable Tennis Accessories", "fc": " Accounted ForTable Tennis Accessories", "fm": "CommentsSerial ForTable Tennis Accessories"}, {"l": "Cornhole Board/Bags", "a": "0", "fa": " AssignedCornhole BoardBags", "fc": " Accounted ForCornhole BoardBags", "fm": "CommentsSerial ForCornhole BoardBags"}], "counts": [{"l": "Inmate Razors", "a": "0", "fq": "Quantity Inmate Razors", "fi": "Inspected YNInmate Razors", "fm": "CommentsInmate Razors"}, {"l": "Disinfected Mattresses", "a": "4", "fq": "Quantity Mattresses Disinfected", "fi": "Inspected YNMattresses Disinfected", "fm": "CommentsMattresses Disinfected"}], "security": [{"l": "Holding Cell", "f": "Check Box2"}, {"l": "Class/Programming Room", "f": "Check Box3"}, {"l": "Meeting Rooms", "f": "Check Box4"}, {"l": "Take 10 Room", "f": "Check Box5"}, {"l": "Recreation Room", "f": "Check Box6"}, {"l": "Professional Video Visitation", "f": "Check Box7"}, {"l": "Supply Closet", "f": "Check Box8"}, {"l": "Custodial Closet", "f": "Check Box9"}, {"l": "Locks/Doors", "f": "Check Box10"}, {"l": "Windows", "f": "Check Box11"}, {"l": "Lights", "f": "Check Box12"}, {"l": "Electrical/Data Ports", "f": "Check Box13"}]};
+  const INVENTORY = {"cleaning": [{"l": "Straight Broom", "a": 6, "fa": " AssignedStraight Broom", "fc": " Accounted ForStraight Broom", "fm": "CommentsSerial Straight Broom"}, {"l": "Push Broom", "a": 6, "fa": " AssignedPush Broom", "fc": " Accounted ForPush Broom", "fm": "CommentsSerial Push Broom"}, {"l": "Dust Mop", "a": 1, "fa": " AssignedDust Mop", "fc": " Accounted ForDust Mop", "fm": "CommentsSerial Dust Mop"}, {"l": "Dustpan", "a": 6, "fa": " AssignedDustpan", "fc": " Accounted ForDustpan", "fm": "CommentsSerial Dustpan"}, {"l": "Scrub Brush", "a": 6, "fa": " AssignedScrub Brush", "fc": " Accounted ForScrub Brush", "fm": "CommentsSerial Scrub Brush"}, {"l": "Toilet Bowl Brush", "a": 6, "fa": " AssignedToilet Bowl Brush", "fc": " Accounted ForToilet Bowl Brush", "fm": "CommentsSerial Toilet Bowl Brush"}, {"l": "Mop Head", "a": 6, "fa": " AssignedMop Head", "fc": " Accounted ForMop Head", "fm": "CommentsSerial Mop Head"}, {"l": "Mop Handle", "a": 6, "fa": " AssignedMop Handle", "fc": " Accounted ForMop Handle", "fm": "CommentsSerial Mop Handle"}, {"l": "Mop Bucket", "a": 6, "fa": " AssignedMop Bucket", "fc": " Accounted ForMop Bucket", "fm": "CommentsSerial Mop Bucket"}, {"l": "Mop Wringer", "a": 6, "fa": " AssignedMop Wringer", "fc": " Accounted ForMop Wringer", "fm": "CommentsSerial Mop Wringer"}, {"l": "Vacuum", "a": 1, "fa": " AssignedVacuum", "fc": " Accounted ForVacuum", "fm": "CommentsSerial Vacuum"}, {"l": "Spray Bottle", "a": 9, "fa": " AssignedSpray Bottle", "fc": " Accounted ForSpray Bottle", "fm": "CommentsSerial Spray Bottle"}], "equipment": [{"l": "Keys (FCCC II only)", "a": "0", "fa": " AssignedKeys FCCCII only", "fc": " Accounted ForKeys FCCCII only", "fm": "CommentsSerial Keys FCCCII only"}, {"l": "Watch Tour Pipe", "a": "2", "fa": " AssignedWatch Tour Pipe", "fc": " Accounted ForWatch Tour Pipe", "fm": "CommentsSerial Watch Tour Pipe"}, {"l": "Radios", "a": "2", "fa": " AssignedRadios", "fc": " Accounted ForRadios", "xKeep": true, "x": [{"f": "undefined 1", "p": "Radio #"}, {"f": "undefined 2", "p": "Radio #"}, {"f": "undefined 3", "p": "Radio #"}, {"f": "undefined 4", "p": "Radio #"}, {"f": "undefined 5", "p": "Radio #"}, {"f": "undefined 6", "p": "Radio #"}, {"f": "undefined 7", "p": "Radio #"}, {"f": "undefined 8", "p": "Radio #"}]}, {"l": "Tablets", "a": "8", "fa": " AssignedTablets", "fc": " Accounted ForTablets", "fm": "CommentsSerial ForTablets"}, {"l": "911 Tool", "a": "0", "fa": " Assigned911 Tool", "fc": " Accounted For911 Tool", "fm": "CommentsSerial For911 Tool"}, {"l": "Handcuffs", "a": "4", "fa": " AssignedHandcuffs", "fc": " Accounted ForHandcuffs", "fm": "CommentsSerial ForHandcuffs"}, {"l": "Leg Irons", "a": "4", "fa": " AssignedLeg Irons", "fc": " Accounted ForLeg Irons", "fm": "CommentsSerial ForLeg Irons"}, {"l": "Flashlight", "a": "2", "fa": " AssignedFlashlight", "fc": " Accounted ForFlashlight", "fm": "CommentsSerial ForFlashlight"}, {"l": "Narcan", "a": "2 Doses", "fa": " AssignedNarcan", "fc": " Accounted ForNarcan", "fm": "CommentsSerial ForNarcan"}, {"l": "First Aid Kit", "a": "0", "fa": " AssignedFirst Aid Kit", "fc": " Accounted ForFirst Aid Kit", "fm": "CommentsSerial ForFirst Aid Kit"}, {"l": "Fire Extinguisher", "a": "1", "fa": " AssignedFire Extinguisher", "fc": " Accounted ForFire Extinguisher", "fm": "CommentsSerial ForFire Extinguisher"}, {"l": "SCBA", "a": "2", "fa": " AssignedSCBA", "fc": " Accounted ForSCBA", "x": [{"f": "PSI 1", "p": "PSI"}, {"f": "PSI 2", "p": "PSI"}, {"f": "PSI 3", "p": "PSI"}]}, {"l": "AED", "a": "1", "fa": " AssignedAED", "fc": " Accounted ForAED", "xKeep": true, "x": [{"f": "Text1", "p": "Serial #"}]}, {"l": "Safety Restraint Chair", "a": "1", "fa": " AssignedSafety Restraint Chair", "fc": " Accounted ForSafety Restraint Chair", "fm": "CommentsSerial ForSafety Restraint Chair"}, {"l": "Small Clippers", "a": "4", "fa": " AssignedSmall Clippers", "fc": " Accounted ForSmall Clippers", "fm": "CommentsSerial ForSmall Clippers"}, {"l": "Large Clippers", "a": "4", "fa": " AssignedLarge Clippers", "fc": " Accounted ForLarge Clippers", "fm": "CommentsSerial ForLarge Clippers"}, {"l": "Table Tennis Accessories", "a": "0", "fa": " AssignedTable Tennis Accessories", "fc": " Accounted ForTable Tennis Accessories", "fm": "CommentsSerial ForTable Tennis Accessories"}, {"l": "Cornhole Board/Bags", "a": "0", "fa": " AssignedCornhole BoardBags", "fc": " Accounted ForCornhole BoardBags", "fm": "CommentsSerial ForCornhole BoardBags"}], "counts": [{"l": "Inmate Razors", "a": "0", "fq": "Quantity Inmate Razors", "fi": "Inspected YNInmate Razors", "fm": "CommentsInmate Razors"}, {"l": "Disinfected Mattresses", "a": "4", "fq": "Quantity Mattresses Disinfected", "fi": "Inspected YNMattresses Disinfected", "fm": "CommentsMattresses Disinfected"}], "security": [{"l": "Holding Cell", "f": "Check Box2"}, {"l": "Class/Programming Room", "f": "Check Box3"}, {"l": "Meeting Rooms", "f": "Check Box4"}, {"l": "Take 10 Room", "f": "Check Box5"}, {"l": "Recreation Room", "f": "Check Box6"}, {"l": "Professional Video Visitation", "f": "Check Box7"}, {"l": "Supply Closet", "f": "Check Box8"}, {"l": "Custodial Closet", "f": "Check Box9"}, {"l": "Locks/Doors", "f": "Check Box10"}, {"l": "Windows", "f": "Check Box11"}, {"l": "Lights", "f": "Check Box12"}, {"l": "Electrical/Data Ports", "f": "Check Box13"}]};
   const INV_ALL_ROWS = () => INVENTORY.cleaning.concat(INVENTORY.equipment);
   const INV_SIG_BOX = { x: 338, y: 80, w: 218, h: 24 };   // measured off the blank
 
   let invState = {};   // label -> { c: accounted, m: comment, x: [extras] }
+
+  // Radio numbers and the AED serial are the post's own kit -- the same every shift, and
+  // retyping eight of them each time is how they end up blank. Remembered like the assigned
+  // counts. SCBA pressure is deliberately not remembered: it's a gauge reading, and a
+  // pre-filled one invites copying last shift's number instead of walking over and looking.
+  function loadInvExtras() {
+    const saved = storageGet('jail_inventory_extras');
+    try { return saved ? (JSON.parse(saved) || {}) : {}; } catch (e) { return {}; }
+  }
+  function saveInvExtras() {
+    const map = loadInvExtras();
+    INV_ALL_ROWS().forEach(r => {
+      if (!r.xKeep) return;
+      const st = invState[r.l];
+      if (st && st.x && st.x.some(v => v)) map[r.l] = st.x.slice();
+    });
+    storageSet('jail_inventory_extras', JSON.stringify(map));
+  }
 
   function loadInvAssigned() {
     const saved = storageGet('jail_inventory_assigned');
@@ -6147,6 +6205,10 @@
   window.openPostInventory = async function() {
     const assigned = loadInvAssigned();
     invState = {};
+    const remembered = loadInvExtras();
+    INV_ALL_ROWS().forEach(r => {
+      if (r.xKeep && remembered[r.l]) invState[r.l] = { c: '', m: '', x: remembered[r.l].slice() };
+    });
     const now = new Date();
     document.getElementById('invDate').value =
       `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
@@ -6375,6 +6437,7 @@
         : 'POST INVENTORY COMPLETE: all items accounted for' });
     renderLog(); saveState();
     storageSet('jail_inventory_done', todayKey() + '|' + invShiftLabel());
+    saveInvExtras();
 
     const url = signatureDataUrl('invSigPad');
     if (document.getElementById('invSigRemember').checked && url) storedSignature(url).catch(() => {});
@@ -6783,7 +6846,11 @@
       const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
       log.push({ type: 'complete', time: now, durationSeconds, gapSeconds, allowedMinutes: intervalMinutes, hadTrays: roundHasTrays, hadMeds: roundHasMeds, hadCount: roundHasCount });
-      
+
+      // Finishing a round means the shift is properly under way, so anything from here is a
+      // real movement -- nobody has to remember to switch the correction mode back off.
+      setBoardFix(false);
+
       deadline = calculateSmartDeadline(now);
 
       isTraysActive = false; isMedsActive = false; isCountActive = false;
@@ -7163,6 +7230,7 @@
     initHandoffUI();
     loadMovementLog();
     loadActiveEscorts();
+    loadBoardFix();
     // Anyone still out from an earlier day needs their line back on today's sheet.
     reseedEscortRows();
     saveMovementLog();
