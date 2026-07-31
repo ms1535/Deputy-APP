@@ -472,6 +472,18 @@
 
       <div class="sub" id="shiftSummary" style="text-align:left; margin-top:4px;"></div>
       <div class="log-empty" style="margin-top:4px;">"Apply Handoff" sets your countdown from the previous shift's last round instead of from now.</div>
+
+      <div id="passdownIn" style="display:none; margin-top:10px; background:#15223a; border:1px solid var(--info); border-radius:8px; padding:8px 10px;">
+        <div style="font-size:10px; color:var(--info); font-weight:700; letter-spacing:.05em;" id="passdownInWho">FROM THE LAST SHIFT</div>
+        <div style="font-size:12px; line-height:1.45; white-space:pre-wrap; margin-top:4px;" id="passdownInText"></div>
+        <button class="quick-btn" style="width:auto; padding:3px 10px; margin-top:6px; font-size:10px;" onclick="clearPassdownIn()">Read it</button>
+      </div>
+
+      <label style="font-size:10px; color:var(--muted); display:block; margin-top:10px;">Pass-down for the next shift</label>
+      <textarea id="passdownOut" rows="3" placeholder="Anything the next deputy needs to know -- who's been up all night, who's waiting on a call back, what's still open."
+        oninput="savePassdownDebounced()"
+        style="width:100%; background:#12161a; border:1px solid var(--panel-edge); color:var(--text); padding:6px; border-radius:4px; font-size:11px; font-family:inherit; resize:vertical;"></textarea>
+      <div class="log-empty" style="margin-top:2px;">Goes with SAVE HANDOFF. Typed as you go -- it doesn't wait for the end of shift.</div>
     </div>
   </div>
 
@@ -810,7 +822,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.74</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.75</div>
 
 </div>
 
@@ -1798,7 +1810,11 @@
       const w = await fh.createWritable();
       await w.write(JSON.stringify(payload, null, 2));
       await w.close();
-      if (!silent) await appAlert(`Shift state saved to ${handoffDirHandle.name}. The next deputy will be offered it when they open the app.`);
+      if (!silent) {
+        const note = (storageGet('jail_passdown_out') || '').trim();
+        await appAlert(`Shift state saved to ${handoffDirHandle.name}. The next deputy will be offered it when they open the app.` +
+          (note ? `\n\nYour pass-down goes with it.` : `\n\nNo pass-down note written -- add one in Shift & Handoff if there's anything they should know.`));
+      }
       return true;
     } catch (e) {
       if (!silent) await appAlert("Couldn't write the handoff file: " + (e && e.message ? e.message : e));
@@ -1814,6 +1830,67 @@
       const parsed = JSON.parse(text);
       return (parsed && parsed.data) ? parsed : null;
     } catch (e) { return null; }   // no file yet is the normal first-run case
+  }
+
+  // ---- Pass-down --------------------------------------------------------------------
+  // Everything else on the handoff is a number. The things that actually matter at relief
+  // are sentences: who has been up all night, who is waiting on a call back, what is still
+  // open. Written as the shift goes rather than remembered at 0655, and it rides the same
+  // file as the rest -- the 20-second autosave means an unfinished note still crosses.
+  let passdownTimer = null;
+
+  window.savePassdownDebounced = function() {
+    clearTimeout(passdownTimer);
+    passdownTimer = setTimeout(() => {
+      storageSet('jail_passdown_out', document.getElementById('passdownOut').value);
+      saveState();       // pulls it into the folder copy on the next autosave
+    }, 500);
+  }
+
+  window.clearPassdownIn = function() {
+    storageSet('jail_passdown_in', '');
+    storageSet('jail_passdown_in_who', '');
+    renderPassdown();
+  }
+
+  function renderPassdown() {
+    const box = document.getElementById('passdownIn');
+    const txt = storageGet('jail_passdown_in') || '';
+    if (!box) return;
+    box.style.display = txt.trim() ? 'block' : 'none';
+    document.getElementById('passdownInText').textContent = txt;
+    const who = storageGet('jail_passdown_in_who') || '';
+    document.getElementById('passdownInWho').textContent =
+      who ? 'FROM THE LAST SHIFT -- ' + who : 'FROM THE LAST SHIFT';
+  }
+
+  async function loadPassdown() {
+    const out = document.getElementById('passdownOut');
+    if (out) out.value = storageGet('jail_passdown_out') || '';
+    renderPassdown();
+    // A note left inside a collapsed section is a note nobody reads, so the first load
+    // after picking up a shift puts it in front of you. Once only -- it stays in the
+    // panel afterwards.
+    if (storageGet('jail_passdown_in_new') === '1') {
+      storageSet('jail_passdown_in_new', '');
+      const txt = (storageGet('jail_passdown_in') || '').trim();
+      if (txt) {
+        const who = storageGet('jail_passdown_in_who') || '';
+        await appAlert(txt, who ? 'Pass-down -- ' + who : 'Pass-down from the last shift');
+      }
+    }
+  }
+
+  // Picking up a shift turns their note into your reading, and leaves you a blank one to
+  // write -- otherwise the next deputy is handed the note before last.
+  function rotatePassdown(meta) {
+    const theirs = storageGet('jail_passdown_out') || '';
+    storageSet('jail_passdown_in', theirs);
+    storageSet('jail_passdown_in_who',
+      [meta && meta.savedBy, meta && meta.savedAt ? new Date(meta.savedAt).toLocaleString() : '']
+        .filter(Boolean).join(' \u00b7 '));
+    storageSet('jail_passdown_out', '');
+    storageSet('jail_passdown_in_new', theirs.trim() ? '1' : '');
   }
 
   window.dismissHandoffPrompt = function() {
@@ -1843,6 +1920,7 @@
     // This browser's identity must survive, or it would claim the post as a stranger.
     if (keep) storageSet('jail_instance_id', keep);
     if (meta.savedAt) storageSet('jail_handoff_seen', meta.savedAt);
+    rotatePassdown(meta);
     location.reload();
   }
 
@@ -1870,8 +1948,10 @@
     if (storageGet('jail_handoff_seen') === payload.handoff.savedAt) return;
     pendingHandoff = payload;
     const meta = payload.handoff;
+    const theirNote = ((payload.data && payload.data['jail_passdown_out']) || '').trim();
     document.getElementById('handoffPromptText').textContent =
-      `\u21bb Previous shift state available -- saved ${new Date(meta.savedAt).toLocaleString()}${meta.savedBy ? ' by ' + meta.savedBy : ''}.`;
+      `\u21bb Previous shift state available -- saved ${new Date(meta.savedAt).toLocaleString()}${meta.savedBy ? ' by ' + meta.savedBy : ''}.` +
+      (theirNote ? '  They left a pass-down note.' : '');
     document.getElementById('handoffPrompt').style.display = 'block';
   }
 
@@ -7355,6 +7435,7 @@
     loadMovementLog();
     loadActiveEscorts();
     loadBoardFix();
+    loadPassdown();   // may show the incoming note, so it isn't awaited into the boot path
     // Anyone still out from an earlier day needs their line back on today's sheet.
     reseedEscortRows();
     saveMovementLog();
