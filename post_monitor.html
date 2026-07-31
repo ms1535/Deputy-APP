@@ -659,7 +659,9 @@
     </div>
     <div class="accordion-content" id="visitContent">
       <div class="list-container" id="visitList"></div>
-      <div class="add-form visit">
+      <label style="font-size:10px; color:var(--muted); display:block; margin-top:6px;">Import the Visitation Activity Report (PDF)</label>
+      <input type="file" id="visitPdfInput" accept=".pdf" style="font-size:10px; color:var(--text); width:100%;" onchange="handleVisitPDFUpload(event)">
+      <div class="add-form visit" style="margin-top:6px;">
         <select id="visitInmateSelect" class="custom-select" style="width:100%;">
           <option value="" disabled selected>-- Select Inmate from Roster --</option>
         </select>
@@ -808,7 +810,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.73</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.74</div>
 
 </div>
 
@@ -4181,6 +4183,129 @@
     select.innerHTML = html;
   }
 
+
+  // ---- Visitation Activity Report import ---------------------------------------------
+  // ViaPath's report, one block per visit. It's laid out in columns, and the PDF's reading
+  // order doesn't follow the page -- the inmate's ID and name come out before the date and
+  // the housing comes out several labels later. So each block is split off at its
+  // Confirmation # and every field is then found on its own, wherever it landed.
+  //   Confirmation #: 494552 Status: Confirmed ... 0200608 Wilkerson, Damone
+  //   07/31/2026 08:00-08:20 PM ... JK-2-E5-02-C
+  // Housing is facility-floor-unit-pod-cell, so JK-2-E5-02-C is this unit's cell 2C.
+  const VISIT_CONF_RE  = /Confirmation\s*#:\s*(\d+)/i;
+  const VISIT_STATUS_RE = /Status:\s*([A-Za-z]+(?:\s+Show)?)\b/i;
+  const VISIT_WHEN_RE  = /(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s*(AM|PM)/i;
+  const VISIT_HOUSE_RE = /\b[A-Z]{2}-\d+-([A-Z]+\d+)-(\d+)-([A-Z])\b/;
+  // Stops at whatever comes after the name -- a housing code, a date, or the next label --
+  // rather than swallowing it, since the reading order puts something different there each
+  // time.
+  const VISIT_NAME_RE  = /\b(\d{6,9})\s+([A-Za-z][A-Za-z'\-]*,\s*[A-Za-z][A-Za-z'\-\. ]*?)(?=\s+(?:[A-Z]{2}-\d|\d{1,2}\/\d|Visitor|Visitation|Inmate|Confirmation|Status)|\s*$)/;
+
+  function to24h(hhmm, mer) {
+    let [h, m] = hhmm.split(':').map(Number);
+    if (/pm/i.test(mer) && h !== 12) h += 12;
+    if (/am/i.test(mer) && h === 12) h = 0;
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  }
+
+  function parseVisitReport(text) {
+    const flat = String(text || '').replace(/\s+/g, ' ');
+    const out = [];
+    flat.split(/(?=Confirmation\s*#:)/i).forEach(block => {
+      const conf = block.match(VISIT_CONF_RE);
+      const when = block.match(VISIT_WHEN_RE);
+      if (!conf || !when) return;                 // the report header, or a block with no time
+
+      // The meridiem is printed once for the pair; a window that runs backwards means the
+      // start was on the other side of noon.
+      let start = to24h(when[2], when[4]);
+      const end = to24h(when[3], when[4]);
+      if (start > end) start = to24h(when[2], /pm/i.test(when[4]) ? 'AM' : 'PM');
+
+      // Look for the inmate past the confirmation number, so a 6-digit booking number
+      // can't be read as one.
+      const tail = block.slice(block.indexOf(conf[0]) + conf[0].length);
+      const who = tail.match(VISIT_NAME_RE);
+      const house = block.match(VISIT_HOUSE_RE);
+      const status = block.match(VISIT_STATUS_RE);
+
+      out.push({
+        conf: conf[1],
+        status: status ? status[1].trim() : '',
+        date: when[1],
+        time: start,
+        endTime: end,
+        inmateId: who ? who[1] : '',
+        inmateName: who ? who[2].toUpperCase().replace(/\s+/g, ' ') : '',
+        unit: house ? house[1] : '',
+        cell: house ? normalizeCellId(String(parseInt(house[2], 10)) + house[3]) : ''
+      });
+    });
+    return out;
+  }
+
+  function visitDateIsToday(d) {
+    const parts = String(d).split('/').map(Number);
+    if (parts.length !== 3) return true;         // undated lines are taken at face value
+    const now = new Date();
+    const yr = parts[2] < 100 ? 2000 + parts[2] : parts[2];
+    return parts[0] === now.getMonth() + 1 && parts[1] === now.getDate() && yr === now.getFullYear();
+  }
+
+  window.handleVisitPDFUpload = async function(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = '';
+    if (!ensurePdfJs()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
+    let text = '';
+    try {
+      const buf = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const content = await (await pdf.getPage(i)).getTextContent();
+        text += content.items.map(it => it.str).join(' ') + '\n';
+      }
+    } catch (e) {
+      await appAlert("Couldn't read that PDF. Make sure it's the Visitation Activity Report.");
+      return;
+    }
+    await importVisitList(parseVisitReport(text));
+  }
+
+  async function importVisitList(found) {
+    if (!found.length) {
+      await appAlert("No visits found in that file. It should be the Visitation Activity Report from the visitation system.");
+      return;
+    }
+    const skipped = [];
+    let added = 0;
+    for (const v of found) {
+      if (!visitDateIsToday(v.date)) { skipped.push(`${v.inmateName || v.conf} -- ${v.date}, not today`); continue; }
+      if (!/^confirm/i.test(v.status)) { skipped.push(`${v.inmateName || v.conf} -- ${v.status}`); continue; }
+      if (visits.some(x => x.conf && x.conf === v.conf)) { skipped.push(`${v.inmateName} -- already on the list`); continue; }
+
+      // Prefer the roster's own spelling and cell so the row reads like a hand-added one.
+      const onRoster = currentRoster.find(r => r.cell === v.cell)
+                    || currentRoster.find(r => (r.id && v.inmateId && r.id === v.inmateId));
+      const name = onRoster ? `${onRoster.name} (${onRoster.cell})`
+                            : `${v.inmateName}${v.cell ? ' (' + v.cell + ')' : ''}`;
+      visits.push({ name, time: v.time, endTime: v.endTime, conf: v.conf,
+                    cell: onRoster ? onRoster.cell : v.cell, id: Date.now() + added });
+      if (!onRoster) skipped.push(`${v.inmateName} (${v.cell}) -- added, but not on your roster`);
+      added++;
+    }
+    visits.sort((a, b) => a.time.localeCompare(b.time));
+    saveVisits();
+    renderVisits();
+    if (added) {
+      log.push({ type: 'event', time: new Date(),
+        text: `VIDEO VISIT SCHEDULE IMPORTED: ${added} visit${added === 1 ? '' : 's'}` });
+      renderLog(); saveState();
+    }
+    await appAlert(`${added} visit${added === 1 ? '' : 's'} added.` +
+      (skipped.length ? `\n\nNot added:\n${skipped.join('\n')}` : ''));
+  }
+
   window.addVisit = async function() {
     const select = document.getElementById('visitInmateSelect');
     const timeInput = document.getElementById('visitTime').value;
@@ -4240,7 +4365,7 @@
         <div class="${rowClass}">
             <div class="item-content">
                 <div class="title-text">${escapeHTML(v.name)}</div>
-                <div class="sub-text">${formatAmPm(v.time)}</div>
+                <div class="sub-text">${formatAmPm(v.time)}${v.endTime ? ' &ndash; ' + formatAmPm(v.endTime) : ''}${v.conf ? '  &middot; #' + escapeHTML(v.conf) : ''}</div>
                 <div class="visit-status">${statusText}</div>
             </div>
             <div class="item-actions">
