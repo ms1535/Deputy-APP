@@ -181,6 +181,10 @@
   
   .add-form { display: grid; gap: 6px; margin-top: 8px; border-top: 1px dashed var(--panel-edge); padding-top: 10px; }
   .add-form.dir { grid-template-columns: 1fr 110px auto; }
+  /* Same row as .dir plus an address box; it stacks rather than crushing on a narrow screen. */
+  .add-form.dirmail { grid-template-columns: 1fr 90px 1.2fr auto; }
+  @media (max-width: 620px) { .add-form.dirmail { grid-template-columns: 1fr 90px auto; }
+    .add-form.dirmail #newEmail { grid-column: 1 / -1; } }
   .add-form.visit { grid-template-columns: 1fr 110px auto; }
   .add-form.roster { grid-template-columns: 50px 1fr 70px 85px auto; }
   .add-form.cell { grid-template-columns: 1fr 1fr auto; }
@@ -213,6 +217,10 @@
   .tag-DIET { background: #153a22; color: #34d399; border: 1px solid #34d399; }
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
   .tag-PC { background: #14303a; color: #67e8f9; border: 1px solid #67e8f9; }
+  .dir-mail { color: var(--info); text-decoration: none; word-break: break-all; }
+  .dir-mail:hover { text-decoration: underline; }
+  .dir-unsure { margin-left: 6px; font-size: 9px; color: var(--warn); border: 1px solid var(--warn);
+                border-radius: 3px; padding: 0 3px; white-space: nowrap; }
 
   .tag-add-select { background: #12161a; color: var(--muted); border: 1px dashed var(--muted); border-radius: 4px; font-size: 9px; font-weight: 800; padding: 2px 4px; cursor: pointer; outline: none; appearance: none; -webkit-appearance: none; text-align: center; }
 
@@ -572,12 +580,13 @@
       <span>📞 Post Extensions Directory</span>
       <span id="dirArrow">▶</span>
     </div>
-    <input type="text" class="accordion-search" id="dirSearch" placeholder="Search location or extension… (works without opening this)" oninput="handleDirSearch()">
+    <input type="text" class="accordion-search" id="dirSearch" placeholder="Search name, extension or email… (works without opening this)" oninput="handleDirSearch()">
     <div class="accordion-content" id="dirContent">
       <div class="list-container" id="directoryList"></div>
-      <div class="add-form dir">
+      <div class="add-form dirmail">
         <input type="text" id="newLocation" placeholder="Location Name">
         <input type="text" id="newExt" placeholder="Ext #">
+        <input type="text" id="newEmail" placeholder="Email (optional)">
         <button id="addEditBtn" onclick="saveContact()">Add</button>
       </div>
     </div>
@@ -792,7 +801,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.65</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.66</div>
 
 </div>
 
@@ -3642,6 +3651,52 @@
     saveDirData();
   }
 
+  // Behavioural health is who the unit deals with day to day, and they're reached by email
+  // rather than an extension. Addresses follow first.last@armorhealthcare.com -- the two
+  // the unit already had on file both match it -- but a pattern is a guess, not a fact, so
+  // anything unverified is marked and every entry stays editable.
+  const BHP_FIX_VERSION = '2026-07-31';
+  const BHP_TAG = '(BHP)';
+  const BHP_ENTRIES = [
+    ['Laura Bender-Smith (BHP) CNP Psych, Days, Fac E', 'laura.bender-smith@armorhealthcare.com', true],
+    ['Shakila Calvin (BHP) LSW, Days, Fac E', 'shakila.calvin@armorhealthcare.com', false],
+    ['Jordyn Capell (BHP) LPCC, Days, Fac E', 'jordyn.capell@armorhealthcare.com', false],
+    ['Esther Conteh (BHP) LSW, Nights, Fac E', 'esther.conteh@armorhealthcare.com', false],
+    ['Morgan Dick (BHP) LISW, Days, Fac 1 (PRN)', 'morgan.dick@armorhealthcare.com', false],
+    ['Shaye El-Geroushi (BHP) LPCC, Days, Fac 2', 'shaye.el-geroushi@armorhealthcare.com', true],
+    ['Craig Fitzgerald (BHP) LPCC, Nights, Fac 1', 'craig.fitzgerald@armorhealthcare.com', false],
+    ['Cara Garabrandt (BHP) CNP Psych, Days, Fac 1', 'cara.garabrandt@armorhealthcare.com', false],
+    ['Amy Garbrecht (BHP) PsyD, Nights, Fac 1 (PRN)', 'amy.garbrecht@armorhealthcare.com', false],
+    ['Yvonne Green (BHP) LISW, Nights, Fac E', 'yvonne.green@armorhealthcare.com', false],
+    ['Ashley Hatfield (BHP) LISW, Days, Fac E', 'ashley.hatfield@armorhealthcare.com', false],
+    ['Randra Jones (BHP) LISW, Days, Fac 1 (PRN)', 'randra.jones@armorhealthcare.com', false],
+    ['Asha Kosgey (BHP) CNP, Days, Fac E (PRN)', 'asha.kosgey@armorhealthcare.com', false],
+    ['Sakiera Malone (BHP) LISW-S, Days, Fac 1', 'sakiera.malone@armorhealthcare.com', false],
+    ['Tara Mayes (BHP) MD Psychiatrist, Days, Fac 1', 'tara.mayes@armorhealthcare.com', false],
+    ['Makenna McIntire (BHP) LSW, Days, Fac 1', 'makenna.mcintire@armorhealthcare.com', false],
+    ['Tanya McLymont-Mitchell (BHP) LPCC, Nights, Fac 1', 'tanya.mclymont-mitchell@armorhealthcare.com', true],
+    ['Ashley Paul (BHP) LISW, Days, Fac 1', 'ashley.paul@armorhealthcare.com', false],
+    ['Matthew Pomales (BHP) CNP Psych, Days, Fac 2 (PRN)', 'matthew.pomales@armorhealthcare.com', false],
+    ['James Reed (BHP) LSW, Nights, Fac 1', 'james.reed@armorhealthcare.com', false],
+    ['Megan Reed (BHP) LISW, Days, Fac E (PRN)', 'megan.reed@armorhealthcare.com', false],
+    ['Amanda Rippeth (BHP) LSW, Days, Fac 1 (PRN)', 'amanda.rippeth@armorhealthcare.com', false],
+    ['Madison Saunders (BHP) LSW, Days, Fac E', 'madison.saunders@armorhealthcare.com', false],
+    ['Rebecca Seiple (BHP) LISW, Either shift, Fac 1', 'rebecca.seiple@armorhealthcare.com', false],
+    ['Claire Seryak (BHP) LISW, Days, Fac E (PRN)', 'claire.seryak@armorhealthcare.com', false],
+    ['Season Shipe (BHP) LISW-S, Days, Fac 1', 'season.shipe@armorhealthcare.com', false]
+  ];
+
+  function migrateBehaviouralHealth() {
+    if (storageGet('jail_phone_bhp_fix') === BHP_FIX_VERSION) return;
+    const lower = (s) => String(s || '').toLowerCase();
+    phoneData = phoneData.filter(p => !String(p.location || '').includes(BHP_TAG));
+    BHP_ENTRIES.forEach(([location, email, unsure]) =>
+      phoneData.push({ location, extension: '', email, emailUnverified: unsure || undefined }));
+    phoneData.sort((a, b) => lower(a.location).localeCompare(lower(b.location)));
+    storageSet('jail_phone_bhp_fix', BHP_FIX_VERSION);
+    saveDirData();
+  }
+
   let editingIndex = -1;
 
   function loadDirData() {
@@ -3651,6 +3706,7 @@
       saveDirData();
       storageSet('jak_jail_directory_version', '2');
       storageSet('jail_phone_ss_fix', SS_FIX_VERSION);
+      migrateBehaviouralHealth();
       return;
     }
     const saved = storageGet('jak_jail_directory_final');
@@ -3658,6 +3714,7 @@
       try { phoneData = JSON.parse(saved); } catch(e) {}
     }
     migrateSocialServices();
+    migrateBehaviouralHealth();
   }
   function saveDirData() {
     storageSet('jak_jail_directory_final', JSON.stringify(phoneData));
@@ -3682,13 +3739,18 @@
     phoneData.forEach((item, index) => {
       let highlightedLocation = escapeHTML(item.location);
       let highlightedExtension = item.extension ? escapeHTML(String(item.extension)) : '';
+      let highlightedEmail = item.email ? escapeHTML(String(item.email)) : '';
 
       if (searchTerm) {
         const regex = new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-        if(!highlightedLocation.toLowerCase().match(regex) && !highlightedExtension.toLowerCase().match(regex)) return;
+        if (!highlightedLocation.toLowerCase().match(regex) && !highlightedExtension.toLowerCase().match(regex)
+            && !highlightedEmail.toLowerCase().match(regex)) return;
         highlightedLocation = highlightedLocation.replace(regex, match => `<span class="highlight">${match}</span>`);
         if (item.extension) {
             highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`);
+        }
+        if (item.email) {
+            highlightedEmail = highlightedEmail.replace(regex, match => `<span class="highlight">${match}</span>`);
         }
       }
 
@@ -3696,7 +3758,9 @@
         <div class="item-row">
             <div class="item-content">
                 <div class="title-text">${highlightedLocation}</div>
-                <div class="sub-text">Ext: ${highlightedExtension || 'N/A'}</div>
+                <div class="sub-text">${item.extension ? 'Ext: ' + highlightedExtension : (item.email ? '' : 'Ext: N/A')}` +
+                (item.email ? `<a href="mailto:${encodeURI(item.email)}" class="dir-mail" title="Write to ${escapeHTML(item.location)}">${highlightedEmail}</a>` +
+                              (item.emailUnverified ? `<span class="dir-unsure" title="Built from the first.last pattern -- check it before you rely on it">unconfirmed</span>` : '') : '') + `</div>
             </div>
             <div class="item-actions">
                 <button class="action-btn-small" onclick="editContact(${index})" title="Edit Entry">✏️</button>
@@ -3710,18 +3774,25 @@
   window.saveContact = function() {
     const locInput = document.getElementById('newLocation');
     const extInput = document.getElementById('newExt');
+    const emailInput = document.getElementById('newEmail');
     const btn = document.getElementById('addEditBtn');
 
-    if (locInput.value.trim() && extInput.value.trim()) {
+    // Some contacts are an extension, some are only an address -- either is enough.
+    const loc = locInput.value.trim(), ext = extInput.value.trim(), email = emailInput.value.trim();
+    if (loc && (ext || email)) {
+      // Anything typed by hand is taken as checked, so the "unconfirmed" mark comes off.
+      const entry = { location: loc, extension: ext };
+      if (email) entry.email = email;
       if (editingIndex > -1) {
-        phoneData[editingIndex] = { location: locInput.value.trim(), extension: extInput.value.trim() };
+        phoneData[editingIndex] = entry;
         editingIndex = -1;
         btn.textContent = "Add";
       } else {
-        phoneData.push({ location: locInput.value.trim(), extension: extInput.value.trim() });
+        phoneData.push(entry);
       }
       locInput.value = '';
       extInput.value = '';
+      emailInput.value = '';
       saveDirData();
       displayResults();
     }
@@ -3729,7 +3800,8 @@
 
   window.editContact = function(index) {
     document.getElementById('newLocation').value = phoneData[index].location;
-    document.getElementById('newExt').value = phoneData[index].extension;
+    document.getElementById('newExt').value = phoneData[index].extension || '';
+    document.getElementById('newEmail').value = phoneData[index].email || '';
     editingIndex = index;
     document.getElementById('addEditBtn').textContent = "Save";
   }
