@@ -801,7 +801,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.66</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.67</div>
 
 </div>
 
@@ -3426,9 +3426,29 @@
   window.deleteInmate = async function(index) {
     const removedCell = currentRoster[index].cell;
     const removedName = currentRoster[index].name;
+    // One timestamp for the whole removal, so the escort's Time In and the off-the-count
+    // Time Out read as the same moment rather than however long the prompt sat open.
+    const atMs = Date.now();
+
+    // Somebody admitted to hospital comes off the count while still logged out on an
+    // escort, which left that line with no Time In and nobody to sign it back in. The
+    // trip ends when they leave the count, so close it here.
+    let openEscort = activeEscorts.find(e => e.name === removedName && e.cell === removedCell)
+                  || activeEscorts.find(e => e.name === removedName);
+    if (openEscort) {
+      const row = movementLog.find(m => m.escortId === openEscort.id);
+      if (row) { row.timeIn = fmtHHMM(new Date(atMs)); row.inMs = atMs; }
+      activeEscorts.splice(activeEscorts.indexOf(openEscort), 1);
+      saveActiveEscorts();
+      saveMovementLog();
+      log.push({ type: 'event', time: new Date(atMs),
+        text: `ESCORT CLOSED -- OFF COUNT: ${removedName} (${removedCell}) at ${openEscort.destination}` });
+    }
+
     currentRoster.splice(index, 1);
     saveRosterData();
     filterRoster();
+    renderActiveEscorts();
     populateVisitDropdown();
 
     if(!offlineCells.find(c => c.cell === removedCell)) {
@@ -3439,9 +3459,11 @@
     }
 
     if (shiftIsUnderway()) {
-      const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`, "", "Log Movement");
+      // Already out somewhere? That's almost certainly where they've gone for good.
+      const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`,
+                                          openEscort ? openEscort.destination : "", "Log Movement");
       if (destination && destination.trim()) {
-        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date()), outMs: Date.now(), destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
+        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date(atMs)), outMs: atMs, destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
         saveMovementLog();
       }
     }
@@ -3655,35 +3677,35 @@
   // rather than an extension. Addresses follow first.last@armorhealthcare.com -- the two
   // the unit already had on file both match it -- but a pattern is a guess, not a fact, so
   // anything unverified is marked and every entry stays editable.
-  const BHP_FIX_VERSION = '2026-07-31';
+  const BHP_FIX_VERSION = '2026-07-31b';
   const BHP_TAG = '(BHP)';
   const BHP_ENTRIES = [
-    ['Laura Bender-Smith (BHP) CNP Psych, Days, Fac E', 'laura.bender-smith@armorhealthcare.com', true],
-    ['Shakila Calvin (BHP) LSW, Days, Fac E', 'shakila.calvin@armorhealthcare.com', false],
-    ['Jordyn Capell (BHP) LPCC, Days, Fac E', 'jordyn.capell@armorhealthcare.com', false],
-    ['Esther Conteh (BHP) LSW, Nights, Fac E', 'esther.conteh@armorhealthcare.com', false],
-    ['Morgan Dick (BHP) LISW, Days, Fac 1 (PRN)', 'morgan.dick@armorhealthcare.com', false],
-    ['Shaye El-Geroushi (BHP) LPCC, Days, Fac 2', 'shaye.el-geroushi@armorhealthcare.com', true],
-    ['Craig Fitzgerald (BHP) LPCC, Nights, Fac 1', 'craig.fitzgerald@armorhealthcare.com', false],
-    ['Cara Garabrandt (BHP) CNP Psych, Days, Fac 1', 'cara.garabrandt@armorhealthcare.com', false],
-    ['Amy Garbrecht (BHP) PsyD, Nights, Fac 1 (PRN)', 'amy.garbrecht@armorhealthcare.com', false],
-    ['Yvonne Green (BHP) LISW, Nights, Fac E', 'yvonne.green@armorhealthcare.com', false],
-    ['Ashley Hatfield (BHP) LISW, Days, Fac E', 'ashley.hatfield@armorhealthcare.com', false],
-    ['Randra Jones (BHP) LISW, Days, Fac 1 (PRN)', 'randra.jones@armorhealthcare.com', false],
-    ['Asha Kosgey (BHP) CNP, Days, Fac E (PRN)', 'asha.kosgey@armorhealthcare.com', false],
-    ['Sakiera Malone (BHP) LISW-S, Days, Fac 1', 'sakiera.malone@armorhealthcare.com', false],
-    ['Tara Mayes (BHP) MD Psychiatrist, Days, Fac 1', 'tara.mayes@armorhealthcare.com', false],
-    ['Makenna McIntire (BHP) LSW, Days, Fac 1', 'makenna.mcintire@armorhealthcare.com', false],
-    ['Tanya McLymont-Mitchell (BHP) LPCC, Nights, Fac 1', 'tanya.mclymont-mitchell@armorhealthcare.com', true],
-    ['Ashley Paul (BHP) LISW, Days, Fac 1', 'ashley.paul@armorhealthcare.com', false],
-    ['Matthew Pomales (BHP) CNP Psych, Days, Fac 2 (PRN)', 'matthew.pomales@armorhealthcare.com', false],
-    ['James Reed (BHP) LSW, Nights, Fac 1', 'james.reed@armorhealthcare.com', false],
-    ['Megan Reed (BHP) LISW, Days, Fac E (PRN)', 'megan.reed@armorhealthcare.com', false],
-    ['Amanda Rippeth (BHP) LSW, Days, Fac 1 (PRN)', 'amanda.rippeth@armorhealthcare.com', false],
-    ['Madison Saunders (BHP) LSW, Days, Fac E', 'madison.saunders@armorhealthcare.com', false],
-    ['Rebecca Seiple (BHP) LISW, Either shift, Fac 1', 'rebecca.seiple@armorhealthcare.com', false],
-    ['Claire Seryak (BHP) LISW, Days, Fac E (PRN)', 'claire.seryak@armorhealthcare.com', false],
-    ['Season Shipe (BHP) LISW-S, Days, Fac 1', 'season.shipe@armorhealthcare.com', false]
+    ['Amanda Rippeth (BHP) LSW, Days, JAK (PRN)', 'amanda.rippeth@armorhealthcare.com'],
+    ['Amy Garbrecht (BHP) PsyD, Nights, JAK (PRN)', 'amy.garbrecht@armorhealthcare.com'],
+    ['Asha Kosgey (BHP) CNP, Days, JAK or Pike (PRN)', 'asha.kosgey@armorhealthcare.com'],
+    ['Ashley Hatfield (BHP) LISW, Days, JAK or Pike', 'ashley.hatfield@armorhealthcare.com'],
+    ['Ashley Paul (BHP) LISW, Days, JAK', 'ashley.paul@armorhealthcare.com'],
+    ['Cara Garabrandt (BHP) CNP Psych, Days, JAK', 'cara.garabrandt@armorhealthcare.com'],
+    ['Claire Seryak (BHP) LISW, Days, JAK or Pike (PRN)', 'claire.seryak@armorhealthcare.com'],
+    ['Craig Fitzgerald (BHP) LPCC, Nights, JAK', 'craig.fitzgerald@armorhealthcare.com'],
+    ['Esther Conteh (BHP) LSW, Nights, JAK or Pike', 'esther.conteh@armorhealthcare.com'],
+    ['James Reed (BHP) LSW, Nights, JAK', 'james.reed@armorhealthcare.com'],
+    ['Jordyn Capell (BHP) LPCC, Days, JAK or Pike', 'jordyn.capell@armorhealthcare.com'],
+    ['Laura Bender-Smith (BHP) CNP Psych, Days, JAK or Pike', 'laura.bender-smith@armorhealthcare.com', true],
+    ['Madison Saunders (BHP) LSW, Days, JAK or Pike', 'madison.saunders@armorhealthcare.com'],
+    ['Makenna McIntire (BHP) LSW, Days, JAK', 'makenna.mcintire@armorhealthcare.com'],
+    ['Matthew Pomales (BHP) CNP Psych, Days, Pike', 'matthew.pomales@armorhealthcare.com'],
+    ['Megan Reed (BHP) LISW, Days, JAK or Pike (PRN)', 'megan.reed@armorhealthcare.com'],
+    ['Morgan Dick (BHP) LISW, Days, JAK (PRN)', 'morgan.dick@armorhealthcare.com'],
+    ['Randra Jones (BHP) LISW, Days, JAK (PRN)', 'randra.jones@armorhealthcare.com'],
+    ['Rebecca Seiple (BHP) LISW, Either shift, JAK', 'rebecca.seiple@armorhealthcare.com'],
+    ['Sakiera Malone (BHP) LISW-S, Days, JAK', 'sakiera.malone@armorhealthcare.com'],
+    ['Season Shipe (BHP) LISW-S, Days, JAK', 'season.shipe@armorhealthcare.com'],
+    ['Shakila Calvin (BHP) LSW, Days, JAK or Pike', 'shakila.calvin@armorhealthcare.com'],
+    ['Shaye El-Geroushi (BHP) LPCC, Days, Pike', 'shaye.el-geroushi@armorhealthcare.com', true],
+    ['Tanya McLymont-Mitchell (BHP) LPCC, Nights, JAK', 'tanya.mclymont-mitchell@armorhealthcare.com', true],
+    ['Tara Mayes (BHP) MD Psychiatrist, Days, JAK', 'tara.mayes@armorhealthcare.com'],
+    ['Yvonne Green (BHP) LISW, Nights, JAK or Pike', 'yvonne.green@armorhealthcare.com']
   ];
 
   function migrateBehaviouralHealth() {
@@ -5976,9 +5998,9 @@
     closeMiscUpdate();
     if (await appConfirm(
         `Miscellaneous Update saved to ${savedTo} as ${fileName}.\n\n` +
-        `Open an email to Slating? It comes up addressed and written -- you attach the PDF ` +
-        `and send. A page can't attach a file to an email for you.`, 'Email Slating', true)) {
-      emailSlating({ name, slate, field, info: infoText, fileName });
+        `Open an email to Slating? It comes up addressed with the subject filled in -- you ` +
+        `attach the PDF and send. A page can't attach a file to an email for you.`, 'Email Slating', true)) {
+      emailSlating({ name, slate });
     }
   }
 
@@ -5986,25 +6008,14 @@
   // the message is only a starting point, since the deputy still reads it before sending.
   const SLATING_EMAIL = 'JAKSlate@franklincountyohio.gov';
 
-  function emailSlating({ name, slate, field, info, fileName }) {
-    const who = officerInput.value || '';
-    const post = postInput.value || '';
+  // Subject only, no body: deputies have a signature set up in Outlook, and text written
+  // from here would sit above it reading like somebody else typed it.
+  function emailSlating({ name, slate }) {
     const subject = `Miscellaneous Update - ${name}${slate ? ' ' + slate : ''}`;
-    const body = [
-      `Miscellaneous Update attached for ${name}${slate ? ` (Slate #${slate})` : ''}.`,
-      '',
-      `Field to be Updated: ${field}`,
-      '',
-      info,
-      '',
-      [who, post].filter(Boolean).join(', '),
-      '',
-      `Attachment: ${fileName}`
-    ].join('\n');
     // An anchor rather than location.href: the mail client opens without the app's own
     // window being navigated at, which on a file:// page can lose the running post.
     const a = document.createElement('a');
-    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     log.push({ type: 'event', time: new Date(), text: `EMAIL TO SLATING STARTED: ${name}` });
     renderLog(); saveState();
