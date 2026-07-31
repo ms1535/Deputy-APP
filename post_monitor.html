@@ -792,7 +792,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.62</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.63</div>
 
 </div>
 
@@ -2546,7 +2546,10 @@
     ];
 
     const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet('Housing');
+    // Unit on the tab as well as in the title cell: printed, the tab is gone, and on screen
+    // a sheet called just "Housing" doesn't say whose floorboard you have open.
+    const unit = (postInput.value || 'Unit').trim();
+    const ws = wb.addWorksheet(`${unit} Housing`.slice(0, 31));
 
     function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null, fill = null } = {}) {
       const cell = ws.getCell(rowNum, colNum);
@@ -2561,6 +2564,9 @@
       if (fill) cell.fill = fill;
       return cell;
     }
+
+    setCell(1, 1, `${unit.toUpperCase()} HOUSING FLOORBOARD`, { size: 10, bold: true, align: 'left' });
+    ws.mergeCells(1, 1, 1, 4);
 
     setCell(1, 15, { formula: 'TODAY()', result: new Date() }, { align: null });
     ws.getCell(1, 15).numFmt = 'm/d/yyyy';
