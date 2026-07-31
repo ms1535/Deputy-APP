@@ -792,7 +792,7 @@
   <!-- Hidden File Input for Restore -->
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.64</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.65</div>
 
 </div>
 
@@ -5653,16 +5653,12 @@
     }
   }
 
-  // Written the way the unit writes them: the charge line, then one line per violation
-  // giving its class and the rule text, then whatever sanction was handed down. Taken from
-  // the notices actually sent to Slating rather than invented.
-  const CLASS_WORD = { 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four' };
+  // Codes only, no rule text: anyone reading these knows what the numbers mean, and the
+  // full wording ate the form's seven lines two violations in. The sanction still gets
+  // spelled out, because that's the part Slating is being told to record.
   function chargeMiscInfo(codes, sanctions) {
-    const lines = ['Inmate being charged with;'];
-    codes.forEach(c => {
-      const v = VIOLATIONS.find(x => x.c === c);
-      lines.push(v ? `Class ${CLASS_WORD[v.k]} Violation (${v.c}): ${v.t}` : `Violation ${c}`);
-    });
+    const lines = [];
+    if (codes.length) lines.push(`Inmate charged with jail violation(s) ${codes.join(', ')}.`);
     (sanctions || []).forEach(s => lines.push(s));
     return lines.join('\n');
   }
@@ -5749,7 +5745,7 @@
       info.value = `Inmate moved from ${post}-XX to ${post}-XX due to unsanitary conditions of their old cell.`;
     } else if (kind === 'violation') {
       field.value = 'Remarks';
-      info.value = 'Inmate being charged with;\nClass Four Violation (4.X): ';
+      info.value = 'Inmate charged with jail violation(s) X.X.';
     } else if (kind === 'keepsep') {
       field.value = 'Remarks';
       info.value = `${name} is to be kept separate from NAME (Slate #XXXXXXX).`;
