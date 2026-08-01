@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.103</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.104</div>
 
 </div>
 
@@ -1929,9 +1929,26 @@
     return handoffDirHandle.name + (bits.length ? ' (' + bits.join(' + ') + ')' : '');
   }
 
+
+  // Four rounds of guessing at a folder tree from the outside was three too many. This spells
+  // out where each of the three things actually goes, on screen, without pressing anything.
+  function folderRoutingText() {
+    if (!handoffDirHandle) return null;
+    if (linkedIsWrongFolder()) {
+      return 'post_monitor.html is not in this folder, so it is not the unit folder. '
+           + 'Press CHANGE and pick the folder the app is in.';
+    }
+    return 'Blanks read from: ' + (formsDirHandle ? formsDirHandle.name : handoffDirHandle.name + ' (no blanks folder)')
+         + '  \u00b7  Finished paperwork: ' + paperDir().name
+         + '  \u00b7  App files (handoff, lock, backups): ' + writeDir().name;
+  }
+
   function setHandoffStatus(text) {
     const el = document.getElementById('handoffStatus');
     if (el) el.textContent = text;
+    const cap = document.getElementById('handoffCaption');
+    const routing = folderRoutingText();
+    if (cap && routing) { cap.innerHTML = escapeHTML(routing); cap.style.display = 'block'; }
     // CHANGE is only meaningful once something is linked -- before that, LINK is the picker.
     const chg = document.getElementById('handoffChangeBtn');
     if (chg) chg.style.display = handoffDirHandle ? 'inline-block' : 'none';
