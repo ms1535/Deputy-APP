@@ -900,7 +900,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.88</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.89</div>
 
 </div>
 
@@ -3120,7 +3120,20 @@
     // Unit on the tab as well as in the title cell: printed, the tab is gone, and on screen
     // a sheet called just "Housing" doesn't say whose floorboard you have open.
     const unit = (postInput.value || 'Unit').trim();
-    const ws = wb.addWorksheet(`${unit} Housing`.slice(0, 31));
+    // Landscape on legal, set in the file itself, so it prints right off Ctrl+P without
+    // anyone going into Page Layout first. fitToWidth 1 / fitToHeight 1 keeps the whole
+    // board on the one sheet instead of orphaning the last pod onto a second page.
+    const ws = wb.addWorksheet(`${unit} Housing`.slice(0, 31), {
+      pageSetup: {
+        paperSize: 5,                 // 5 = Legal (8.5 x 14)
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 1,
+        horizontalCentered: true,
+        margins: { left: 0.25, right: 0.25, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+      },
+    });
 
     function setCell(rowNum, colNum, value, { size = 8, bold = false, align = 'center', border = null, fill = null } = {}) {
       const cell = ws.getCell(rowNum, colNum);
