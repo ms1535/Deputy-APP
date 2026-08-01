@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.102</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.103</div>
 
 </div>
 
@@ -1829,15 +1829,20 @@
   // than an exact name, so people can name them how they think of them. Falls back to the
   // linked folder itself, which is what a flat setup is.
   let formsDirHandle = null, outDirHandle = null, doneDirHandle = null;
+  let linkedHoldsApp = null;   // does the linked folder contain the app itself?
 
   async function resolveUnitSubfolders() {
     formsDirHandle = null; outDirHandle = null; doneDirHandle = null;
+    linkedHoldsApp = null;    // unknown until we've actually looked
     if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
     const dirs = [];
     try {
+      let sawHtml = false;
       for await (const [name, handle] of handoffDirHandle.entries()) {
         if (handle && handle.kind === 'directory') dirs.push([String(name).toLowerCase(), handle]);
+        else if (handle && handle.kind === 'file' && /\.html?$/i.test(String(name))) sawHtml = true;
       }
+      linkedHoldsApp = sawHtml;
     } catch (e) { return; }   // no permission to enumerate; flat it is
 
     // Claimed in this order, and a folder can only be claimed once. "Completed Forms"
@@ -1916,6 +1921,7 @@
 
   function unitFolderLabel() {
     if (!handoffDirHandle) return 'Not linked';
+    if (linkedIsWrongFolder()) return handoffDirHandle.name + ' -- not the unit folder, press CHANGE';
     const bits = [];
     if (formsDirHandle) bits.push('blanks');
     if (doneDirHandle) bits.push('completed');
@@ -1943,6 +1949,7 @@
     await resolveUnitSubfolders();
     setHandoffStatus(unitFolderLabel());
     await evaluatePost();
+    await warnIfLinkedTooDeep();
     await offerPaperFolder();
     await appAlert(first
       ? `Linked to "${handle.name}". Your shift state will be saved there at shift end, and the next deputy will be offered it when they open the app on this computer.`
@@ -1960,21 +1967,24 @@
   // make -- and it looks like it worked. Everything then writes into it, and a Completed
   // Forms folder created from here would be nested inside it. No parent access in this API,
   // so the only cure is to say so and send them back to CHANGE.
+  // The unit folder is the one the app itself sits in. Checking for that beats guessing from
+  // folder names -- once the earlier version had created a Completed Forms folder inside the
+  // wrong parent, the name check saw a tidy-looking structure and stayed quiet.
+  function linkedIsWrongFolder() { return linkedHoldsApp === false; }
+
   async function warnIfLinkedTooDeep() {
-    if (!handoffDirHandle) return false;
-    if (formsDirHandle || outDirHandle || doneDirHandle) return false;   // it has the right shape
-    if (!/(handoff|backup|saved|output|complete|form)/.test(String(handoffDirHandle.name).toLowerCase())) return false;
-    await appAlert(`This is linked to "${handoffDirHandle.name}", which looks like one of the folders `
-      + `inside the unit folder rather than the unit folder itself.\n\n`
-      + `Press CHANGE and pick the folder that post_monitor.html is in. Everything the app saves is `
-      + `going into "${handoffDirHandle.name}" until you do.`);
+    if (!handoffDirHandle || !linkedIsWrongFolder()) return false;
+    await appAlert(`This is linked to "${handoffDirHandle.name}", and post_monitor.html isn't in it -- `
+      + `so it's one of the folders inside the unit folder, not the unit folder itself.\n\n`
+      + `Press CHANGE and pick the folder the app is in (Deputy APP). Everything the app saves is `
+      + `going into "${(doneDirHandle || outDirHandle || handoffDirHandle).name}" until you do.`);
     return true;
   }
 
   async function offerPaperFolder() {
     if (!handoffDirHandle || doneDirHandle) return;
     if (typeof handoffDirHandle.getDirectoryHandle !== 'function') return;
-    if (await warnIfLinkedTooDeep()) return;   // don't nest a folder inside the wrong folder
+    if (linkedIsWrongFolder()) return;   // don't nest a folder inside the wrong folder
     if (storageGet('jail_paper_folder_asked') === 'no') return;    // asked once, told no
     const yes = await appConfirm(
       `Filled forms and exports are going into "${(outDirHandle || handoffDirHandle).name}", `
@@ -2009,6 +2019,7 @@
           setHandoffStatus(unitFolderLabel());
           updateSettingsHint();
           await evaluatePost();
+          await warnIfLinkedTooDeep();
           await offerPaperFolder();
           await appAlert(`Reconnected to "${known.name}". Nothing to re-pick -- the browser just needed permission again.`
             + `\n\nWrong folder? Press CHANGE next to it to pick a different one.`);
