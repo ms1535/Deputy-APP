@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.99</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.100</div>
 
 </div>
 
@@ -1828,25 +1828,42 @@
   // saved work and the handoff in another. Matched on what the folder is called rather
   // than an exact name, so people can name them how they think of them. Falls back to the
   // linked folder itself, which is what a flat setup is.
-  let formsDirHandle = null, outDirHandle = null;
+  let formsDirHandle = null, outDirHandle = null, doneDirHandle = null;
 
   async function resolveUnitSubfolders() {
-    formsDirHandle = null; outDirHandle = null;
+    formsDirHandle = null; outDirHandle = null; doneDirHandle = null;
     if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
+    const dirs = [];
     try {
       for await (const [name, handle] of handoffDirHandle.entries()) {
-        if (!handle || handle.kind !== 'directory') continue;
-        const n = String(name).toLowerCase();
-        if (!formsDirHandle && /(form|blank|template)/.test(n)) formsDirHandle = handle;
-        if (!outDirHandle && /(handoff|backup|complete|saved|output)/.test(n)) outDirHandle = handle;
+        if (handle && handle.kind === 'directory') dirs.push([String(name).toLowerCase(), handle]);
       }
-    } catch (e) { /* no permission to enumerate; flat it is */ }
+    } catch (e) { return; }   // no permission to enumerate; flat it is
+
+    // Claimed in this order, and a folder can only be claimed once. "Completed Forms"
+    // contains both "complete" and "form", so without an order it would be taken by
+    // whichever pattern happened to be tested first -- and the handoff file would end up
+    // filed with the county paperwork.
+    const taken = [];
+    const claim = (re) => {
+      for (const [n, h] of dirs) {
+        if (taken.indexOf(h) !== -1) continue;
+        if (re.test(n)) { taken.push(h); return h; }
+      }
+      return null;
+    };
+    doneDirHandle  = claim(/(complete|finished|filled|signed)/);
+    formsDirHandle = claim(/(form|blank|template)/);
+    outDirHandle   = claim(/(handoff|backup|saved|output)/);
   }
 
   // Blanks are read from the forms folder; everything the app writes -- the handoff, the
   // lease, every filled form -- goes to the output folder.
   function readDir()  { return formsDirHandle || handoffDirHandle; }
   function writeDir() { return outDirHandle  || handoffDirHandle; }
+  // Finished paperwork -- forms and exports both -- goes here. Falls back to the app's
+  // output folder, then to the unit folder itself, so it keeps working with no new folder.
+  function paperDir() { return doneDirHandle || outDirHandle || handoffDirHandle; }
 
   // Blanks get saved under whatever name whoever downloaded them felt like using --
   // "Inmate Conduct Notice.pdf", "Post inventory-E5.pdf", "SHR-CC-56.pdf". Guessing exact
@@ -1900,8 +1917,9 @@
   function unitFolderLabel() {
     if (!handoffDirHandle) return 'Not linked';
     const bits = [];
-    if (formsDirHandle) bits.push('forms');
-    if (outDirHandle) bits.push('saved');
+    if (formsDirHandle) bits.push('blanks');
+    if (doneDirHandle) bits.push('completed');
+    if (outDirHandle) bits.push('handoff');
     return handoffDirHandle.name + (bits.length ? ' (' + bits.join(' + ') + ')' : '');
   }
 
@@ -2626,10 +2644,11 @@
   async function saveFormFile(bytes, fileName, mime) {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const fh = await (writeDir()).getFileHandle(fileName, { create: true });
+        const dest = paperDir();
+        const fh = await dest.getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
-        return { where: handoffDirHandle.name, note: '' };
+        return { where: dest.name, note: '' };
       } catch (e) {
         downloadBytes(bytes, fileName, mime);
         return { where: 'Downloads',
@@ -2879,16 +2898,12 @@
     return s;
   }
 
-  function downloadWorkbook(wb, filename) {
-    return wb.xlsx.writeBuffer().then(buffer => {
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    });
+  // The exports used to go straight to Downloads whatever was linked, which left the
+  // floorboard and rec sheet somewhere different from every other thing the app saves.
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  async function downloadWorkbook(wb, filename) {
+    const buffer = await wb.xlsx.writeBuffer();
+    return saveFormFile(new Uint8Array(buffer), filename, XLSX_MIME);
   }
 
   window.exportRecSheetXLSX = async function() {
@@ -2966,7 +2981,9 @@
     ];
 
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
-    await downloadWorkbook(wb, `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    const recName = `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    const recSaved = await downloadWorkbook(wb, recName);
+    await appAlert(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note);
   }
 
   // The two deputies on the floor. Handles either entry style: one name in each of the
@@ -3111,12 +3128,11 @@
     }
 
     const blob = buildZip(entries);
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `Movement_Sheet_${(postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '')}_${new Date().toISOString().split('T')[0]}.docx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const fileName = `Movement_Sheet_${(postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '')}_${new Date().toISOString().split('T')[0]}.docx`;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const saved = await saveFormFile(bytes, fileName,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    await appAlert(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note);
   }
 
   // Fixed physical layout of the E5 housing floorboard: which pod sits at which
@@ -3305,7 +3321,8 @@
     ];
 
     const post3 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
-    await downloadWorkbook(wb, `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    const fbName = `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    const fbSaved = await downloadWorkbook(wb, fbName);
 
     const unplaced = currentRoster.filter(r => {
       const { pod, letter } = splitCellId(r.cell);
@@ -3313,7 +3330,9 @@
     });
     if (unplaced.length > 0) {
       const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
-      await appAlert(`Floorboard exported, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}`);
+      await appAlert(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note);
+    } else {
+      await appAlert(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note);
     }
   }
 
