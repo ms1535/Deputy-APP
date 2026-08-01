@@ -223,6 +223,25 @@
   .tag-NR { background: #3a2510; color: #f97316; border: 1px solid #f97316; } 
   .tag-SP { background: #152a3a; color: #7dd3fc; border: 1px solid #7dd3fc; } 
   .tag-DIET { background: #153a22; color: #34d399; border: 1px solid #34d399; }
+  .tag-MEDS { background: #2a1b33; color: #c084fc; border: 1px solid #c084fc; }
+  /* Med pass rows: the whole point is seeing at a glance who is still outstanding. */
+  .med-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--panel-edge); background: #12161a; margin-bottom: 4px; }
+  .med-row.done { opacity: 0.55; }
+  .med-who { flex: 1; min-width: 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+  .med-state { font-size: 10px; font-weight: 800; letter-spacing: 0.05em; }
+  .med-state.took { color: var(--ok); }
+  .med-state.refused { color: var(--over); }
+  .med-state.away { color: var(--muted); }
+  .med-btns { display: flex; gap: 4px; flex: none; }
+  .med-btns button { font-size: 9px; font-weight: 800; padding: 5px 7px; border-radius: 5px; cursor: pointer;
+    background: #22292f; color: var(--text); border: 1px solid var(--panel-edge); }
+  .med-btns button.on-took { background: var(--ok-dim); color: var(--ok); border-color: var(--ok); }
+  .med-btns button.on-refused { background: var(--over-dim); color: var(--over); border-color: var(--over); }
+  .med-pass-switch { display: flex; gap: 6px; margin-bottom: 8px; }
+  .med-pass-switch button { flex: 1; padding: 8px; border-radius: 6px; font-size: 11px; font-weight: 800;
+    background: #22292f; color: var(--muted); border: 1px solid var(--panel-edge); cursor: pointer; }
+  .med-pass-switch button.sel { background: var(--highlight); color: #fff; border-color: var(--highlight); }
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
   .tag-PC { background: #14303a; color: #67e8f9; border: 1px solid #67e8f9; }
   .tag-TABLET { background: #3a3115; color: #fbbf24; border: 1px solid #fbbf24; }
@@ -337,6 +356,13 @@
   .cs-overlay { position: fixed; inset: 0; background: rgba(6,8,10,0.8); display: none; align-items: flex-start; justify-content: center; z-index: 1100; padding: 16px; overflow-y: auto; }
   .cs-overlay.open { display: flex; }
   .cs-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; width: 100%; max-width: 720px; box-shadow: 0 16px 48px rgba(0,0,0,0.7); }
+  /* The small dialogs (cleaning supplies, med pass) sit on .cs-box, which had no rules at
+     all -- so they rendered see-through over whatever was behind them. */
+  .cs-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px;
+    width: 100%; max-width: 440px; box-shadow: 0 16px 48px rgba(0,0,0,0.7);
+    padding: 14px 16px 0; display: flex; flex-direction: column; gap: 10px; align-self: center; }
+  .cs-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--info); }
+  .cs-box .cs-actions { margin: 4px -16px 0; }
   .cs-head { padding: 14px 16px; border-bottom: 1px solid var(--panel-edge); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--info); }
   .cs-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   .cs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -545,7 +571,25 @@
         <div class="sup-head" style="grid-template-columns:1fr;"><span>Cleaning Supplies Out</span></div>
         <div class="list-container" id="cleanList"></div>
       </div>
-      <button class="quick-btn" style="width:100%; margin-top:6px;" onclick="openCleanOut()">🧹 Cleaning Supplies Out</button>
+      <div style="display:flex; gap:6px; margin-top:6px;">
+        <button class="quick-btn" style="flex:1;" onclick="openCleanOut()">🧹 Cleaning Supplies Out</button>
+        <button class="quick-btn" style="flex:1;" onclick="openMedPass()">💊 Med Pass</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cs-overlay" id="medOverlay">
+    <div class="cs-box">
+      <div class="cs-title" id="medTitle">💊 Med Pass</div>
+      <div class="med-pass-switch">
+        <button id="medPassAM" onclick="setMedPass('AM')">Morning</button>
+        <button id="medPassPM" onclick="setMedPass('PM')">Night</button>
+      </div>
+      <div class="vio-note" id="medNote"></div>
+      <div id="medList"></div>
+      <div class="cs-actions">
+        <button class="modal-btn" onclick="closeMedPass()">Close</button>
+      </div>
     </div>
   </div>
 
@@ -900,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.89</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.90</div>
 
 </div>
 
@@ -3474,6 +3518,111 @@
     renderLog(); saveState();
   }
 
+  // ==========================================
+  // MED PASS
+  // ==========================================
+  // Nursing gives the meds; this only records what the deputy watched happen, so the two
+  // things worth keeping are "did he come up and take them" and "did he refuse". A refusal
+  // is the one that has to leave the app -- it goes on the shift log by name.
+  let medPass = { date: '', pass: '', AM: {}, PM: {} };
+
+  function loadMedPass() {
+    const saved = storageGet('jail_med_pass');
+    if (saved) { try { medPass = JSON.parse(saved) || medPass; } catch (e) {} }
+    // Both passes belong to the calendar day, not to a shift -- morning is ACO's and night
+    // is BCO's, and neither should wipe the other's record at a shift change.
+    if (medPass.date !== todayKey()) medPass = { date: todayKey(), pass: '', AM: {}, PM: {} };
+  }
+  function saveMedPass() { medPass.date = todayKey(); storageSet('jail_med_pass', JSON.stringify(medPass)); }
+
+  function defaultMedPass() { return new Date().getHours() < 14 ? 'AM' : 'PM'; }
+  function currentMedPass() { return medPass.pass || defaultMedPass(); }
+  function medKeyFor(r) { return memoryKeyFor(r) || ('CELL:' + r.cell); }
+  function medDue(pass) { return currentRoster.filter(r => onPass(r, pass)); }
+  function medRecord(pass) { return medPass[pass] || (medPass[pass] = {}); }
+
+  // Outstanding = on this pass, nothing recorded yet, and actually in the unit to take them.
+  function medOutstanding(pass) {
+    const rec = medRecord(pass);
+    return medDue(pass).filter(r => !rec[medKeyFor(r)]).length;
+  }
+
+  window.setMedPass = function(pass) {
+    medPass.pass = pass;
+    saveMedPass();
+    renderMedPass();
+  };
+
+  window.openMedPass = function() {
+    loadMedPass();
+    if (!medPass.pass) medPass.pass = defaultMedPass();
+    renderMedPass();
+    document.getElementById('medOverlay').classList.add('open');
+  };
+  window.closeMedPass = function() {
+    document.getElementById('medOverlay').classList.remove('open');
+  };
+
+  window.setMedStatus = function(key, status) {
+    const pass = currentMedPass();
+    const rec = medRecord(pass);
+    const r = currentRoster.find(x => medKeyFor(x) === key);
+    if (!r) return;
+    // Pressing the same button again clears it -- the way out of a mis-tap, with no
+    // separate undo to find.
+    if (rec[key] && rec[key].status === status) {
+      delete rec[key];
+    } else {
+      rec[key] = { status, name: r.name, cell: r.cell, at: Date.now() };
+      // A refusal is a fact medical may need; taking them is routine and stays in the app.
+      if (status === 'refused') {
+        log.push({ type: 'event', time: new Date(),
+          text: `MED REFUSAL (${MED_PASS_LABEL[pass] || pass} pass): ${r.name} (${r.cell})` });
+        renderLog(); saveState();
+      }
+    }
+    saveMedPass();
+    renderMedPass();
+  };
+
+  const MED_STATE_TEXT = { took: 'TOOK THEM', refused: 'REFUSED', away: 'NOT IN THE UNIT' };
+
+  window.renderMedPass = function() {
+    const list = document.getElementById('medList');
+    if (!list) return;
+    updateFloorOutSummary();
+    if (!document.getElementById('medOverlay').classList.contains('open')) return;
+
+    const pass = currentMedPass();
+    document.getElementById('medPassAM').className = pass === 'AM' ? 'sel' : '';
+    document.getElementById('medPassPM').className = pass === 'PM' ? 'sel' : '';
+
+    const due = medDue(pass);
+    const rec = medRecord(pass);
+    const left = medOutstanding(pass);
+    document.getElementById('medNote').textContent = due.length
+      ? `${due.length} on the ${MED_PASS_LABEL[pass].toLowerCase()} pass -- ${left} still to record.`
+      : `Nobody is marked for the ${MED_PASS_LABEL[pass].toLowerCase()} pass. Set it on the roster: + TAG then MEDS.`;
+
+    list.innerHTML = due.map(r => {
+      const key = medKeyFor(r);
+      const st = rec[key];
+      const away = activeEscorts.find(e => e.name === r.name && e.cell === r.cell);
+      return `
+        <div class="med-row ${st ? 'done' : ''}">
+          <div class="med-who">${escapeHTML(r.cell)} — ${escapeHTML(r.name)}
+            ${st ? `<span class="med-state ${st.status}"> · ${MED_STATE_TEXT[st.status]}</span>`
+                 : (away ? `<span class="med-state away"> · out at ${escapeHTML(away.destination)}</span>` : '')}
+          </div>
+          <div class="med-btns">
+            <button class="${st && st.status === 'took' ? 'on-took' : ''}" onclick="setMedStatus('${escapeHTML(key)}','took')">TOOK</button>
+            <button class="${st && st.status === 'refused' ? 'on-refused' : ''}" onclick="setMedStatus('${escapeHTML(key)}','refused')">REFUSED</button>
+            <button class="${st && st.status === 'away' ? 'on-took' : ''}" onclick="setMedStatus('${escapeHTML(key)}','away')" title="At the hospital, in court, not here to take them">N/A</button>
+          </div>
+        </div>`;
+    }).join('') || '<div class="log-empty" style="text-align:center;">Nobody on this pass.</div>';
+  };
+
   function renderCleanTracker() {
     const list = document.getElementById('cleanList');
     const group = document.getElementById('cleanGroup');
@@ -3671,12 +3820,13 @@
         if (isGhost) {
             newOffline.push({ cell: cellID, status: "EMPTY" });
         } else {
-            const entry = { cell: cellID, name: nameChunk, id: soNum || "IMPORTED", tags: [], dietType: '', dietExp: '' };
+            const entry = { cell: cellID, name: nameChunk, id: soNum || "IMPORTED", tags: [], dietType: '', dietExp: '', meds: '' };
             const remembered = recallInmateTags(entry);
             if (remembered) {
                 entry.tags = remembered.tags.slice();
                 entry.dietType = remembered.dietType || '';
                 entry.dietExp = remembered.dietExp || '';
+                entry.meds = remembered.meds || '';
                 entry.ksWith = (remembered.ksWith || []).slice();
             }
             extracted.push(entry);
@@ -3742,9 +3892,9 @@
   function rememberInmateTags(r) {
     const key = memoryKeyFor(r);
     if (!key) return;
-    if (r.tags && r.tags.length > 0) {
-      knownInmates[key] = { tags: r.tags.slice(), dietType: r.dietType || '', dietExp: r.dietExp || '',
-                            ksWith: ksList(r).slice() };
+    if ((r.tags && r.tags.length > 0) || r.meds) {
+      knownInmates[key] = { tags: (r.tags || []).slice(), dietType: r.dietType || '', dietExp: r.dietExp || '',
+                            meds: r.meds || '', ksWith: ksList(r).slice() };
     } else {
       delete knownInmates[key];
     }
@@ -3877,6 +4027,10 @@
       // Handled before the "already tagged" guard -- an inmate can be K/S from more than one.
       if (tagValue === KS_TAG) { await promptKeepSeparate(inmate); return; }
 
+      // Re-picking MEDS on someone who already has it is how you change AM to BOTH, so it
+      // has to run before the "already tagged" guard the way K/S does.
+      if (tagValue === 'MEDS') { await promptMedSchedule(inmate); return; }
+
       if (!inmate.tags.includes(tagValue)) {
           if (tagValue === 'DIET') {
               let dt = await appPrompt("Enter Diet Type (e.g., Kosher, Medical, Halal):");
@@ -3895,6 +4049,29 @@
       }
   }
 
+  // Which passes this inmate is on. Nursing brings the list; the deputy records what the
+  // list says, so the app never guesses a schedule -- it only tracks what was set.
+  const MED_PASS_LABEL = { AM: 'Morning', PM: 'Night', BOTH: 'Morning + Night' };
+  function medsFor(r) { return (r && r.meds) || ''; }
+  function onPass(r, pass) { const m = medsFor(r); return m === 'BOTH' || m === pass; }
+
+  async function promptMedSchedule(inmate) {
+    const picked = await appSelect(
+      `When does ${inmate.name} get meds?`,
+      [{ value: 'AM', label: 'Morning only' },
+       { value: 'PM', label: 'Night only' },
+       { value: 'BOTH', label: 'Both passes' }],
+      'Med Pass');
+    if (picked === null) return;
+    inmate.meds = picked;
+    if (!inmate.tags) inmate.tags = [];
+    if (!inmate.tags.includes('MEDS')) inmate.tags.push('MEDS');
+    saveRosterData();
+    rememberInmateTags(inmate);
+    filterRoster();
+    renderMedPass();
+  }
+
   window.removeTagFromInmate = async function(index, tagValue) {
       let inmate = currentRoster[index];
       if (tagValue === KS_TAG && ksList(inmate).length) {
@@ -3909,9 +4086,11 @@
           inmate.dietType = '';
           inmate.dietExp = '';
       }
+      if (tagValue === 'MEDS') inmate.meds = '';
       saveRosterData();
       rememberInmateTags(inmate);
       filterRoster();
+      if (tagValue === 'MEDS') renderMedPass();
   }
 
   function renderRoster(filterText = "") {
@@ -3957,6 +4136,8 @@
       if ((r.tags || []).includes('DIET') && r.dietType) {
           dietString = ` | DIET: ${escapeHTML(r.dietType)} (Exp: ${escapeHTML(r.dietExp)})`;
       }
+      let medString = '';
+      if (medsFor(r)) medString = ` | MEDS: ${MED_PASS_LABEL[r.meds] || r.meds}`;
       let ksString = '';
       if (ksList(r).length) {
           ksString = ` | K/S FROM: ${escapeHTML(ksList(r).map(k => k.name).join(', '))}`;
@@ -4018,12 +4199,13 @@
                   <option value="NR">NR</option>
                   <option value="SP">SP</option>
                   <option value="DIET">DIET</option>
+                  <option value="MEDS">MEDS</option>
                   <option value="KS">K/S</option>
                   <option value="PC">P.C.</option>
                 </select>
             </div>
           </div>
-          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${ksString}${recStatusHtml}</div>
+          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${medString}${ksString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
            ${actionsHtml}
@@ -7531,8 +7713,12 @@
     if (rec) parts.push(rec + ' REC');
     if (tablets) parts.push(tablets + ' TABLET' + (tablets === 1 ? '' : 'S'));
     if (cleanItems) parts.push(cleanItems + ' SUPPL' + (cleanItems === 1 ? 'Y' : 'IES'));
+    // Only worth showing while there is something left to record on the pass that's running.
+    const medsLeft = (typeof medPass !== 'undefined' && medDue(currentMedPass()).length)
+      ? medOutstanding(currentMedPass()) : 0;
+    if (medsLeft) parts.push(medsLeft + ' MEDS DUE');
     el.textContent = parts.length ? parts.join(' \u00b7 ') : '0 OUT';
-    el.style.color = (tablets || cleanItems) ? 'var(--warn)' : '';
+    el.style.color = (tablets || cleanItems || medsLeft) ? 'var(--warn)' : '';
     autoToggleFloorTracker((away + rec + cleanRows) > 0);
   }
 
@@ -8086,6 +8272,7 @@
     loadMovementLog();
     loadActiveEscorts();
     loadCleanData();
+    loadMedPass();
     loadBoardFix();
     loadPassdown();
     initWakeLock();
