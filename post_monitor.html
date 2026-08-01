@@ -451,11 +451,12 @@
 <div class="wrap">
 
   <div class="log-empty full-span" id="wrongFolderBar" style="display:none; background:#331a1a; border:1px solid var(--over); color:var(--over); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
-    <span>&#9888; <strong>Wrong folder picked.</strong> The app is saving into
-    <strong id="wrongFolderName">a folder</strong>, which isn't the unit folder &mdash; so forms,
-    the handoff and the backups are all going to the same place. Press the button, then go
-    <strong>up</strong> to the <strong>Deputy APP</strong> folder and choose that.</span>
-    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Pick the right folder</button>
+    <span>&#9888; <strong>Wrong folder &mdash; go up one level.</strong>
+    Press the button, go <strong>up</strong> until you see the folder called
+    <strong>Deputy APP</strong>, and choose that one.
+    <span style="font-weight:400; opacity:0.85;">(It's pointing at &ldquo;<span id="wrongFolderName">a folder</span>&rdquo;
+    at the moment, so everything is being saved in there together.)</span></span>
+    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Go up a level</button>
   </div>
 
   <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
@@ -952,7 +953,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.107</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.108</div>
 
 </div>
 
@@ -1958,8 +1959,7 @@
   function folderRoutingText() {
     if (!handoffDirHandle) return null;
     if (linkedIsWrongFolder()) {
-      return "This folder doesn't hold the app's folders, so it isn't the unit folder. "
-           + 'Press CHANGE and pick the one containing your blank-forms and Backup-Handoff folders.';
+      return 'Wrong folder. Press CHANGE, go up one level, and pick Deputy APP.';
     }
     // Plain ticks, not a sentence. Somebody glancing at this should be able to tell in a
     // second whether it's set up right, without knowing what any of it means.
@@ -2035,11 +2035,9 @@
 
   async function warnIfLinkedTooDeep() {
     if (!handoffDirHandle || !linkedIsWrongFolder()) return false;
-    await appAlert(`This is linked to "${handoffDirHandle.name}", which doesn't hold the app's folders -- `
-      + `so it looks like one of the folders inside the unit folder, not the unit folder itself.\n\n`
-      + `Press CHANGE and pick the folder that has your blank-forms and Backup-Handoff folders in it `
-      + `(Deputy APP). Everything the app saves is going into `
-      + `"${(doneDirHandle || outDirHandle || handoffDirHandle).name}" until you do.`);
+    await appAlert(`Go up one level and pick the folder called Deputy APP.\n\n`
+      + `This is pointing at "${handoffDirHandle.name}", which is one of the folders inside it -- `
+      + `so every form, the handoff and the backups are all being saved in there together.`);
     return true;
   }
 
