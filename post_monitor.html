@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.95</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.96</div>
 
 </div>
 
@@ -1499,6 +1499,18 @@
     return Object.keys(localStorage).filter(k => APP_KEY_PREFIXES.some(p => k.startsWith(p)));
   }
 
+  // Restoring wipes this machine's storage and then writes the file's. If the file turns out
+  // to be damaged half way through that, the shift is gone and the thing meant to save it
+  // caused it -- and the moment anyone reaches for a restore is the moment they can least
+  // afford that. So the entries get checked before anything is removed.
+  function backupEntriesProblem(entries) {
+    for (const [key, value] of entries) {
+      if (!APP_KEY_PREFIXES.some(p => key.startsWith(p))) return `it holds an unexpected item, "${key}"`;
+      if (value !== null && typeof value !== 'string') return `the item "${key}" isn't text`;
+    }
+    return null;
+  }
+
   function buildBackupPayload() {
     const data = {};
     appStorageKeys().forEach(k => { data[k] = storageGet(k); });
@@ -1657,7 +1669,20 @@
             .filter(([field]) => parsed[field] != null)
             .map(([field, key]) => [key, parsed[field]]);
         }
-        if (!entries || entries.length === 0) { await appAlert("That file doesn't contain any Post Monitor data."); return; }
+        if (!entries || entries.length === 0) {
+          // A backup from a future build reads as "no data" otherwise, which sends people
+          // hunting for a corrupt file that is fine.
+          const newer = parsed && Number.isInteger(parsed.format) && parsed.format > 2;
+          await appAlert(newer
+            ? `That backup was made by a newer version of the app (format ${parsed.format}). Update this computer's copy of post_monitor.html from the share, then try again.`
+            : "That file doesn't contain any Post Monitor data.");
+          return;
+        }
+        const problem = backupEntriesProblem(entries);
+        if (problem) {
+          await appAlert(`That backup looks damaged -- ${problem}. Nothing has been changed, so what's in the app right now is still safe.`);
+          return;
+        }
         if (!(await appConfirm(`Restore ${entries.length} saved item(s) from this backup? Everything currently in the app will be replaced.`, "Restore", true))) return;
 
         appStorageKeys().forEach(k => localStorage.removeItem(k));
@@ -2048,7 +2073,7 @@
       `Only do this if they've finished with it.`, 'Take Over', true)) return;
     await claimPost();
     const payload = await readHandoffPayload();
-    if (payload && payload.data) { applyHandoffPayload(payload); return; }
+    if (payload && payload.data) { await applyHandoffPayload(payload); return; }
     await appAlert('Post taken over. Nothing was saved to the folder yet, so this app keeps what it already has.');
     updatePostLockUI();
   }
@@ -2179,11 +2204,16 @@
     const when = meta.savedAt ? new Date(meta.savedAt).toLocaleString() : 'an earlier shift';
     if (!(await appConfirm(`Pick up the shift saved ${when}${meta.savedBy ? ' by ' + meta.savedBy : ''}? Anything currently in this app will be replaced.`, "Pick Up Shift", true))) return;
 
-    applyHandoffPayload(payload);
+    await applyHandoffPayload(payload);
   }
 
-  function applyHandoffPayload(payload) {
+  async function applyHandoffPayload(payload) {
     const meta = payload.handoff || {};
+    const problem = backupEntriesProblem(Object.entries(payload.data || {}));
+    if (problem) {
+      await appAlert(`That handoff file looks damaged -- ${problem}. Nothing has been changed. Keep working in this app and tell the last shift.`);
+      return;
+    }
     const keep = storageGet('jail_instance_id');
     appStorageKeys().forEach(k => localStorage.removeItem(k));
     Object.entries(payload.data).forEach(([k, v]) => { if (v != null) storageSet(k, v); });
