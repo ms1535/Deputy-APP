@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.97</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.98</div>
 
 </div>
 
@@ -3695,15 +3695,29 @@
     }).join('') || '<div class="log-empty" style="text-align:center;">Nobody on this pass.</div>';
   };
 
+  // The floor tracker and visit list are rebuilt every second off the shift timer so their
+  // "out 23m" figures stay live. Assigning innerHTML tears the nodes down and builds them
+  // again even when the string is identical, which drops whatever the deputy had selected --
+  // so a name could never stay highlighted long enough to copy. Skip the write when nothing
+  // changed. The last string is cached rather than read back off the element, because the
+  // innerHTML getter re-serialises the whole list to answer.
+  const _listHTMLCache = new WeakMap();
+  function setListHTML(el, html) {
+    if (!el) return;
+    if (_listHTMLCache.get(el) === html) return;
+    _listHTMLCache.set(el, html);
+    el.innerHTML = html;
+  }
+
   function renderCleanTracker() {
     const list = document.getElementById('cleanList');
     const group = document.getElementById('cleanGroup');
     if (!list) return;
     updateFloorOutSummary();
-    if (!activeClean.length) { group.style.display = 'none'; list.innerHTML = ''; return; }
+    if (!activeClean.length) { group.style.display = 'none'; setListHTML(list, ''); return; }
     group.style.display = 'block';
     const now = Date.now();
-    list.innerHTML = activeClean.map(r => {
+    setListHTML(list, activeClean.map(r => {
       const mins = Math.floor((now - r.outMs) / 60000);
       const late = mins >= 60;
       return `
@@ -3717,7 +3731,7 @@
           <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="openCleanReturn(${r.id})">BACK IN</button>
         </div>
       </div>`;
-    }).join('');
+    }).join(''));
   }
 
   function renderRecTracker() {
@@ -3725,12 +3739,12 @@
     updateFloorOutSummary();
 
     if(activeRec.length === 0) {
-        list.innerHTML = '<div class="log-empty" style="text-align:center;">Nobody out for rec.</div>';
+        setListHTML(list, '<div class="log-empty" style="text-align:center;">Nobody out for rec.</div>');
         return;
     }
 
     const now = Date.now();
-    list.innerHTML = activeRec.map((r, i) => {
+    setListHTML(list, activeRec.map((r, i) => {
         const elapsedMins = Math.floor((now - r.startTime) / 60000);
         const isOver = elapsedMins >= 120;
         
@@ -3770,7 +3784,7 @@
             </div>
         </div>
         `;
-    }).join('');
+    }).join(''));
   }
 
   window.toggleImportPanel = function() {
@@ -5319,14 +5333,14 @@
     updateVisitHeader();
     const list = document.getElementById('visitList');
     if(visits.length === 0) {
-        list.innerHTML = '<div class="log-empty" style="text-align:center;">No pending visits.</div>';
+        setListHTML(list, '<div class="log-empty" style="text-align:center;">No pending visits.</div>');
         return;
     }
 
     const now = new Date();
     const currentMins = now.getHours() * 60 + now.getMinutes();
 
-    list.innerHTML = visits.map(v => {
+    setListHTML(list, visits.map(v => {
       const [vh, vm] = v.time.split(':');
       const visitMins = parseInt(vh, 10) * 60 + parseInt(vm, 10);
       const diff = visitMins - currentMins;
@@ -5354,7 +5368,7 @@
             </div>
         </div>
       `;
-    }).join('');
+    }).join(''));
   }
 
   // ==========================================
@@ -7808,13 +7822,13 @@
     if (!list) return;
     if (activeEscorts.length === 0) {
       if (group) group.style.display = 'none';
-      list.innerHTML = '';
+      setListHTML(list, '');
       updateFloorOutSummary();
       return;
     }
     if (group) group.style.display = 'block';
     const nowMs = Date.now();
-    list.innerHTML = activeEscorts.map(e => {
+    setListHTML(list, activeEscorts.map(e => {
       const outTime = escortOutLabel(e.timeOutMs);
       const mins = Math.floor((nowMs - e.timeOutMs) / 60000);
       const late = mins >= ESCORT_LONG_MINS;
@@ -7833,7 +7847,7 @@
           </div>
       </div>
       `;
-    }).join('');
+    }).join(''));
     updateFloorOutSummary();
   }
 
