@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.100</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.101</div>
 
 </div>
 
@@ -1943,9 +1943,34 @@
     await resolveUnitSubfolders();
     setHandoffStatus(unitFolderLabel());
     await evaluatePost();
+    await offerPaperFolder();
     await appAlert(first
       ? `Linked to "${handle.name}". Your shift state will be saved there at shift end, and the next deputy will be offered it when they open the app on this computer.`
       : `Now using "${handle.name}". Backups, saved forms and the handoff all go here from now on -- anything already written to the old folder stays where it is.`);
+  }
+
+
+  // A folder that doesn't exist, or is named something the app doesn't recognise, or was
+  // made one level down inside the app's own folder -- three ways to end up with paperwork
+  // filed in with the handoff, none of them obvious from the outside. So rather than ask
+  // people to get a folder name exactly right, offer to make it.
+  async function offerPaperFolder() {
+    if (!handoffDirHandle || doneDirHandle) return;
+    if (typeof handoffDirHandle.getDirectoryHandle !== 'function') return;
+    if (storageGet('jail_paper_folder_asked') === 'no') return;    // asked once, told no
+    const yes = await appConfirm(
+      `Filled forms and exports are going into "${(outDirHandle || handoffDirHandle).name}", `
+      + `in with the handoff and the backups.\n\n`
+      + `Create a "Completed Forms" folder in ${handoffDirHandle.name} and keep the paperwork separate?`,
+      'Completed Forms');
+    if (!yes) { storageSet('jail_paper_folder_asked', 'no'); return; }
+    try {
+      doneDirHandle = await handoffDirHandle.getDirectoryHandle('Completed Forms', { create: true });
+      setHandoffStatus(unitFolderLabel());
+      await appAlert('Made "Completed Forms". Filled forms, the floorboard, rec sheet and movement sheet go there from now on.');
+    } catch (e) {
+      await appAlert(`Couldn't create the folder (${e && e.message ? e.message : e}). Make one called "Completed Forms" in ${handoffDirHandle.name} yourself and press LINK again.`);
+    }
   }
 
   window.linkHandoffFolder = async function() {
@@ -1966,6 +1991,7 @@
           setHandoffStatus(unitFolderLabel());
           updateSettingsHint();
           await evaluatePost();
+          await offerPaperFolder();
           await appAlert(`Reconnected to "${known.name}". Nothing to re-pick -- the browser just needed permission again.`
             + `\n\nWrong folder? Press CHANGE next to it to pick a different one.`);
           return;
