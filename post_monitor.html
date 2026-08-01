@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.98</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.99</div>
 
 </div>
 
@@ -1794,7 +1794,12 @@
     });
   }
   async function readDirHandle() {
-    const db = await handoffDB();
+    // Opening the database can fail outright -- an InPrivate window, a policy that blocks
+    // site data, a full disk. This already resolves null when the *read* fails, so it has to
+    // do the same when the open fails: startup calls it unguarded, and a rejection there
+    // meant the app quietly skipped the handoff check and the post lease with nothing said.
+    const db = await handoffDB().catch(() => null);
+    if (!db) return null;
     return new Promise((res) => {
       const tx = db.transaction('handles', 'readonly');
       const rq = tx.objectStore('handles').get('dir');
