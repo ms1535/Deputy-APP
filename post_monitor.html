@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.90</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.91</div>
 
 </div>
 
@@ -4686,27 +4686,30 @@
   window.displayResults = function() {
     const searchTerm = document.getElementById('dirSearch').value.toLowerCase();
     const list = document.getElementById('directoryList');
-    list.innerHTML = '';
 
-    phoneData.forEach((item, index) => {
+    // Collect the rows as strings and write the list once. Appending with `innerHTML +=`
+    // per row makes the browser re-serialise and re-parse everything already in the list on
+    // every iteration, which on a 200-entry directory cost most of a second per keystroke.
+    // The regex is built once here rather than per row for the same reason.
+    const regex = searchTerm
+      ? new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+      : null;
+    const mark = (s) => s.replace(regex, match => `<span class="highlight">${match}</span>`);
+
+    const rows = phoneData.reduce((acc, item, index) => {
       let highlightedLocation = escapeHTML(item.location);
       let highlightedExtension = item.extension ? escapeHTML(String(item.extension)) : '';
       let highlightedEmail = item.email ? escapeHTML(String(item.email)) : '';
 
-      if (searchTerm) {
-        const regex = new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      if (regex) {
         if (!highlightedLocation.toLowerCase().match(regex) && !highlightedExtension.toLowerCase().match(regex)
-            && !highlightedEmail.toLowerCase().match(regex)) return;
-        highlightedLocation = highlightedLocation.replace(regex, match => `<span class="highlight">${match}</span>`);
-        if (item.extension) {
-            highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`);
-        }
-        if (item.email) {
-            highlightedEmail = highlightedEmail.replace(regex, match => `<span class="highlight">${match}</span>`);
-        }
+            && !highlightedEmail.toLowerCase().match(regex)) return acc;
+        highlightedLocation = mark(highlightedLocation);
+        if (item.extension) highlightedExtension = mark(highlightedExtension);
+        if (item.email) highlightedEmail = mark(highlightedEmail);
       }
 
-      list.innerHTML += `
+      acc.push(`
         <div class="item-row">
             <div class="item-content">
                 <div class="title-text">${highlightedLocation}</div>
@@ -4719,8 +4722,14 @@
                 <button class="action-btn-small" onclick="deleteContact(${index})" title="Delete Entry">🗑️</button>
             </div>
         </div>
-      `;
-    });
+      `);
+      return acc;
+    }, []);
+
+    // Searching a 200-entry directory and getting a blank panel reads as broken, so say so.
+    list.innerHTML = rows.length
+      ? rows.join('')
+      : '<div class="log-empty" style="text-align:center;">No matching contact.</div>';
   }
 
   window.saveContact = function() {
