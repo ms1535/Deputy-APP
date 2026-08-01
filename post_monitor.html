@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.96</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.97</div>
 
 </div>
 
@@ -3571,10 +3571,38 @@
   function medDue(pass) { return currentRoster.filter(r => onPass(r, pass)); }
   function medRecord(pass) { return medPass[pass] || (medPass[pass] = {}); }
 
-  // Outstanding = on this pass, nothing recorded yet, and actually in the unit to take them.
-  function medOutstanding(pass) {
+  // Everyone on this pass with nothing recorded against them yet. What the panel shows.
+  function medUnrecorded(pass) {
     const rec = medRecord(pass);
     return medDue(pass).filter(r => !rec[medKeyFor(r)]).length;
+  }
+
+  // A pass is an event that happens once. When the last person due has been recorded, the
+  // roll is fixed: nursing has been and gone, so somebody who books in at 1100 is not
+  // outstanding for the morning pass and must not put the header back to nagging. Undoing
+  // a mis-tap does reopen it -- but only for the people who were actually on that roll.
+  function medPassClosed(pass) { return !!(medPass.closed && medPass.closed[pass]); }
+  function medRoll(pass) { return (medPass.roll && medPass.roll[pass]) || null; }
+
+  function medOutstanding(pass) {
+    const rec = medRecord(pass);
+    const roll = medRoll(pass);
+    return medDue(pass).filter(r => {
+      const k = medKeyFor(r);
+      if (rec[k]) return false;
+      return roll ? roll.indexOf(k) !== -1 : true;
+    }).length;
+  }
+
+  function refreshMedClosed(pass) {
+    if (!medPass.closed) medPass.closed = {};
+    if (!medPass.roll) medPass.roll = {};
+    const rec = medRecord(pass);
+    if (Object.keys(rec).length && medOutstanding(pass) === 0) {
+      medPass.closed[pass] = Date.now();
+      // Fix the roll the first time it closes, not on every re-close.
+      if (!medPass.roll[pass]) medPass.roll[pass] = medDue(pass).map(medKeyFor);
+    }
   }
 
   window.setMedPass = function(pass) {
@@ -3607,6 +3635,8 @@
     // separate undo to find.
     if (rec[key] && rec[key].status === status) {
       delete rec[key];
+      // Undoing a mis-tap genuinely reopens the pass; a new arrival does not.
+      if (medPass.closed) delete medPass.closed[pass];
     } else {
       rec[key] = { status, name: r.name, cell: r.cell, at: Date.now() };
       // A refusal is a fact medical may need; taking them is routine and stays in the app.
@@ -3616,6 +3646,7 @@
         renderLog(); saveState();
       }
     }
+    refreshMedClosed(pass);
     saveMedPass();
     renderMedPass();
   };
@@ -3634,10 +3665,13 @@
 
     const due = medDue(pass);
     const rec = medRecord(pass);
-    const left = medOutstanding(pass);
-    document.getElementById('medNote').textContent = due.length
-      ? `${due.length} on the ${MED_PASS_LABEL[pass].toLowerCase()} pass -- ${left} still to record.`
-      : `Nobody is marked for the ${MED_PASS_LABEL[pass].toLowerCase()} pass. Set it on the roster: + TAG then MEDS.`;
+    const left = medUnrecorded(pass);
+    const label = MED_PASS_LABEL[pass].toLowerCase();
+    document.getElementById('medNote').textContent = !due.length
+      ? `Nobody is marked for the ${label} pass. Set it on the roster: + TAG then MEDS.`
+      : medPassClosed(pass)
+        ? `${label.charAt(0).toUpperCase() + label.slice(1)} pass finished${left ? ` -- ${left} added since, record them if nursing comes back` : ''}.`
+        : `${due.length} on the ${label} pass -- ${left} still to record.`;
 
     list.innerHTML = due.map(r => {
       const key = medKeyFor(r);
@@ -5056,10 +5090,19 @@
   function loadVisits() {
     const saved = storageGet('jail_video_visits');
     if (saved) { try { visits = JSON.parse(saved); } catch(e) { visits = []; } }
+    // The list belongs to one calendar day, like the rec sheet. Without this, a visit that
+    // never got marked done sat there into the next day, and clearing it then counted
+    // against a day it had nothing to do with.
+    if (storageGet('jail_video_visits_date') !== todayKey()) {
+      visits = [];
+      storageSet('jail_video_visits', '[]');
+      storageSet('jail_video_visits_date', todayKey());
+    }
     loadVisitsDone();
   }
   function saveVisits() {
     storageSet('jail_video_visits', JSON.stringify(visits));
+    storageSet('jail_video_visits_date', todayKey());
     updateVisitHeader();
   }
 
@@ -7831,8 +7874,10 @@
     if (tablets) parts.push(tablets + ' TABLET' + (tablets === 1 ? '' : 'S'));
     if (cleanItems) parts.push(cleanItems + ' SUPPL' + (cleanItems === 1 ? 'Y' : 'IES'));
     // Only worth showing while there is something left to record on the pass that's running.
-    const medsLeft = (typeof medPass !== 'undefined' && medDue(currentMedPass()).length)
-      ? medOutstanding(currentMedPass()) : 0;
+    // Time of day, not the tab the panel was left on -- otherwise opening Morning once
+    // kept the header reporting the morning pass all evening.
+    const mPass = (typeof medPass !== 'undefined') ? defaultMedPass() : null;
+    const medsLeft = (mPass && medDue(mPass).length) ? medOutstanding(mPass) : 0;
     if (medsLeft) parts.push(medsLeft + ' MEDS DUE');
     el.textContent = parts.length ? parts.join(' \u00b7 ') : '0 OUT';
     el.style.color = (tablets || cleanItems || medsLeft) ? 'var(--warn)' : '';
