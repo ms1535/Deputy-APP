@@ -832,7 +832,7 @@
       <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
 
       <div class="interval-row" id="handoffRow" style="display:none;">
-        <label>Shift Handoff Folder</label>
+        <label>Unit Folder (the one holding this app)</label>
         <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
           <span id="handoffStatus" style="font-size:10px; color:var(--muted);">Not linked</span>
           <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="linkHandoffFolder()">Link</button>
@@ -840,7 +840,7 @@
         </div>
       </div>
       <div class="alert-style-caption" id="handoffCaption" style="display:none; color:var(--muted);">
-        Point this at your unit's folder on the county share so the next shift picks up where you left off.
+        Pick the folder that <b>post_monitor.html</b> itself is in &mdash; not one of the folders inside it. The app finds the blanks, the paperwork and the handoff from there.
       </div>
 
       <div class="interval-row">
@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.101</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.102</div>
 
 </div>
 
@@ -1954,9 +1954,27 @@
   // made one level down inside the app's own folder -- three ways to end up with paperwork
   // filed in with the handoff, none of them obvious from the outside. So rather than ask
   // people to get a folder name exactly right, offer to make it.
+
+  // The old label said "Shift Handoff Folder" and there is a folder on the share called
+  // "Post Monitor Backup-Handoff Folder", so picking that one was the obvious mistake to
+  // make -- and it looks like it worked. Everything then writes into it, and a Completed
+  // Forms folder created from here would be nested inside it. No parent access in this API,
+  // so the only cure is to say so and send them back to CHANGE.
+  async function warnIfLinkedTooDeep() {
+    if (!handoffDirHandle) return false;
+    if (formsDirHandle || outDirHandle || doneDirHandle) return false;   // it has the right shape
+    if (!/(handoff|backup|saved|output|complete|form)/.test(String(handoffDirHandle.name).toLowerCase())) return false;
+    await appAlert(`This is linked to "${handoffDirHandle.name}", which looks like one of the folders `
+      + `inside the unit folder rather than the unit folder itself.\n\n`
+      + `Press CHANGE and pick the folder that post_monitor.html is in. Everything the app saves is `
+      + `going into "${handoffDirHandle.name}" until you do.`);
+    return true;
+  }
+
   async function offerPaperFolder() {
     if (!handoffDirHandle || doneDirHandle) return;
     if (typeof handoffDirHandle.getDirectoryHandle !== 'function') return;
+    if (await warnIfLinkedTooDeep()) return;   // don't nest a folder inside the wrong folder
     if (storageGet('jail_paper_folder_asked') === 'no') return;    // asked once, told no
     const yes = await appConfirm(
       `Filled forms and exports are going into "${(outDirHandle || handoffDirHandle).name}", `
