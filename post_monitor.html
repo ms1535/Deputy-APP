@@ -953,7 +953,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.108</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.109</div>
 
 </div>
 
@@ -6181,6 +6181,29 @@
     });
   }
 
+
+  // The unit's standing supply-order address list, from the shortcut the deputies already use.
+  const SUPPLY_EMAIL_TO = 'rlrideno@franklincountyohio.gov';
+  const SUPPLY_EMAIL_CC = 'kfschall@franklincountyohio.gov,rneskrid@franklincountyohio.gov';
+
+  // A page can't attach the PDF it just wrote, so the list goes in the body -- it is the part
+  // the reader actually needs, and it saves typing it out a second time.
+  function emailSupplyRequest(cfg, ordered, loc) {
+    const post = (postInput.value || 'E5').trim();
+    const today = new Date().toLocaleDateString('en-US');
+    const subject = `${post} Supply Request List -- ${cfg.label} ${today}`;
+    const body = ordered.map(it => `${supReqQty[it.n]}  ${it.n}`).join('\n')
+      + `\n\nRequested by ${document.getElementById('supReqBy').value.trim() || (officerInput.value || '')}`
+      + (loc ? ` for ${loc}` : '') + '.';
+    const a = document.createElement('a');
+    a.href = `mailto:${SUPPLY_EMAIL_TO}?cc=${encodeURIComponent(SUPPLY_EMAIL_CC)}`
+           + `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    log.push({ type: 'event', time: new Date(),
+      text: `SUPPLY REQUEST EMAILED: ${cfg.label} -- ${ordered.length} item(s)` });
+    renderLog(); saveState();
+  }
+
   window.submitSupplyRequest = async function() {
     if (!ensurePdfLib()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
     const kind = supplyKind, cfg = SUPPLY_KINDS[kind];
@@ -6235,7 +6258,11 @@
       text: cfg.label.toUpperCase() + ' SUPPLY REQUEST SUBMITTED: ' + ordered.length + ' item(s)' });
     renderLog(); saveState();
     closeSupplyRequest();
-    await appAlert(cfg.label + ' request saved to ' + savedTo + ' as ' + fileName + '.' + saved.note);
+    const sendIt = await appConfirm(
+      cfg.label + ' request saved to ' + savedTo + ' as ' + fileName + '.' + saved.note +
+      '\n\nOpen the email to Supply now? It comes addressed, with the list in it -- attach the PDF if they want it.',
+      'Supply Request');
+    if (sendIt) emailSupplyRequest(cfg, ordered, loc);
   }
 
   // ==========================================
