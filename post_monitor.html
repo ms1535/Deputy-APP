@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.92</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.93</div>
 
 </div>
 
@@ -3563,6 +3563,11 @@
     document.getElementById('medOverlay').classList.remove('open');
   };
 
+  window.setMedStatusAt = function(index, status) {
+    const r = currentRoster[index];
+    if (r) setMedStatus(medKeyFor(r), status);
+  };
+
   window.setMedStatus = function(key, status) {
     const pass = currentMedPass();
     const rec = medRecord(pass);
@@ -3606,6 +3611,9 @@
 
     list.innerHTML = due.map(r => {
       const key = medKeyFor(r);
+      // The key can be "NAME:O'BRIEN, SEAN" for anyone without an SO#, so it goes nowhere
+      // near an inline handler -- the row index does instead.
+      const idx = currentRoster.indexOf(r);
       const st = rec[key];
       const away = activeEscorts.find(e => e.name === r.name && e.cell === r.cell);
       return `
@@ -3615,9 +3623,9 @@
                  : (away ? `<span class="med-state away"> · out at ${escapeHTML(away.destination)}</span>` : '')}
           </div>
           <div class="med-btns">
-            <button class="${st && st.status === 'took' ? 'on-took' : ''}" onclick="setMedStatus('${escapeHTML(key)}','took')">TOOK</button>
-            <button class="${st && st.status === 'refused' ? 'on-refused' : ''}" onclick="setMedStatus('${escapeHTML(key)}','refused')">REFUSED</button>
-            <button class="${st && st.status === 'away' ? 'on-took' : ''}" onclick="setMedStatus('${escapeHTML(key)}','away')" title="At the hospital, in court, not here to take them">N/A</button>
+            <button class="${st && st.status === 'took' ? 'on-took' : ''}" onclick="setMedStatusAt(${idx},'took')">TOOK</button>
+            <button class="${st && st.status === 'refused' ? 'on-refused' : ''}" onclick="setMedStatusAt(${idx},'refused')">REFUSED</button>
+            <button class="${st && st.status === 'away' ? 'on-took' : ''}" onclick="setMedStatusAt(${idx},'away')" title="At the hospital, in court, not here to take them">N/A</button>
           </div>
         </div>`;
     }).join('') || '<div class="log-empty" style="text-align:center;">Nobody on this pass.</div>';
@@ -4072,6 +4080,26 @@
     renderMedPass();
   }
 
+  // An inline handler is JS source sitting inside an HTML attribute, and the HTML parser
+  // decodes entities *before* the JS is compiled. So escaping an apostrophe as &#39; does
+  // not protect the string literal it lands in -- O'BRIEN turned
+  //   sendToRec('1A', 'O&#39;BRIEN, SEAN')   into   sendToRec('1A', 'O'BRIEN, SEAN')
+  // which is a syntax error, and every button on that inmate's row died silently.
+  // These wrappers take the row index instead: a number can't break out of anything.
+  function rosterAt(index) { return currentRoster[index] || null; }
+  window.sendToRecAt = function(index) {
+    const r = rosterAt(index); if (r) sendToRec(r.cell, r.name);
+  };
+  window.logRecReasonAt = function(index, reason) {
+    const r = rosterAt(index); if (r) logRecReasonForInmate(r.cell, r.name, reason);
+  };
+  window.undoRecActionAt = function(index) {
+    const r = rosterAt(index); if (r) undoRecActionFromRoster(r.cell);
+  };
+  window.moveInmateAt = function(index) {
+    const r = rosterAt(index); if (r) moveInmateCell(r.cell);
+  };
+
   window.removeTagFromInmate = async function(index, tagValue) {
       let inmate = currentRoster[index];
       if (tagValue === KS_TAG && ksList(inmate).length) {
@@ -4176,10 +4204,10 @@
               `${late ? ` -- ${Math.floor(mins/60)}H ${mins%60}M` : ''} ]</span>`;
           actionsHtml = `<button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnEscort(${escortEntry.id})" title="Bring back from ${escapeHTML(escortEntry.destination)}">RETURNED</button>`;
       } else if (hasRecAction) {
-          actionsHtml = `<button class="quick-btn" style="background:var(--over-dim); color:var(--over); border:1px solid var(--over);" onclick="undoRecActionFromRoster('${escapeHTML(r.cell)}')" title="Undo Rec Status">UNDO</button>`;
+          actionsHtml = `<button class="quick-btn" style="background:var(--over-dim); color:var(--over); border:1px solid var(--over);" onclick="undoRecActionAt(${realIndex})" title="Undo Rec Status">UNDO</button>`;
       } else {
-          actionsHtml = `<button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRec('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}')" title="Send out for Rec">OUT</button>
-           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" onchange="logRecReasonForInmate('${escapeHTML(r.cell)}', '${escapeHTML(r.name)}', this.value); this.value='';">
+          actionsHtml = `<button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRecAt(${realIndex})" title="Send out for Rec">OUT</button>
+           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" onchange="logRecReasonAt(${realIndex}, this.value); this.value='';">
              <option value="" disabled selected>NO REC ▾</option>
              ${RC_REFUSAL_REASONS.map(reason => `<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('')}
            </select>`;
@@ -4209,7 +4237,7 @@
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
            ${actionsHtml}
-           <button class="action-btn-small move" onclick="moveInmateCell('${escapeHTML(r.cell)}')" title="Move to another cell">⇄</button>
+           <button class="action-btn-small move" onclick="moveInmateAt(${realIndex})" title="Move to another cell">⇄</button>
            <button class="action-btn-small" onclick="deleteInmate(${realIndex})" title="Remove">🗑️</button>
         </div>
       </div>
@@ -5294,6 +5322,16 @@
     renderSearches();
   }
 
+  // Same reason as the roster wrappers: the cell text never enters JS source.
+  window.openCellSearchFor = function(id) {
+    const t = dailySearchTargets.find(s => s.id === id);
+    if (t) openCellSearch(t.cell);
+  };
+  window.completeSearchFor = function(id) {
+    const t = dailySearchTargets.find(s => s.id === id);
+    if (t) completeSearch(id, t.cell);
+  };
+
   window.completeSearch = function(id, cellName) {
     const now = Date.now();
     log.push({ type: 'event', text: `RANDOM SHAKEDOWN CONDUCTED: ${cellName}`, time: new Date(now) });
@@ -5321,8 +5359,8 @@
               <div class="visit-status">PENDING SEARCH</div>
           </div>
           <div class="item-actions">
-              <button class="action-btn-small" onclick="openCellSearch('${escapeHTML(s.cell)}')" title="Fill the search checklist">📝</button>
-              <button class="action-btn-small" onclick="completeSearch(${s.id}, '${escapeHTML(s.cell)}')" title="Log Search Completed">✔️</button>
+              <button class="action-btn-small" onclick="openCellSearchFor(${s.id})" title="Fill the search checklist">📝</button>
+              <button class="action-btn-small" onclick="completeSearchFor(${s.id})" title="Log Search Completed">✔️</button>
           </div>
       </div>
     `).join('');
