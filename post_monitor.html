@@ -566,6 +566,7 @@
           <input type="text" id="dutyNamesInput" placeholder="e.g., Smith/Jones" oninput="saveAcoBcoDebounced()">
         </div>
       </div>
+      <button class="quick-btn" style="width:100%; margin-bottom:6px; background:var(--warn-dim, #332715); color:var(--warn); border:1px solid var(--warn);" onclick="markRestNoRec()">✍️ Finish Rec Sheet -- mark the rest No Rec</button>
       <div style="display:flex; gap:8px; margin-bottom:8px;">
         <button class="quick-btn" style="flex:1; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportRecSheetXLSX()">📥 Export Rec Sheet (.xlsx)</button>
         <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()" title="Start a fresh rec sheet (new day)">🔄 New Sheet</button>
@@ -954,7 +955,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.110</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.111</div>
 
 </div>
 
@@ -1966,7 +1967,8 @@
     // second whether it's set up right, without knowing what any of it means.
     const tick = (ok) => ok ? '\u2713' : '\u2022';
     return tick(!!formsDirHandle) + ' Blank forms: ' + (formsDirHandle ? formsDirHandle.name : 'none -- it will ask you for them')
-         + '\n' + tick(!!doneDirHandle) + ' Your finished paperwork: ' + paperDir().name
+         + '\n' + tick(!!doneDirHandle) + ' Filled forms: ' + paperDir().name
+         + '\n' + tick(true) + ' Floorboard, rec + movement sheets: ' + handoffDirHandle.name
          + '\n' + tick(!!outDirHandle) + ' The app\'s own files: ' + writeDir().name;
   }
 
@@ -2757,10 +2759,16 @@
 
   // Falling back to Downloads silently looks like the app just saves somewhere odd, so the
   // reason comes back with it and goes on the end of whatever the caller tells the deputy.
-  async function saveFormFile(bytes, fileName, mime) {
+  // The rec sheet, movement sheet and floorboard are worked from where they've always been:
+  // the unit folder itself. Only the filled county forms go to Completed Forms.
+  async function saveSheetFile(bytes, fileName, mime) {
+    return saveFormFile(bytes, fileName, mime, handoffDirHandle);
+  }
+
+  async function saveFormFile(bytes, fileName, mime, forceDir) {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
-        const dest = paperDir();
+        const dest = forceDir || paperDir();
         const fh = await dest.getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
@@ -2957,6 +2965,61 @@
     filterRoster();
   }
 
+
+  // At the end of a shift most of the cycle's cells never asked for rec, and marking them one
+  // at a time off a 20-cell list is the sort of job that gets skipped -- which leaves the rec
+  // sheet with blanks rather than a reason. This fills in whoever is left, and only whoever is
+  // left: anyone already recorded, still out at rec, or off the unit is passed over.
+  function recCycleCells() {
+    const f = document.getElementById('recCycleFilter').value;
+    return currentRoster.filter(r => {
+      if (f === 'ALL') return true;
+      const m = String(r.cell || '').match(/[A-Za-z]$/);
+      if (!m) return false;
+      const letter = m[0].toUpperCase();
+      return f === 'ACE' ? ['A','C','E'].includes(letter) : ['B','D','F','G'].includes(letter);
+    });
+  }
+
+  function recOutstanding() {
+    return recCycleCells().filter(r => {
+      if (recRoundLog[r.cell]) return false;                                  // already recorded
+      if (activeRec.some(a => a.cell === r.cell)) return false;               // still out at rec
+      if (activeEscorts.some(e => e.cell === r.cell && e.name === r.name)) return false;  // off the unit
+      return true;
+    });
+  }
+
+  window.markRestNoRec = async function() {
+    const left = recOutstanding();
+    if (!left.length) {
+      await appAlert('Everyone on this cycle already has a rec entry. Nothing left to fill in.');
+      return;
+    }
+    const cycle = document.getElementById('recCycleFilter').value;
+    const which = cycle === 'ALL' ? 'the roster' : 'the ' + cycle.split('').join('/') + ' cells';
+    const reason = await appSelect(
+      `${left.length} on ${which} have nothing recorded for rec. Mark them all with which reason?`,
+      RC_REFUSAL_REASONS.map(r => ({ value: r, label: r })),
+      'Finish the Rec Sheet');
+    if (reason === null) return;
+
+    if (!await appConfirm(
+      `Mark all ${left.length} as "${reason}"?\n\n` +
+      left.slice(0, 8).map(r => `${r.cell} ${r.name}`).join('\n') +
+      (left.length > 8 ? `\n...and ${left.length - 8} more` : '') +
+      `\n\nAnyone already recorded, out at rec, or off the unit is left alone.`,
+      'Finish the Rec Sheet', true)) return;
+
+    left.forEach(r => { recRoundLog[r.cell] = { name: r.name, reason: reason, timeOut: 'X', timeIn: 'X' }; });
+    saveRecRoundLog();
+    // One line, not one per inmate -- twenty identical entries would bury the shift log.
+    log.push({ type: 'event', time: new Date(),
+      text: `REC NOT TAKEN (${left.length} cells): ${reason} -- ${left.map(r => r.cell).join(', ')}` });
+    renderLog(); saveState(); filterRoster(); renderRecTracker();
+    await appAlert(`${left.length} marked. The rec sheet is complete for this cycle.`);
+  }
+
   // ACO / BCO header names
   const dutyNamesInput = document.getElementById('dutyNamesInput');
   let acoBcoTimeout = null;
@@ -3019,7 +3082,7 @@
   const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   async function downloadWorkbook(wb, filename) {
     const buffer = await wb.xlsx.writeBuffer();
-    return saveFormFile(new Uint8Array(buffer), filename, XLSX_MIME);
+    return saveSheetFile(new Uint8Array(buffer), filename, XLSX_MIME);
   }
 
   window.exportRecSheetXLSX = async function() {
@@ -3246,7 +3309,7 @@
     const blob = buildZip(entries);
     const fileName = `Movement_Sheet_${(postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '')}_${new Date().toISOString().split('T')[0]}.docx`;
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    const saved = await saveFormFile(bytes, fileName,
+    const saved = await saveSheetFile(bytes, fileName,
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     await appAlert(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note);
   }
