@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.105</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.106</div>
 
 </div>
 
@@ -1835,12 +1835,23 @@
     formsDirHandle = null; outDirHandle = null; doneDirHandle = null;
     linkedHoldsApp = null;    // unknown until we've actually looked
     if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
+
+    // Worked out before the listing, because the listing is the part that can fail.
+    const nameReadsInner = /(handoff|backup|saved|output|complete|finished|blank|template|form)/
+      .test(String(handoffDirHandle.name).toLowerCase());
+
     const dirs = [];
     try {
       for await (const [name, handle] of handoffDirHandle.entries()) {
         if (handle && handle.kind === 'directory') dirs.push([String(name).toLowerCase(), handle]);
       }
-    } catch (e) { return; }   // no permission to enumerate; flat it is
+    } catch (e) {
+      // Listing needs permission, and this runs before the Allow prompt is answered. Leaving
+      // the verdict at "unknown" here is what let a folder called Completed Forms be linked
+      // with nothing said. The name on its own is enough to raise it.
+      linkedHoldsApp = !nameReadsInner;
+      return;
+    }
 
     // Claimed in this order, and a folder can only be claimed once. "Completed Forms"
     // contains both "complete" and "form", so without an order it would be taken by
@@ -1863,8 +1874,6 @@
     // holds. Either alone gives false alarms -- the app file can sit in an inner folder, and
     // a perfectly good flat setup has no subfolders at all.
     const recognised = [formsDirHandle, outDirHandle, doneDirHandle].filter(Boolean).length;
-    const nameReadsInner = /(handoff|backup|saved|output|complete|finished|blank|template|form)/
-      .test(String(handoffDirHandle.name).toLowerCase());
     linkedHoldsApp = !(nameReadsInner && recognised < 2);
   }
 
@@ -1974,9 +1983,11 @@
     await evaluatePost();
     await warnIfLinkedTooDeep();
     await offerPaperFolder();
-    await appAlert(first
-      ? `Linked to "${handle.name}". Your shift state will be saved there at shift end, and the next deputy will be offered it when they open the app on this computer.`
-      : `Now using "${handle.name}". Backups, saved forms and the handoff all go here from now on -- anything already written to the old folder stays where it is.`);
+    const routing = folderRoutingText();
+    await appAlert((first
+      ? `Linked to "${handle.name}".`
+      : `Now using "${handle.name}". Anything already written to the old folder stays where it is.`)
+      + (routing ? `\n\n${routing}` : ''));
   }
 
 
