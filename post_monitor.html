@@ -758,6 +758,7 @@
       <div class="sup-head"><span>Item</span><span style="text-align:center;">Have</span><span style="text-align:center;">Par</span></div>
       <div class="sup-list" id="supplyList"></div>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="openSupplyRequest()">📝 Build Supply Request</button>
+      <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailSupplyRequest()">📧 Email Supply (attach the saved PDFs)</button>
     </div>
   </div>
 
@@ -953,7 +954,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.109</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.110</div>
 
 </div>
 
@@ -6186,21 +6187,17 @@
   const SUPPLY_EMAIL_TO = 'rlrideno@franklincountyohio.gov';
   const SUPPLY_EMAIL_CC = 'kfschall@franklincountyohio.gov,rneskrid@franklincountyohio.gov';
 
-  // A page can't attach the PDF it just wrote, so the list goes in the body -- it is the part
-  // the reader actually needs, and it saves typing it out a second time.
-  function emailSupplyRequest(cfg, ordered, loc) {
+  // Written the way the unit already sends it: subject is the date, body is the thank-you,
+  // and the ordered items travel as the attached PDF rather than as text. One email covers
+  // both lists when both were ordered, so this doesn't mention which form it came from.
+  window.emailSupplyRequest = function() {
     const post = (postInput.value || 'E5').trim();
-    const today = new Date().toLocaleDateString('en-US');
-    const subject = `${post} Supply Request List -- ${cfg.label} ${today}`;
-    const body = ordered.map(it => `${supReqQty[it.n]}  ${it.n}`).join('\n')
-      + `\n\nRequested by ${document.getElementById('supReqBy').value.trim() || (officerInput.value || '')}`
-      + (loc ? ` for ${loc}` : '') + '.';
+    const subject = `${post} Supply Request List -- ${new Date().toLocaleDateString('en-US')}`;
     const a = document.createElement('a');
     a.href = `mailto:${SUPPLY_EMAIL_TO}?cc=${encodeURIComponent(SUPPLY_EMAIL_CC)}`
-           + `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+           + `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent('Thank you!')}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    log.push({ type: 'event', time: new Date(),
-      text: `SUPPLY REQUEST EMAILED: ${cfg.label} -- ${ordered.length} item(s)` });
+    log.push({ type: 'event', time: new Date(), text: 'SUPPLY REQUEST EMAIL STARTED' });
     renderLog(); saveState();
   }
 
@@ -6258,11 +6255,8 @@
       text: cfg.label.toUpperCase() + ' SUPPLY REQUEST SUBMITTED: ' + ordered.length + ' item(s)' });
     renderLog(); saveState();
     closeSupplyRequest();
-    const sendIt = await appConfirm(
-      cfg.label + ' request saved to ' + savedTo + ' as ' + fileName + '.' + saved.note +
-      '\n\nOpen the email to Supply now? It comes addressed, with the list in it -- attach the PDF if they want it.',
-      'Supply Request');
-    if (sendIt) emailSupplyRequest(cfg, ordered, loc);
+    await appAlert(cfg.label + ' request saved to ' + savedTo + ' as ' + fileName + '.' + saved.note +
+      '\n\nOrdering off the other list too? Build that one as well, then press EMAIL SUPPLY -- one email takes both.');
   }
 
   // ==========================================
