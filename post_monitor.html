@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.94</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.95</div>
 
 </div>
 
@@ -5678,7 +5678,10 @@
     logList.innerHTML = log.map((entry, idx) => {
       const timeStr = fmtTime(entry.time);
       let shortLabel = "";
-      if (entry.type === 'event') shortLabel = `Event: ${entry.text}`;
+      // Escaped: log text carries names, destinations and notes that somebody typed, and a
+      // stray "<" made the browser read the rest of the line as a tag and swallow it. The
+      // log is a record -- it does not get to quietly drop characters.
+      if (entry.type === 'event') shortLabel = `Event: ${escapeHTML(entry.text)}`;
       else if (entry.type === 'start') shortLabel = "Round Initiated";
       else if (entry.type === 'handoff') shortLabel = "Shift Handoff Received";
       else if (entry.type === 'complete') {
