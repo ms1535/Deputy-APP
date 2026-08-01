@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.93</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.94</div>
 
 </div>
 
@@ -4121,6 +4121,37 @@
       if (tagValue === 'MEDS') renderMedPass();
   }
 
+  // Both roster dropdowns are identical on every row, and between them they were 39 <option>
+  // elements per inmate -- 1,638 on a full unit, 79% of the roster markup, re-parsed on every
+  // keystroke in the search box. They now ship with just their placeholder and fill in the
+  // first time they're touched, which is before the popup is drawn, so it looks no different.
+  const ROSTER_TAG_OPTIONS = [
+    ['WM', 'WM'], ['2DM', '2DM'], ['NR', 'NR'], ['SP', 'SP'],
+    ['DIET', 'DIET'], ['MEDS', 'MEDS'], ['KS', 'K/S'], ['PC', 'P.C.'],
+  ];
+  let TAG_OPTS_HTML = null, NOREC_OPTS_HTML = null;
+  function tagOptsHtml() {
+    if (TAG_OPTS_HTML === null) {
+      TAG_OPTS_HTML = ROSTER_TAG_OPTIONS
+        .map(([v, l]) => `<option value="${escapeHTML(v)}">${escapeHTML(l)}</option>`).join('');
+    }
+    return TAG_OPTS_HTML;
+  }
+  function noRecOptsHtml() {
+    if (NOREC_OPTS_HTML === null) {
+      NOREC_OPTS_HTML = RC_REFUSAL_REASONS
+        .map(reason => `<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('');
+    }
+    return NOREC_OPTS_HTML;
+  }
+  // focus covers the keyboard, mousedown covers the mouse -- whichever lands first wins and
+  // the other is a no-op.
+  window.fillRosterSelect = function(el) {
+    if (!el || el.dataset.filled) return;
+    el.dataset.filled = '1';
+    el.insertAdjacentHTML('beforeend', el.dataset.opts === 'norec' ? noRecOptsHtml() : tagOptsHtml());
+  };
+
   function renderRoster(filterText = "") {
     const list = document.getElementById('rosterList');
     const countDisplay = document.getElementById('inmateCountDisplay');
@@ -4207,9 +4238,8 @@
           actionsHtml = `<button class="quick-btn" style="background:var(--over-dim); color:var(--over); border:1px solid var(--over);" onclick="undoRecActionAt(${realIndex})" title="Undo Rec Status">UNDO</button>`;
       } else {
           actionsHtml = `<button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="sendToRecAt(${realIndex})" title="Send out for Rec">OUT</button>
-           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" onchange="logRecReasonAt(${realIndex}, this.value); this.value='';">
+           <select class="tag-add-select" style="border-color:var(--warn); color:var(--warn);" data-opts="norec" onfocus="fillRosterSelect(this)" onmousedown="fillRosterSelect(this)" onchange="logRecReasonAt(${realIndex}, this.value); this.value='';">
              <option value="" disabled selected>NO REC ▾</option>
-             ${RC_REFUSAL_REASONS.map(reason => `<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('')}
            </select>`;
       }
 
@@ -4220,16 +4250,8 @@
             ${escapeHTML(r.cell)} — ${escapeHTML(r.name)}
             <div class="tag-container" style="margin-left:6px;">
                 ${tagsHtml}
-                <select class="tag-add-select" onchange="addTagToInmate(${realIndex}, this.value); this.value='';">
+                <select class="tag-add-select" data-opts="tag" onfocus="fillRosterSelect(this)" onmousedown="fillRosterSelect(this)" onchange="addTagToInmate(${realIndex}, this.value); this.value='';">
                   <option value="" disabled selected>+ TAG</option>
-                  <option value="WM">WM</option>
-                  <option value="2DM">2DM</option>
-                  <option value="NR">NR</option>
-                  <option value="SP">SP</option>
-                  <option value="DIET">DIET</option>
-                  <option value="MEDS">MEDS</option>
-                  <option value="KS">K/S</option>
-                  <option value="PC">P.C.</option>
                 </select>
             </div>
           </div>
