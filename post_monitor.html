@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.91</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.92</div>
 
 </div>
 
@@ -4880,24 +4880,31 @@
   window.displayIntercomResults = function() {
     const searchTerm = document.getElementById('intercomSearch').value.toLowerCase();
     const list = document.getElementById('intercomList');
-    list.innerHTML = '';
     let matched = 0;
 
-    intercomData.forEach((item, index) => {
+    // Same one-write-at-the-end treatment as the phone directory. This one also reruns
+    // whenever the roster list is filtered, since it names each cell's occupants, so it was
+    // paying the re-parse cost on roster keystrokes as well as its own.
+    const regex = searchTerm
+      ? new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+      : null;
+    const mark = (s) => s.replace(regex, match => `<span class="highlight">${match}</span>`);
+
+    const rows = intercomData.reduce((acc, item, index) => {
+      const occupants = intercomOccupants(item.location);   // scans the roster; do it once
       let highlightedLocation = escapeHTML(item.location);
       let highlightedExtension = item.extension ? escapeHTML(String(item.extension)) : '';
-      let highlightedNames = escapeHTML(intercomOccupants(item.location).join(', '));
-      if (searchTerm) {
-        const regex = new RegExp(escapeHTML(searchTerm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      let highlightedNames = escapeHTML(occupants.join(', '));
+      if (regex) {
         if(!highlightedLocation.toLowerCase().match(regex) &&
            !highlightedExtension.toLowerCase().match(regex) &&
-           !highlightedNames.toLowerCase().match(regex)) return;
-        highlightedLocation = highlightedLocation.replace(regex, match => `<span class="highlight">${match}</span>`);
-        if (item.extension) { highlightedExtension = highlightedExtension.replace(regex, match => `<span class="highlight">${match}</span>`); }
-        if (highlightedNames) { highlightedNames = highlightedNames.replace(regex, match => `<span class="highlight">${match}</span>`); }
+           !highlightedNames.toLowerCase().match(regex)) return acc;
+        highlightedLocation = mark(highlightedLocation);
+        if (item.extension) { highlightedExtension = mark(highlightedExtension); }
+        if (highlightedNames) { highlightedNames = mark(highlightedNames); }
       }
-      matched += intercomOccupants(item.location).length ? 1 : 0;
-      list.innerHTML += `
+      matched += occupants.length ? 1 : 0;
+      acc.push(`
         <div class="item-row">
             <div class="item-content">
                 <div class="title-text">${highlightedLocation}${highlightedNames ? ` <span style="font-weight:600; color:var(--muted);">— ${highlightedNames}</span>` : ''}</div>
@@ -4908,17 +4915,25 @@
                 <button class="action-btn-small" onclick="deleteIntercomContact(${index})" title="Delete Entry">🗑️</button>
             </div>
         </div>
-      `;
-    });
+      `);
+      return acc;
+    }, []);
+
+    let finalHTML = rows.join('');
+    if (searchTerm && !rows.length) {
+      finalHTML = '<div class="log-empty" style="text-align:center;">No matching intercom.</div>';
+    }
 
     // If the roster is loaded but not one intercom lines up with it, say so with both
     // formats side by side -- otherwise a name search just quietly returns nothing.
     if (!matched && currentRoster.length && intercomData.length) {
-      list.innerHTML += `<div class="log-empty" style="margin-top:6px; color:var(--warn);">
+      finalHTML += `<div class="log-empty" style="margin-top:6px; color:var(--warn);">
         No roster cell matches any intercom location, so names can't be shown.
         Directory has "${escapeHTML(intercomData[0].location)}", roster has "${escapeHTML(currentRoster[0].cell)}".
         Edit an entry so the cell matches.</div>`;
     }
+
+    list.innerHTML = finalHTML;
   }
 
   window.saveIntercomContact = function() {
