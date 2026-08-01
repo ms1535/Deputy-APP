@@ -900,7 +900,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.87</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.88</div>
 
 </div>
 
@@ -6992,9 +6992,11 @@
         '" title="How many you actually counted" onchange="setInvCount(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' +
       (r.fm ? '<input type="text" class="inv-note" placeholder="Comments / serial #" value="' + escapeHTML(st.m) +
         '" onchange="setInvNote(this.dataset.l, this.value)" data-l="' + escapeHTML(r.l) + '">' : '<span></span>') +
+      // oninput, not onchange: onchange only fires when the box loses focus, so a number
+      // typed into the last box and never tabbed out of was never recorded at all.
       (r.x ? '<div class="inv-extras">' + r.x.map((x, i) =>
         '<input type="text" placeholder="' + escapeHTML(x.p) + '" value="' + escapeHTML((st.x || [])[i] || '') +
-        '" onchange="setInvExtra(this.dataset.l, ' + i + ', this.value)" data-l="' + escapeHTML(r.l) + '">').join('') + '</div>' : '') +
+        '" oninput="setInvExtra(this.dataset.l, ' + i + ', this.value)" data-l="' + escapeHTML(r.l) + '">').join('') + '</div>' : '') +
       '</div>';
   }
 
@@ -7035,6 +7037,10 @@
     const st = invState[label] || (invState[label] = {});
     if (!st.x) st.x = [];
     st.x[i] = v;
+    // Remember it now rather than at submit. Typing the radio numbers in and then closing
+    // the form -- or hitting any snag before the PDF is written -- used to teach it nothing,
+    // so the next shift was back to reading them off the chargers again.
+    saveInvExtras();
   }
 
   // The overwhelmingly common outcome is everything present, so make that one button and
@@ -7119,7 +7125,23 @@
     try {
       const doc = await PDFLib.PDFDocument.load(blank);
       const form = doc.getForm();
-      const setText = (n, v) => { try { const f = form.getTextField(n); f.setText(String(v == null ? '' : v)); } catch (e) {} };
+      // Some boxes on the county blank carry a font bigger than the box is tall -- the AED
+      // serial line is 12pt type in a 10pt box, so the digits print with their tops and
+      // tails sliced off. Shrink to what the box can actually show before writing.
+      const setText = (n, v) => {
+        try {
+          const f = form.getTextField(n);
+          f.setText(String(v == null ? '' : v));
+          // pdf-lib has no getFontSize, so read the size out of the field's default
+          // appearance. "0 Tf" means auto-size, which already fits itself -- leave those be.
+          const da = f.acroField.getDefaultAppearance ? f.acroField.getDefaultAppearance() : '';
+          const m = /\/\S+\s+([\d.]+)\s+Tf/.exec(da || '');
+          const size = m ? parseFloat(m[1]) : 0;
+          const w = f.acroField.getWidgets()[0];
+          const h = w ? w.getRectangle().height : 0;
+          if (size && h && size > h - 2) f.setFontSize(Math.max(5, Math.floor(h - 2)));
+        } catch (e) {}
+      };
       const check = (n, yes) => { try { if (yes) form.getCheckBox(n).check(); else form.getCheckBox(n).uncheck(); } catch (e) {} };
       form.getFields().forEach(f => {
         try {
