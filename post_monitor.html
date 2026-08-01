@@ -840,7 +840,7 @@
         </div>
       </div>
       <div class="alert-style-caption" id="handoffCaption" style="display:none; color:var(--muted);">
-        Pick the folder that <b>post_monitor.html</b> itself is in &mdash; not one of the folders inside it. The app finds the blanks, the paperwork and the handoff from there.
+        Pick the folder that <b>holds your blank-forms and Backup-Handoff folders</b> &mdash; not one of those folders. The app finds everything from there.
       </div>
 
       <div class="interval-row">
@@ -944,7 +944,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.104</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.105</div>
 
 </div>
 
@@ -1837,12 +1837,9 @@
     if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
     const dirs = [];
     try {
-      let sawHtml = false;
       for await (const [name, handle] of handoffDirHandle.entries()) {
         if (handle && handle.kind === 'directory') dirs.push([String(name).toLowerCase(), handle]);
-        else if (handle && handle.kind === 'file' && /\.html?$/i.test(String(name))) sawHtml = true;
       }
-      linkedHoldsApp = sawHtml;
     } catch (e) { return; }   // no permission to enumerate; flat it is
 
     // Claimed in this order, and a folder can only be claimed once. "Completed Forms"
@@ -1860,6 +1857,15 @@
     doneDirHandle  = claim(/(complete|finished|filled|signed)/);
     formsDirHandle = claim(/(form|blank|template)/);
     outDirHandle   = claim(/(handoff|backup|saved|output)/);
+
+    // Only claim it's the wrong folder when both things point that way: its own name reads
+    // like one of the inner folders, AND it doesn't hold the set of folders a unit folder
+    // holds. Either alone gives false alarms -- the app file can sit in an inner folder, and
+    // a perfectly good flat setup has no subfolders at all.
+    const recognised = [formsDirHandle, outDirHandle, doneDirHandle].filter(Boolean).length;
+    const nameReadsInner = /(handoff|backup|saved|output|complete|finished|blank|template|form)/
+      .test(String(handoffDirHandle.name).toLowerCase());
+    linkedHoldsApp = !(nameReadsInner && recognised < 2);
   }
 
   // Blanks are read from the forms folder; everything the app writes -- the handoff, the
@@ -1935,8 +1941,8 @@
   function folderRoutingText() {
     if (!handoffDirHandle) return null;
     if (linkedIsWrongFolder()) {
-      return 'post_monitor.html is not in this folder, so it is not the unit folder. '
-           + 'Press CHANGE and pick the folder the app is in.';
+      return "This folder doesn't hold the app's folders, so it isn't the unit folder. "
+           + 'Press CHANGE and pick the one containing your blank-forms and Backup-Handoff folders.';
     }
     return 'Blanks read from: ' + (formsDirHandle ? formsDirHandle.name : handoffDirHandle.name + ' (no blanks folder)')
          + '  \u00b7  Finished paperwork: ' + paperDir().name
@@ -1991,10 +1997,11 @@
 
   async function warnIfLinkedTooDeep() {
     if (!handoffDirHandle || !linkedIsWrongFolder()) return false;
-    await appAlert(`This is linked to "${handoffDirHandle.name}", and post_monitor.html isn't in it -- `
-      + `so it's one of the folders inside the unit folder, not the unit folder itself.\n\n`
-      + `Press CHANGE and pick the folder the app is in (Deputy APP). Everything the app saves is `
-      + `going into "${(doneDirHandle || outDirHandle || handoffDirHandle).name}" until you do.`);
+    await appAlert(`This is linked to "${handoffDirHandle.name}", which doesn't hold the app's folders -- `
+      + `so it looks like one of the folders inside the unit folder, not the unit folder itself.\n\n`
+      + `Press CHANGE and pick the folder that has your blank-forms and Backup-Handoff folders in it `
+      + `(Deputy APP). Everything the app saves is going into `
+      + `"${(doneDirHandle || outDirHandle || handoffDirHandle).name}" until you do.`);
     return true;
   }
 
