@@ -603,6 +603,36 @@
     </div>
   </div>
 
+  <div class="cs-overlay" id="shiftOpenOverlay">
+    <div class="cs-box">
+      <div class="cs-title">🟢 Start of Shift</div>
+      <div class="cs-field">
+        <label>Who is on the post</label>
+        <input type="text" id="soDeputy" placeholder="e.g., Deputy Simms #1535">
+      </div>
+      <div class="cs-field">
+        <label>Beginning count</label>
+        <input type="text" id="soCount" inputmode="numeric" placeholder="Head count coming on duty">
+      </div>
+      <div class="cs-field">
+        <label style="display:flex; align-items:center; gap:8px;">
+          <span style="flex:1;">Supervisors working today</span>
+          <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="clearShiftSups()">Clear</button>
+        </label>
+        <div class="vio-check" id="soSups" style="max-height:230px; overflow-y:auto;"></div>
+      </div>
+      <div class="cs-field">
+        <label>Anyone else (typed in)</label>
+        <input type="text" id="soSupOther" placeholder="Optional -- somebody not on the list">
+      </div>
+      <div class="vio-note">Last shift's picks come back ticked, so most days this is one press.</div>
+      <div class="cs-actions">
+        <button class="modal-btn" onclick="closeShiftStart()">Cancel</button>
+        <button class="modal-btn primary" onclick="submitShiftStart()">Log Start of Shift</button>
+      </div>
+    </div>
+  </div>
+
   <div class="cs-overlay" id="cleanOverlay">
     <div class="cs-box">
       <div class="cs-title" id="cleanTitle">🧹 Cleaning Supplies Out</div>
@@ -620,6 +650,8 @@
       <div class="vio-note" id="cleanNote"></div>
       <div class="cs-actions">
         <button class="modal-btn" onclick="closeCleanOut()">Cancel</button>
+        <button class="modal-btn" id="cleanNoneBtn" onclick="logCleanOffered()"
+          title="Offered on the tray pass and nobody wanted any -- logs it and closes">Offered, none taken</button>
         <button class="modal-btn primary" id="cleanSubmitBtn" onclick="submitCleanOut()">Log It Out</button>
       </div>
     </div>
@@ -902,6 +934,7 @@
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
   <div class="actions-grid sidebar-col">
+    <button class="quick-btn" id="btnShiftOpen" onclick="openShiftStart()" style="grid-column: span 3; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);">🟢 Start of Shift (opening log entry)</button>
     <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
     <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
     <button class="quick-btn" id="btnCount" onclick="handleToggle('COUNT')">📋 Count</button>
@@ -955,7 +988,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.111</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.112</div>
 
 </div>
 
@@ -3687,6 +3720,7 @@
     document.getElementById('cleanListLabel').textContent = 'What went out';
     document.getElementById('cleanAllBtn').textContent = 'Everything';
     document.getElementById('cleanSubmitBtn').textContent = 'Log It Out';
+    document.getElementById('cleanNoneBtn').style.display = '';
     document.getElementById('cleanNote').textContent = '';
     document.getElementById('cleanOverlay').__items = null;
     renderCleanItems([]);
@@ -3703,6 +3737,7 @@
     document.getElementById('cleanListLabel').textContent = 'Tick what you have back';
     document.getElementById('cleanAllBtn').textContent = 'Everything';
     document.getElementById('cleanSubmitBtn').textContent = 'Check In';
+    document.getElementById('cleanNoneBtn').style.display = 'none';
     document.getElementById('cleanNote').textContent = 'Anything left unticked stays out and stays on the tracker.';
     document.getElementById('cleanItems').innerHTML = row.items.map((it, i) =>
       `<label class="vio-cb"><input type="checkbox" id="cleanItem${i}"> ${escapeHTML(it)}</label>`).join('');
@@ -3715,6 +3750,15 @@
     document.getElementById('cleanOverlay').classList.remove('open');
     document.getElementById('cleanOverlay').__items = null;
     cleanEditId = null;
+  }
+
+  // Cleaning supplies are offered every tray pass whether or not anybody takes them, and a
+  // shift where nobody did left nothing in the book at all. One press says it was offered.
+  window.logCleanOffered = function() {
+    log.push({ type: 'event', time: new Date(),
+      text: 'CLEANING SUPPLIES OFFERED TO ALL CELLS -- NONE REQUESTED' });
+    closeCleanOut();
+    renderLog(); saveState();
   }
 
   window.submitCleanOut = async function() {
@@ -5697,6 +5741,9 @@
   let isTraysActive = false;
   let isMedsActive = false;
   let isCountActive = false;
+  // The tray pass isn't finished when the last tray goes in -- they come back out again,
+  // with the trash, and that is its own line in the book. So the tray button waits for it.
+  let traysAwaitingPickup = false;
 
   const intervalDisplay = document.getElementById('intervalDisplay');
   const warningSelect = document.getElementById('warningSelect');
@@ -5861,7 +5908,7 @@
   function saveState() {
     scheduleStateSave();
     pruneLog();
-    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, shiftStartRosterCount };
+    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, traysAwaitingPickup, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
   }
 
@@ -5886,6 +5933,7 @@
       isTraysActive = state.isTraysActive || false;
       isMedsActive = state.isMedsActive || false;
       isCountActive = state.isCountActive || false;
+      traysAwaitingPickup = state.traysAwaitingPickup || false;
       shiftStartRosterCount = (state.shiftStartRosterCount ?? null);
       
       log = state.log ? state.log.map(e => ({ ...e, time: new Date(e.time) })) : [];
@@ -5933,9 +5981,9 @@
     if (entry.type === 'complete') {
       // A round can carry several activities at once -- name all of them, not just one.
       const done = [];
-      if (entry.hadCount) done.push("Headcount");
+      if (entry.hadCount) done.push("Physical head count");
       if (entry.hadMeds) done.push("Med pass");
-      if (entry.hadTrays) done.push("Tray pass with floor cards");
+      if (entry.hadTrays) done.push("Tray pass with floor cards (second physical head count)");
       let corePhrase = done.length
         ? `${done.join(" + ")} completed + Round`
         : "Round completed, all secure";
@@ -5990,9 +6038,35 @@
 
   // Trays / Meds / Count are concurrent activities that share one floor round: whichever
   // starts first opens the round, and the round only closes once the last one finishes.
+  // The number that belongs in the book: everyone on the roster, and how many of those are
+  // off the unit at court or the hospital -- the two are not the same figure, and a count
+  // that only gives one of them is the count somebody has to come back and query.
+  function countTally() {
+    const total = currentRoster.length;
+    const out = activeEscorts.length;
+    if (!total) return 'ROSTER EMPTY';
+    return out ? `${total} ON THE ROSTER, ${out} OUT OF THE UNIT, ${total - out} PRESENT`
+               : `${total} INMATES`;
+  }
+  // Which count this is matters on paper. The first formal one of the shift is the beginning
+  // count and the last is the final count; the tray pass in between is the second, and that
+  // one is logged by the tray button. Read back off the log so it survives a reload.
+  function countsSoFar() {
+    return log.filter(e => e.type === 'event' && /COUNT COMPLETED/.test(e.text || '')).length;
+  }
+  function countLogText(done) {
+    const end = getShiftEndDate();
+    const nearEnd = end && (end.getTime() - Date.now()) <= 90 * 60000;
+    const which = countsSoFar() === 0 ? 'BEGINNING COUNT'
+                : (nearEnd ? 'FINAL COUNT' : 'HEADCOUNT');
+    return done ? `${which} COMPLETED -- PHYSICAL HEAD COUNT, ${countTally()}`
+                : `${which} STARTED -- PHYSICAL HEAD COUNT`;
+  }
+
   const ROUND_ACTIVITIES = {
     TRAYS: { btnId: 'btnTrays', idle: '🍱 Trays', busy: '✅ FIN TRAYS',
-             startLog: 'TRAYS ON POST, TRAY PASS STARTED', endLog: 'TRAY PASS COMPLETED',
+             startLog: 'TRAYS ON POST, TRAY PASS STARTED',
+             endLog: 'TRAY PASS COMPLETED WITH FLOOR CARDS -- SECOND PHYSICAL HEAD COUNT',
              get active() { return isTraysActive; }, set active(v) { isTraysActive = v; },
              set had(v) { roundHasTrays = v; } },
     MEDS:  { btnId: 'btnNurse', idle: '💊 Meds', busy: '✅ FIN MEDS',
@@ -6000,7 +6074,8 @@
              get active() { return isMedsActive; }, set active(v) { isMedsActive = v; },
              set had(v) { roundHasMeds = v; } },
     COUNT: { btnId: 'btnCount', idle: '📋 Count', busy: '✅ FIN COUNT',
-             startLog: 'HEADCOUNT STARTED', endLog: 'HEADCOUNT COMPLETED',
+             get startLog() { return countLogText(false); },
+             get endLog() { return countLogText(true); },
              get active() { return isCountActive; }, set active(v) { isCountActive = v; },
              set had(v) { roundHasCount = v; } }
   };
@@ -6012,12 +6087,15 @@
   // Repaint all three activity buttons from their current flags -- used after a round
   // closes, after a reset, and when restoring saved state on load.
   function refreshActivityButtons() {
-    Object.values(ROUND_ACTIVITIES).forEach(act => {
+    Object.keys(ROUND_ACTIVITIES).forEach(type => {
+      const act = ROUND_ACTIVITIES[type];
       const btn = document.getElementById(act.btnId);
       if (!btn) return;
-      btn.textContent = act.active ? act.busy : act.idle;
-      btn.style.background = act.active ? "var(--warn)" : "";
-      btn.style.color = act.active ? "#000" : "";
+      const waiting = (type === 'TRAYS' && traysAwaitingPickup && !act.active);
+      btn.textContent = waiting ? '🗑️ Trays & Trash In' : (act.active ? act.busy : act.idle);
+      btn.style.background = act.active ? "var(--warn)" : (waiting ? "var(--info-dim)" : "");
+      btn.style.color = act.active ? "#000" : (waiting ? "var(--info)" : "");
+      btn.style.borderColor = waiting ? "var(--info)" : "";
     });
   }
 
@@ -6026,6 +6104,17 @@
       if (!act) return;
       const btn = document.getElementById(act.btnId);
       const now = new Date();
+
+      // Third press on the tray button: the trays and the trash coming back off the unit.
+      // It's a plain log line -- the round already closed when the pass finished.
+      if (type === 'TRAYS' && traysAwaitingPickup && !act.active) {
+          traysAwaitingPickup = false;
+          log.push({ type: 'event', text: 'TRAYS AND TRASH COLLECTED FROM THE UNIT', time: now });
+          refreshActivityButtons();
+          renderLog();
+          saveState();
+          return;
+      }
 
       if (!act.active) {
           act.active = true;
@@ -6037,9 +6126,9 @@
           act.had = true;
       } else {
           act.active = false;
-          btn.textContent = act.idle;
-          btn.style.background = ""; btn.style.color = "";
           log.push({ type: 'event', text: act.endLog, time: now });
+          if (type === 'TRAYS') traysAwaitingPickup = true;
+          refreshActivityButtons();
           // Only close the round once nothing else is still on the floor -- otherwise
           // finishing one activity would end the round and clear the others' buttons.
           if (isOnRound && !otherActivityStillRunning(type)) {
@@ -7906,6 +7995,93 @@
     saveState();
   }
 
+  // ---- Start of shift -------------------------------------------------------------------
+  // The first thing that goes in the book: which shift, the date, the count you took the
+  // post with, who you are, and which supervisors are working. All of it is already in the
+  // app somewhere -- this is one press that puts it together and writes the line.
+  const SHIFT_LETTER = { 1: 'ACO', 2: 'BCO', 3: 'CCO' };
+
+  function shiftSupChecks(preTicked) {
+    const shiftCo = { 1: 'A Company (1st)', 2: 'B Company (2nd)', 3: 'C Company (3rd)' }[currentShiftColumn()];
+    // This shift's own company first, then the rest of JAK, then Pike -- Pike supervisors
+    // pick up overtime here, so they have to be reachable without being in the way.
+    const rank = (s) => (s.f === 'JAK' ? 0 : 100) + (s.g === shiftCo && s.f === 'JAK' ? -10 : 0);
+    const sorted = SUPERVISORS.slice().sort((a, b) =>
+      (rank(a) - rank(b)) || a.g.localeCompare(b.g) || a.n.localeCompare(b.n));
+    let lastGroup = null, html = '';
+    sorted.forEach((s, i) => {
+      const group = s.f + ' · ' + s.g + (s.g === shiftCo && s.f === 'JAK' ? '  (your shift)' : '');
+      if (group !== lastGroup) {
+        // Spans both columns -- otherwise the heading takes a cell and the first name
+        // sits alongside it instead of under it.
+        html += `<div style="grid-column:1/-1; font-size:9px; color:var(--muted); letter-spacing:.06em; margin:8px 0 2px;">${escapeHTML(group.toUpperCase())}</div>`;
+        lastGroup = group;
+      }
+      const val = s.n + (s.b ? ' ' + s.b : '');
+      html += `<label class="vio-cb"><input type="checkbox" id="soSup${i}" data-sup="${escapeHTML(val)}"`
+            + `${preTicked.includes(val) ? ' checked' : ''}> ${escapeHTML(val)}`
+            + (s.o ? `<span style="color:var(--muted); font-size:9px;">  &mdash; off ${escapeHTML(s.o)}</span>` : '')
+            + `</label>`;
+    });
+    return html;
+  }
+
+  function shiftSupsPicked() {
+    return Array.from(document.querySelectorAll('#soSups input[type=checkbox]'))
+      .filter(cb => cb.checked).map(cb => cb.getAttribute('data-sup'));
+  }
+
+  window.clearShiftSups = function() {
+    document.querySelectorAll('#soSups input[type=checkbox]').forEach(cb => { cb.checked = false; });
+  }
+
+  window.openShiftStart = function() {
+    let remembered = [];
+    try { remembered = JSON.parse(storageGet('jail_shift_sups') || '[]') || []; } catch (e) { remembered = []; }
+    document.getElementById('soDeputy').value = officerInput.value || '';
+    // The count coming on duty is the roster unless somebody already captured it.
+    document.getElementById('soCount').value = String(shiftStartRosterCount ?? currentRoster.length ?? '');
+    document.getElementById('soSupOther').value = '';
+    document.getElementById('soSups').innerHTML = shiftSupChecks(remembered);
+    document.getElementById('shiftOpenOverlay').classList.add('open');
+  }
+
+  window.closeShiftStart = function() {
+    document.getElementById('shiftOpenOverlay').classList.remove('open');
+  }
+
+  window.submitShiftStart = async function() {
+    const who = document.getElementById('soDeputy').value.trim();
+    if (!who) { await appAlert('Put your name and badge in first -- it goes on the line.'); return; }
+    const countRaw = document.getElementById('soCount').value.trim();
+    if (!/^\d+$/.test(countRaw)) { await appAlert('Beginning count has to be a number.'); return; }
+
+    const sups = shiftSupsPicked();
+    const other = document.getElementById('soSupOther').value.trim();
+    if (other) sups.push(other);
+    // Only the ticked list is remembered -- a one-off typed name is not next shift's default.
+    storageSet('jail_shift_sups', JSON.stringify(shiftSupsPicked()));
+
+    // Whatever they typed is the count they took the post with, and the post inventory form
+    // asks for exactly that figure later on.
+    shiftStartRosterCount = parseInt(countRaw, 10);
+    // A fresh shift doesn't inherit the last one's trays sitting on the unit.
+    traysAwaitingPickup = false;
+    refreshActivityButtons();
+    if (officerInput.value.trim() !== who) { officerInput.value = who; saveProfileDebounced(); }
+
+    const now = new Date();
+    const letter = SHIFT_LETTER[currentShiftColumn()] || 'ON';
+    const post = postInput.value.trim() || 'POST';
+    const text = `${letter} ON SHIFT ${now.toLocaleDateString('en-US')} -- ${post}, ${who}. `
+               + `BEGINNING COUNT: ${countRaw}. `
+               + `SUPERVISORS ON DUTY: ${sups.length ? sups.join(', ') : 'NONE LISTED'}.`;
+    log.push({ type: 'event', text, time: now });
+    closeShiftStart();
+    renderLog();
+    saveState();
+  }
+
   // Picked rather than typed, so the movement sheet reads the same every time -- "Pro Visit",
   // "pro visit" and "PV" are the same trip and shouldn't be three strings on a document
   // somebody else has to read.
@@ -8265,6 +8441,8 @@
 
       deadline = calculateSmartDeadline(now);
 
+      // The trays coming back is its own step after the round closes, so that flag is the
+      // one thing here that has to survive -- clearing it took the button's third press away.
       isTraysActive = false; isMedsActive = false; isCountActive = false;
       refreshActivityButtons();
     }
@@ -8301,7 +8479,7 @@
       heldOverShiftMs = null;
       roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
       
-      isTraysActive = false; isMedsActive = false; isCountActive = false;
+      isTraysActive = false; isMedsActive = false; isCountActive = false; traysAwaitingPickup = false;
       refreshActivityButtons();
       
       renderLog();
