@@ -1,0 +1,99 @@
+'use strict';
+// The section headers are divs with an onclick, so without this wiring a keyboard cannot open
+// a panel at all and a screen reader has nothing to announce. Also: the app is used on a phone
+// during a power outage, so nothing may block pinch-zoom and no row may run off the edge.
+
+const { withApp } = require('../lib');
+
+const PHONE = { context: { hasTouch: true, isMobile: true }, viewport: { width: 390, height: 800 } };
+
+exports.name = 'keyboard, touch and zoom';
+
+exports.run = async (base, t) => {
+  await withApp(base, {}, async (page) => {
+    await page.waitForTimeout(400);
+
+    const wired = await page.evaluate(() => {
+      const hs = Array.from(document.querySelectorAll('.accordion-header'));
+      return {
+        n: hs.length,
+        role: hs.every((h) => h.getAttribute('role') === 'button'),
+        tab: hs.every((h) => h.getAttribute('tabindex') === '0'),
+        expanded: hs.every((h) => h.hasAttribute('aria-expanded')),
+        controls: hs.every((h) => h.hasAttribute('aria-controls')),
+      };
+    });
+    t.soft(wired.n > 0, 'there are accordion headers to check');
+    t.soft(wired.role, 'every header says it is a button');
+    t.soft(wired.tab, 'every header is reachable by tab');
+    t.soft(wired.expanded, 'every header reports whether it is open');
+    t.soft(wired.controls, 'every header points at the panel it opens');
+
+    const grab = () => page.evaluate(() => {
+      const h = Array.from(document.querySelectorAll('.accordion-header'))
+        .find((x) => x.textContent.includes('Universal Inmate Roster'));
+      return { open: h.nextElementSibling.style.display === 'flex', aria: h.getAttribute('aria-expanded') };
+    });
+    await page.evaluate(() => {
+      Array.from(document.querySelectorAll('.accordion-header'))
+        .find((x) => x.textContent.includes('Universal Inmate Roster')).focus();
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(350);
+    let v = await grab();
+    t.soft(v.open === true, 'Enter opens a section');
+    t.soft(v.aria === 'true', 'aria-expanded keeps up with Enter');
+
+    const beforeScroll = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press(' ');
+    await page.waitForTimeout(350);
+    v = await grab();
+    const afterScroll = await page.evaluate(() => window.scrollY);
+    t.soft(v.open === false, 'Space closes it again');
+    t.soft(v.aria === 'false', 'aria-expanded keeps up with Space');
+    t.soft(afterScroll === beforeScroll, 'Space does not scroll the page as well');
+
+    // The mouse has to keep the same state honest.
+    const mouse = await page.evaluate(() => {
+      const h = Array.from(document.querySelectorAll('.accordion-header'))
+        .find((x) => x.textContent.includes('Cell Tracker'));
+      h.click();
+      return { open: h.nextElementSibling.style.display === 'flex', aria: h.getAttribute('aria-expanded') };
+    });
+    t.soft(mouse.open === true && mouse.aria === 'true', 'clicking keeps aria-expanded in step');
+
+    const meta = await page.evaluate(() => document.querySelector('meta[name=viewport]').content);
+    t.soft(!/user-scalable\s*=\s*no|maximum-scale/.test(meta), 'pinch-zoom is not blocked', meta);
+  });
+
+  // On a phone: comfortable targets, and no row running off the edge.
+  await withApp(base, PHONE, async (page) => {
+    await page.waitForTimeout(400);
+    const v = await page.evaluate(() => {
+      const hs = Array.from(document.querySelectorAll('.actions-grid button'))
+        .map((b) => Math.round(b.getBoundingClientRect().height)).filter((h) => h > 0);
+      const roster = document.querySelector('.add-form.roster');
+      roster.closest('.accordion-content').style.display = 'flex';
+      const so = document.getElementById('newSO');
+      so.value = '2604517';
+      return {
+        minBtn: Math.min(...hs),
+        rowOverflows: roster.scrollWidth > roster.clientWidth,
+        soClipped: so.scrollWidth > so.clientWidth,
+        pageSideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+    t.soft(v.minBtn >= 44, 'quick-action buttons are thumb-sized on touch', `smallest ${v.minBtn}px`);
+    t.soft(!v.rowOverflows, 'the add-inmate row fits on a phone');
+    t.soft(!v.soClipped, 'a seven-digit SO number is not clipped');
+    t.soft(!v.pageSideways, 'the page does not scroll sideways');
+  });
+
+  // Desktop keeps its compact layout -- a mouse never matches pointer:coarse.
+  await withApp(base, { viewport: { width: 1400, height: 950 } }, async (page) => {
+    await page.waitForTimeout(300);
+    const h = await page.evaluate(() => Math.round(
+      document.querySelector('.actions-grid button').getBoundingClientRect().height));
+    t.soft(h < 44, 'desktop buttons stay compact', `${h}px`);
+  });
+};
