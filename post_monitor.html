@@ -221,7 +221,18 @@
   @media (max-width: 620px) { .add-form.dirmail { grid-template-columns: 1fr 90px auto; }
     .add-form.dirmail #newEmail { grid-column: 1 / -1; } }
   .add-form.visit { grid-template-columns: 1fr 110px auto; }
-  .add-form.roster { grid-template-columns: 50px 1fr 70px 85px auto; }
+  .add-form.roster { grid-template-columns: 50px minmax(0, 1fr) 70px 85px auto; }
+  /* Five fields don't fit a phone: at 390px the row ran ~100px past its own box, so the tag
+     select and the Add button sat off the edge. Cell + name keep the top line, the rest share
+     the next one. */
+  @media (max-width: 620px) {
+    /* 72px, not 60: the narrow column carries the SO number as well as the cell, and a
+       seven-digit SO clipped at 60. */
+    .add-form.roster { grid-template-columns: 72px minmax(0, 1fr); }
+    .add-form.roster #newSO { grid-column: 1 / 2; }
+    .add-form.roster #newStatus { grid-column: 2 / 3; }
+    .add-form.roster button { grid-column: 1 / -1; }
+  }
   .add-form.cell { grid-template-columns: 1fr 1fr auto; }
   .add-form.manual { grid-template-columns: 85px 85px 1fr auto; }
   .add-form input, .add-form select { background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 6px; border-radius: 4px; font-size: 11px; }
@@ -332,6 +343,9 @@
   .log-title-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
   .log-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
   .util-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .backup-row { border: 1px solid var(--panel-edge); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .backup-row-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  .backup-row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
   .util-link { background: none; border: none; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; padding: 0; }
   .excel-btn { color: var(--ok); }
   .backup-btn { color: var(--info); }
@@ -873,6 +887,9 @@
       <span id="settingsArrow">▶</span>
     </div>
     <div class="accordion-content" id="settingsContent">
+      <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
+           this is the first thing to ask for, and the footer is a long scroll away. -->
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.115 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -998,12 +1015,25 @@
       <div class="log-title">Shift Activity History</div>
       <div class="util-row">
         <button class="util-link excel-btn" id="exportBtn">📊 Export CSV</button>
-        <button class="util-link backup-btn" onclick="exportFullBackup()" title="Download complete app memory state">💾 Backup</button>
         <button class="util-link backup-btn" id="handoffSaveBtn" style="display:none;" onclick="saveHandoff(false)" title="Save shift state to the shared folder for the next deputy">🔁 Save Handoff</button>
-        <button class="util-link restore-btn" onclick="importFullBackup()" title="Restore app state from backup file">📂 Restore</button>
-        <button class="util-link backup-btn" onclick="importMergeBackup()" title="Add rounds and movements recorded on another device -- keeps everything already here">🔗 Merge Device</button>
         <button class="util-link clear-btn" id="clearBtn">Reset Shift</button>
         <button class="util-link clear-btn" onclick="factoryReset()" title="Wipe everything and start over as a brand-new install">🧹 Start Fresh</button>
+      </div>
+    </div>
+    <!-- Backup, restore and merge were three icon buttons in the row above, sitting between
+         Export CSV and Reset Shift with nothing to say which one keeps your work and which
+         one replaces it. Same three actions, named, with the difference written down. -->
+    <div class="backup-row">
+      <div class="backup-row-title">Backup &amp; restore</div>
+      <div class="backup-row-btns">
+        <button class="util-link backup-btn" onclick="exportFullBackup()">💾 Save a backup file</button>
+        <button class="util-link restore-btn" onclick="importFullBackup()">📂 Restore from a backup</button>
+        <button class="util-link backup-btn" onclick="importMergeBackup()">🔗 Add work from another device</button>
+      </div>
+      <div class="log-empty" style="font-style:normal; margin:0;">
+        <b>Restore</b> replaces everything in the app with the file. <b>Add work from another device</b>
+        keeps what's here and adds the rounds and movements from the file -- that's the one for
+        rounds kept on a phone during an outage.
       </div>
     </div>
     <div class="log-list" id="logList">
@@ -1015,7 +1045,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.114</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.115</div>
 
 </div>
 
