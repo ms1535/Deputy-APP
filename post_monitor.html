@@ -367,6 +367,23 @@
   .util-row { display: flex; gap: 8px; flex-wrap: wrap; }
   /* Housekeeping that belongs to a panel but must not compete with what's live in it --
      ruled off at the bottom, no colour of its own. */
+  /* Asks: what somebody wanted that you can't do this second. Sized to disappear -- it is a
+     reminder, not a section, and the deputy has already said the screen is busy enough. */
+  .asks-box { background: var(--panel); border: 1px solid var(--info); border-radius: 10px; padding: 8px 10px; }
+  .asks-head { display: flex; align-items: center; gap: 8px; font-size: 9px; font-weight: 700;
+    letter-spacing: 0.08em; text-transform: uppercase; color: var(--info); margin-bottom: 6px; }
+  .asks-head span { flex: 1; }
+  .ask-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--panel-edge); }
+  .ask-row:first-child { border-top: none; }
+  .ask-text { flex: 1; min-width: 0; font-size: 11px; line-height: 1.35; color: var(--text); }
+  .ask-cell { font-family: 'JetBrains Mono', monospace; font-weight: 800; color: var(--info); }
+  .ask-age { font-size: 9px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
+  /* It has been sat there a while. The whole point of the thing is that forgetting is the
+     failure mode, so waiting gets louder rather than quieter. */
+  .ask-row.stale .ask-age { color: var(--warn); font-weight: 700; }
+  .ask-row.old .ask-age { color: var(--over); font-weight: 700; }
+  .asks-box.has-old { border-color: var(--over); }
+
   .panel-footnote { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--panel-edge); }
   .panel-footnote-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin-bottom: 5px; }
   .backup-row { border: 1px solid var(--panel-edge); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -558,6 +575,17 @@
       </div>
     </div>
     <button class="action-btn" id="masterBtn">Start First Round</button>
+    <!-- Directly under the button you press to get up, because that is the one moment you are
+         guaranteed to be looking at this corner of the screen and the one moment the list is
+         actually useful. Not a panel and not an accordion -- it isn't there at all until
+         somebody has asked for something. -->
+    <div class="asks-box" id="asksBox" style="display:none;">
+      <div class="asks-head">
+        <span id="asksTitle">TAKE ON YOUR NEXT ROUND</span>
+        <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="addAsk()">+ Add</button>
+      </div>
+      <div id="asksList"></div>
+    </div>
   </div>
 
   <div class="profile-panel sidebar-col">
@@ -920,7 +948,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.119 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.120 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1078,6 +1106,9 @@
     <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
     <button class="quick-btn" id="btnLockdown" onclick="handleLockdownClick()" style="grid-column: span 3; background:var(--over-dim); color:var(--over); border-color:var(--over);">🔒 Lock Down Early (with reason)</button>
+    <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
+         somewhere that's always there. -->
+    <button class="quick-btn" id="btnAsk" onclick="addAsk()" style="grid-column: span 3;">📝 Someone Asked For Something</button>
   </div>
 
 
@@ -1135,7 +1166,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.119</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.120</div>
 
 </div>
 
@@ -3925,6 +3956,89 @@
   }
 
 
+  // ---- What somebody asked for ------------------------------------------------------------
+  // Somebody catches you at the door wanting a grievance form, or to see medical, or their
+  // property. You can't do it standing there and you'll get it on the next round -- and then
+  // the phone goes, and it's gone. A notepad doesn't fix that, because a notepad is another
+  // thing to remember to read. This sits under the round button instead: the one place you
+  // are certainly looking at the moment you get up, which is the moment it matters.
+  const ASK_STALE_MINS = 45;
+  const ASK_OLD_MINS = 90;
+  let asks = [];
+
+  function loadAsks() {
+    const saved = storageGet('jail_asks');
+    if (saved) { try { asks = JSON.parse(saved) || []; } catch (e) { asks = []; } }
+  }
+  function saveAsks() { storageSet('jail_asks', JSON.stringify(asks)); }
+
+  // One line, typed the way you'd say it: "1C grievance form". A leading cell is pulled out so
+  // the row can lead with it; anything that isn't a cell is kept as-is rather than argued with,
+  // because a note you had to fight to enter is a note you write on your hand instead.
+  function splitAsk(text) {
+    const raw = String(text || '').trim();
+    const m = raw.match(/^(\S+)\s+(.*)$/);
+    if (m) {
+      const cell = normalizeCellId(m[1]);
+      if (currentRoster.some(r => r.cell === cell)) return { cell, what: m[2].trim() };
+      if (/^\d{1,2}[A-Za-z]$/.test(m[1])) return { cell, what: m[2].trim() };
+    }
+    return { cell: '', what: raw };
+  }
+
+  window.addAsk = async function() {
+    const text = await appPrompt(
+      'What do they want, and who?\n\nType it how you\'d say it -- "1C grievance form", "2A wants to see medical".',
+      '', 'Take On Next Round');
+    if (text === null || !String(text).trim()) return;
+    const { cell, what } = splitAsk(text);
+    if (!what) return;
+    asks.push({ id: Date.now() + Math.random(), cell, what, atMs: Date.now() });
+    saveAsks();
+    log.push({ type: 'event', time: new Date(),
+      text: `REQUEST TAKEN: ${cell ? cell + ' -- ' : ''}${what}` });
+    renderAsks();
+    renderLog(); saveState();
+  };
+
+  window.doneAsk = function(id) {
+    const row = asks.find(a => a.id === id);
+    if (!row) return;
+    asks = asks.filter(a => a.id !== id);
+    saveAsks();
+    const mins = Math.floor((Date.now() - row.atMs) / 60000);
+    log.push({ type: 'event', time: new Date(),
+      text: `REQUEST SORTED: ${row.cell ? row.cell + ' -- ' : ''}${row.what}` +
+            (mins >= ASK_STALE_MINS ? ` (waited ${mins < 60 ? mins + ' min' : Math.floor(mins/60) + 'h ' + (mins%60) + 'm'})` : '') });
+    renderAsks();
+    renderLog(); saveState();
+  };
+
+  function renderAsks() {
+    const box = document.getElementById('asksBox');
+    const list = document.getElementById('asksList');
+    if (!box || !list) return;
+    if (!asks.length) { box.style.display = 'none'; setListHTML(list, ''); return; }
+    box.style.display = 'block';
+    const now = Date.now();
+    let anyOld = false;
+    const html = asks.map(a => {
+      const mins = Math.floor((now - a.atMs) / 60000);
+      const old = mins >= ASK_OLD_MINS, stale = mins >= ASK_STALE_MINS;
+      if (old) anyOld = true;
+      const age = mins < 1 ? 'just now' : (mins < 60 ? mins + 'm ago' : Math.floor(mins/60) + 'h ' + (mins%60) + 'm ago');
+      return `<div class="ask-row ${old ? 'old' : (stale ? 'stale' : '')}">
+        <div class="ask-text">${a.cell ? `<span class="ask-cell">${escapeHTML(a.cell)}</span> ` : ''}${escapeHTML(a.what)}
+          <span class="ask-age">${age}</span></div>
+        <button class="quick-btn" style="width:auto; padding:3px 9px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="doneAsk(${a.id})">DONE</button>
+      </div>`;
+    }).join('');
+    setListHTML(list, html);
+    box.classList.toggle('has-old', anyOld);
+    const t = document.getElementById('asksTitle');
+    if (t) t.textContent = asks.length === 1 ? 'TAKE ON YOUR NEXT ROUND' : `TAKE ON YOUR NEXT ROUND (${asks.length})`;
+  }
+
   // ---- Early lockdown --------------------------------------------------------------------
   // Locking a man down before the unit's normal lockdown time is a thing that gets asked about
   // later -- by the next shift, by a supervisor, sometimes by a grievance -- and "I think it
@@ -4247,6 +4361,7 @@
     closeCleanOut();
     renderCleanTracker();
     renderSharpsTracker();
+    renderAsks();
     renderLog(); saveState();
   }
 
@@ -5167,6 +5282,8 @@
     // Anything already tracked against the old cell has to follow the inmate.
     if (recRoundLog[fromCell]) { recRoundLog[toCell] = recRoundLog[fromCell]; delete recRoundLog[fromCell]; saveRecRoundLog(); }
     if (lockdowns[fromCell]) { lockdowns[toCell] = lockdowns[fromCell]; delete lockdowns[fromCell]; saveLockdowns(); }
+    asks.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
+    saveAsks();
     activeSharps.forEach(sp => { if (sp.cell === fromCell) sp.cell = toCell; });
     saveSharpsData();
     activeRec.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
@@ -8837,6 +8954,7 @@
     if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
     if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
     
+    renderAsks();
     updateShiftEndAlert();
     updateRoundsRemaining();
     updateHeldNote();
@@ -9377,6 +9495,7 @@
     loadCleanData();
     loadSharpsData();
     loadLockdowns();
+    loadAsks();
     loadDrawer();
     loadMedPass();
     loadBoardFix();
@@ -9396,6 +9515,7 @@
     renderRecTracker();
     renderCleanTracker();
     renderSharpsTracker();
+    renderAsks();
     renderOfflineCells();
     populateVisitDropdown();
     renderActiveEscorts();
