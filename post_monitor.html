@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- No maximum-scale/user-scalable=no: blocking pinch-zoom buys a slightly tidier phone
+     layout and costs anyone who needs to zoom in to read a cell number. -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Corrections Post Monitor</title>
 <style>
   /* Fonts bundled as data URIs -- the app makes no network requests at all,
@@ -84,7 +86,16 @@
     color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  
+
+  /* Keyboard users get to see where they are. */
+  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+  /* Touch only -- a mouse never matches pointer:coarse, so the desktop layout stays compact
+     while a thumb on the phone gets something it can actually hit. */
+  @media (pointer: coarse) {
+    button, select, input[type="button"], input[type="submit"] { min-height: 44px; }
+    .accordion-header { min-height: 48px; }
+  }
+
   html, body {
     margin: 0; padding: 0;
     background: var(--bg);
@@ -173,6 +184,22 @@
   .held-note button { margin-top: 6px; }
   .clock.pulse { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.6; } }
+
+  /* Reduced motion, without turning the alarm off. The usual way to honour this preference is
+     to blanket-disable every animation -- which here would kill the overdue cue outright,
+     because both alert styles ARE animations. They would freeze on their first frame and
+     nobody would find out until a round went late. So the decorative movement stops, and the
+     two alarms become a static, unmissable red instead. The strobe especially: a 0.4s
+     full-field red/white flash is the exact pattern this preference exists to ask for less of. */
+  @media (prefers-reduced-motion: reduce) {
+    .clock.pulse, .visit-item.over, .rec-item.over { animation: none; }
+    .clock-panel.overdue-glow {
+      animation: none;
+      border-color: var(--over);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 45px 12px rgba(217,83,79,0.55);
+    }
+    body.flash-bg { animation: none; background-color: #cc0000; }
+  }
   .sub { margin-top: 8px; font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
 
   .profile-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -988,7 +1015,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.113</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.114</div>
 
 </div>
 
@@ -2521,6 +2548,23 @@
       if (contentId === 'supplyContent') renderSupply();
       if (contentId === 'violationContent') renderViolationPanel();
     }
+    const header = arrow.closest('.accordion-header');
+    if (header) header.setAttribute('aria-expanded', content.style.display === 'flex' ? 'true' : 'false');
+  }
+
+  // The section headers are divs with an onclick, so a keyboard could never open a panel and
+  // a screen reader had nothing to announce. Wired up here rather than on 14 pieces of markup.
+  function initAccordionAccessibility() {
+    document.querySelectorAll('.accordion-header').forEach(header => {
+      const content = header.nextElementSibling;
+      header.setAttribute('role', 'button');
+      header.setAttribute('tabindex', '0');
+      header.setAttribute('aria-expanded', content && content.style.display === 'flex' ? 'true' : 'false');
+      if (content && content.id) header.setAttribute('aria-controls', content.id);
+      header.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); header.click(); }
+      });
+    });
   }
 
   // ==========================================
@@ -8950,6 +8994,7 @@
     loadBoardFix();
     loadPassdown();
     initWakeLock();
+    initAccordionAccessibility();
     showPhoneModeIfNeeded();   // may show the incoming note, so it isn't awaited into the boot path
     // Anyone still out from an earlier day needs their line back on today's sheet.
     reseedEscortRows();
