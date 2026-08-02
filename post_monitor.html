@@ -618,12 +618,21 @@
       </div>
       <div class="sup-head" style="grid-template-columns:1fr;" id="recGroupLabel"><span>Out for Rec</span></div>
       <div class="list-container" id="recListContainer"></div>
+      <!-- Above cleaning supplies on purpose: a mop bucket left in a cell is a nuisance, a
+           razor left in a cell is an incident report. -->
+      <div id="sharpsGroup" style="display:none; margin-top:8px;">
+        <div class="sup-head" style="grid-template-columns:1fr;"><span>⚠ Razors / Clippers Signed Out</span></div>
+        <div class="list-container" id="sharpsList"></div>
+      </div>
       <div id="cleanGroup" style="display:none; margin-top:8px;">
         <div class="sup-head" style="grid-template-columns:1fr;"><span>Cleaning Supplies Out</span></div>
         <div class="list-container" id="cleanList"></div>
       </div>
       <div style="display:flex; gap:6px; margin-top:6px;">
+        <button class="quick-btn" style="flex:1; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);" onclick="openSharpsOut()">🪒 Razor / Clippers Out</button>
         <button class="quick-btn" style="flex:1;" onclick="openCleanOut()">🧹 Cleaning Supplies Out</button>
+      </div>
+      <div style="display:flex; gap:6px; margin-top:6px;">
         <button class="quick-btn" style="flex:1;" onclick="openMedPass()">💊 Med Pass</button>
       </div>
     </div>
@@ -670,6 +679,26 @@
       <div class="cs-actions">
         <button class="modal-btn" onclick="closeShiftStart()">Cancel</button>
         <button class="modal-btn primary" onclick="submitShiftStart()">Log Start of Shift</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cs-overlay" id="sharpsOverlay">
+    <div class="cs-box">
+      <div class="cs-title">🪒 Razor / Clippers Out</div>
+      <div class="cs-field">
+        <label>Cell or inmate</label>
+        <input type="text" id="sharpsWho" placeholder="Cell, or any part of their name">
+      </div>
+      <div class="cs-field">
+        <label>What they're taking</label>
+        <div class="vio-check" id="sharpsItems"></div>
+      </div>
+      <div class="vio-alert" id="sharpsWarn" style="display:none;"></div>
+      <div class="vio-note">It stays on the tracker until you check it back in. Sign out one inmate at a time -- a razor is counted against a name, not a cell.</div>
+      <div class="cs-actions">
+        <button class="modal-btn" onclick="closeSharpsOut()">Cancel</button>
+        <button class="modal-btn primary" onclick="submitSharpsOut()">Sign It Out</button>
       </div>
     </div>
   </div>
@@ -904,7 +933,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.116 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.117 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1003,6 +1032,7 @@
     <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" style="grid-column: span 3;">📋 Post Inventory (SHR-CC-136)</button>
     <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
+    <button class="quick-btn" id="btnLockdown" onclick="handleLockdownClick()" style="grid-column: span 3; background:var(--over-dim); color:var(--over); border-color:var(--over);">🔒 Lock Down Early (with reason)</button>
   </div>
 
 
@@ -1060,7 +1090,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.116</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.117</div>
 
 </div>
 
@@ -2379,6 +2409,19 @@
       if (!silent) await appAlert("You're viewing this post, not running it. Take over first if you mean to save.");
       return false;
     }
+    // Handing the post over is the last moment anybody is going to look. Only on the deliberate
+    // press -- the autosave runs on a timer and must never sit waiting on a dialog.
+    if (!silent && activeSharps.length) {
+      const lines = activeSharps.map(s => `  ${s.item} -- ${s.name} (${s.cell})`).join('\n');
+      const ok = await appConfirm(
+        `${activeSharps.length === 1 ? 'A razor or clippers has' : activeSharps.length + ' items have'} not come back:\n\n${lines}\n\n` +
+        `Go and collect ${activeSharps.length === 1 ? 'it' : 'them'} before you hand the post over.\n\n` +
+        `Save the handoff anyway?`, 'Still Signed Out', true);
+      if (!ok) return false;
+      log.push({ type: 'event', time: new Date(),
+        text: `HANDOFF SAVED WITH ITEMS STILL SIGNED OUT: ${activeSharps.map(s => `${s.item} (${s.cell})`).join(', ')}` });
+      renderLog();
+    }
     if (!handoffDirHandle) return false;
     if (!(await handoffPermission(handoffDirHandle, true))) return false;
     try {
@@ -3506,8 +3549,10 @@
     // Real sheet convention: the qualifier keyword itself is appended to the name text
     // (e.g. "ZERVIS, M (WORKS) (SP)"), and Excel's own conditional formatting -- not a
     // static color -- watches for those keywords. Order matches the real examples.
-    const KEYWORD_TEXT = { WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)', PC: '(PC)' };
-    const KEYWORD_ORDER = ['WM', '2DM', 'NR', 'DIET', 'SP', 'PC'];
+    const KEYWORD_TEXT = { LOCK: '(LOCKDOWN)', WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)', PC: '(PC)' };
+    // Lockdown leads: it is the thing the next shift has to know before anything else on the
+    // row. It isn't a roster tag -- it's kept per cell -- so it is folded in below.
+    const KEYWORD_ORDER = ['LOCK', 'WM', '2DM', 'NR', 'DIET', 'SP', 'PC'];
 
     // Returns a plain string when the inmate has no tags, or an ExcelJS rich-text value
     // (name normal weight, tag keywords bold) when they do -- the underlying text is the
@@ -3530,7 +3575,8 @@
       // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
       // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
       const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
-      podMap[pod][letter] = { so, name: nameCellValue(r.name, r.tags) };
+      const marks = lockdowns[r.cell] ? ['LOCK'].concat(r.tags || []) : r.tags;
+      podMap[pod][letter] = { so, name: nameCellValue(r.name, marks) };
     });
 
     // Cells marked down for maintenance in the Cell Tracker show as CLOSED so the
@@ -3784,26 +3830,232 @@
   window.editRecTime = async function(index) {
     const target = activeRec[index];
     if(!target) return;
-    const timeVal = await appPrompt(`Enter actual out-time for ${target.name} (HH:MM in 24h format):`);
-    if(timeVal) {
-        const now = new Date();
-        const [hh, mm] = timeVal.split(':').map(Number);
-        if(!isNaN(hh) && !isNaN(mm)) {
-            const d = new Date(now);
-            d.setHours(hh, mm, 0, 0);
-            if(d.getTime() > now.getTime()) d.setDate(d.getDate() - 1);
-            target.startTime = d.getTime();
-            saveRecData();
-            renderRecTracker();
-            log.push({ type: 'event', text: `REC START-TIME EDITED: ${target.name} (${target.cell}) adjusted to ${timeVal}`, time: new Date() });
-            renderLog();
-            saveState();
-        } else {
-            await appAlert("Invalid format. Please use standard military time (e.g., 14:30).");
-        }
+    // Nobody writes the colon. This used to split on ":" and take the halves, so "0750" --
+    // which is how the time gets written on every other piece of paper on the post -- parsed
+    // as hour 750 and was thrown out, and "99:99" was accepted and rolled over into the wrong
+    // day. parseTimeToPast is the same reader the escort times use: 0750, 750, 07:50 and 7:50
+    // all mean the same thing, out-of-range is refused, and a time later than the clock is
+    // read as yesterday, which is what CCO needs after midnight.
+    const timeVal = await appPrompt(`Enter actual out-time for ${target.name} (0750, 750, 07:50 or 7:50):`);
+    if (timeVal === null || String(timeVal).trim() === '') return;
+    const d = parseTimeToPast(timeVal);
+    if (!d) {
+      await appAlert('That isn\'t a time the sheet can use. Enter it as 0750, 750, 07:50 or 7:50 -- 24-hour, so half two in the afternoon is 1430.');
+      return;
     }
+    target.startTime = d.getTime();
+    saveRecData();
+    // The rec sheet keeps its own out-time, written when they went out. Correcting the tracker
+    // and leaving the sheet alone meant the printed sheet still carried the wrong time -- and
+    // the sheet is the part that gets handed in.
+    if (recRoundLog[target.cell]) {
+      recRoundLog[target.cell].timeOut = fmtHHMM(d);
+      saveRecRoundLog();
+    }
+    renderRecTracker();
+    log.push({ type: 'event', text: `REC START-TIME EDITED: ${target.name} (${target.cell}) adjusted to ${fmtHHMM(d)}`, time: new Date() });
+    renderLog();
+    saveState();
   }
 
+
+  // ---- Early lockdown --------------------------------------------------------------------
+  // Locking a man down before the unit's normal lockdown time is a thing that gets asked about
+  // later -- by the next shift, by a supervisor, sometimes by a grievance -- and "I think it
+  // was around two" is not an answer. Kept per cell rather than on the roster row, so it
+  // survives a roster re-import, and carried on the handoff like everything else.
+  const LOCKDOWN_REASONS = [
+    'Pending investigation',
+    'Disciplinary -- pending hearing',
+    'Physical altercation',
+    'Refusing orders / failure to comply',
+    'Disruptive behavior',
+    'Threatening staff or another inmate',
+    'Medical / mental health observation',
+    'Protective custody -- pending move',
+    'Per shift supervisor',
+    'At his own request',
+  ];
+  let lockdowns = {};
+
+  function loadLockdowns() {
+    const saved = storageGet('jail_lockdowns');
+    if (saved) { try { lockdowns = JSON.parse(saved) || {}; } catch (e) { lockdowns = {}; } }
+  }
+  function saveLockdowns() { storageSet('jail_lockdowns', JSON.stringify(lockdowns)); }
+
+  window.handleLockdownClick = async function() {
+    const typed = await appPrompt('Who is being locked down? (cell, or any part of their name)', '', 'Lock Down');
+    if (typed === null || !typed.trim()) return;
+    const hit = await pickRosterInmate(typed);
+    if (hit.cancelled) return;
+    if (hit.none) { await appAlert(`Nobody on the roster matches "${typed.trim()}".`); return; }
+    const inmate = hit.inmate;
+
+    if (lockdowns[inmate.cell]) {
+      await appAlert(`${inmate.name} (${inmate.cell}) is already locked down -- ${lockdowns[inmate.cell].reason}.\n\nUse LIFT on their roster row to end it.`);
+      return;
+    }
+
+    const reason = await appSelect(`Why is ${inmate.name} (${inmate.cell}) being locked down early?`,
+      LOCKDOWN_REASONS.map(r => ({ value: r, label: r })).concat([{ value: '__other', label: 'Something else…' }]),
+      'Lock Down');
+    if (reason === null) return;
+    let finalReason = reason;
+    if (reason === '__other') {
+      const typedReason = await appPrompt('Reason for the lockdown:', '', 'Lock Down');
+      if (typedReason === null || !typedReason.trim()) return;
+      finalReason = typedReason.trim();
+    }
+
+    const now = new Date();
+    lockdowns[inmate.cell] = {
+      name: inmate.name, reason: finalReason, sinceMs: now.getTime(),
+      by: officerInput.value || 'Unknown',
+    };
+    saveLockdowns();
+    log.push({ type: 'event', time: now,
+      text: `LOCKED DOWN EARLY: ${inmate.name} (${inmate.cell}) -- ${finalReason}` });
+    renderRoster(document.getElementById('rosterSearch').value);
+    renderLog(); saveState();
+    // The supervisor hears about it either way; this is a nudge, not a workflow.
+    await appAlert(`${inmate.name} (${inmate.cell}) is down as locked down at ${fmtTime(now)}.\n\n${finalReason}\n\nIt shows on the roster and goes to the next shift with the handoff. Tell your supervisor if you haven't.`, 'Locked Down');
+  }
+
+  window.liftLockdownAt = async function(index) {
+    const r = currentRoster[index];
+    if (!r) return;
+    const entry = lockdowns[r.cell];
+    if (!entry) return;
+    if (!(await appConfirm(`Let ${r.name} (${r.cell}) back out?\n\nLocked down since ${fmtTime(new Date(entry.sinceMs))} -- ${entry.reason}.`, 'Lift Lockdown'))) return;
+    const mins = Math.floor((Date.now() - entry.sinceMs) / 60000);
+    const held = mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+    delete lockdowns[r.cell];
+    saveLockdowns();
+    log.push({ type: 'event', time: new Date(),
+      text: `LOCKDOWN LIFTED: ${r.name} (${r.cell}) -- was down ${held} for ${entry.reason}` });
+    renderRoster(document.getElementById('rosterSearch').value);
+    renderLog(); saveState();
+  }
+
+  // ---- Razors and nail clippers ----------------------------------------------------------
+  // Same shape as the cleaning supplies tracker and a different kind of problem. A mop bucket
+  // that stays in a cell is a nuisance; a razor that stays in a cell is a weapon and an
+  // incident report, and nobody finds out until it turns up. So: one row per item per name,
+  // it goes red fast, the count of what's still out is on the panel header, and the app will
+  // not let the post be handed over with one unaccounted for without being told so in writing.
+  const SHARPS_ITEMS = ['Razor', 'Nail clippers'];
+  const SHARPS_LATE_MINS = 15;
+  let activeSharps = [];
+
+  function loadSharpsData() {
+    const saved = storageGet('jail_active_sharps');
+    if (saved) { try { activeSharps = JSON.parse(saved) || []; } catch (e) { activeSharps = []; } }
+  }
+  function saveSharpsData() { storageSet('jail_active_sharps', JSON.stringify(activeSharps)); }
+
+  window.openSharpsOut = function() {
+    document.getElementById('sharpsWho').value = '';
+    document.getElementById('sharpsWarn').style.display = 'none';
+    document.getElementById('sharpsItems').innerHTML = SHARPS_ITEMS.map((it, i) =>
+      `<label class="vio-cb"><input type="checkbox" id="sharpsItem${i}"> ${escapeHTML(it)}</label>`).join('');
+    document.getElementById('sharpsOverlay').classList.add('open');
+  }
+  window.closeSharpsOut = function() {
+    document.getElementById('sharpsOverlay').classList.remove('open');
+  }
+
+  function sharpsPicked() {
+    return SHARPS_ITEMS.filter((it, i) => {
+      const cb = document.getElementById('sharpsItem' + i);
+      return cb && cb.checked;
+    });
+  }
+
+  window.submitSharpsOut = async function() {
+    const picked = sharpsPicked();
+    if (!picked.length) { await appAlert('Tick the razor, the clippers, or both.'); return; }
+    const typed = document.getElementById('sharpsWho').value;
+    if (!typed.trim()) { await appAlert('Which cell or inmate?'); return; }
+    const hit = await pickRosterInmate(typed);
+    if (hit.cancelled) return;
+    if (hit.none) {
+      // Deliberately stricter than the cleaning tracker: a razor is signed out against a
+      // person, and if the roster doesn't know them the roster is what needs fixing first.
+      await appAlert(`Nobody on the roster matches "${typed.trim()}".\n\nA razor has to be signed out against a name that's on the count. Add them to the roster first, or check the cell.`);
+      return;
+    }
+    const inmate = hit.inmate;
+
+    // The NO RAZOR tag exists for exactly this moment. It is the one thing on the roster that
+    // is there to stop something happening rather than to describe it, so it gets a stop --
+    // and if the deputy overrides it anyway, that decision goes in the log by name.
+    if (picked.includes('Razor') && (inmate.tags || []).includes('NR')) {
+      const ok = await appConfirm(
+        `${inmate.name} (${inmate.cell}) is flagged NO RAZOR.\n\n` +
+        `Do not hand over a razor unless a supervisor has cleared it and the flag is out of date.\n\n` +
+        `Sign one out anyway?`, 'NO RAZOR FLAG', true);
+      if (!ok) {
+        if (picked.length === 1) return;      // razor was the only thing -- nothing to do
+        picked.splice(picked.indexOf('Razor'), 1);
+      } else {
+        log.push({ type: 'event', time: new Date(),
+          text: `NO RAZOR FLAG OVERRIDDEN: razor signed out to ${inmate.name} (${inmate.cell})` });
+      }
+    }
+
+    const now = Date.now();
+    picked.forEach(item => {
+      // Already holding one? Don't open a second row -- that turns one razor into two on the
+      // count, and the count is the whole point.
+      if (activeSharps.some(s => s.cell === inmate.cell && s.name === inmate.name && s.item === item)) return;
+      activeSharps.push({ id: now + Math.random(), cell: inmate.cell, name: inmate.name, item, outMs: now });
+    });
+    saveSharpsData();
+    log.push({ type: 'event', time: new Date(),
+      text: `${picked.join(' + ').toUpperCase()} SIGNED OUT: ${inmate.name} (${inmate.cell})` });
+    closeSharpsOut();
+    renderSharpsTracker();
+    renderRoster(document.getElementById('rosterSearch').value);
+    renderLog(); saveState();
+  }
+
+  window.returnSharp = async function(id) {
+    const row = activeSharps.find(s => s.id === id);
+    if (!row) return;
+    const mins = Math.floor((Date.now() - row.outMs) / 60000);
+    activeSharps = activeSharps.filter(s => s.id !== id);
+    saveSharpsData();
+    log.push({ type: 'event', time: new Date(),
+      text: `${row.item.toUpperCase()} RETURNED AND ACCOUNTED FOR: ${row.name} (${row.cell}) -- out ${mins} min` });
+    renderSharpsTracker();
+    renderRoster(document.getElementById('rosterSearch').value);
+    renderLog(); saveState();
+  }
+
+  function renderSharpsTracker() {
+    const list = document.getElementById('sharpsList');
+    const group = document.getElementById('sharpsGroup');
+    if (!list) return;
+    updateFloorOutSummary();
+    if (!activeSharps.length) { group.style.display = 'none'; setListHTML(list, ''); return; }
+    group.style.display = 'block';
+    const now = Date.now();
+    setListHTML(list, activeSharps.map(r => {
+      const mins = Math.floor((now - r.outMs) / 60000);
+      const late = mins >= SHARPS_LATE_MINS;
+      return `
+      <div class="item-row visit-item ${late ? 'over' : 'warn'}">
+        <div class="item-content">
+          <div class="title-text">${escapeHTML(r.item)} -- ${escapeHTML(r.name)} (${escapeHTML(r.cell)})</div>
+          <div class="visit-status">out ${mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm'}${late ? ' -- GO AND GET IT' : ''}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnSharp(${r.id})">BACK IN</button>
+        </div>
+      </div>`;
+    }).join(''));
+  }
 
   // ---- Cleaning supplies out ------------------------------------------------------------
   // A mop bucket and a broom go into a cell and come back when they come back. Nothing on
@@ -3928,6 +4180,7 @@
     }
     closeCleanOut();
     renderCleanTracker();
+    renderSharpsTracker();
     renderLog(); saveState();
   }
 
@@ -4662,6 +4915,20 @@
       if (ksList(r).length) {
           ksString = ` | K/S FROM: ${escapeHTML(ksList(r).map(k => k.name).join(', '))}`;
       }
+      // What they're holding, and whether they're locked down -- both belong on the row you
+      // are looking at when you're deciding what to do with somebody.
+      const holding = activeSharps.filter(s => s.cell === r.cell && s.name === r.name);
+      let sharpsString = '';
+      if (holding.length) {
+          sharpsString = ` | <span style="color:var(--over); font-weight:800;">HAS ${escapeHTML(holding.map(s => s.item.toUpperCase()).join(' + '))}</span>`;
+      }
+      const lock = lockdowns[r.cell];
+      let lockString = '';
+      if (lock) {
+          const mins = Math.floor((Date.now() - lock.sinceMs) / 60000);
+          const held = mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+          lockString = ` | <span style="color:var(--over); font-weight:800;">🔒 LOCKED DOWN ${escapeHTML(fmtHHMM(new Date(lock.sinceMs)))} (${held}) -- ${escapeHTML(lock.reason)}</span>`;
+      }
 
       // Out of the building beats any rec state -- you can't send a man to rec who
       // isn't here, and the roster was showing rec buttons for him as if you could.
@@ -4716,9 +4983,10 @@
                 </select>
             </div>
           </div>
-          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${medString}${ksString}${recStatusHtml}</div>
+          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${medString}${ksString}${sharpsString}${lockString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
+           ${lock ? `<button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="liftLockdownAt(${realIndex})" title="End the lockdown">LIFT</button>` : ''}
            ${actionsHtml}
            <button class="action-btn-small move" onclick="moveInmateAt(${realIndex})" title="Move to another cell">⇄</button>
            <button class="action-btn-small" onclick="deleteInmate(${realIndex})" title="Remove">🗑️</button>
@@ -4832,6 +5100,9 @@
 
     // Anything already tracked against the old cell has to follow the inmate.
     if (recRoundLog[fromCell]) { recRoundLog[toCell] = recRoundLog[fromCell]; delete recRoundLog[fromCell]; saveRecRoundLog(); }
+    if (lockdowns[fromCell]) { lockdowns[toCell] = lockdowns[fromCell]; delete lockdowns[fromCell]; saveLockdowns(); }
+    activeSharps.forEach(sp => { if (sp.cell === fromCell) sp.cell = toCell; });
+    saveSharpsData();
     activeRec.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
     saveRecData();
     activeEscorts.forEach(e => { if (e.cell === fromCell) e.cell = toCell; });
@@ -8453,7 +8724,10 @@
     const cleanRows = (typeof activeClean !== 'undefined' ? activeClean.length : 0);
     const cleanItems = (typeof activeClean !== 'undefined'
       ? activeClean.reduce((n, r) => n + r.items.length, 0) : 0);
+    const sharps = (typeof activeSharps !== 'undefined' ? activeSharps.length : 0);
     const parts = [];
+    // First in the line, because it is the one that has to be zero before anybody goes home.
+    if (sharps) parts.push('⚠ ' + sharps + ' RAZOR/CLIPPER' + (sharps === 1 ? '' : 'S') + ' OUT');
     if (away) parts.push(away + ' OUT OF UNIT');
     if (rec) parts.push(rec + ' REC');
     if (tablets) parts.push(tablets + ' TABLET' + (tablets === 1 ? '' : 'S'));
@@ -8495,7 +8769,7 @@
 
     updateVisitHeader();   // the badge is the whole point when the section is closed
     if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
-    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); }
+    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
     
     updateShiftEndAlert();
     updateRoundsRemaining();
@@ -9035,6 +9309,8 @@
     loadMovementLog();
     loadActiveEscorts();
     loadCleanData();
+    loadSharpsData();
+    loadLockdowns();
     loadMedPass();
     loadBoardFix();
     loadPassdown();
@@ -9052,6 +9328,7 @@
     filterRoster();
     renderRecTracker();
     renderCleanTracker();
+    renderSharpsTracker();
     renderOfflineCells();
     populateVisitDropdown();
     renderActiveEscorts();
