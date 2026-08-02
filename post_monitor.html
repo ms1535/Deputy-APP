@@ -988,7 +988,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.112</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.113</div>
 
 </div>
 
@@ -1555,6 +1555,48 @@
     return null;
   }
 
+  // Checking the file isn't enough. A restore is destructive by nature -- the old keys have
+  // to go before the new ones land, or two shifts sit in storage at once -- and the write
+  // that lands them can still fail on a browser whose storage is full. That failure used to
+  // leave neither the old workspace nor the new one. So the current contents are held in
+  // memory first, every write is checked, and one failure puts everything back exactly as it
+  // was. Returns the key that wouldn't fit, or null when the whole thing went in.
+  function replaceAppStorage(entries, extras) {
+    const previous = {};
+    appStorageKeys().forEach(k => { previous[k] = localStorage.getItem(k); });
+
+    const wipe = () => appStorageKeys().forEach(k => {
+      try { localStorage.removeItem(k); } catch (e) { /* nothing useful to do */ }
+    });
+    const writeAll = (pairs) => {
+      for (const [k, v] of pairs) {
+        if (v == null) continue;
+        try { localStorage.setItem(k, v); }
+        catch (e) { console.error('Restore write failed for ' + k, e); return k; }
+      }
+      return null;
+    };
+
+    wipe();
+    const failed = writeAll(entries.concat(Object.entries(extras || {})));
+    if (!failed) {
+      if (storageFull) { storageFull = false; updateStorageAlert(); }
+      return null;
+    }
+    // Put back what was here a moment ago. It fitted then, so it fits now.
+    wipe();
+    writeAll(Object.entries(previous));
+    storageFull = true;
+    updateStorageAlert();
+    return failed;
+  }
+
+  function outOfRoomMessage(what, key) {
+    return `There wasn't room in this browser's storage to finish ${what} -- it stopped at "${key}".`
+         + `\n\nNothing was changed. The app is exactly as it was, so keep working.`
+         + `\n\nTo make room: download a backup, then use RESET SHIFT to clear old activity history, and try again.`;
+  }
+
   function buildBackupPayload() {
     const data = {};
     appStorageKeys().forEach(k => { data[k] = storageGet(k); });
@@ -1729,8 +1771,8 @@
         }
         if (!(await appConfirm(`Restore ${entries.length} saved item(s) from this backup? Everything currently in the app will be replaced.`, "Restore", true))) return;
 
-        appStorageKeys().forEach(k => localStorage.removeItem(k));
-        entries.forEach(([k, v]) => { if (v != null) storageSet(k, v); });
+        const failedKey = replaceAppStorage(entries);
+        if (failedKey) { await appAlert(outOfRoomMessage('the restore', failedKey), 'Restore Stopped'); return; }
         await appAlert("Backup restored. Reloading workspace...");
         location.reload();
       } catch (err) {
@@ -2388,12 +2430,17 @@
       await appAlert(`That handoff file looks damaged -- ${problem}. Nothing has been changed. Keep working in this app and tell the last shift.`);
       return;
     }
-    const keep = storageGet('jail_instance_id');
-    appStorageKeys().forEach(k => localStorage.removeItem(k));
-    Object.entries(payload.data).forEach(([k, v]) => { if (v != null) storageSet(k, v); });
     // This browser's identity must survive, or it would claim the post as a stranger.
-    if (keep) storageSet('jail_instance_id', keep);
-    if (meta.savedAt) storageSet('jail_handoff_seen', meta.savedAt);
+    const extras = {};
+    const keep = storageGet('jail_instance_id');
+    if (keep) extras['jail_instance_id'] = keep;
+    if (meta.savedAt) extras['jail_handoff_seen'] = meta.savedAt;
+
+    const failedKey = replaceAppStorage(Object.entries(payload.data), extras);
+    if (failedKey) {
+      await appAlert(outOfRoomMessage('picking up the shift', failedKey), 'Handoff Stopped');
+      return;
+    }
     rotatePassdown(meta);
     location.reload();
   }
@@ -5912,6 +5959,22 @@
     storageSet('jail_timer_state_final', JSON.stringify(state));
   }
 
+  // Parsing cleanly is not the same as making sense. A saved state can come back with a
+  // round marked running and no start time, a log that isn't an array, or a date that isn't
+  // a date -- from a half-written save, a hand-edited file, or an older build. The ticker
+  // reads these every second, so one bad field threw on every tick and left a clock nobody
+  // could get back. Everything is coerced to something the rest of the app survives, and
+  // whatever can't be is dropped rather than carried.
+  function finiteOrNull(v) {
+    const n = Number(v);
+    return (v === null || v === undefined || v === '' || !Number.isFinite(n)) ? null : n;
+  }
+  function dateOrNull(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const d = (v instanceof Date) ? v : new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
   function loadState() {
     const savedWarn = storageGet('jail_timer_warning_val');
     if (savedWarn !== null) warningSelect.value = savedWarn;
@@ -5919,25 +5982,43 @@
     const saved = storageGet('jail_timer_state_final');
     if (!saved) return;
     try {
-      const state = JSON.parse(saved);
-      intervalMinutes = state.intervalMinutes || 52;
-      isOnRound = state.isOnRound || false;
-      deadline = state.deadline;
-      roundStartTime = state.roundStartTime ? new Date(state.roundStartTime) : null;
-      lastRoundCompleteTime = state.lastRoundCompleteTime ? new Date(state.lastRoundCompleteTime) : null;
-      heldOverShiftMs = state.heldOverShiftMs || null;
-      roundHasTrays = state.roundHasTrays || false;
-      roundHasMeds = state.roundHasMeds || false;
-      roundHasCount = state.roundHasCount || false;
-      
-      isTraysActive = state.isTraysActive || false;
-      isMedsActive = state.isMedsActive || false;
-      isCountActive = state.isCountActive || false;
-      traysAwaitingPickup = state.traysAwaitingPickup || false;
-      shiftStartRosterCount = (state.shiftStartRosterCount ?? null);
-      
-      log = state.log ? state.log.map(e => ({ ...e, time: new Date(e.time) })) : [];
-      
+      const parsed = JSON.parse(saved);
+      const state = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+
+      // The interval drives every deadline; the +/- buttons hold it to 1..240 and a restored
+      // one has to obey the same bounds or the countdown goes somewhere nobody can read.
+      const iv = finiteOrNull(state.intervalMinutes);
+      intervalMinutes = (iv === null) ? 52 : Math.min(240, Math.max(1, Math.round(iv)));
+
+      deadline = finiteOrNull(state.deadline);
+      roundStartTime = dateOrNull(state.roundStartTime);
+      lastRoundCompleteTime = dateOrNull(state.lastRoundCompleteTime);
+      heldOverShiftMs = finiteOrNull(state.heldOverShiftMs);
+
+      // A round can only be running if we know when it started. Without that the clock reads
+      // a null every second, which is the one state there is no button to get out of.
+      isOnRound = !!state.isOnRound && !!roundStartTime;
+
+      roundHasTrays = !!state.roundHasTrays;
+      roundHasMeds = !!state.roundHasMeds;
+      roundHasCount = !!state.roundHasCount;
+
+      isTraysActive = !!state.isTraysActive;
+      isMedsActive = !!state.isMedsActive;
+      isCountActive = !!state.isCountActive;
+      traysAwaitingPickup = !!state.traysAwaitingPickup;
+
+      const cnt = finiteOrNull(state.shiftStartRosterCount);
+      shiftStartRosterCount = (cnt === null || cnt < 0) ? null : Math.round(cnt);
+
+      // A log line without a usable time can't be placed on the shift, so it goes rather
+      // than sitting in the record as an entry nobody can date.
+      log = Array.isArray(state.log)
+        ? state.log
+            .filter(e => e && typeof e === 'object' && !Array.isArray(e) && dateOrNull(e.time))
+            .map(e => ({ ...e, time: dateOrNull(e.time) }))
+        : [];
+
       refreshActivityButtons();
 
     } catch(e) { console.error(e); }
@@ -6122,7 +6203,9 @@
           btn.style.background = "var(--warn)"; btn.style.color = "#000";
           log.push({ type: 'event', text: act.startLog, time: now });
           // Opening the round resets the round's activity flags, so mark this one after.
-          if (!isOnRound) document.getElementById('masterBtn').click();
+          // Called directly rather than through the button so it doesn't re-offer the post
+          // inventory in the middle of a tray pass -- and so it still runs synchronously.
+          if (!isOnRound) toggleRound({ skipInventoryPrompt: true });
           act.had = true;
       } else {
           act.active = false;
@@ -6132,7 +6215,7 @@
           // Only close the round once nothing else is still on the floor -- otherwise
           // finishing one activity would end the round and clear the others' buttons.
           if (isOnRound && !otherActivityStillRunning(type)) {
-            document.getElementById('masterBtn').click();
+            toggleRound({ skipInventoryPrompt: true });
           }
       }
       renderLog();
@@ -8405,14 +8488,26 @@
     }
   }
 
-  masterBtn.addEventListener('click', () => {
+  // Named rather than left inline on the listener so the trays/meds/count buttons can open a
+  // round without re-offering the inventory, and so the offer can be answered before the
+  // round is stamped instead of after.
+  async function toggleRound(opts) {
     initAudio();
-    // The inventory is done before the first round, so offer it there rather than relying
-    // on anyone remembering. Once per shift, and declining doesn't ask again.
-    if (!shiftIsUnderway() && storageGet('jail_inventory_done') !== todayKey() + '|' + invShiftLabel()) {
+    // The inventory is done at the desk before the first round, so offer it there rather than
+    // relying on anyone remembering. Once per shift, and declining doesn't ask again.
+    // Answered first: the old code fired this and carried straight on, so by the time anyone
+    // said "yes" the app already had them out on the floor, and the shift log said a round
+    // started at a minute they spent standing at the desk filling in a form.
+    if (!isOnRound && !(opts && opts.skipInventoryPrompt)
+        && !shiftIsUnderway()
+        && storageGet('jail_inventory_done') !== todayKey() + '|' + invShiftLabel()) {
       storageSet('jail_inventory_done', todayKey() + '|' + invShiftLabel());
-      appConfirm('Run the post inventory before this first round?', 'Post Inventory')
-        .then(yes => { if (yes) openPostInventory(); });
+      if (await appConfirm('Run the post inventory before this first round?', 'Post Inventory')) {
+        // They're staying at the desk to do it. The round starts when they press the button
+        // again on the way out, which is when it actually starts.
+        openPostInventory();
+        return;
+      }
     }
     const now = new Date();
     if (!isOnRound) {
@@ -8449,7 +8544,9 @@
     renderLog();
     startTicker();
     saveState();
-  });
+  }
+
+  masterBtn.addEventListener('click', () => { toggleRound(); });
 
   function csvField(value) {
     return `"${String(value).replace(/"/g, '""')}"`;
