@@ -21,6 +21,14 @@ exports.run = async (base, t) => {
         tab: hs.every((h) => h.getAttribute('tabindex') === '0'),
         expanded: hs.every((h) => h.hasAttribute('aria-expanded')),
         controls: hs.every((h) => h.hasAttribute('aria-controls')),
+        // The two directory panels put an always-visible search box between the header and
+        // the content, so anything walking to the panel by nextElementSibling lands on the
+        // input instead and aria-expanded sticks on "false".
+        controlsRealPanel: hs.every((h) => {
+          const id = h.getAttribute('aria-controls');
+          const el = id && document.getElementById(id);
+          return el && el.classList.contains('accordion-content');
+        }),
       };
     });
     t.soft(wired.n > 0, 'there are accordion headers to check');
@@ -28,6 +36,37 @@ exports.run = async (base, t) => {
     t.soft(wired.tab, 'every header is reachable by tab');
     t.soft(wired.expanded, 'every header reports whether it is open');
     t.soft(wired.controls, 'every header points at the panel it opens');
+    t.soft(wired.controlsRealPanel, 'and points at the panel, not a search box next to it');
+
+    // The occasional sections sit behind one toggle. Shut by default, remembered either way,
+    // and the panels inside still work once opened.
+    const drawer = await page.evaluate(() => {
+      const items = Array.from(document.querySelectorAll('.drawer-item'));
+      const shut = items.every((e) => e.getBoundingClientRect().height === 0);
+      document.getElementById('drawerToggle').click();
+      const open = items.every((e) => e.getBoundingClientRect().height > 0);
+      return { n: items.length, shut, open,
+               remembered: localStorage.getItem('jail_drawer_open') === '1',
+               arrow: document.getElementById('drawerArrow').textContent };
+    });
+    t.soft(drawer.n === 3, 'three sections are behind the toggle', `found ${drawer.n}`);
+    t.soft(drawer.shut, 'they are out of the way until asked for');
+    t.soft(drawer.open, 'pressing the toggle brings all three back');
+    t.soft(drawer.remembered, 'the choice is remembered');
+    t.soft(drawer.arrow === '\u25bc', 'the arrow turns to match');
+
+    const insideWork = await page.evaluate(() => {
+      const out = {};
+      ['intercomContent', 'supplyContent', 'violationContent'].forEach((id) => {
+        const box = document.getElementById(id).closest('.accordion-box');
+        box.querySelector('.accordion-header').click();
+        const c = document.getElementById(id);
+        out[id] = c.style.display === 'flex' && c.getBoundingClientRect().height > 0;
+      });
+      return out;
+    });
+    Object.entries(insideWork).forEach(([id, ok]) =>
+      t.soft(ok, `${id} still opens normally inside the drawer`));
 
     const grab = () => page.evaluate(() => {
       const h = Array.from(document.querySelectorAll('.accordion-header'))
