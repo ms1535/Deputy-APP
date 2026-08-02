@@ -109,11 +109,20 @@
      Full-field flashing at this rate/contrast is a known photosensitive-seizure trigger pattern.
      Kept available because the person using this tool asked for it as a selectable option, with
      the safer "glow" style as the default and a visible warning next to the strobe choice. */
-  body.flash-bg { animation: bg-strobe 0.4s infinite; }
+  /* This used to flash the BODY background, which meant it only showed wherever the page
+     wasn't covered -- and the panels are opaque. Measured on a real shift with the roster and
+     a couple of sections open: 15% of the screen, a flickering frame round the edges instead
+     of an alarm. It flashes over the top of everything now, on its own layer, above even the
+     dialogs so a round going late still reaches somebody sat in a form. pointer-events:none,
+     so it can never swallow a click. */
+  #strobeLayer { position: fixed; inset: 0; z-index: 1500; pointer-events: none; display: none; }
+  body.flash-bg #strobeLayer { display: block; animation: bg-strobe 0.4s steps(1, end) infinite; }
   @keyframes bg-strobe {
-    0%, 49% { background-color: #cc0000; }
-    50%, 100% { background-color: #ffffff; }
+    0%, 49% { background-color: rgba(204, 0, 0, 0.55); }
+    50%, 100% { background-color: rgba(255, 255, 255, 0.22); }
   }
+  /* The margins keep flashing too -- it costs nothing and adds to it on a narrow screen. */
+  body.flash-bg { background-color: #cc0000; }
 
   .wrap { max-width: 460px; margin: 0 auto; padding: 16px 16px 32px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; position: relative; }
 
@@ -198,7 +207,12 @@
       border-color: var(--over);
       box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 45px 12px rgba(217,83,79,0.55);
     }
-    body.flash-bg { animation: none; background-color: #cc0000; }
+    /* The strobe is deliberately NOT stilled here, and that is a change of mind. Nobody gets
+       a strobe they didn't ask for -- the glow is the default and it goes static above. But
+       the strobe is chosen by hand, in Post Settings, next to a warning about what it does.
+       That is a specific, informed answer from the deputy at the desk; the OS preference is a
+       general one that gets switched on for battery, by IT policy, or by a Windows default,
+       and none of those mean "turn my overdue alarm off". The specific answer wins. */
   }
   .sub { margin-top: 8px; font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
 
@@ -343,6 +357,10 @@
   .log-title-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
   .log-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
   .util-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  /* Housekeeping that belongs to a panel but must not compete with what's live in it --
+     ruled off at the bottom, no colour of its own. */
+  .panel-footnote { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--panel-edge); }
+  .panel-footnote-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin-bottom: 5px; }
   .backup-row { border: 1px solid var(--panel-edge); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
   .backup-row-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
   .backup-row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -483,6 +501,10 @@
 </head>
 <body>
 
+<!-- The overdue strobe. Sits over everything and is never interactive; hidden until the
+     body carries .flash-bg. -->
+<div id="strobeLayer" aria-hidden="true"></div>
+
 <div class="loading-overlay" id="loadingOverlay">
   <div class="loading-overlay-text">Loading saved data…</div>
 </div>
@@ -600,18 +622,10 @@
       <span id="recArrow">▶</span>
     </div>
     <div class="accordion-content" id="recContent">
-      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Target rotation: 120 mins. Shows projected real-time completion.</div>
-      <div class="profile-panel" style="padding:0; margin-bottom:8px;">
-        <div class="profile-group">
-          <label>Deputies on Duty</label>
-          <input type="text" id="dutyNamesInput" placeholder="e.g., Smith/Jones" oninput="saveAcoBcoDebounced()">
-        </div>
-      </div>
-      <button class="quick-btn" style="width:100%; margin-bottom:6px; background:var(--warn-dim, #332715); color:var(--warn); border:1px solid var(--warn);" onclick="markRestNoRec()">✍️ Finish Rec Sheet -- mark the rest No Rec</button>
-      <div style="display:flex; gap:8px; margin-bottom:8px;">
-        <button class="quick-btn" style="flex:1; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()" title="Start a fresh rec sheet (new day)">🔄 New Rec Sheet</button>
-      </div>
-      <div class="log-empty" style="margin-bottom:8px;">Printing it? It's in <b>End of Shift Paperwork</b>, with the floorboard and the movement sheet.</div>
+      <!-- Who is off the floor comes first. The rec-sheet buttons used to sit up here in
+           amber and red, above the list, and they were the loudest thing in the panel -- two
+           bits of end-of-shift paperwork out-shouting the men who are actually out of their
+           cells right now. They're at the bottom in plain grey, where housekeeping belongs. -->
       <div id="escortGroup" style="display:none; margin-bottom:8px;">
         <div class="sup-head" style="grid-template-columns:1fr;"><span>Out of the Unit</span></div>
         <div class="list-container" id="activeEscortsList"></div>
@@ -629,11 +643,27 @@
         <div class="list-container" id="cleanList"></div>
       </div>
       <div style="display:flex; gap:6px; margin-top:6px;">
-        <button class="quick-btn" style="flex:1; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);" onclick="openSharpsOut()">🪒 Razor / Clippers Out</button>
+        <button class="quick-btn" style="flex:1;" onclick="openSharpsOut()">🪒 Razor / Clippers Out</button>
         <button class="quick-btn" style="flex:1;" onclick="openCleanOut()">🧹 Cleaning Supplies Out</button>
-      </div>
-      <div style="display:flex; gap:6px; margin-top:6px;">
         <button class="quick-btn" style="flex:1;" onclick="openMedPass()">💊 Med Pass</button>
+      </div>
+
+      <div class="panel-footnote">
+        <div class="panel-footnote-title">Set once at the start of the shift</div>
+        <div class="profile-panel" style="padding:0; margin-bottom:10px;">
+          <div class="profile-group">
+            <label>Deputies on Duty</label>
+            <input type="text" id="dutyNamesInput" placeholder="e.g., Smith/Jones" oninput="saveAcoBcoDebounced()">
+          </div>
+        </div>
+        <div class="panel-footnote-title">Rec sheet</div>
+        <div style="display:flex; gap:6px;">
+          <button class="quick-btn" style="flex:1;" onclick="markRestNoRec()"
+            title="End of shift: fill in everyone on today's cycle who never asked">Finish -- mark the rest No Rec</button>
+          <button class="quick-btn" style="width:auto; padding:6px 10px; color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()"
+            title="Start a fresh recreation sheet for a new day">New sheet</button>
+        </div>
+        <div class="log-empty" style="margin-top:4px;">Printing it? It's in <b>End of Shift Paperwork</b>, with the floorboard and the movement sheet.</div>
       </div>
     </div>
   </div>
@@ -933,7 +963,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.117 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.118 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1090,7 +1120,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.117</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.118</div>
 
 </div>
 
