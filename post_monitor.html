@@ -217,6 +217,11 @@
   .sub { margin-top: 8px; font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
 
   .profile-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .data-health { margin-top:-6px; padding:6px 10px; border:1px solid var(--panel-edge); border-radius:8px;
+    background:#11161b; color:var(--muted); font:600 10px/1.35 'JetBrains Mono',monospace; }
+  .data-health.ok { color:var(--ok); border-color:var(--ok-dim); }
+  .data-health.warn { color:var(--warn); border-color:var(--warn-dim); }
+  .data-health.bad { color:var(--over); border-color:var(--over-dim); }
   .accordion-search { width: calc(100% - 24px); margin: 0 12px 10px; display: block; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 12px; }
   /* min-width:0 on both -- a grid item defaults to min-width:auto, which lets the input's
      intrinsic width push the column past its 1fr share and overflow the panel. */
@@ -598,6 +603,7 @@
       <input type="text" id="postInput" placeholder="e.g., E5 Roster">
     </div>
   </div>
+  <div class="data-health sidebar-col" id="dataHealth" role="status">Saved locally &middot; Folder not linked</div>
 
 
   <div class="accordion-box sidebar-col">
@@ -948,7 +954,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.120 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.121 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1166,7 +1172,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.120</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.121</div>
 
 </div>
 
@@ -1691,6 +1697,7 @@
     if (storageFull) {
       el.textContent = '\u26a0 STORAGE FULL -- new changes are NOT being saved. Download a backup now, then use "Reset Shift" to clear old activity history.';
     }
+    updateDataHealth();
   }
 
   // OVERDUE ALERT STYLE (glow default / strobe opt-in)
@@ -2250,6 +2257,26 @@
     // CHANGE is only meaningful once something is linked -- before that, LINK is the picker.
     const chg = document.getElementById('handoffChangeBtn');
     if (chg) chg.style.display = handoffDirHandle ? 'inline-block' : 'none';
+    updateDataHealth();
+  }
+
+  let lastLocalSaveMs = 0, lastShareSaveMs = 0;
+  function shortSavedTime(ms) { return ms ? new Date(ms).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) : 'not yet'; }
+  function updateDataHealth() {
+    const el = document.getElementById('dataHealth');
+    if (!el) return;
+    if (storageFull) {
+      el.className = 'data-health sidebar-col bad';
+      el.textContent = '\u26a0 LOCAL SAVE FAILED -- use Save a backup file now';
+      return;
+    }
+    const folder = !handoffDirHandle ? 'Folder not linked'
+      : linkedIsWrongFolder() ? 'Wrong folder linked'
+      : postRole === 'viewer' ? 'Folder linked -- view only'
+      : 'Folder linked';
+    el.className = 'data-health sidebar-col ' + (!handoffDirHandle || linkedIsWrongFolder() ? 'warn' : 'ok');
+    el.textContent = `Saved locally ${shortSavedTime(lastLocalSaveMs)} \u00b7 ${folder}` +
+      (lastShareSaveMs ? ` \u00b7 Share ${shortSavedTime(lastShareSaveMs)}` : '');
   }
 
   async function pickHandoffFolder() {
@@ -2485,18 +2512,28 @@
       if (!silent) await appAlert("You're viewing this post, not running it. Take over first if you mean to save.");
       return false;
     }
-    // Handing the post over is the last moment anybody is going to look. Only on the deliberate
-    // press -- the autosave runs on a timer and must never sit waiting on a dialog.
-    if (!silent && activeSharps.length) {
-      const lines = activeSharps.map(s => `  ${s.item} -- ${s.name} (${s.cell})`).join('\n');
-      const ok = await appConfirm(
-        `${activeSharps.length === 1 ? 'A razor or clippers has' : activeSharps.length + ' items have'} not come back:\n\n${lines}\n\n` +
-        `Go and collect ${activeSharps.length === 1 ? 'it' : 'them'} before you hand the post over.\n\n` +
-        `Save the handoff anyway?`, 'Still Signed Out', true);
+    // One deliberate relief check. A stack of separate warnings teaches people to click
+    // through; one short list lets them see the whole post before deciding whether to leave it.
+    if (!silent) {
+      const issues = [];
+      activeSharps.forEach(s => issues.push(`RAZOR/CLIPPERS: ${s.item} -- ${s.name} (${s.cell}) -- go and collect it`));
+      activeEscorts.forEach(e => issues.push(`OUT OF UNIT: ${e.name} (${e.cell}) -- ${e.destination || 'destination not recorded'}`));
+      activeRec.forEach(r => issues.push(`OUT FOR REC: ${r.name} (${r.cell})`));
+      asks.forEach(a => issues.push(`REQUEST WAITING: ${a.cell ? a.cell + ' -- ' : ''}${a.what}`));
+      Object.entries(lockdowns).forEach(([cell, l]) => issues.push(`LOCKDOWN: ${l.name || 'Unknown'} (${cell}) -- ${l.reason}`));
+      if (!(officerInput.value || '').trim()) issues.push('OFFICER NAME / BADGE IS BLANK');
+      if (!(postInput.value || '').trim()) issues.push('HOUSING POST / POD IS BLANK');
+      if (!handoffDirHandle) issues.push('UNIT FOLDER IS NOT LINKED -- handoff cannot be saved');
+      else if (linkedIsWrongFolder()) issues.push('WRONG UNIT FOLDER IS LINKED');
+      if (issues.length) {
+        const ok = await appConfirm(
+          `Before relief, check these ${issues.length} item${issues.length === 1 ? '' : 's'}:\n\n` +
+          issues.map(x => `  \u2022 ${x}`).join('\n') +
+          `\n\nGo back and fix what you can. Save the handoff anyway?`, 'Handoff Readiness', true);
       if (!ok) return false;
-      log.push({ type: 'event', time: new Date(),
-        text: `HANDOFF SAVED WITH ITEMS STILL SIGNED OUT: ${activeSharps.map(s => `${s.item} (${s.cell})`).join(', ')}` });
-      renderLog();
+        log.push({ type: 'event', time: new Date(), text: `HANDOFF OVERRIDE: saved with ${issues.length} unresolved item${issues.length === 1 ? '' : 's'}` });
+        renderLog();
+      }
     }
     if (!handoffDirHandle) return false;
     if (!(await handoffPermission(handoffDirHandle, true))) return false;
@@ -2512,6 +2549,8 @@
       const w = await fh.createWritable();
       await w.write(JSON.stringify(payload, null, 2));
       await w.close();
+      lastShareSaveMs = Date.now();
+      updateDataHealth();
       if (!silent) {
         const note = (storageGet('jail_passdown_out') || '').trim();
         await appAlert(`Shift state saved to ${handoffDirHandle.name}. The next deputy will be offered it when they open the app.` +
@@ -3672,7 +3711,7 @@
       // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
       // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
       const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
-      const marks = lockdowns[r.cell] ? ['LOCK'].concat(r.tags || []) : r.tags;
+      const marks = (lockdowns[r.cell] && lockdowns[r.cell].name === r.name) ? ['LOCK'].concat(r.tags || []) : r.tags;
       podMap[pod][letter] = { so, name: nameCellValue(r.name, marks) };
     });
 
@@ -4072,7 +4111,7 @@
     if (hit.none) { await appAlert(`Nobody on the roster matches "${typed.trim()}".`); return; }
     const inmate = hit.inmate;
 
-    if (lockdowns[inmate.cell]) {
+    if (lockdowns[inmate.cell] && lockdowns[inmate.cell].name === inmate.name) {
       await appAlert(`${inmate.name} (${inmate.cell}) is already locked down -- ${lockdowns[inmate.cell].reason}.\n\nUse LIFT on their roster row to end it.`);
       return;
     }
@@ -4170,6 +4209,7 @@
     // The NO RAZOR tag exists for exactly this moment. It is the one thing on the roster that
     // is there to stop something happening rather than to describe it, so it gets a stop --
     // and if the deputy overrides it anyway, that decision goes in the log by name.
+    let razorOverride = false;
     if (picked.includes('Razor') && (inmate.tags || []).includes('NR')) {
       const ok = await appConfirm(
         `${inmate.name} (${inmate.cell}) is flagged NO RAZOR.\n\n` +
@@ -4179,21 +4219,25 @@
         if (picked.length === 1) return;      // razor was the only thing -- nothing to do
         picked.splice(picked.indexOf('Razor'), 1);
       } else {
-        log.push({ type: 'event', time: new Date(),
-          text: `NO RAZOR FLAG OVERRIDDEN: razor signed out to ${inmate.name} (${inmate.cell})` });
+        razorOverride = true;
       }
     }
 
     const now = Date.now();
+    const added = [];
     picked.forEach(item => {
       // Already holding one? Don't open a second row -- that turns one razor into two on the
       // count, and the count is the whole point.
       if (activeSharps.some(s => s.cell === inmate.cell && s.name === inmate.name && s.item === item)) return;
       activeSharps.push({ id: now + Math.random(), cell: inmate.cell, name: inmate.name, item, outMs: now });
+      added.push(item);
     });
+    if (!added.length) { await appAlert(`${inmate.name} already has the selected item signed out.`); return; }
     saveSharpsData();
+    if (razorOverride && added.includes('Razor')) log.push({ type: 'event', time: new Date(),
+      text: `NO RAZOR FLAG OVERRIDDEN: razor signed out to ${inmate.name} (${inmate.cell})` });
     log.push({ type: 'event', time: new Date(),
-      text: `${picked.join(' + ').toUpperCase()} SIGNED OUT: ${inmate.name} (${inmate.cell})` });
+      text: `${added.join(' + ').toUpperCase()} SIGNED OUT: ${inmate.name} (${inmate.cell})` });
     closeSharpsOut();
     renderSharpsTracker();
     renderRoster(document.getElementById('rosterSearch').value);
@@ -5103,7 +5147,9 @@
       if (holding.length) {
           sharpsString = ` | <span style="color:var(--over); font-weight:800;">HAS ${escapeHTML(holding.map(s => s.item.toUpperCase()).join(' + '))}</span>`;
       }
-      const lock = lockdowns[r.cell];
+      // A roster import can put a different person in the same cell. The old order stays in
+      // the handoff record for review, but it must never be displayed as an order on the new inmate.
+      const lock = lockdowns[r.cell] && lockdowns[r.cell].name === r.name ? lockdowns[r.cell] : null;
       let lockString = '';
       if (lock) {
           const mins = Math.floor((Date.now() - lock.sinceMs) / 60000);
@@ -6500,6 +6546,8 @@
     pruneLog();
     const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, traysAwaitingPickup, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
+    lastLocalSaveMs = Date.now();
+    updateDataHealth();
   }
 
   // Parsing cleanly is not the same as making sense. A saved state can come back with a
