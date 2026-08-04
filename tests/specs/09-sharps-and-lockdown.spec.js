@@ -81,6 +81,12 @@ exports.run = async (base, t) => {
     await page.waitForTimeout(400);
     t.soft(await page.evaluate(() => activeSharps.length === 2),
       'signing the same item out again does not double the count');
+    t.soft(await page.evaluate(() => log.filter((e) => /SIGNED OUT: ALPHA/.test(e.text)).length === 1),
+      'trying the same checkout again does not create a false log entry');
+    await page.evaluate(() => {
+      const ov = document.getElementById('modalOverlay');
+      if (ov.classList.contains('open')) document.getElementById('modalActions').querySelector('button').click();
+    });
 
     // Back in.
     await page.evaluate(() => returnSharp(activeSharps.find((s) => s.item === 'Razor').id));
@@ -209,5 +215,18 @@ exports.run = async (base, t) => {
     });
     t.soft(marks[0] === 'LOCK', 'the floorboard marks a locked-down cell, and puts it first',
       JSON.stringify(marks));
+  });
+
+  // A new roster occupant must never inherit the former occupant's lockdown by cell number.
+  await withApp(base, { init: seed }, async (page) => {
+    await page.evaluate(ROSTER);
+    const inherited = await page.evaluate(() => {
+      lockdowns['1C'] = { name: 'FORMER, FRANK', reason: 'Pending investigation', sinceMs: Date.now(), by: 'x' };
+      renderRoster('');
+      const row = Array.from(document.querySelectorAll('#rosterList .item-row'))
+        .find((x) => x.textContent.includes("O'BRIEN, CHARLES"));
+      return row && row.textContent.includes('LOCKED DOWN');
+    });
+    t.soft(!inherited, 'a replacement inmate does not inherit the old occupant\'s lockdown');
   });
 };
