@@ -156,8 +156,60 @@ exports.run = async (base, t) => {
       return { open, text };
     });
     t.soft(asked.open, 'saving the handoff stops and asks when something is still signed out');
-    t.soft(/Razor -- ALPHA, ANDREW \(1A\)/.test(asked.text), 'it names what is missing', asked.text);
+    t.soft(/Razor still signed out to ALPHA, ANDREW \(1A\)/.test(asked.text),
+      'it names what is missing', asked.text);
     t.soft(/collect/.test(asked.text), 'and says to go and get it');
+  });
+
+  // The relief check has to be able to tell a mistake from the state of the post. A man at the
+  // hospital, somebody at rec, a running lockdown and a request for the next shift are all
+  // normal -- if they raise the dialog it fires every single relief, and a dialog that always
+  // fires gets clicked through, taking the razor line with it.
+  await withApp(base, { init: seed }, async (page) => {
+    await page.evaluate(ROSTER);
+    const normal = await page.evaluate(async () => {
+      document.getElementById('officerInput').value = 'Deputy Simms #1535';
+      document.getElementById('postInput').value = 'E5';
+      postRole = 'holder';
+      // A linked folder that then refuses permission: the readiness check sees a healthy
+      // folder (so it isn't itself a finding), and the save bails straight afterwards.
+      handoffDirHandle = { name: 'Deputy APP', kind: 'directory',
+        queryPermission: async () => 'denied', requestPermission: async () => 'denied' };
+      activeSharps = [];
+      activeEscorts = [{ id: 1, cell: '1A', name: 'ALPHA, ANDREW', destination: 'Hospital', timeOutMs: Date.now() }];
+      activeRec = [{ cell: '1C', name: "O'BRIEN, CHARLES", startTime: Date.now() }];
+      lockdowns['1C'] = { name: "O'BRIEN, CHARLES", reason: 'Pending investigation', sinceMs: Date.now(), by: 'x' };
+      asks = [{ id: 1, cell: '1A', what: 'razor for court', atMs: Date.now() }];
+      linkedHoldsApp = true;   // folder state is fine
+      const p = saveHandoff(false);
+      await new Promise((r) => setTimeout(r, 400));
+      const open = document.getElementById('modalOverlay').classList.contains('open');
+      const text = open ? document.getElementById('modalMessage').textContent : '';
+      if (open) document.getElementById('modalActions').querySelectorAll('button')[0].click();
+      await p;
+      return { open, text };
+    });
+    t.soft(!normal.open,
+      'a perfectly normal post -- escort out, rec out, lockdown running, request pending -- does not raise it',
+      normal.text);
+
+    // But add one real problem and it fires, and shows the rest as context.
+    const withProblem = await page.evaluate(async () => {
+      activeSharps = [{ id: 1, cell: '2B', name: 'BRAVO, BRIAN', item: 'Razor', outMs: Date.now() }];
+      const p = saveHandoff(false);
+      await new Promise((r) => setTimeout(r, 400));
+      const open = document.getElementById('modalOverlay').classList.contains('open');
+      const text = open ? document.getElementById('modalMessage').textContent : '';
+      if (open) document.getElementById('modalActions').querySelectorAll('button')[0].click();
+      await p;
+      return { open, text };
+    });
+    t.soft(withProblem.open, 'one real problem does raise it');
+    t.soft(/Sort this before you hand over/.test(withProblem.text),
+      'and leads with the thing to fix', withProblem.text);
+    t.soft(/The next deputy is taking on/.test(withProblem.text),
+      'while still showing the whole post underneath', withProblem.text);
+    t.soft(/is out -- Hospital/.test(withProblem.text), 'including who is off the unit');
   });
 
   // ---- an early lockdown ------------------------------------------------------------------
