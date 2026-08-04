@@ -40,9 +40,30 @@ git checkout -B <your-branch> origin/main
 
 This is not boilerplate. Twice now a change has arrived built on an older copy of the file, and
 because it was a whole-file replacement it silently reverted work that had shipped in between —
-including two data-loss fixes. If you are handed a `.html` file rather than a diff, **diff it
-against `origin/main` before doing anything with it**, and check what it removes as carefully
-as what it adds.
+including two data-loss fixes.
+
+### If work arrives as a file rather than a branch
+
+Someone working in a separate repo will hand you a whole `post_monitor.html`. A 3.8MB diff is
+not something anyone reads, so don't pretend to. Run this first:
+
+```bash
+node tests/intake.js path/to/their_post_monitor.html
+```
+
+It reports the build number on each side, and **what the incoming file would remove** — every
+function, element id and storage key that exists here and not there. Each of those is either a
+deliberate removal or a silent revert, and they have to be told apart one at a time. It exits
+non-zero if there's anything to look at.
+
+Then run the suite against the file itself:
+
+```bash
+cp path/to/their_post_monitor.html ./candidate.html
+APP_FILE=candidate.html node tests/run.js
+```
+
+Take the parts that are good. Don't take the file.
 
 ## Before you push
 

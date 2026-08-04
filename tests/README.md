@@ -35,6 +35,24 @@ Every one of them covers something that has already broken, most of it more than
 the eight fail on a copy of the app that was edited from an older base — including both of the
 data-loss bugs. That is the point: the suite is what notices when work is silently undone.
 
+## Checking work that was built somewhere else
+
+```bash
+node tests/intake.js path/to/their_post_monitor.html
+```
+
+Reports the build number on each side and, more importantly, **what the incoming file would
+remove**: every function, element id and storage key present here and missing there. That is the
+failure this repo keeps hitting — a whole-file copy built from an older base deletes everything
+that landed in between, and nobody reads a 3.8MB diff to notice.
+
+On the copy that came back edited from an older base it names 46 of them, including
+`replaceAppStorage`, `finiteOrNull` and `dateOrNull` — the two data-loss fixes. Exits non-zero
+when there is anything to look at.
+
+Then run the suite against the file itself: `APP_FILE=candidate.html node tests/run.js`
+(copy it into the repo root first — the test server serves from there).
+
 ## Adding to it
 
 Drop a `NN-name.spec.js` in `specs/`. A spec exports `name` and `run(base, t)`:
