@@ -958,7 +958,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.129 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.130 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1188,7 +1188,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.129</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.130</div>
 
 </div>
 
@@ -2020,28 +2020,51 @@
     return 'download';
   }
 
+  // A write that fails is retried, but not once a second for the rest of the shift: a share
+  // that has gone off the network stays gone for minutes at a time.
+  const AUTO_BACKUP_RETRY_MS = 60000;
+  let autoBackupInProgress = false;
+  let autoBackupRetryAt = 0;
+
   async function maybeAutoBackup() {
-    if (!autoBackupEnabled) return;
+    // Two guards, and they are not the same guard. The in-memory one stops the ticker
+    // starting a second write while the first is still going. The stored one is the record
+    // that this shift's snapshot actually exists -- and it is only written once the file is
+    // on disk. Marking it up front (which is what this used to do) meant a share that hung
+    // or a tab closed mid-write left the shift stamped as backed up with nothing saved, and
+    // nothing would ever try again.
+    if (!autoBackupEnabled || autoBackupInProgress) return;
     const shiftEnd = getShiftEndDate();
     if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
     // Nothing worth saving yet.
     if (log.length === 0 && currentRoster.length === 0) return;
     // One snapshot per shift, keyed by that shift's end time -- also covers the case where
-    // the app was closed at shift end and is only reopened later. Claimed before the first
-    // await, since the ticker calls this every second.
+    // the app was closed at shift end and is only reopened later.
     const shiftId = shiftEnd.toISOString();
     if (storageGet('jail_last_auto_backup') === shiftId) return;
-    storageSet('jail_last_auto_backup', shiftId);
-    const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
-    // Shift end time is part of the name, not just the date: three shifts land on the same
-    // day, and on the share a repeated name overwrites rather than being renamed for you.
-    const stamp = shiftEnd.toISOString().split('T')[0] + '_' +
-      String(shiftEnd.getHours()).padStart(2, '0') + String(shiftEnd.getMinutes()).padStart(2, '0');
-    const where = await writeBackupFile(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
-    await saveHandoff(true);
-    log.push({ type: 'event', time: new Date(),
-      text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share' ? ' TO THE SHARE FOLDER' : ' TO DOWNLOADS') });
-    renderLog();
+    if (Date.now() < autoBackupRetryAt) return;
+    autoBackupInProgress = true;
+    try {
+      const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
+      // Shift end time is part of the name, not just the date: three shifts land on the same
+      // day, and on the share a repeated name overwrites rather than being renamed for you.
+      const stamp = shiftEnd.toISOString().split('T')[0] + '_' +
+        String(shiftEnd.getHours()).padStart(2, '0') + String(shiftEnd.getMinutes()).padStart(2, '0');
+      const where = await writeBackupFile(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
+      // The snapshot is down. Recorded here rather than after the handoff, because the
+      // handoff has its own retry every time anything changes -- the snapshot doesn't.
+      storageSet('jail_last_auto_backup', shiftId);
+      autoBackupRetryAt = 0;
+      await saveHandoff(true);
+      log.push({ type: 'event', time: new Date(),
+        text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share' ? ' TO THE SHARE FOLDER' : ' TO DOWNLOADS') });
+      renderLog();
+    } catch (e) {
+      autoBackupRetryAt = Date.now() + AUTO_BACKUP_RETRY_MS;
+      console.error('Automatic end-of-shift backup failed; will try again shortly', e);
+    } finally {
+      autoBackupInProgress = false;
+    }
   }
 
 
