@@ -958,17 +958,17 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.126 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.127 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
         <label>Cell searches go to &mdash; ACO 7a-3p</label>
-        <input type="email" id="searchEmailA" placeholder="sergeant@franklincountyohio.gov" oninput="saveSearchEmails()">
+        <input type="email" id="searchEmailA" placeholder="sergeant@franklincountyohio.gov" oninput="saveSearchEmails()" onblur="tidySearchEmail(this)">
         <label style="margin-top:6px;">BCO 3p-11p</label>
-        <input type="email" id="searchEmailB" placeholder="leave blank if it isn't your shift" oninput="saveSearchEmails()">
+        <input type="email" id="searchEmailB" placeholder="leave blank if it isn't your shift" oninput="saveSearchEmails()" onblur="tidySearchEmail(this)">
         <label style="margin-top:6px;">CCO 11p-7a</label>
-        <input type="email" id="searchEmailC" placeholder="leave blank if it isn't your shift" oninput="saveSearchEmails()">
-        <div class="log-empty" style="margin-top:4px;">The app sends to whichever matches the hours you're working.</div>
+        <input type="email" id="searchEmailC" placeholder="leave blank if it isn't your shift" oninput="saveSearchEmails()" onblur="tidySearchEmail(this)">
+        <div class="log-empty" style="margin-top:4px;">The app sends to whichever matches the hours you're working. You can paste straight from Outlook &mdash; <i>"Osborn, Ryan M." &lt;rmosborn@…&gt;</i> &mdash; and it keeps just the address.</div>
       </div>
       <div class="interval-row">
         <label>Observation Interval</label>
@@ -1188,7 +1188,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.126</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.127</div>
 
 </div>
 
@@ -7269,12 +7269,31 @@
   // wrong for two shifts out of three. The addresses are set once, per shift, in Post
   // Settings, and the app picks whichever matches the hours being worked -- nobody has to
   // remember whose name goes on it.
-  let searchEmails = { A: '', B: '', C: '' };
+  // ACO's sergeant, so the deputy this was built for doesn't have to type it. It is only a
+  // starting value -- overwrite the box and yours is kept instead. B and C are left for
+  // whoever works those shifts to fill in their own.
+  const DEFAULT_SEARCH_EMAILS = { A: 'rmosborn@franklincountyohio.gov', B: '', C: '' };
+  let searchEmails = Object.assign({}, DEFAULT_SEARCH_EMAILS);
   const SHIFT_KEY = { 1: 'A', 2: 'B', 3: 'C' };
+
+  // Outlook hands you the address as: "Osborn, Ryan M." <rmosborn@franklincountyohio.gov>
+  // Pasted straight in, that whole string becomes the recipient and the mail never goes. Take
+  // whatever is inside the angle brackets, and otherwise the first thing that looks like an
+  // address -- pasting what the address book gives you is the normal way to fill this in.
+  function cleanEmail(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const angled = s.match(/<([^>]+)>/);
+    const candidate = (angled ? angled[1] : s).trim();
+    const m = candidate.match(/[^\s<>,;"]+@[^\s<>,;"]+\.[A-Za-z]{2,}/);
+    return m ? m[0] : candidate;
+  }
 
   function loadSearchEmails() {
     const saved = storageGet('jail_search_emails');
-    if (saved) { try { searchEmails = Object.assign({ A: '', B: '', C: '' }, JSON.parse(saved) || {}); } catch (e) {} }
+    if (saved) {
+      try { searchEmails = Object.assign({ A: '', B: '', C: '' }, JSON.parse(saved) || {}); } catch (e) {}
+    }
     ['A', 'B', 'C'].forEach(k => {
       const el = document.getElementById('searchEmail' + k);
       if (el) el.value = searchEmails[k] || '';
@@ -7283,9 +7302,16 @@
   window.saveSearchEmails = function() {
     ['A', 'B', 'C'].forEach(k => {
       const el = document.getElementById('searchEmail' + k);
-      if (el) searchEmails[k] = el.value.trim();
+      if (el) searchEmails[k] = cleanEmail(el.value);
     });
     storageSet('jail_search_emails', JSON.stringify(searchEmails));
+  };
+  // Tidies a pasted address once the deputy leaves the box, rather than fighting them mid-type.
+  window.tidySearchEmail = function(el) {
+    if (!el) return;
+    const cleaned = cleanEmail(el.value);
+    if (cleaned !== el.value) el.value = cleaned;
+    saveSearchEmails();
   };
 
   // Today's searches, read off the shift log rather than the search history -- the history
@@ -7310,7 +7336,7 @@
       return;
     }
     const shift = SHIFT_KEY[currentShiftColumn()] || 'A';
-    const to = (searchEmails[shift] || '').trim();
+    const to = cleanEmail(searchEmails[shift]);
     if (!to) {
       await appAlert(`No supervisor address saved for ${shift}CO yet.\n\nOpen POST SETTINGS and put it in the "${shift}CO cell searches go to" box. Each shift has its own, so you only ever fill in your own.`, 'Who does it go to?');
       return;

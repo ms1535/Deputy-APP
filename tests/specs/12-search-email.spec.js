@@ -134,6 +134,53 @@ exports.run = async (base, t) => {
       'once sent, it stops nagging about them', after.text);
   });
 
+  // ---- pasted straight out of Outlook -------------------------------------------------------
+  // "Osborn, Ryan M." <rmosborn@franklincountyohio.gov> is what the address book hands you, and
+  // pasting that whole string as the recipient means the mail never goes anywhere.
+  await withApp(base, { init: seed + `(${catchMailto.toString()})();` }, async (page) => {
+    const cleaned = await page.evaluate(() => [
+      cleanEmail('"Osborn, Ryan M." <rmosborn@franklincountyohio.gov>'),
+      cleanEmail('Osborn, Ryan M. <rmosborn@franklincountyohio.gov>'),
+      cleanEmail('  rmosborn@franklincountyohio.gov  '),
+      cleanEmail('<rmosborn@franklincountyohio.gov>'),
+      cleanEmail(''),
+    ]);
+    t.soft(cleaned[0] === 'rmosborn@franklincountyohio.gov', 'a quoted Outlook paste is reduced to the address', cleaned[0]);
+    t.soft(cleaned[1] === 'rmosborn@franklincountyohio.gov', 'an unquoted one too', cleaned[1]);
+    t.soft(cleaned[2] === 'rmosborn@franklincountyohio.gov', 'a plain address is left alone', cleaned[2]);
+    t.soft(cleaned[3] === 'rmosborn@franklincountyohio.gov', 'bare angle brackets too', cleaned[3]);
+    t.soft(cleaned[4] === '', 'and empty stays empty');
+
+    // End to end: paste the Outlook form into the box, and the mail is addressed properly.
+    await page.evaluate(() => {
+      document.getElementById('shiftStartInput').value = '07:00';
+      document.getElementById('postInput').value = 'E5';
+      const el = document.getElementById('searchEmailA');
+      el.value = '"Osborn, Ryan M." <rmosborn@franklincountyohio.gov>';
+      tidySearchEmail(el);
+      log = [{ type: 'event', time: new Date(), text: 'CELL SEARCH CONDUCTED: 1A -- all conditions good' }];
+      emailCellSearches();
+    });
+    await page.waitForTimeout(400);
+    const m = await mailto(page);
+    t.soft(m && m.to === 'rmosborn@franklincountyohio.gov',
+      'and the email actually goes to the address, not the display name', m && m.to);
+    t.soft(await page.evaluate(() => document.getElementById('searchEmailA').value) === 'rmosborn@franklincountyohio.gov',
+      'the box tidies itself once you click away');
+  });
+
+  // ---- ACO comes pre-filled with the sergeant it was built for -----------------------------
+  await withApp(base, {}, async (page) => {
+    await page.waitForTimeout(400);
+    const v = await page.evaluate(() => ({
+      a: document.getElementById('searchEmailA').value,
+      b: document.getElementById('searchEmailB').value,
+      c: document.getElementById('searchEmailC').value,
+    }));
+    t.soft(v.a === 'rmosborn@franklincountyohio.gov', 'ACO starts with Sgt. Osborn', v.a);
+    t.soft(v.b === '' && v.c === '', 'the other two shifts are left for whoever works them');
+  });
+
   // ---- the addresses survive a reload ------------------------------------------------------
   await withApp(base, { init: seed }, async (page) => {
     await page.evaluate(() => {
