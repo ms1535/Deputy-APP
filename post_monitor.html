@@ -553,6 +553,20 @@
     <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Go up a level</button>
   </div>
 
+  <!-- The folder is still remembered; the browser has just dropped the permission again,
+       which it does every time the app is closed. Everything downstream of that reads as a
+       folder-structure fault, so it gets said plainly here instead, with the one click that
+       fixes it. Usually never seen -- the first click anywhere on the page asks for it. -->
+  <div class="log-empty full-span" id="reconnectBar" style="display:none; background:#33280f; border:1px solid var(--warn); color:var(--warn); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
+    <span>&#128274; <strong>The unit folder needs re-allowing.</strong>
+    Nothing is lost and there is nothing to find again &mdash; the browser forgets the
+    permission every time this app is closed.
+    <span style="font-weight:400; opacity:0.85;">Press the button and choose
+    <strong>Allow</strong>. Until then, forms and sheets can't be saved to
+    &ldquo;<span id="reconnectFolderName">the folder</span>&rdquo;.</span></span>
+    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--warn); color:#111; border:none;" onclick="reconnectHandoffFolder()">Reconnect the folder</button>
+  </div>
+
   <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
     <span>📱 <strong>Phone mode.</strong> This device can't reach the unit's share folder, so nothing saves there and no forms can be filled. Work the post as normal &mdash; when you're back at the desk, press <strong>Backup</strong> here, then <strong>Merge Device</strong> on the post computer to fold these rounds into its record.</span>
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px;" onclick="dismissPhoneMode()">Got it</button>
@@ -958,7 +972,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.130 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.131 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1188,7 +1202,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.130</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.131</div>
 
 </div>
 
@@ -2121,10 +2135,19 @@
   async function handoffPermission(handle, write) {
     if (!handle) return false;
     const opts = { mode: write ? 'readwrite' : 'read' };
+    let ok = false;
     try {
-      if ((await handle.queryPermission(opts)) === 'granted') return true;
-      return (await handle.requestPermission(opts)) === 'granted';
-    } catch (e) { return false; }
+      ok = (await handle.queryPermission(opts)) === 'granted'
+        || (await handle.requestPermission(opts)) === 'granted';
+    } catch (e) { ok = false; }
+    // A permission lost part way through a shift -- the share dropped, the profile was
+    // switched -- shows up here first, on a save that quietly failed. Say so on screen
+    // rather than letting the next hour of paperwork go nowhere.
+    if (!ok && handle === handoffDirHandle) {
+      handoffNeedsReallow = true;
+      updateReconnectBar();
+    }
+    return ok;
   }
 
   // The Link button now lives inside a collapsed section, so the header has to say when
@@ -2141,9 +2164,15 @@
   let formsDirHandle = null, outDirHandle = null, doneDirHandle = null;
   let linkedHoldsApp = null;   // does the linked folder contain the app itself?
 
+  // True when the folder is linked but couldn't be listed at all -- which on a reopened app
+  // means the permission has lapsed, not that the folders are missing. Worth keeping apart:
+  // the two look identical from in here, and only one of them is the user's fault.
+  let subfoldersUnreadable = false;
+
   async function resolveUnitSubfolders() {
     formsDirHandle = null; outDirHandle = null; doneDirHandle = null;
     linkedHoldsApp = null;    // unknown until we've actually looked
+    subfoldersUnreadable = false;
     if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
 
     // Worked out before the listing, because the listing is the part that can fail.
@@ -2160,6 +2189,7 @@
       // the verdict at "unknown" here is what let a folder called Completed Forms be linked
       // with nothing said. The name on its own is enough to raise it.
       linkedHoldsApp = !nameReadsInner;
+      subfoldersUnreadable = true;
       return;
     }
 
@@ -2262,6 +2292,15 @@
     if (linkedIsWrongFolder()) {
       return 'Wrong folder. Press CHANGE, go up one level, and pick Deputy APP.';
     }
+    // Nothing inside the folder can be read yet. Showing the four lines here would name the
+    // unit folder three times over and tick the sheets line, which reads as "set up wrong"
+    // -- it isn't. The folder is right, the browser has just dropped the permission again.
+    if (subfoldersUnreadable) {
+      return '\u{1F512} Waiting on Allow. ' + handoffDirHandle.name + ' is still linked, but the browser '
+           + 'drops the permission every time the app is closed.\n'
+           + 'Press RECONNECT at the top of the screen (or LINK here) and choose Allow. '
+           + 'Nothing is lost and there is nothing to find again.';
+    }
     // Plain ticks, not a sentence. Somebody glancing at this should be able to tell in a
     // second whether it's set up right, without knowing what any of it means.
     const tick = (ok) => ok ? '\u2713' : '\u2022';
@@ -2291,10 +2330,88 @@
     }
   }
 
+  // ---- The permission the browser drops every time the app is closed ---------------------
+  // The handle survives in IndexedDB; the grant that makes it usable does not. Chrome and
+  // Edge only hand it back after a user gesture, so there is no way to do this at startup --
+  // but there is no need to make anybody go and find a button either. The first click
+  // anywhere on the page counts as the gesture, so in practice this is: open the app, touch
+  // anything, press Allow. The bar is for when that prompt gets dismissed.
+  let handoffNeedsReallow = false;
+
+  function updateReconnectBar() {
+    const bar = document.getElementById('reconnectBar');
+    if (!bar) return;
+    const show = !!handoffDirHandle && handoffNeedsReallow && !linkedIsWrongFolder();
+    bar.style.display = show ? 'block' : 'none';
+    if (show) {
+      const nameEl = document.getElementById('reconnectFolderName');
+      if (nameEl) nameEl.textContent = handoffDirHandle.name;
+    }
+  }
+
+  async function handoffPermissionGranted() {
+    if (!handoffDirHandle) return false;
+    try { return (await handoffDirHandle.queryPermission({ mode: 'readwrite' })) === 'granted'; }
+    catch (e) { return false; }
+  }
+
+  // Asks for the permission back on a handle we already have. No picker, no navigating the
+  // share -- one Allow. Silent: the callers decide what to say.
+  async function regrantHandoffFolder() {
+    const known = handoffDirHandle || await readDirHandle().catch(() => null);
+    if (!known) return false;
+    let ok = false;
+    try { ok = (await known.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { ok = false; }
+    if (!ok) { handoffNeedsReallow = true; updateReconnectBar(); return false; }
+    handoffDirHandle = known;
+    handoffNeedsReallow = false;
+    await resolveUnitSubfolders();
+    setHandoffStatus(unitFolderLabel());
+    updateSettingsHint();
+    return true;
+  }
+
+  window.reconnectHandoffFolder = async function() {
+    if (!await regrantHandoffFolder()) {
+      await appAlert('The browser didn\'t give the folder back. Press the button again and choose '
+        + 'Allow, or use CHANGE in Post Settings to pick the Deputy APP folder again.');
+      return;
+    }
+    await evaluatePost();
+    await checkForHandoff();
+    await warnIfLinkedTooDeep();
+  };
+
+  // One shot, on the first thing the deputy touches. Capture phase and never cancelled, so
+  // whatever they were actually pressing still happens.
+  //
+  // On click rather than pointerdown, deliberately. Granting the permission takes the
+  // reconnect bar off the top of the screen, and a bar that disappears between the press and
+  // the release moves everything under it -- so the press lands on the button and the release
+  // lands on whatever slid up into its place, and the button never fires. By the time a click
+  // event exists, that argument is already settled.
+  function askForFolderBackOnFirstTouch() {
+    if (!handoffNeedsReallow) return;
+    let used = false;
+    const go = async () => {
+      if (used) return;
+      used = true;
+      document.removeEventListener('click', go, true);
+      document.removeEventListener('keydown', go, true);
+      if (await regrantHandoffFolder()) {
+        await evaluatePost();
+        await checkForHandoff();
+      }
+    };
+    document.addEventListener('click', go, true);
+    document.addEventListener('keydown', go, true);
+  }
+
   function setHandoffStatus(text) {
     const el = document.getElementById('handoffStatus');
     if (el) el.textContent = text;
     updateWrongFolderBar();
+    updateReconnectBar();
     const cap = document.getElementById('handoffCaption');
     const routing = folderRoutingText();
     if (cap && routing) {
@@ -2331,6 +2448,7 @@
     const handle = await window.showDirectoryPicker({ id: 'postMonitorHandoff', mode: 'readwrite' });
     const first = !handoffDirHandle;
     handoffDirHandle = handle;
+    handoffNeedsReallow = false;        // just picked it, so the grant is live
     setHandoffStatus(handle.name);      // resolveUnitSubfolders below clears the old subfolders
     updateSettingsHint();
     // Remembering the folder across sessions is a nicety -- if IndexedDB is unavailable
@@ -2400,22 +2518,13 @@
       // re-granting a handle it has seen before can stick for good, where a fresh pick
       // never does. That's why this often stops asking entirely after the first time.
       // CHANGE is the way out if the pick was wrong.
-      const known = handoffDirHandle || await readDirHandle().catch(() => null);
-      if (known) {
-        let ok = false;
-        try { ok = (await known.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { ok = false; }
-        if (ok) {
-          handoffDirHandle = known;
-          await resolveUnitSubfolders();
-          setHandoffStatus(unitFolderLabel());
-          updateSettingsHint();
-          await evaluatePost();
-          await warnIfLinkedTooDeep();
-          await offerPaperFolder();
-          await appAlert(`Reconnected to "${known.name}". Nothing to re-pick -- the browser just needed permission again.`
-            + `\n\nWrong folder? Press CHANGE next to it to pick a different one.`);
-          return;
-        }
+      if (await regrantHandoffFolder()) {
+        await evaluatePost();
+        await warnIfLinkedTooDeep();
+        await offerPaperFolder();
+        await appAlert(`Reconnected to "${handoffDirHandle.name}". Nothing to re-pick -- the browser just needed permission again.`
+          + `\n\nWrong folder? Press CHANGE next to it to pick a different one.`);
+        return;
       }
       await pickHandoffFolder();
     } catch (e) {
@@ -2746,15 +2855,18 @@
     if (!HANDOFF_SUPPORTED) return;
     if (!handoffDirHandle) handoffDirHandle = await readDirHandle();
     if (!handoffDirHandle) return;
+    // Permission can't be requested without a click, so only auto-peek when already granted.
+    // Asked for readwrite, not read: read alone lists the folder and then fails on every save,
+    // which is the worst of the three states to be in because it looks like it's working.
+    const granted = await handoffPermissionGranted();
+    handoffNeedsReallow = !granted;
     await resolveUnitSubfolders();
     setHandoffStatus(unitFolderLabel());
-    // Permission can't be requested without a click, so only auto-peek when already granted.
-    let opts = { mode: 'read' };
-    let granted = false;
-    try { granted = (await handoffDirHandle.queryPermission(opts)) === 'granted'; } catch (e) { granted = false; }
     if (!granted) {
-      setHandoffStatus(handoffDirHandle.name + ' -- press LINK to re-allow (one click)');
+      setHandoffStatus(handoffDirHandle.name + ' -- press RECONNECT to re-allow (one click)');
       updateSettingsHint();
+      updateReconnectBar();
+      askForFolderBackOnFirstTouch();
       return;
     }
     await evaluatePost();
