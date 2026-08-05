@@ -181,6 +181,43 @@ exports.run = async (base, t) => {
     t.soft(v.b === '' && v.c === '', 'the other two shifts are left for whoever works them');
   });
 
+  // ---- the cooldown has to see searches done by hand ---------------------------------------
+  // The generator excludes anything searched in the last ten days. It only knows what went into
+  // the history, and the ad-hoc path stored the cell raw where the form and the roster both
+  // normalise -- so "01c" was filed as "01C", never matched "1C", and the cell could come back
+  // up the next day.
+  await withApp(base, { init: seed }, async (page) => {
+    const v = await page.evaluate(async () => {
+      currentRoster = [{ id: '1', cell: '1C', name: 'X', tags: [] }, { id: '2', cell: '2A', name: 'Y', tags: [] }];
+      searchHistory = []; saveSearches();
+      // typed sloppily, the way somebody would at the desk
+      const p1 = handleAdHocSearchClick();
+      await new Promise((r) => setTimeout(r, 200));
+      document.getElementById('modalInput').value = ' 01c ';
+      const bs = document.getElementById('modalActions').querySelectorAll('button');
+      bs[bs.length - 1].click();
+      await new Promise((r) => setTimeout(r, 300));
+      const ov = document.getElementById('modalOverlay');
+      if (ov.classList.contains('open')) document.getElementById('modalActions').querySelectorAll('button')[0].click();
+      await p1.catch(() => {});
+      return { stored: searchHistory.map((h) => h.cell), recent: [...getRecentSearchedCells()] };
+    });
+    t.soft(v.stored.includes('1C'), 'an ad-hoc search typed as "01c" is filed as 1C', JSON.stringify(v.stored));
+    t.soft(v.recent.includes('1C'), 'so the ten-day cooldown actually sees it', JSON.stringify(v.recent));
+  });
+
+  // Old history written before that fix is brought into line when the app opens.
+  await withApp(base, {
+    init: seed + `localStorage.setItem('jail_search_history', ${JSON.stringify(JSON.stringify([
+      { cell: '01C', timestamp: Date.now() }, { cell: '2 a', timestamp: Date.now() },
+    ]))});`,
+  }, async (page) => {
+    await page.waitForTimeout(400);
+    const cells = await page.evaluate(() => searchHistory.map((h) => h.cell));
+    t.soft(cells.includes('1C') && cells.includes('2A'),
+      'history saved before the fix is normalised on load', JSON.stringify(cells));
+  });
+
   // ---- the addresses survive a reload ------------------------------------------------------
   await withApp(base, { init: seed }, async (page) => {
     await page.evaluate(() => {

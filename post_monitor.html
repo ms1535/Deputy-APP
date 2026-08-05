@@ -958,7 +958,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.128 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.129 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1188,7 +1188,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.128</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.129</div>
 
 </div>
 
@@ -2242,10 +2242,19 @@
     // Plain ticks, not a sentence. Somebody glancing at this should be able to tell in a
     // second whether it's set up right, without knowing what any of it means.
     const tick = (ok) => ok ? '\u2713' : '\u2022';
-    return tick(!!formsDirHandle) + ' Blank forms: ' + (formsDirHandle ? formsDirHandle.name : 'none -- it will ask you for them')
+    const lines = tick(!!formsDirHandle) + ' Blank forms: ' + (formsDirHandle ? formsDirHandle.name : 'none -- it will ask you for them')
          + '\n' + tick(!!doneDirHandle) + ' Filled forms: ' + paperDir().name
-         + '\n' + tick(true) + ' Floorboard, rec + movement sheets: ' + handoffDirHandle.name
+         + '\n' + tick(true) + ' Floorboard, rec + movement sheets: ' + handoffDirHandle.name + '\\Sheets'
          + '\n' + tick(!!outDirHandle) + ' The app\'s own files: ' + writeDir().name;
+    // None of the three resolved: the folder is right but the app couldn't read what's inside
+    // it, so everything is quietly going into the root. That used to show only as three lines
+    // all naming the same folder, which reads like a layout choice rather than a fault.
+    if (!formsDirHandle && !doneDirHandle && !outDirHandle) {
+      return lines + '\n\n⚠ The app can\'t see the folders inside ' + handoffDirHandle.name
+           + ', so everything is going in there loose. Press CHANGE, pick ' + handoffDirHandle.name
+           + ' again, and press Allow.';
+    }
+    return lines;
   }
 
   function updateWrongFolderBar() {
@@ -3142,18 +3151,43 @@
   // reason comes back with it and goes on the end of whatever the caller tells the deputy.
   // The rec sheet, movement sheet and floorboard are worked from where they've always been:
   // the unit folder itself. Only the filled county forms go to Completed Forms.
-  async function saveSheetFile(bytes, fileName, mime) {
-    return saveFormFile(bytes, fileName, mime, handoffDirHandle);
+  // The three unit sheets are produced once a day each, forever, and they were landing loose
+  // in the unit folder next to the app shortcut -- ninety files a month, and the thing you
+  // actually want is always today's. Filed by month instead: Sheets\2026-08. One new folder in
+  // the unit folder ever, one obvious place to look, and a month is short enough to scan.
+  //
+  // By month rather than by shift on purpose: to find yesterday's floorboard by shift you would
+  // first have to remember which shift made it, and the filename already carries the date.
+  async function sheetsMonthDir() {
+    if (!handoffDirHandle || typeof handoffDirHandle.getDirectoryHandle !== 'function') return null;
+    const d = new Date();
+    const month = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    try {
+      const sheets = await handoffDirHandle.getDirectoryHandle('Sheets', { create: true });
+      return await sheets.getDirectoryHandle(month, { create: true });
+    } catch (e) {
+      // Couldn't make it -- a read-only share, or permission not granted. Better in the unit
+      // folder than not saved at all.
+      console.error('Could not open the month folder for sheets', e);
+      return null;
+    }
   }
 
-  async function saveFormFile(bytes, fileName, mime, forceDir) {
+  async function saveSheetFile(bytes, fileName, mime) {
+    const dir = await sheetsMonthDir();
+    return saveFormFile(bytes, fileName, mime, dir || handoffDirHandle,
+      dir ? `${handoffDirHandle.name}\\Sheets\\${dir.name}` : undefined);
+  }
+
+  async function saveFormFile(bytes, fileName, mime, forceDir, whereLabel) {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
         const dest = forceDir || paperDir();
         const fh = await dest.getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
         await w.write(bytes); await w.close();
-        return { where: dest.name, note: '' };
+        // A month folder is called "2026-08", which on its own tells nobody where it is.
+        return { where: whereLabel || dest.name, note: '' };
       } catch (e) {
         downloadBytes(bytes, fileName, mime);
         return { where: 'Downloads',
@@ -3427,7 +3461,9 @@
 
   // Splits a cell id like "1A" or "01-A" into { pod: "1", letter: "A" } for grouping in the export.
   function splitCellId(cellId) {
-    const s = String(cellId || '').trim().toUpperCase();
+    // Inner whitespace stripped too: a cell id never contains a space, but "2 A" gets typed at
+    // the desk and used to come out the far side as "2 A" -- which then matched nothing.
+    const s = String(cellId || '').replace(/\s+/g, '').toUpperCase();
     const m = s.match(/^([A-Z0-9]+?)-?([A-Z])$/);
     if (m) return { pod: m[1], letter: m[2] };
     return { pod: s, letter: '' };
@@ -6503,6 +6539,9 @@
     
     const savedHistory = storageGet('jail_search_history');
     if (savedHistory) { try { searchHistory = JSON.parse(savedHistory); } catch(e) { searchHistory = []; } }
+    // History written before the ad-hoc path normalised can hold "01C" where the roster says
+    // "1C". Left alone those entries never match and the cooldown quietly ignores them.
+    searchHistory = searchHistory.map(h => ({ ...h, cell: normalizeCellId(h.cell) }));
   }
   
   function saveSearches() {
@@ -8940,7 +8979,10 @@
   window.handleAdHocSearchClick = async function() {
     const cell = await appPrompt("Which cell was searched?");
     if (cell === null || cell.trim() === "") return;
-    const cellClean = cell.trim().toUpperCase();
+    // normalizeCellId, not just upper-case: the search FORM normalises, the roster normalises,
+    // and this one didn't -- so "01c" went into the history as "01C", never matched "1C", and
+    // the generator could hand back a cell searched yesterday.
+    const cellClean = normalizeCellId(cell);
     const now = new Date();
     let finalLogTime = now;
     if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?")) {
