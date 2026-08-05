@@ -269,6 +269,51 @@ exports.run = async (base, t) => {
       JSON.stringify(marks));
   });
 
+  // An early lockdown has to end by itself. Built with no expiry at all, one imposed on a
+  // Sunday afternoon was still showing the following Wednesday -- and still printing
+  // (LOCKDOWN) on the floorboard, asserting on paper that a man was locked down when he
+  // wasn't. Nobody presses LIFT three days later, so the app lets him out.
+  await withApp(base, {
+    init: seed + `localStorage.setItem('jail_lockdowns', ${JSON.stringify(JSON.stringify({
+      '1A': { name: 'ALPHA, ANDREW', reason: 'Refusing orders', sinceMs: Date.now() - 3 * 86400000, by: 'Dep' },
+      '1C': { name: "O'BRIEN, CHARLES", reason: 'Pending investigation', sinceMs: Date.now(), by: 'Dep' },
+    }))});`,
+  }, async (page) => {
+    await page.evaluate(ROSTER);
+    await page.waitForTimeout(500);
+    const v = await page.evaluate(() => ({
+      stale: !!lockdowns['1A'],
+      todays: !!lockdowns['1C'],
+      logged: log.filter((e) => /LOCKDOWN ENDED \(new day\)/.test(e.text || '')).map((e) => e.text),
+      // Per row: the whole list contains another inmate who IS locked down.
+      alphaRow: (Array.from(document.querySelectorAll('#rosterList .item-row'))
+        .find((x) => x.textContent.includes('ALPHA, ANDREW')) || {}).textContent || '',
+    }));
+    t.soft(!v.stale, "a lockdown from three days ago is gone when the app opens");
+    t.soft(v.todays, "today's lockdown is left alone");
+    t.soft(v.logged.length === 1, 'clearing it is written in the log', JSON.stringify(v.logged));
+    t.soft(/ALPHA, ANDREW \(1A\)/.test(v.logged[0] || ''), 'naming who it was', v.logged[0]);
+    t.soft(/Re-enter it if it still stands/.test(v.logged[0] || ''),
+      'and saying what to do if it does still stand', v.logged[0]);
+    t.soft(!/LOCKED DOWN/.test(v.alphaRow), 'and his row no longer says he is down', v.alphaRow);
+
+    // One imposed yesterday goes too -- the rule is the day it was imposed, not 24 hours.
+    await page.evaluate(() => {
+      lockdowns['1A'] = { name: 'ALPHA, ANDREW', reason: 'Disruptive behavior',
+                          sinceMs: Date.now() - 86400000, by: 'Dep' };
+      sweepLockdowns();
+    });
+    t.soft(await page.evaluate(() => !lockdowns['1A']), "yesterday's lockdown does not survive the date change");
+
+    // A lockdown still running from earlier today shows the time, not a date.
+    const shown = await page.evaluate(() => {
+      const row = Array.from(document.querySelectorAll('#rosterList .item-row'))
+        .find((x) => x.textContent.includes("O'BRIEN, CHARLES"));
+      return row ? row.textContent.replace(/\s+/g, ' ') : '';
+    });
+    t.soft(/LOCKED DOWN \d{4} /.test(shown), "today's shows a bare time", shown);
+  });
+
   // A new roster occupant must never inherit the former occupant's lockdown by cell number.
   await withApp(base, { init: seed }, async (page) => {
     await page.evaluate(ROSTER);

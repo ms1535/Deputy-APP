@@ -954,7 +954,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.123 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.124 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1173,7 +1173,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.123</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.124</div>
 
 </div>
 
@@ -4244,6 +4244,29 @@
   }
   function saveLockdowns() { storageSet('jail_lockdowns', JSON.stringify(lockdowns)); }
 
+  // An early lockdown is "locked down early", not "locked down until somebody remembers". It
+  // was built with no end at all, so one imposed on a Sunday afternoon was still showing on
+  // Wednesday -- and since (LOCKDOWN) started printing on the floorboard, still being asserted
+  // on paper. Nobody is going to press LIFT three days later; the app has to let him out.
+  //
+  // End of the day it was imposed. That is the same day-keying the rec sheet already uses, it
+  // is predictable, and second shift still sees an afternoon lockdown. Anything genuinely
+  // running longer than a day is a sanction, and that is what LOSS OF REC is for.
+  function sweepLockdowns() {
+    const startOfToday = midnightOf(Date.now());
+    let changed = false;
+    Object.entries(lockdowns).forEach(([cell, e]) => {
+      if (!e || !e.sinceMs || e.sinceMs >= startOfToday) return;
+      delete lockdowns[cell];
+      changed = true;
+      log.push({ type: 'event', time: new Date(),
+        text: `LOCKDOWN ENDED (new day): ${e.name || 'Unknown'} (${cell}) -- was down from ` +
+              `${new Date(e.sinceMs).toLocaleString('en-US', { month: 'numeric', day: 'numeric' })} ` +
+              `${fmtHHMM(new Date(e.sinceMs))} for ${e.reason}. Re-enter it if it still stands.` });
+    });
+    if (changed) { saveLockdowns(); renderLog(); saveState(); filterRoster(); }
+  }
+
   window.handleLockdownClick = async function() {
     const typed = await appPrompt('Who is being locked down? (cell, or any part of their name)', '', 'Lock Down');
     if (typed === null || !typed.trim()) return;
@@ -5316,7 +5339,11 @@
       if (lock) {
           const mins = Math.floor((Date.now() - lock.sinceMs) / 60000);
           const held = mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
-          lockString = ` | <span style="color:var(--over); font-weight:800;">🔒 LOCKED DOWN ${escapeHTML(fmtHHMM(new Date(lock.sinceMs)))} (${held}) -- ${escapeHTML(lock.reason)}</span>`;
+          const started = new Date(lock.sinceMs);
+          const notToday = midnightOf(lock.sinceMs) !== midnightOf(Date.now());
+          const when = (notToday ? started.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }) + ' ' : '')
+                     + fmtHHMM(started);
+          lockString = ` | <span style="color:var(--over); font-weight:800;">🔒 LOCKED DOWN ${escapeHTML(when)} (${held}) -- ${escapeHTML(lock.reason)}</span>`;
       }
 
       // Out of the building beats any rec state -- you can't send a man to rec who
@@ -9159,6 +9186,7 @@
       saveRecRoundLog();
       sweepRecLoss();          // anybody whose days are up goes free on the new date
       saveRecLossToSheet();    // and the rest get today's line written for them
+      sweepLockdowns();        // yesterday's early lockdowns are not today's
       saveRecData();
       filterRoster();
       renderRecTracker();
@@ -9729,6 +9757,7 @@
     filterRoster();
     renderRecTracker();
     sweepRecLoss();
+    sweepLockdowns();
     saveRecLossToSheet();
     renderCleanTracker();
     renderSharpsTracker();
