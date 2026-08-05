@@ -972,7 +972,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.131 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.132 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1202,7 +1202,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.131</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.132</div>
 
 </div>
 
@@ -1220,7 +1220,15 @@
           <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="supplyReqShowAll(!supReqAll)"><span id="supReqToggleLabel">Show all items</span></button>
         </label>
         <div class="sup-head"><span>Item</span><span style="text-align:center;">Have</span><span style="text-align:center;">Order</span></div>
-        <div class="sup-list" id="supReqList" style="max-height:360px;"></div>
+        <div class="sup-list" id="supReqList" style="max-height:300px;"></div>
+      </div>
+      <!-- Both blanks carry three write-in lines under a "Miscellaneous Supplies" heading --
+           the housekeeping one as ruled lines, the office one as three real fields. Three
+           boxes here, because three is what fits on the paper. -->
+      <div class="cs-field">
+        <label>Miscellaneous — anything not on the list (mattresses, blankets…)</label>
+        <div id="supReqMisc"></div>
+        <datalist id="supReqMiscSeen"></datalist>
       </div>
     </div>
     <div class="cs-actions">
@@ -2272,6 +2280,59 @@
       }
     } catch (e) { /* folder can't be listed; nothing further to try */ }
     return null;
+  }
+
+  // A blank picked by hand is kept, so nobody is ever sent looking for the same PDF twice.
+  // It matters more than it sounds: the browser drops the folder permission every time the
+  // app is closed, so on the first form of a shift the share is usually unreadable and this
+  // copy is the only one there is.
+  //
+  // The ids are the ones four separate copies of this function used before they were made
+  // one, so blanks already picked on a post computer are still found.
+  const BLANK_CACHE_ID = { cellSearch: 'csBlank', conduct: 'cnBlank', misc: 'muBlank', inventory: 'invBlank' };
+  async function cachedBlankPdf(key, bytes) {
+    const db = await handoffDB();
+    const id = BLANK_CACHE_ID[key] || ('blank_' + key);
+    if (bytes) {
+      await new Promise((res, rej) => {
+        const tx = db.transaction('handles', 'readwrite');
+        tx.objectStore('handles').put(bytes, id);
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+      return bytes;
+    }
+    return new Promise((res) => {
+      const tx = db.transaction('handles', 'readonly');
+      const rq = tx.objectStore('handles').get(id);
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    });
+  }
+
+  // The unit's forms folder, then the kept copy, then the deputy -- and whatever the deputy
+  // picks becomes the kept copy. `what` names the form the way the county does, because
+  // that is what is written on the paper they are being asked to go and find.
+  async function getBlankPdf(key, what) {
+    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
+      const buf = await findBlankPdf(key);
+      if (buf) { cachedBlankPdf(key, buf).catch(() => {}); return buf; }
+    }
+    const cached = await cachedBlankPdf(key, null).catch(() => null);
+    if (cached) return new Uint8Array(cached);
+    await appAlert('Locate the blank ' + what + '.\n\nIt gets remembered, so this only has to be done '
+      + 'once on this computer -- or put a copy in your unit\'s forms folder and nobody has to do it at all.');
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'application/pdf';
+      inp.onchange = async () => {
+        const f = inp.files[0];
+        if (!f) return resolve(null);
+        const buf = new Uint8Array(await f.arrayBuffer());
+        cachedBlankPdf(key, buf).catch(() => {});
+        resolve(buf);
+      };
+      inp.click();
+    });
   }
 
   function unitFolderLabel() {
@@ -7360,9 +7421,69 @@
     renderSupply();
   }
 
+  // ---- write-in items -------------------------------------------------------------------
+  // "Some things aren't listed I type in, like asking for mattresses." The county blank has
+  // three ruled lines under Miscellaneous Supplies for exactly this, so the app has three
+  // boxes -- not a fourth, because a fourth would have nowhere to print.
+  //
+  // What she has written in before is kept and offered back. The catalogue itself is left
+  // alone on purpose: mattresses have no printed line, no par level and no place on the
+  // shelf list, and inventing one would put a permanent row on a form that can't carry it.
+  const SUP_WRITEIN_LINES = 3;
+  const SUP_WRITEIN_KEY = 'jail_supply_writeins';
+  let supReqMisc = [];
+
+  function loadWriteInNames() {
+    try {
+      const a = JSON.parse(storageGet(SUP_WRITEIN_KEY) || '[]');
+      return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.trim()).slice(0, 40) : [];
+    } catch (e) { return []; }
+  }
+  function rememberWriteInNames(names) {
+    const seen = loadWriteInNames();
+    // Most recent first, and matched case-insensitively so "Mattresses" and "mattresses"
+    // don't both end up in the list.
+    names.forEach(n => {
+      const t = n.trim();
+      if (!t) return;
+      const at = seen.findIndex(x => x.toLowerCase() === t.toLowerCase());
+      if (at !== -1) seen.splice(at, 1);
+      seen.unshift(t);
+    });
+    storageSet(SUP_WRITEIN_KEY, JSON.stringify(seen.slice(0, 40)));
+  }
+
+  function renderSupplyWriteIns() {
+    const box = document.getElementById('supReqMisc');
+    if (!box) return;
+    box.innerHTML = supReqMisc.map((m, i) =>
+      '<div class="sup-row">' +
+      '<input type="text" list="supReqMiscSeen" placeholder="Item ' + (i + 1) + '" value="' + escapeHTML(m.n) +
+        '" oninput="setSupReqMisc(' + i + ', \'n\', this.value)" style="width:100%; text-align:left;">' +
+      '<span></span>' +
+      '<input type="number" min="0" placeholder="Qty" value="' + escapeHTML(String(m.q || '')) +
+        '" oninput="setSupReqMisc(' + i + ', \'q\', this.value)">' +
+      '</div>').join('');
+    const dl = document.getElementById('supReqMiscSeen');
+    if (dl) dl.innerHTML = loadWriteInNames().map(n => '<option value="' + escapeHTML(n) + '">').join('');
+  }
+
+  window.setSupReqMisc = function(i, field, val) {
+    if (!supReqMisc[i]) return;
+    supReqMisc[i][field] = field === 'q' ? String(Math.max(0, parseInt(val, 10) || 0) || '') : val;
+  };
+
+  // What actually goes on the paper: named, in the order they were typed, blanks dropped.
+  function writeInItems() {
+    return supReqMisc.filter(m => m.n.trim()).map(m => ({ n: m.n.trim(), q: m.q || '' }));
+  }
+  // One line of text, for the office blank's three fields and for the shift log.
+  function writeInLabel(m) { return m.n + (m.q ? ' (' + m.q + ')' : ''); }
+
   // ---- weekly request ----------------------------------------------------------------
   window.openSupplyRequest = function() {
     supReqQty = {};
+    supReqMisc = Array.from({ length: SUP_WRITEIN_LINES }, () => ({ n: '', q: '' }));
     SUPPLY_CATALOG[supplyKind].forEach(it => { supReqQty[it.n] = supShortfall(supplyKind, it.n); });
     // Nothing short of par yet -- open on the full list so a request can still be built.
     supReqAll = supplyLowItems(supplyKind).length === 0;
@@ -7370,6 +7491,7 @@
     document.getElementById('supReqBy').value = officerInput.value || onDutyNames()[0] || '';
     document.getElementById('supReqLoc').value = postInput.value || '';
     renderSupplyRequest();
+    renderSupplyWriteIns();
     document.getElementById('supplyReqOverlay').classList.add('open');
   }
 
@@ -7402,21 +7524,7 @@
   }
 
   async function getBlankSupplyPdf(kind) {
-    const cfg = SUPPLY_KINDS[kind];
-    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      const found = await findBlankPdf(kind);
-      if (found) return found;
-    }
-    await appAlert('Locate the blank ' + cfg.label + ' Supply Request PDF. Put a copy in your unit\'s linked share folder so it\'s found automatically next time.');
-    return new Promise((resolve) => {
-      const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'application/pdf';
-      inp.onchange = async () => {
-        const f = inp.files[0];
-        resolve(f ? new Uint8Array(await f.arrayBuffer()) : null);
-      };
-      inp.click();
-    });
+    return getBlankPdf(kind, SUPPLY_KINDS[kind].label + ' Supply Request PDF');
   }
 
 
@@ -7530,7 +7638,11 @@
     if (!ensurePdfLib()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
     const kind = supplyKind, cfg = SUPPLY_KINDS[kind];
     const ordered = SUPPLY_CATALOG[kind].filter(it => supReqQty[it.n] > 0);
-    if (ordered.length === 0) { await appAlert("Nothing to order -- enter at least one quantity."); return; }
+    const misc = writeInItems();
+    if (ordered.length === 0 && misc.length === 0) {
+      await appAlert("Nothing to order -- enter at least one quantity, or write something in under Miscellaneous.");
+      return;
+    }
 
     const blank = await getBlankSupplyPdf(kind);
     if (!blank) return;
@@ -7548,6 +7660,8 @@
         setText('Requested By', by);
         setText('Location', loc);
         ordered.forEach(it => setText(it.n, String(supReqQty[it.n])));
+        // The office blank has these three as real fields, named the way the form reads.
+        misc.forEach((m, i) => setText('Miscellaneous Supplies ' + (i + 1), writeInLabel(m)));
       } else {
         // This form has no fields at all, so quantities are stamped at positions measured
         // from the blank -- each one just past its own printed item label.
@@ -7564,6 +7678,17 @@
         // (Requested By) and x 418.6-580.6 (Location). Sit the text just on the line.
         if (by) draw(by, 121, 678.5, 10);
         if (loc) draw(loc, 423, 678.5, 10);
+        // The three Miscellaneous Supplies rules, measured off the same blank: full width
+        // (x 35.3-575.6) at y 157.1, 130.3 and 104.1, top line first. Written on the line
+        // the way a pen would, rather than in a box, because there is no box.
+        // Name on the left, quantity out at the right-hand end of the rule -- the same
+        // shape as every printed row above it, where the number sits away from the words.
+        const MISC_RULES = [157.1, 130.3, 104.1];
+        misc.slice(0, MISC_RULES.length).forEach((m, i) => {
+          const y = MISC_RULES[i] + 3.5;
+          draw(m.n, 42, y, 10);
+          if (m.q) draw(m.q, 568 - font.widthOfTextAtSize(String(m.q), 10), y, 10);
+        });
       }
       bytes = await doc.save();
     } catch (e) {
@@ -7576,8 +7701,12 @@
     const saved = await saveFormFile(bytes, fileName);
     const savedTo = saved.where;
 
+    // Named in the log, not just counted: a write-in is the part of the order nobody can
+    // look up afterwards from the catalogue.
+    rememberWriteInNames(supReqMisc.map(m => m.n));
     log.push({ type: 'event', time: new Date(),
-      text: cfg.label.toUpperCase() + ' SUPPLY REQUEST SUBMITTED: ' + ordered.length + ' item(s)' });
+      text: cfg.label.toUpperCase() + ' SUPPLY REQUEST SUBMITTED: ' + ordered.length + ' item(s)' +
+        (misc.length ? ' plus ' + misc.map(writeInLabel).join(', ') : '') });
     renderLog(); saveState();
     closeSupplyRequest();
     await appAlert(cfg.label + ' request saved to ' + savedTo + ' as ' + fileName + '.' + saved.note +
@@ -7953,47 +8082,8 @@
   // linked share folder (drop it in once for everyone), then a copy the deputy picked
   // before and we cached, then a one-time file picker.
 
-  async function cachedBlank(bytes) {
-    const db = await handoffDB();
-    if (bytes) {
-      await new Promise((res, rej) => {
-        const tx = db.transaction('handles', 'readwrite');
-        tx.objectStore('handles').put(bytes, 'csBlank');
-        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
-      });
-      return bytes;
-    }
-    return new Promise((res) => {
-      const tx = db.transaction('handles', 'readonly');
-      const rq = tx.objectStore('handles').get('csBlank');
-      rq.onsuccess = () => res(rq.result || null);
-      rq.onerror = () => res(null);
-    });
-  }
-
   async function getBlankCellSearchPdf() {
-    // 1. the linked share folder
-    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      const buf = await findBlankPdf('cellSearch');
-      if (buf) { cachedBlank(buf).catch(() => {}); return buf; }
-    }
-    // 2. a copy cached from a previous pick
-    const cached = await cachedBlank(null).catch(() => null);
-    if (cached) return new Uint8Array(cached);
-    // 3. ask once
-    await appAlert("Locate the blank SHR-CC-41 Cell Search PDF. It'll be remembered for next time -- or drop it in your unit's linked share folder so nobody has to pick it again.");
-    return new Promise((resolve) => {
-      const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'application/pdf';
-      inp.onchange = async () => {
-        const f = inp.files[0];
-        if (!f) return resolve(null);
-        const buf = new Uint8Array(await f.arrayBuffer());
-        cachedBlank(buf).catch(() => {});
-        resolve(buf);
-      };
-      inp.click();
-    });
+    return getBlankPdf('cellSearch', 'SHR-CC-41 Cell Search PDF');
   }
 
   window.submitCellSearch = async function() {
@@ -8344,44 +8434,8 @@
   window.clearConductSignature = function() { clearSignature('cnSigPad'); }
 
 
-  async function cachedConductBlank(bytes) {
-    const db = await handoffDB();
-    if (bytes) {
-      await new Promise((res, rej) => {
-        const tx = db.transaction('handles', 'readwrite');
-        tx.objectStore('handles').put(bytes, 'cnBlank');
-        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
-      });
-      return bytes;
-    }
-    return new Promise((res) => {
-      const tx = db.transaction('handles', 'readonly');
-      const rq = tx.objectStore('handles').get('cnBlank');
-      rq.onsuccess = () => res(rq.result || null);
-      rq.onerror = () => res(null);
-    });
-  }
-
   async function getBlankConductPdf() {
-    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      const buf = await findBlankPdf('conduct');
-      if (buf) { cachedConductBlank(buf).catch(() => {}); return buf; }
-    }
-    const cached = await cachedConductBlank(null).catch(() => null);
-    if (cached) return new Uint8Array(cached);
-    await appAlert("Locate the blank SHR-CC-155 Inmate Conduct Notice PDF. It'll be remembered for next time -- or drop it in your unit's linked share folder so nobody has to pick it again.");
-    return new Promise((resolve) => {
-      const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'application/pdf';
-      inp.onchange = async () => {
-        const f = inp.files[0];
-        if (!f) return resolve(null);
-        const buf = new Uint8Array(await f.arrayBuffer());
-        cachedConductBlank(buf).catch(() => {});
-        resolve(buf);
-      };
-      inp.click();
-    });
+    return getBlankPdf('conduct', 'SHR-CC-155 Inmate Conduct Notice PDF');
   }
 
   // Signature lines measured off the blank; origin bottom-left, in PDF points.
@@ -8641,44 +8695,8 @@
     muPending = null;
   }
 
-  async function cachedMiscBlank(bytes) {
-    const db = await handoffDB();
-    if (bytes) {
-      await new Promise((res, rej) => {
-        const tx = db.transaction('handles', 'readwrite');
-        tx.objectStore('handles').put(bytes, 'muBlank');
-        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
-      });
-      return bytes;
-    }
-    return new Promise((res) => {
-      const tx = db.transaction('handles', 'readonly');
-      const rq = tx.objectStore('handles').get('muBlank');
-      rq.onsuccess = () => res(rq.result || null);
-      rq.onerror = () => res(null);
-    });
-  }
-
   async function getBlankMiscPdf() {
-    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      const buf = await findBlankPdf('misc');
-      if (buf) { cachedMiscBlank(buf).catch(() => {}); return buf; }
-    }
-    const cached = await cachedMiscBlank(null).catch(() => null);
-    if (cached) return new Uint8Array(cached);
-    await appAlert("Locate the blank SHR-CC-56 Miscellaneous Update PDF. It'll be remembered for next time -- or drop it in your unit's linked share folder so nobody has to pick it again.");
-    return new Promise((resolve) => {
-      const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'application/pdf';
-      inp.onchange = async () => {
-        const f = inp.files[0];
-        if (!f) return resolve(null);
-        const buf = new Uint8Array(await f.arrayBuffer());
-        cachedMiscBlank(buf).catch(() => {});
-        resolve(buf);
-      };
-      inp.click();
-    });
+    return getBlankPdf('misc', 'SHR-CC-56 Miscellaneous Update PDF');
   }
 
   window.submitMiscUpdate = async function() {
@@ -8924,44 +8942,8 @@
     el.style.color = s.length ? 'var(--over)' : 'var(--muted)';
   }
 
-  async function cachedInvBlank(bytes) {
-    const db = await handoffDB();
-    if (bytes) {
-      await new Promise((res, rej) => {
-        const tx = db.transaction('handles', 'readwrite');
-        tx.objectStore('handles').put(bytes, 'invBlank');
-        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
-      });
-      return bytes;
-    }
-    return new Promise((res) => {
-      const tx = db.transaction('handles', 'readonly');
-      const rq = tx.objectStore('handles').get('invBlank');
-      rq.onsuccess = () => res(rq.result || null);
-      rq.onerror = () => res(null);
-    });
-  }
-
   async function getBlankInventoryPdf() {
-    if (handoffDirHandle && await handoffPermission(handoffDirHandle, false)) {
-      const buf = await findBlankPdf('inventory');
-      if (buf) { cachedInvBlank(buf).catch(() => {}); return buf; }
-    }
-    const cached = await cachedInvBlank(null).catch(() => null);
-    if (cached) return new Uint8Array(cached);
-    await appAlert("Locate the blank SHR-CC-136 Inventory PDF. It'll be remembered -- or drop it in your unit's linked share folder so nobody has to pick it again.");
-    return new Promise((resolve) => {
-      const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'application/pdf';
-      inp.onchange = async () => {
-        const f = inp.files[0];
-        if (!f) return resolve(null);
-        const buf = new Uint8Array(await f.arrayBuffer());
-        cachedInvBlank(buf).catch(() => {});
-        resolve(buf);
-      };
-      inp.click();
-    });
+    return getBlankPdf('inventory', 'SHR-CC-136 Post Inventory PDF');
   }
 
   window.submitPostInventory = async function() {
