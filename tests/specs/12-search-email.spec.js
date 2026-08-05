@@ -5,8 +5,9 @@
 // two shifts out of three. The addresses live in Post Settings, one per shift, and the app picks
 // whichever matches the hours being worked.
 //
-// The body is built from the shift log, not the search history: the history only knows which
-// cell and when, and what the supervisor actually wants is what was found.
+// The body is left empty on purpose. The searches go as the filled PDFs, attached by hand --
+// a page cannot attach a file to an email -- and a body listing them as well would be the same
+// information twice for the sergeant to reconcile against the attachments.
 
 const { withApp } = require('../lib');
 
@@ -56,11 +57,7 @@ exports.run = async (base, t) => {
     t.soft(!!m, 'it opens an email');
     t.soft(m && m.to === 'sgt.first@example.gov', 'addressed to the ACO sergeant', m && m.to);
     t.soft(m && /E5 Cell Searches -- .* \(ACO\)/.test(m.subject), 'subject names the post, date and shift', m && m.subject);
-    t.soft(m && /1A -- all conditions good/.test(m.body), 'the body carries what was found', m && m.body);
-    t.soft(m && /RANDOM SHAKEDOWN CONDUCTED: 2C/.test(m.body), 'and the shakedowns');
-    t.soft(m && !/MED PASS/.test(m.body), 'and nothing that is not a search', m && m.body);
-    t.soft(m && /2 searches completed/.test(m.body), 'with a count on the end', m && m.body);
-    t.soft(m && /Deputy Simms #1535/.test(m.body), 'signed off with who sent it');
+    t.soft(m && !m.body, 'the body is left empty for the PDFs to be attached to', JSON.stringify(m && m.body));
 
     const logged = await page.evaluate(() => log.filter((e) => /CELL SEARCHES EMAILED/.test(e.text || '')).map((e) => e.text));
     t.soft(logged.length === 1, 'sending it goes in the shift log', JSON.stringify(logged));
@@ -89,14 +86,17 @@ exports.run = async (base, t) => {
     t.soft(/CCO cell searches go to/.test(msg), 'and names the box to fill in', msg);
   });
 
-  // ---- nothing searched yet ----------------------------------------------------------------
+  // ---- nothing in the log ------------------------------------------------------------------
+  // It still opens. The searches travel as attachments, so the log having nothing in it is not
+  // a reason to refuse -- the deputy has the PDFs in hand either way.
   await withApp(base, { init: seed + `(${catchMailto.toString()})();` }, async (page) => {
     await page.evaluate(setup('07:00'));
     await page.evaluate(() => { log = []; emailCellSearches(); });
     await page.waitForTimeout(400);
-    const msg = await page.evaluate(() => document.getElementById('modalMessage').textContent);
-    t.soft(await mailto(page) === null, 'no email when nothing has been searched');
-    t.soft(/No cell searches logged today/.test(msg), 'and it says so plainly', msg);
+    const m = await mailto(page);
+    t.soft(!!m, 'it opens even with nothing logged');
+    t.soft(m && m.to === 'sgt.first@example.gov', 'still addressed properly', m && m.to);
+    t.soft(m && !m.body, 'and still an empty body');
   });
 
   // ---- the relief check picks it up --------------------------------------------------------

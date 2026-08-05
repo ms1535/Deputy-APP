@@ -926,8 +926,8 @@
       <div class="log-empty" style="margin-bottom:6px; font-size:10px;">Excludes cells searched within the last 10 days.</div>
       <button class="gen-btn" onclick="generateSearches()">🎲 Generate Daily Targets (10-Day Cooldown)</button>
       <div class="list-container" id="searchList"></div>
-      <button class="quick-btn" style="width:100%; margin-top:6px;" onclick="emailCellSearches()">📧 Email Today's Searches to Your Sergeant</button>
-      <div class="log-empty" style="margin-top:2px;">Goes to whoever your shift sends them to -- set once each in <b>Post Settings</b>.</div>
+      <button class="quick-btn" style="width:100%; margin-top:6px;" onclick="emailCellSearches()">📧 Email Searches (attach the saved PDFs)</button>
+      <div class="log-empty" style="margin-top:2px;">Opens it addressed to your shift's sergeant with the subject filled in. Attach the completed search PDFs from <b>Completed Forms</b> and send. Addresses are set once each in <b>Post Settings</b>.</div>
     </div>
   </div>
 
@@ -944,7 +944,7 @@
       <button class="quick-btn" style="width:100%; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportRecSheetXLSX()">📥 Recreation Sheet (.xlsx)</button>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportFloorboardXLSX()">📥 Housing Floorboard (.xlsx)</button>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportMovementSheetDOCX()">📥 Movement Sheet (.docx)</button>
-      <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Today's Cell Searches</button>
+      <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Cell Searches (attach the saved PDFs)</button>
       <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder -- open them from there to print. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
       <div class="log-empty" style="margin-top:4px;">Starting a <i>fresh</i> rec sheet or movement sheet is still done in its own panel. The shift log spreadsheet is <b>EXPORT CSV</b>, up by the Shift Activity History.</div>
     </div>
@@ -958,7 +958,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.127 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.128 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1188,7 +1188,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.127</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.128</div>
 
 </div>
 
@@ -7329,12 +7329,10 @@
     return todaysSearchLines().length > 0 && storageGet('jail_searches_emailed') !== searchesEmailedKey();
   }
 
+  // Opens it addressed and titled, and stops there. The searches themselves go as the filled
+  // PDFs, attached by hand -- a page cannot attach a file to an email, and a body listing them
+  // as well would just be the same information twice for the sergeant to reconcile.
   window.emailCellSearches = async function() {
-    const lines = todaysSearchLines();
-    if (!lines.length) {
-      await appAlert("No cell searches logged today yet.\n\nDo one first -- the email is built from what's in the shift log, so it carries what was actually found.");
-      return;
-    }
     const shift = SHIFT_KEY[currentShiftColumn()] || 'A';
     const to = cleanEmail(searchEmails[shift]);
     if (!to) {
@@ -7342,19 +7340,15 @@
       return;
     }
     const post = (postInput.value || 'E5').trim();
-    const who = (officerInput.value || '').trim();
     const subject = `${post} Cell Searches -- ${new Date().toLocaleDateString('en-US')} (${shift}CO)`;
-    const body = `${post} random cell searches for ${new Date().toLocaleDateString('en-US')}:\n\n`
-               + lines.join('\n')
-               + `\n\n${lines.length} search${lines.length === 1 ? '' : 'es'} completed.`
-               + (who ? `\n\n${who}` : '');
     const a = document.createElement('a');
-    a.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    a.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
 
     storageSet('jail_searches_emailed', searchesEmailedKey());
+    const n = todaysSearchLines().length;
     log.push({ type: 'event', time: new Date(),
-      text: `CELL SEARCHES EMAILED: ${lines.length} to ${to}` });
+      text: `CELL SEARCHES EMAILED: ${n} to ${to}` });
     renderLog(); saveState();
   };
 
