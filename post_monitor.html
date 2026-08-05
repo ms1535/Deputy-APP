@@ -954,7 +954,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.122 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.123 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1114,6 +1114,7 @@
     <button class="quick-btn" id="btnLockdown" onclick="handleLockdownClick()" style="grid-column: span 3; background:var(--over-dim); color:var(--over); border-color:var(--over);">🔒 Lock Down Early (with reason)</button>
     <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
          somewhere that's always there. -->
+    <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
     <button class="quick-btn" id="btnAsk" onclick="addAsk()" style="grid-column: span 3;">📝 Someone Asked For Something</button>
   </div>
 
@@ -1172,7 +1173,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.122</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.123</div>
 
 </div>
 
@@ -3375,7 +3376,11 @@
       `\n\nAnyone already recorded, out at rec, or off the unit is left alone.`,
       'Finish the Rec Sheet', true)) return;
 
-    left.forEach(r => { recRoundLog[r.cell] = { name: r.name, reason: reason, timeOut: 'X', timeIn: 'X' }; });
+    left.forEach(r => {
+      // Somebody serving a loss of rec gets the disciplinary reason, not "didn't request it".
+      const e = recLossFor(r.cell, r.name);
+      recRoundLog[r.cell] = { name: r.name, reason: e ? REC_LOSS_REASON : reason, timeOut: 'X', timeIn: 'X' };
+    });
     saveRecRoundLog();
     // One line, not one per inmate -- twenty identical entries would bury the shift log.
     log.push({ type: 'event', time: new Date(),
@@ -3701,10 +3706,10 @@
     // Real sheet convention: the qualifier keyword itself is appended to the name text
     // (e.g. "ZERVIS, M (WORKS) (SP)"), and Excel's own conditional formatting -- not a
     // static color -- watches for those keywords. Order matches the real examples.
-    const KEYWORD_TEXT = { LOCK: '(LOCKDOWN)', WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)', PC: '(PC)' };
+    const KEYWORD_TEXT = { LOCK: '(LOCKDOWN)', NOREC: '(NO REC)', WM: '(WORKS)', '2DM': '(2 DEP)', NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)', PC: '(PC)' };
     // Lockdown leads: it is the thing the next shift has to know before anything else on the
     // row. It isn't a roster tag -- it's kept per cell -- so it is folded in below.
-    const KEYWORD_ORDER = ['LOCK', 'WM', '2DM', 'NR', 'DIET', 'SP', 'PC'];
+    const KEYWORD_ORDER = ['LOCK', 'NOREC', 'WM', '2DM', 'NR', 'DIET', 'SP', 'PC'];
 
     // Returns a plain string when the inmate has no tags, or an ExcelJS rich-text value
     // (name normal weight, tag keywords bold) when they do -- the underlying text is the
@@ -3727,7 +3732,9 @@
       // "IMPORTED" is the parser's internal placeholder for an SO# it couldn't read from
       // pasted/PDF text -- show it blank on the printed sheet rather than that literal marker.
       const so = (r.id && r.id !== 'IMPORTED') ? r.id : '';
-      const marks = (lockdowns[r.cell] && lockdowns[r.cell].name === r.name) ? ['LOCK'].concat(r.tags || []) : r.tags;
+      let marks = r.tags || [];
+      if (recLossFor(r.cell, r.name)) marks = ['NOREC'].concat(marks);
+      if (lockdowns[r.cell] && lockdowns[r.cell].name === r.name) marks = ['LOCK'].concat(marks);
       podMap[pod][letter] = { so, name: nameCellValue(r.name, marks) };
     });
 
@@ -4093,6 +4100,124 @@
     const t = document.getElementById('asksTitle');
     if (t) t.textContent = asks.length === 1 ? 'TAKE ON YOUR NEXT ROUND' : `TAKE ON YOUR NEXT ROUND (${asks.length})`;
   }
+
+  // ---- Loss of rec (disciplinary) ---------------------------------------------------------
+  // A sanction runs for days, across three shifts of different people. Until now the only thing
+  // keeping a man who lost his rec off the rec sheet was whoever happened to be on the post
+  // remembering -- and the reason had to be picked by hand, from memory, every single day.
+  //
+  // Both directions of getting this wrong end up in a grievance: held past his time, or given
+  // rec he isn't entitled to. So the app counts the days itself, fills his rec sheet line in
+  // for him, refuses to send him out without being told twice, and lets him go the moment the
+  // time is served whether or not anybody remembers.
+  //
+  // Keyed by cell but ALWAYS matched on name too -- a roster import can put a different man in
+  // that cell, and Codex found exactly that bug in the lockdown code.
+  const REC_LOSS_REASON = 'Inmate in Disciplinary Segregation';
+  let recLoss = {};
+
+  function loadRecLoss() {
+    const saved = storageGet('jail_rec_loss');
+    if (saved) { try { recLoss = JSON.parse(saved) || {}; } catch (e) { recLoss = {}; } }
+  }
+  function saveRecLoss() { storageSet('jail_rec_loss', JSON.stringify(recLoss)); }
+
+  function midnightOf(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  function recLossFor(cell, name) {
+    const e = recLoss[cell];
+    return (e && e.name === name) ? e : null;
+  }
+  // Day 1 is the day it was imposed. "5 days" means through the end of that fifth day.
+  function recLossDays(e) {
+    const day = 86400000;
+    const dayNo = Math.floor((midnightOf(Date.now()) - midnightOf(e.startMs)) / day) + 1;
+    return { dayNo: Math.min(Math.max(dayNo, 1), e.days), left: Math.max(0, e.days - dayNo + 1),
+             endsOn: new Date(midnightOf(e.startMs) + e.days * day - 1) };
+  }
+
+  // Served his time? Let him go, on the shift that happens to be running, without anyone
+  // having to notice. Anything else means a man sits an extra day because it was a Sunday.
+  function sweepRecLoss() {
+    let changed = false;
+    Object.entries(recLoss).forEach(([cell, e]) => {
+      if (Date.now() < midnightOf(e.startMs) + e.days * 86400000) return;
+      delete recLoss[cell];
+      changed = true;
+      log.push({ type: 'event', time: new Date(),
+        text: `REC RESTRICTION SERVED AND ENDED: ${e.name} (${cell}) -- ${e.days} day${e.days === 1 ? '' : 's'}` +
+              (e.charge ? ` for ${e.charge}` : '') });
+    });
+    if (changed) { saveRecLoss(); saveRecLossToSheet(); renderLog(); saveState(); filterRoster(); }
+  }
+
+  // Writes today's rec sheet line for anybody serving, so the sheet is right whether or not a
+  // soul touches the app. This is the whole point of the feature.
+  function saveRecLossToSheet() {
+    let changed = false;
+    currentRoster.forEach(r => {
+      const e = recLossFor(r.cell, r.name);
+      if (!e) return;
+      const cur = recRoundLog[r.cell];
+      // Never overwrite a real rec entry -- if he was sent out anyway, that stands as the record.
+      if (cur && cur.timeOut && cur.timeOut !== 'X') return;
+      if (cur && cur.reason === REC_LOSS_REASON) return;
+      recRoundLog[r.cell] = { name: r.name, reason: REC_LOSS_REASON, timeOut: 'X', timeIn: 'X' };
+      changed = true;
+    });
+    if (changed) saveRecRoundLog();
+  }
+
+  window.handleRecLossClick = async function() {
+    const typed = await appPrompt('Who is losing their rec? (cell, or any part of their name)', '', 'Loss of Rec');
+    if (typed === null || !typed.trim()) return;
+    const hit = await pickRosterInmate(typed);
+    if (hit.cancelled) return;
+    if (hit.none) { await appAlert(`Nobody on the roster matches "${typed.trim()}".`); return; }
+    const inmate = hit.inmate;
+
+    const already = recLossFor(inmate.cell, inmate.name);
+    if (already) {
+      const d = recLossDays(already);
+      await appAlert(`${inmate.name} (${inmate.cell}) is already on rec restriction -- day ${d.dayNo} of ${already.days}, ${d.left} left.\n\nUse END on their roster row to cut it short.`);
+      return;
+    }
+
+    const daysRaw = await appPrompt(`How many days is ${inmate.name} (${inmate.cell}) losing rec for?\n\nToday counts as day 1.`, '', 'Loss of Rec');
+    if (daysRaw === null) return;
+    const days = parseInt(String(daysRaw).trim(), 10);
+    if (!Number.isFinite(days) || days < 1 || days > 60) {
+      await appAlert('Enter the number of days as a whole number -- 1 to 60.');
+      return;
+    }
+
+    const charge = (await appPrompt('What for? (optional -- the charge or a short note)', '', 'Loss of Rec')) || '';
+
+    const now = Date.now();
+    recLoss[inmate.cell] = { name: inmate.name, days, startMs: now, charge: charge.trim(),
+                             by: officerInput.value || 'Unknown' };
+    saveRecLoss();
+    saveRecLossToSheet();
+    const d = recLossDays(recLoss[inmate.cell]);
+    log.push({ type: 'event', time: new Date(),
+      text: `LOSS OF REC: ${inmate.name} (${inmate.cell}) -- ${days} day${days === 1 ? '' : 's'}, through ${d.endsOn.toLocaleDateString('en-US')}` +
+            (charge.trim() ? ` -- ${charge.trim()}` : '') });
+    renderLog(); saveState(); filterRoster();
+    await appAlert(`${inmate.name} (${inmate.cell}) is down as losing rec for ${days} day${days === 1 ? '' : 's'}.\n\nLast day is ${d.endsOn.toLocaleDateString('en-US')}. His rec sheet line is filled in for him each day, and the app will let him go on its own when the time is served.`, 'Loss of Rec');
+  };
+
+  window.endRecLossAt = async function(index) {
+    const r = rosterAt(index);
+    if (!r) return;
+    const e = recLossFor(r.cell, r.name);
+    if (!e) return;
+    const d = recLossDays(e);
+    if (!(await appConfirm(`End ${r.name}'s (${r.cell}) rec restriction now?\n\nDay ${d.dayNo} of ${e.days} -- ${d.left} day${d.left === 1 ? '' : 's'} still to serve.`, 'End Rec Restriction', true))) return;
+    delete recLoss[r.cell];
+    saveRecLoss();
+    log.push({ type: 'event', time: new Date(),
+      text: `REC RESTRICTION ENDED EARLY: ${r.name} (${r.cell}) -- served ${d.dayNo} of ${e.days} day${e.days === 1 ? '' : 's'}` });
+    renderLog(); saveState(); filterRoster();
+  };
 
   // ---- Early lockdown --------------------------------------------------------------------
   // Locking a man down before the unit's normal lockdown time is a thing that gets asked about
@@ -5042,8 +5167,23 @@
   // which is a syntax error, and every button on that inmate's row died silently.
   // These wrappers take the row index instead: a number can't break out of anything.
   function rosterAt(index) { return currentRoster[index] || null; }
-  window.sendToRecAt = function(index) {
-    const r = rosterAt(index); if (r) sendToRec(r.cell, r.name);
+  window.sendToRecAt = async function(index) {
+    const r = rosterAt(index); if (!r) return;
+    // Same shape as the NO RAZOR stop: refuse by default, allow the deputy to overrule it
+    // because they may know something the app doesn't, and put that decision in the log.
+    const e = recLossFor(r.cell, r.name);
+    if (e) {
+      const d = recLossDays(e);
+      const ok = await appConfirm(
+        `${r.name} (${r.cell}) is serving a loss of rec.\n\n` +
+        `Day ${d.dayNo} of ${e.days} -- ${d.left} day${d.left === 1 ? '' : 's'} left, through ${d.endsOn.toLocaleDateString('en-US')}.` +
+        (e.charge ? `\n${e.charge}` : '') +
+        `\n\nSend him out for rec anyway?`, 'On Loss of Rec', true);
+      if (!ok) return;
+      log.push({ type: 'event', time: new Date(),
+        text: `LOSS OF REC OVERRIDDEN: ${r.name} (${r.cell}) sent out on day ${d.dayNo} of ${e.days}` });
+    }
+    sendToRec(r.cell, r.name);
   };
   window.logRecReasonAt = function(index, reason) {
     const r = rosterAt(index); if (r) logRecReasonForInmate(r.cell, r.name, reason);
@@ -5165,6 +5305,12 @@
       }
       // A roster import can put a different person in the same cell. The old order stays in
       // the handoff record for review, but it must never be displayed as an order on the new inmate.
+      const recL = recLossFor(r.cell, r.name);
+      let recLossString = '';
+      if (recL) {
+          const d = recLossDays(recL);
+          recLossString = ` | <span style="color:var(--warn); font-weight:800;">NO REC -- day ${d.dayNo} of ${recL.days}, ${d.left} left (through ${escapeHTML(d.endsOn.toLocaleDateString('en-US'))})</span>`;
+      }
       const lock = lockdowns[r.cell] && lockdowns[r.cell].name === r.name ? lockdowns[r.cell] : null;
       let lockString = '';
       if (lock) {
@@ -5226,9 +5372,10 @@
                 </select>
             </div>
           </div>
-          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${medString}${ksString}${sharpsString}${lockString}${recStatusHtml}</div>
+          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${medString}${ksString}${sharpsString}${recLossString}${lockString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
+           ${recL ? `<button class="quick-btn" style="background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);" onclick="endRecLossAt(${realIndex})" title="End the rec restriction early">END</button>` : ''}
            ${lock ? `<button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="liftLockdownAt(${realIndex})" title="End the lockdown">LIFT</button>` : ''}
            ${actionsHtml}
            <button class="action-btn-small move" onclick="moveInmateAt(${realIndex})" title="Move to another cell">⇄</button>
@@ -5346,6 +5493,7 @@
     if (lockdowns[fromCell]) { lockdowns[toCell] = lockdowns[fromCell]; delete lockdowns[fromCell]; saveLockdowns(); }
     asks.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
     saveAsks();
+    if (recLoss[fromCell]) { recLoss[toCell] = recLoss[fromCell]; delete recLoss[fromCell]; saveRecLoss(); }
     activeSharps.forEach(sp => { if (sp.cell === fromCell) sp.cell = toCell; });
     saveSharpsData();
     activeRec.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
@@ -9009,6 +9157,8 @@
       recRoundLog = {};
       activeRec = [];
       saveRecRoundLog();
+      sweepRecLoss();          // anybody whose days are up goes free on the new date
+      saveRecLossToSheet();    // and the rest get today's line written for them
       saveRecData();
       filterRoster();
       renderRecTracker();
@@ -9560,6 +9710,7 @@
     loadSharpsData();
     loadLockdowns();
     loadAsks();
+    loadRecLoss();
     loadDrawer();
     loadMedPass();
     loadBoardFix();
@@ -9577,6 +9728,8 @@
     renderSearches();
     filterRoster();
     renderRecTracker();
+    sweepRecLoss();
+    saveRecLossToSheet();
     renderCleanTracker();
     renderSharpsTracker();
     renderAsks();
