@@ -56,10 +56,22 @@ exports.run = async (base, t) => {
     await answerPrompt(page, '1C grievance form');
     let v = await box(page);
     t.soft(v.shown, 'it appears as soon as there is something on it');
-    t.soft(/1C/.test(v.text) && /grievance form/.test(v.text), 'it shows the cell and what they want', v.text);
+    t.soft(/1C/.test(v.text) && /O'BRIEN, CHARLES/.test(v.text) && /grievance form/.test(v.text),
+      'it shows the cell, the name, and what they want', v.text);
     t.soft(/just now|0m ago/.test(v.text), 'and how long ago they asked', v.text);
-    t.soft(/REQUEST TAKEN: 1C -- grievance form/.test((await events(page)).join('|')),
-      'taking the request goes in the shift log', (await events(page)).slice(-1)[0]);
+    t.soft(/REQUEST TAKEN: 1C -- O'BRIEN, CHARLES -- grievance form/.test((await events(page)).join('|')),
+      'the log line carries both as well', (await events(page)).slice(-1)[0]);
+
+    // The other end of it: type the NAME and the cell comes with it.
+    await page.evaluate(() => { addAsk(); });
+    await answerPrompt(page, 'obrien wants his property');
+    v = await box(page);
+    t.soft(/1C/.test(v.text) && /wants his property/.test(v.text),
+      'typing the name fills in the cell', v.text);
+    t.soft(/REQUEST TAKEN: 1C -- O'BRIEN, CHARLES -- wants his property/.test((await events(page)).join('|')),
+      'and the log gets both from a name too', (await events(page)).slice(-1)[0]);
+    await page.evaluate(() => { doneAsk(asks[asks.length - 1].id); });
+    await page.waitForTimeout(200);
 
     // A cell that isn't on the roster is still kept -- an entry you have to fight is an entry
     // written on the back of a hand instead.
@@ -74,6 +86,22 @@ exports.run = async (base, t) => {
     await page.evaluate(() => { addAsk(); });
     await answerPrompt(page, '2A wants to see medical');
     t.soft(/2A/.test((await box(page)).text), 'anything shaped like a cell leads the row');
+
+    // A name that lands on two men is not guessed at -- picking the wrong one is worse than
+    // leaving the note exactly as it was typed.
+    await page.evaluate(() => {
+      currentRoster.push({ id: '9', cell: '4D', name: 'ALPHA, BERNARD', tags: [] });
+      addAsk();
+    });
+    await answerPrompt(page, 'alpha needs a form');
+    let amb = await box(page);
+    t.soft(/alpha needs a form/.test(amb.text), 'an ambiguous name is kept as typed', amb.text);
+    t.soft(!/4D/.test(amb.text), 'and no cell is invented for it', amb.text);
+    await page.evaluate(() => {
+      doneAsk(asks[asks.length - 1].id);
+      currentRoster = currentRoster.filter((r) => r.cell !== '4D');
+    });
+    await page.waitForTimeout(200);
 
     // Waiting gets louder, because forgetting is the whole failure.
     await page.evaluate(() => {
@@ -110,6 +138,18 @@ exports.run = async (base, t) => {
     t.soft((await box(page)).shown === false, 'gone again once everything is done');
 
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // Where an escort can be going. Dentist and X-Ray were missing and were being typed into
+  // "Other..." every time, which puts free text on the movement sheet where a fixed word
+  // belongs -- "x-ray", "xray" and "X Ray" are the same trip and shouldn't be three strings.
+  await withApp(base, {}, async (page) => {
+    const dests = await page.evaluate(() => ESCORT_DESTINATIONS);
+    ['Court', 'Pro Visit', 'Medical', 'Dentist', 'X-Ray', 'Hospital', 'Programs'].forEach((d) =>
+      t.soft(dests.includes(d), `escort destinations include ${d}`, JSON.stringify(dests)));
+    t.soft(dests.indexOf('Dentist') > dests.indexOf('Medical')
+        && dests.indexOf('X-Ray') < dests.indexOf('Hospital'),
+      'the two new ones sit with the other medical trips', JSON.stringify(dests));
   });
 
   // It has to survive the shift being handed over -- that is half the point of writing it down.

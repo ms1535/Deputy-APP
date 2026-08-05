@@ -382,6 +382,7 @@
   .ask-row:first-child { border-top: none; }
   .ask-text { flex: 1; min-width: 0; font-size: 11px; line-height: 1.35; color: var(--text); }
   .ask-cell { font-family: 'JetBrains Mono', monospace; font-weight: 800; color: var(--info); }
+  .ask-name { font-size: 10px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; }
   .ask-age { font-size: 9px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
   /* It has been sat there a while. The whole point of the thing is that forgetting is the
      failure mode, so waiting gets louder rather than quieter. */
@@ -954,7 +955,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.124 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.125 &middot; offline, single file</div>
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1173,7 +1174,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.124</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.125</div>
 
 </div>
 
@@ -4037,15 +4038,42 @@
   // One line, typed the way you'd say it: "1C grievance form". A leading cell is pulled out so
   // the row can lead with it; anything that isn't a cell is kept as-is rather than argued with,
   // because a note you had to fight to enter is a note you write on your hand instead.
+  // Whichever end the deputy grabs -- "1C grievance form" or "obrien grievance form" -- the
+  // note carries both the cell and the name. You remember the name when he's at the door and
+  // the cell when you're walking; a note that only holds the half you happened to type is a
+  // note somebody else has to look up.
   function splitAsk(text) {
     const raw = String(text || '').trim();
     const m = raw.match(/^(\S+)\s+(.*)$/);
-    if (m) {
-      const cell = normalizeCellId(m[1]);
-      if (currentRoster.some(r => r.cell === cell)) return { cell, what: m[2].trim() };
-      if (/^\d{1,2}[A-Za-z]$/.test(m[1])) return { cell, what: m[2].trim() };
+    if (!m) return { cell: '', name: '', what: raw };
+    const lead = m[1], rest = m[2].trim();
+
+    // A cell first: exact, and it wins even if nobody is in it -- an empty cell can still need
+    // something doing to it.
+    const cell = normalizeCellId(lead);
+    const inCell = currentRoster.find(r => r.cell === cell);
+    if (inCell) return { cell: inCell.cell, name: inCell.name, what: rest };
+    if (/^\d{1,2}[A-Za-z]$/.test(lead)) return { cell, name: '', what: rest };
+
+    // Otherwise try it as a name. Only when it lands on exactly one man -- guessing between
+    // two people is worse than leaving the note as typed, and this has to stay one keystroke.
+    //
+    // Punctuation off both sides first: nobody types the apostrophe in O'BRIEN when there's
+    // somebody stood at the door, and "obrien" not matching "O'BRIEN, CHARLES" is the app
+    // being fussy about something the deputy is right about.
+    const flat = (x) => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const q = flat(lead);
+    if (q.length >= 3) {
+      const hits = currentRoster.filter(r => flat(r.name).includes(q));
+      if (hits.length === 1) return { cell: hits[0].cell, name: hits[0].name, what: rest };
     }
-    return { cell: '', what: raw };
+    return { cell: '', name: '', what: raw };
+  }
+
+  // "1C -- O'BRIEN, CHARLES -- " for the log, and nothing at all when it's not about anybody.
+  function askWho(cell, name) {
+    const bits = [cell, name].filter(Boolean);
+    return bits.length ? bits.join(' -- ') + ' -- ' : '';
   }
 
   window.addAsk = async function() {
@@ -4053,12 +4081,12 @@
       'What do they want, and who?\n\nType it how you\'d say it -- "1C grievance form", "2A wants to see medical".',
       '', 'Take On Next Round');
     if (text === null || !String(text).trim()) return;
-    const { cell, what } = splitAsk(text);
+    const { cell, name, what } = splitAsk(text);
     if (!what) return;
-    asks.push({ id: Date.now() + Math.random(), cell, what, atMs: Date.now() });
+    asks.push({ id: Date.now() + Math.random(), cell, name, what, atMs: Date.now() });
     saveAsks();
     log.push({ type: 'event', time: new Date(),
-      text: `REQUEST TAKEN: ${cell ? cell + ' -- ' : ''}${what}` });
+      text: `REQUEST TAKEN: ${askWho(cell, name)}${what}` });
     renderAsks();
     renderLog(); saveState();
   };
@@ -4070,7 +4098,7 @@
     saveAsks();
     const mins = Math.floor((Date.now() - row.atMs) / 60000);
     log.push({ type: 'event', time: new Date(),
-      text: `REQUEST SORTED: ${row.cell ? row.cell + ' -- ' : ''}${row.what}` +
+      text: `REQUEST SORTED: ${askWho(row.cell, row.name)}${row.what}` +
             (mins >= ASK_STALE_MINS ? ` (waited ${mins < 60 ? mins + ' min' : Math.floor(mins/60) + 'h ' + (mins%60) + 'm'})` : '') });
     renderAsks();
     renderLog(); saveState();
@@ -4089,8 +4117,11 @@
       const old = mins >= ASK_OLD_MINS, stale = mins >= ASK_STALE_MINS;
       if (old) anyOld = true;
       const age = mins < 1 ? 'just now' : (mins < 60 ? mins + 'm ago' : Math.floor(mins/60) + 'h ' + (mins%60) + 'm ago');
+      const who = [a.cell ? `<span class="ask-cell">${escapeHTML(a.cell)}</span>` : '',
+                   a.name ? `<span class="ask-name">${escapeHTML(a.name)}</span>` : '']
+                  .filter(Boolean).join(' ');
       return `<div class="ask-row ${old ? 'old' : (stale ? 'stale' : '')}">
-        <div class="ask-text">${a.cell ? `<span class="ask-cell">${escapeHTML(a.cell)}</span> ` : ''}${escapeHTML(a.what)}
+        <div class="ask-text">${who ? `<div>${who}</div>` : ''}${escapeHTML(a.what)}
           <span class="ask-age">${age}</span></div>
         <button class="quick-btn" style="width:auto; padding:3px 9px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="doneAsk(${a.id})">DONE</button>
       </div>`;
@@ -8950,7 +8981,7 @@
   // Picked rather than typed, so the movement sheet reads the same every time -- "Pro Visit",
   // "pro visit" and "PV" are the same trip and shouldn't be three strings on a document
   // somebody else has to read.
-  const ESCORT_DESTINATIONS = ['Court', 'Pro Visit', 'Medical', 'Hospital', 'Programs'];
+  const ESCORT_DESTINATIONS = ['Court', 'Pro Visit', 'Medical', 'Dentist', 'X-Ray', 'Hospital', 'Programs'];
 
   // Court pulls happen before the shift that logs them, so an escort time has to be
   // enterable rather than always stamped "now". Accepts 0530, 5:30 or 05:30; a time
