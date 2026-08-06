@@ -571,6 +571,16 @@
     <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--warn); color:#111; border:none;" onclick="reconnectHandoffFolder()">Reconnect the folder</button>
   </div>
 
+  <!-- Every unit's folder on the share is called "Deputy APP", so picking the wrong one is a
+       single mis-click and looks exactly like picking the right one. Each folder is stamped
+       with the unit it belongs to, and this says so when the stamp and the post disagree. -->
+  <div class="log-empty full-span" id="unitMismatchBar" style="display:none; background:#331a1a; border:1px solid var(--over); color:var(--over); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
+    <span>&#9888; <strong>This is <span id="unitFolderPost">another unit</span>'s folder, and this post is <span id="unitAppPost">this one</span>.</strong>
+    <span style="font-weight:400; opacity:0.9;">Every unit's folder is called Deputy APP, so it is easy to land in the wrong one.
+    Everything saved from here &mdash; forms, sheets, the handoff &mdash; is going into their folder.</span></span>
+    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Link this unit's folder</button>
+  </div>
+
   <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
     <span>📱 <strong>Phone mode.</strong> This device can't reach the unit's share folder, so nothing saves there and no forms can be filled. Work the post as normal &mdash; when you're back at the desk, press <strong>Backup</strong> here, then <strong>Merge Device</strong> on the post computer to fold these rounds into its record.</span>
     <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px;" onclick="dismissPhoneMode()">Got it</button>
@@ -984,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.136 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.137 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1230,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.136</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.137</div>
 
 </div>
 
@@ -2532,6 +2542,71 @@
     return lines;
   }
 
+  // ---- Which unit does this folder belong to? ----------------------------------------------
+  // Every unit's folder is called "Deputy APP", so the name proves nothing. A one-line stamp
+  // inside it does. Written when the folder is linked and whenever the handoff is saved, so
+  // it appears on its own without anybody being asked to set it up.
+  const UNIT_STAMP_FILE = 'PostMonitor_Unit.json';
+  let folderUnit = null;          // the unit named in the linked folder, once we've looked
+
+  function postName() { return (postInput.value || '').trim().toUpperCase().replace(/\s+/g, ''); }
+
+  async function readFolderUnit() {
+    if (!handoffDirHandle) return null;
+    try {
+      const fh = await (writeDir()).getFileHandle(UNIT_STAMP_FILE);
+      const parsed = JSON.parse(await (await fh.getFile()).text());
+      const p = parsed && typeof parsed.post === 'string' ? parsed.post.trim().toUpperCase() : '';
+      return p || null;
+    } catch (e) {
+      // No stamp yet. The handoff file names its unit too, and on a folder that has been in
+      // use it is already there.
+      try {
+        const payload = await readHandoffPayload();
+        const p = payload && payload.handoff && payload.handoff.post;
+        return p ? String(p).trim().toUpperCase().replace(/\s+/g, '') : null;
+      } catch (e2) { return null; }
+    }
+  }
+
+  async function stampFolderUnit() {
+    const post = postName();
+    if (!post || !handoffDirHandle) return;
+    if (!(await handoffPermission(handoffDirHandle, true))) return;
+    try {
+      const fh = await (writeDir()).getFileHandle(UNIT_STAMP_FILE, { create: true });
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify({ post, stampedAt: new Date().toISOString() }, null, 2));
+      await w.close();
+      folderUnit = post;
+      updateUnitMismatchBar();
+    } catch (e) { /* the warning is a nicety; never let it stop a shift */ }
+  }
+
+  // Only ever a mismatch when both are known -- an unstamped folder or a blank post box is
+  // not evidence of anything.
+  function unitMismatch() {
+    const mine = postName();
+    return !!(handoffDirHandle && mine && folderUnit && folderUnit !== mine);
+  }
+
+  function updateUnitMismatchBar() {
+    const bar = document.getElementById('unitMismatchBar');
+    if (!bar) return;
+    const bad = unitMismatch();
+    bar.style.display = bad ? 'block' : 'none';
+    if (bad) {
+      document.getElementById('unitFolderPost').textContent = folderUnit;
+      document.getElementById('unitAppPost').textContent = postName();
+    }
+  }
+
+  async function checkFolderUnit() {
+    folderUnit = await readFolderUnit();
+    if (!folderUnit) await stampFolderUnit();   // claim an unclaimed folder for this post
+    updateUnitMismatchBar();
+  }
+
   function updateWrongFolderBar() {
     const bar = document.getElementById('wrongFolderBar');
     if (!bar) return;
@@ -2671,6 +2746,12 @@
     setHandoffStatus(unitFolderLabel());
     await evaluatePost();
     await warnIfLinkedTooDeep();
+    await checkFolderUnit();
+    if (unitMismatch()) {
+      await appAlert(`That is ${folderUnit}'s folder, and this post is set to ${postName()}.\n\n`
+        + `Every unit's folder is called Deputy APP, so it is easy to pick the wrong one. Press `
+        + `CHANGE and take the one inside your own unit's folder.`);
+    }
     await offerPaperFolder();
     const routing = folderRoutingText();
     await appAlert((first
@@ -2963,6 +3044,7 @@
       await w.close();
       lastShareSaveMs = Date.now();
       updateDataHealth();
+      if (!folderUnit) stampFolderUnit();     // first save on a fresh folder claims it
       if (!silent) {
         const note = (storageGet('jail_passdown_out') || '').trim();
         await appAlert(`Shift state saved to ${handoffDirHandle.name}. The next deputy will be offered it when they open the app.` +
@@ -3086,6 +3168,20 @@
       await appAlert('That handoff file is empty -- there is nothing in it to pick up.');
       return;
     }
+    // A handoff carries the unit it was saved on. Taking B4's shift into E5's app replaces
+    // this unit's roster with another unit's -- the exact thing separate folders are meant to
+    // prevent, arriving through the one door that reaches past them.
+    const theirPost = String(meta.post || '').trim().toUpperCase().replace(/\s+/g, '');
+    const mine = postName();
+    if (theirPost && mine && theirPost !== mine) {
+      const ok = await appConfirm(
+        `That handoff was saved on ${theirPost}, and this post is ${mine}.\n\n`
+        + `Taking it replaces this unit's roster, log and rec sheet with ${theirPost}'s. `
+        + `Usually this means the wrong unit's folder is linked.\n\nTake it anyway?`,
+        'Different Unit', true);
+      if (!ok) return;
+    }
+
     // This browser's identity must survive, or it would claim the post as a stranger.
     const extras = {};
     const keep = storageGet('jail_instance_id');
@@ -3122,6 +3218,7 @@
       return;
     }
     await evaluatePost();
+    await checkFolderUnit();
 
     const payload = await readHandoffPayload();
     if (!payload || !payload.handoff) return;
@@ -7530,6 +7627,12 @@
   }
   officerInput.addEventListener('input', saveProfileDebounced);
   postInput.addEventListener('input', saveProfileDebounced);
+  // Typing the post is what makes a mismatch knowable, so re-check as it is typed -- and
+  // claim the folder once, if nobody has.
+  postInput.addEventListener('change', () => {
+    updateUnitMismatchBar();
+    if (!folderUnit) stampFolderUnit();
+  });
 
   function loadProfile() {
     const saved = storageGet('jail_timer_profile');
