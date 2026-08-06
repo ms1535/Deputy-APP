@@ -69,8 +69,8 @@ exports.run = async (base, t) => {
     t.soft(v.held, 'and the timer is held');
     t.soft(/ROUNDS DONE — TIMER HELD/.test(v.status),
       'the clock says rounds done, not SHIFT COMPLETE -- the shift is not over yet', v.status);
-    t.soft(/clock held/.test(v.clockClass), 'shown quietly rather than counting down at her');
-    t.soft(!/over|warn/.test(v.clockClass), 'never as overdue, because she is not overdue');
+    t.soft(/clock held/.test(v.clockClass), 'shown quietly rather than counting down at the deputy');
+    t.soft(!/over|warn/.test(v.clockClass), 'never as overdue, because nobody is overdue');
 
     // The part that must not be lost: the round is still coming.
     t.soft(/next round is due in about \d+ min and belongs to the next shift/.test(v.note),
@@ -103,7 +103,7 @@ exports.run = async (base, t) => {
     const v = await view(page);
     t.soft(!v.held, 'staying on puts the timer back');
     t.soft(/COUNTDOWN|OVERDUE/.test(v.status), 'counting properly again', v.status);
-    // Not nought: she has just said she is still walking them. There is no end to count to
+    // Not nought: the deputy has just said they are still walking them. There is no end to count to
     // any more, so the honest answer is to stop answering rather than to say none are owed.
     t.soft(v.left === null, 'and it stops claiming a number it no longer knows', String(v.left));
     t.soft(!v.lineShown, 'so the line comes off rather than reading 0');

@@ -158,7 +158,7 @@ exports.run = async (base, t) => {
     }
 
     t.soft(out.remembered.indexOf('Mattresses') !== -1,
-      'what she wrote in is remembered for next week', JSON.stringify(out.remembered));
+      'what was written in is remembered for next week', JSON.stringify(out.remembered));
     t.soft(/plus Mattresses \(6\), Blankets/.test(out.logLine || ''),
       'and the log names them rather than counting them', out.logLine);
 

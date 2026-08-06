@@ -9,7 +9,7 @@
 //
 // The duplication itself is real, and it is a matching problem rather than a source problem:
 // "Dep. Smith #402" in the officer box and "Smith" in the duty box are one deputy written
-// two ways, and every check in the app compared whole strings. So the cell search printed her
+// two ways, and every check in the app compared whole strings. So the cell search printed them
 // twice, and typing a name twice into the duty box put it on the rec sheet twice.
 
 const { withApp } = require('../lib');
@@ -107,7 +107,7 @@ exports.run = async (base, t) => {
     t.eq(lines.length, 2, `two deputies on the search, not three -- got ${JSON.stringify(lines)}`);
     t.soft(lines.some((l) => /Smith/.test(l)) && lines.some((l) => /Jones/.test(l)),
       'and both of them are on it', JSON.stringify(lines));
-    t.soft((box.match(/Smith/g) || []).length === 1, 'her name once', box);
+    t.soft((box.match(/Smith/g) || []).length === 1, 'the same deputy once', box);
     t.soft(!/1535/.test(box), 'from Deputies on Duty, which is what was asked for', box);
   });
 

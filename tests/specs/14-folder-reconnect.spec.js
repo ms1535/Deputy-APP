@@ -8,9 +8,9 @@
 // Two things went wrong with that. The first is that getting it back meant knowing to open
 // Post Settings and press LINK. The second is worse: with the folder unreadable, the routing
 // caption fell through to "the app can't see the folders inside Deputy APP, so everything is
-// going in there loose" -- blaming a folder structure that was fine, and sending her off to
+// going in there loose" -- blaming a folder structure that was fine, and sending the deputy off to
 // re-pick the folder to fix something re-picking doesn't fix. Only the sheets line, which is
-// hard-ticked, ever showed a tick. That is the display she has been reading.
+// hard-ticked, ever showed a tick. That is the display being read at the desk.
 
 const { withApp } = require('../lib');
 
@@ -88,7 +88,7 @@ exports.run = async (base, t) => {
       'and says nothing is lost, because nothing is', v.barText);
     t.soft(v.needs === true, 'the app knows the difference between this and not linked');
 
-    // The part she was actually reading. This has to stop saying the folders are missing.
+    // The part actually being read. This has to stop saying the folders are missing.
     t.soft(/Waiting on Allow/.test(v.caption), 'Post Settings says what is really wrong', v.caption);
     t.soft(!/going in there loose/.test(v.caption),
       'and no longer blames the folder structure for a dropped permission', v.caption);
@@ -96,17 +96,17 @@ exports.run = async (base, t) => {
       'and does not send anybody off to re-pick a folder that is already right', v.caption);
     t.soft(/RECONNECT/.test(v.status), 'the status line points at the button', v.status);
 
-    // ---- The first thing she touches asks for it back --------------------------------------
-    t.soft(v.asked === 0, 'nothing is asked before she touches anything -- a browser will not allow it');
-    // Deliberately a button she might really press first, not empty space: the ask has to
-    // ride along with whatever she was doing, not replace it.
+    // ---- The first thing touched asks for it back --------------------------------------
+    t.soft(v.asked === 0, 'nothing is asked before anything is touched -- a browser will not allow it');
+    // Deliberately a button somebody might really press first, not empty space: the ask has
+    // to ride along with whatever they were doing, not replace it.
     await page.click('#drawerToggle');
     await page.waitForTimeout(700);
 
     v = await view(page);
     t.soft(v.asked === 1, 'the first click anywhere asks for the permission back', String(v.asked));
     t.soft(await page.evaluate(() => document.body.classList.contains('drawer-open')),
-      'and the button she pressed still does its own job');
+      'and the button that was pressed still does its own job');
     t.soft(v.bar === false, 'and the bar goes away once it is granted');
     t.soft(v.needs === false, 'the folder is live again');
 
@@ -140,7 +140,7 @@ exports.run = async (base, t) => {
 
       let v = await view(page);
       t.soft(v.bar, 'a dismissed prompt leaves the bar up');
-      t.soft(v.asked === 1, 'and it is not asked again behind her back', String(v.asked));
+      t.soft(v.asked === 1, 'and it is not asked again unprompted', String(v.asked));
 
       await page.evaluate(() => { reconnectHandoffFolder(); });
       await page.waitForTimeout(800);
