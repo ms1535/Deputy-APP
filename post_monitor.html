@@ -984,7 +984,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.135 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.136 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1230,7 +1230,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.135</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.136</div>
 
 </div>
 
@@ -6059,10 +6059,26 @@
     el.insertAdjacentHTML('beforeend', el.dataset.opts === 'norec' ? noRecOptsHtml() : tagOptsHtml());
   };
 
+  // ---- The count in the log book ----------------------------------------------------------
+  // "The count is 30, someone leaves, N/C is 29 now." That is bodies on the floor, not names
+  // on the roster: a man at rec is still on the unit, a man at court is not. So the roster
+  // minus whoever is signed out of the unit -- and stale escorts for men no longer on the
+  // roster are ignored rather than counted twice.
+  function floorCount() {
+    const away = activeEscorts.filter(e =>
+      currentRoster.some(r => r.cell === e.cell && r.name === e.name)).length;
+    return Math.max(0, currentRoster.length - away);
+  }
+  // Written on the end of any line where the number changed, the way it goes in the book.
+  function ncTag() { return ' -- N/C ' + floorCount(); }
+
   function renderRoster(filterText = "") {
     const list = document.getElementById('rosterList');
     const countDisplay = document.getElementById('inmateCountDisplay');
-    countDisplay.textContent = currentRoster.length;
+    const away = currentRoster.length - floorCount();
+    // The number to read straight into the book, and the roster total behind it when they
+    // differ -- 41 on the floor out of 43 on the unit is two different facts.
+    countDisplay.textContent = away ? `${floorCount()} ON FLOOR / ${currentRoster.length}` : currentRoster.length;
 
     const q = filterText.toLowerCase();
     const cycleFilter = document.getElementById('recCycleFilter').value;
@@ -6244,9 +6260,16 @@
       if (shiftIsUnderway() && !boardFixMode) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
         if (origin && origin.trim()) {
-          movementLog.push({ timeIn: fmtHHMM(new Date()), inMs: Date.now(), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(currentRoster.length) });
+          movementLog.push({ timeIn: fmtHHMM(new Date()), inMs: Date.now(), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, remarks: String(floorCount()) });
           saveMovementLog();
         }
+        // Somebody arriving on the unit changed the count, and the shift log said nothing at
+        // all about it -- it only ever reached the movement sheet, and only then if a place
+        // was typed in. The count is the reason the line has to be there.
+        log.push({ type: 'event', time: new Date(),
+          text: `INMATE IN: ${n} (${c})${origin && origin.trim() ? ' from ' + origin.trim() : ''}${ncTag()}` });
+        renderLog();
+        saveState();
       }
       saveRosterData();
 
@@ -6384,9 +6407,15 @@
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`,
                                           openEscort ? openEscort.destination : "", "Log Movement");
       if (destination && destination.trim()) {
-        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date(atMs)), outMs: atMs, destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(currentRoster.length) });
+        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date(atMs)), outMs: atMs, destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, remarks: String(floorCount()) });
         saveMovementLog();
       }
+      // Logged whether or not anybody typed where he went. Cancelling the question is not a
+      // reason for the count to change with nothing on the log to say why.
+      log.push({ type: 'event', time: new Date(atMs),
+        text: `INMATE OUT: ${removedName} (${removedCell})${destination && destination.trim() ? ' to ' + destination.trim() : ''}${ncTag()}` });
+      renderLog();
+      saveState();
     }
   }
 
@@ -9837,10 +9866,11 @@
     activeEscorts.push(escort);
     saveActiveEscorts();
 
-    movementLog.push({ timeIn: '', timeOut: fmtHHMM(outAt), outMs: outAt.getTime(), destination: escort.destination, name, cell: cellClean, remarks: String(currentRoster.length), escortId: escort.id });
+    movementLog.push({ timeIn: '', timeOut: fmtHHMM(outAt), outMs: outAt.getTime(), destination: escort.destination, name, cell: cellClean, remarks: String(floorCount()), escortId: escort.id });
     saveMovementLog();
 
-    log.push({ type: 'event', text: `ESCORT OUT: ${name} (${cellClean}) to ${escort.destination} at ${hhmmColon(outAt)}`, time: now });
+    log.push({ type: 'event', time: now,
+      text: `ESCORT OUT: ${name} (${cellClean}) to ${escort.destination} at ${hhmmColon(outAt)}${ncTag()}` });
     renderLog();
     saveState();
     renderActiveEscorts();
@@ -9880,7 +9910,8 @@
     const entry = movementLog.find(m => m.escortId === id);
     if (entry) { entry.timeIn = fmtHHMM(new Date()); entry.inMs = Date.now(); saveMovementLog(); }
 
-    log.push({ type: 'event', text: `ESCORT RETURNED: ${escort.name} (${escort.cell}) from ${escort.destination}`, time: new Date() });
+    log.push({ type: 'event', time: new Date(),
+      text: `ESCORT RETURNED: ${escort.name} (${escort.cell}) from ${escort.destination}${ncTag()}` });
     renderLog();
     saveState();
     renderActiveEscorts();
