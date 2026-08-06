@@ -91,29 +91,40 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
 
-  // ---- The cell search, which really did carry both -------------------------------------------
+  // ---- The cell search, which is the form that was doing it -----------------------------------
+  // It carried the officer box AND the duty box, so one deputy written two ways -- "Dep. Simms
+  // #1535" at the top of the app, "Simms" in the duty box -- came out as two deputies.
+  const csDeputies = (page) => page.evaluate(async () => {
+    appAlert = async () => {};
+    await openCellSearch('1A');
+    return document.getElementById('csDeputies').value;
+  });
+
   await withApp(base, {}, async (page) => {
     await setNames(page, 'Dep. Simms #1535', 'Simms/Payne');
-    const box = await page.evaluate(async () => {
-      appAlert = async () => {};
-      await openCellSearch('1A');
-      return document.getElementById('csDeputies').value;
-    });
+    const box = await csDeputies(page);
     const lines = box.split('\n').filter(Boolean);
     t.eq(lines.length, 2, `two deputies on the search, not three -- got ${JSON.stringify(lines)}`);
     t.soft(lines.some((l) => /Simms/.test(l)) && lines.some((l) => /Payne/.test(l)),
       'and both of them are on it', JSON.stringify(lines));
     t.soft((box.match(/Simms/g) || []).length === 1, 'her name once', box);
+    t.soft(!/1535/.test(box), 'from Deputies on Duty, which is what was asked for', box);
   });
 
-  // Somebody covering who is not in the duty box is still a deputy on the search.
+  // Even a name the dedup could never match is not added: the duty box is the source.
   await withApp(base, {}, async (page) => {
     await setNames(page, 'Dep. Osborn #2204', 'Simms/Payne');
-    const lines = await page.evaluate(async () => {
-      appAlert = async () => {};
-      await openCellSearch('1A');
-      return document.getElementById('csDeputies').value.split('\n').filter(Boolean);
-    });
-    t.eq(lines.length, 3, 'three names when there really are three people');
+    const lines = (await csDeputies(page)).split('\n').filter(Boolean);
+    t.eq(lines.length, 2, 'the officer box is not a third deputy');
+    t.soft(!lines.join(' ').includes('Osborn'), 'whoever is on the floor is who is in the duty box',
+      JSON.stringify(lines));
+  });
+
+  // But a blank duty box must not put a blank Deputies line on a county form.
+  await withApp(base, {}, async (page) => {
+    await setNames(page, 'Dep. Simms #1535', '');
+    const lines = (await csDeputies(page)).split('\n').filter(Boolean);
+    t.eq(lines.length, 1, 'with nothing in the duty box, the officer name fills in');
+    t.soft(/Simms/.test(lines[0] || ''), 'so the form is not signed by nobody', JSON.stringify(lines));
   });
 };

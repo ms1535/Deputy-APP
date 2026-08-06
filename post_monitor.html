@@ -994,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.138 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.139 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.138</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.139</div>
 
 </div>
 
@@ -8747,10 +8747,16 @@
     document.getElementById('csTime').value =
       `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
     const [d1, d2] = onDutyNames();
-    // Whoever is running the post plus whoever is on the floor -- but written once each.
-    // The exact-string check this used to do let "Dep. Simms #1535" and "Simms" both through.
+    // Deputies on Duty, and only that -- which is where the deputies on the floor are written
+    // down, including whoever is running the post. Adding the officer name and badge on top
+    // of it put the same person on the form twice under two spellings.
+    //
+    // The officer box is the fallback for an empty duty box, because a county form with no
+    // deputy on it is worse than one naming the person at the desk. Either way it is a text
+    // box in this dialog -- whoever is really standing there can correct it before it saves.
+    const onFloor = dedupePeople([d1, d2]);
     document.getElementById('csDeputies').value =
-      dedupePeople([officerInput.value, d1, d2]).join('\n');
+      (onFloor.length ? onFloor : dedupePeople([officerInput.value])).join('\n');
     document.getElementById('csArticles').value = '';
     document.getElementById('csAction').value = '';
     document.getElementById('csFunction').value = 'Search';
