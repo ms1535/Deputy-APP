@@ -10,10 +10,11 @@
 // sheet came out as page 1 of 2 -- the estimate of how much fits was simply wrong, and a
 // character count was the wrong instrument anyway.
 //
-// So: 1200 twips, taken from Remarks, which carries a two-digit count. And a row with a
-// number on it always drops the first name to an initial, the way the floorboard and their
-// own handwriting do. The longest that shape gets is 29 characters in a box that holds about
-// 31, so no row can grow, rather than most rows probably not growing.
+// So: 1200 twips, taken from Remarks, which carries a two-digit count. And every row reads
+// surname, first initial, number -- the way the floorboard and their own handwriting do, and
+// the same shape whether there is a number or not. The longest that can be is a surname plus
+// ", X #0000000" in a box that holds about 31 characters, so no row can grow. There is no
+// length rule left to get wrong, which is what the first attempt got wrong.
 
 const { withApp } = require('../lib');
 
@@ -68,10 +69,10 @@ exports.run = async (base, t) => {
     t.soft(names[1] === 'ALPHA, A #0443608', 'the number goes in the name box', names[1]);
     t.soft(names[2] === 'BRAVO, B #0039195',
       'a row written before the app kept it is filled in from the roster', names[2]);
-    t.soft(names[3] === 'CHARLIE, MARCUS',
-      'a man with no number keeps his whole name -- nothing is competing for the space', names[3]);
+    t.soft(names[3] === 'CHARLIE, M',
+      'and a man with no number on file reads the same way, minus the number', names[3]);
     t.soft(names[5] === 'VANDERBILT-ECHO-FOXTROT, B',
-      'unless the name on its own would wrap, which it could before any of this', names[5]);
+      'so there is no length rule left to get wrong', names[5]);
     t.soft(names[4] === 'DELACRUZ-MARTINEZ, C #0110866',
       'and the longest name anybody is likely to have still fits on one line', names[4]);
     // 31 characters is what the widened box holds. A row that overruns wraps, grows taller,

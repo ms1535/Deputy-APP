@@ -994,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.141 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.142 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.141</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.142</div>
 
 </div>
 
@@ -3592,15 +3592,16 @@
   //
   // A row with no SO number keeps the whole name, because there is nothing competing for the
   // space and the full name is what the sheet has always carried.
-  const MOVE_NAME_FITS = 31;
+  // Surname, first initial, then the number -- the same shape on every row whether there is a
+  // number or not. There is no length rule left to get wrong: the longest this can be is a
+  // surname plus ", X #0000000", and the box holds about 31 characters. A name with no comma
+  // in it is left alone, since there is nothing to take an initial from.
   function movementName(e) {
     const so = e.so && e.so !== 'IMPORTED' && e.so !== 'N/A' ? String(e.so) : soFor(e.cell, e.name);
     const name = String(e.name || '');
     const parts = name.split(',');
     const initial = parts.length > 1 ? parts[1].trim().charAt(0) : '';
-    const short = initial ? parts[0].trim() + ', ' + initial : name;
-    if (!so) return name.length <= MOVE_NAME_FITS ? name : short;
-    return short + ' #' + so;
+    return (initial ? parts[0].trim() + ', ' + initial : name) + (so ? ' #' + so : '');
   }
 
   // The sheet is per-day but an escort isn't. When the day rolls over, put a row back for
