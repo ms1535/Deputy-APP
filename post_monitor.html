@@ -984,7 +984,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.133 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.134 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1230,7 +1230,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.133</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.134</div>
 
 </div>
 
@@ -1891,6 +1891,41 @@
     return null;
   }
 
+  // ---- Does this payload actually hold a shift? -------------------------------------------
+  // The check above only asks whether the file is well formed. An EMPTY file is perfectly well
+  // formed -- no bad keys, no non-string values -- and applying one wipes the app and puts
+  // nothing back, which is indistinguishable from Start Fresh to whoever is standing there.
+  //
+  // An app with nothing in it is a normal thing to exist (a new browser, a machine that was
+  // just cleared). What must never happen is one of those handing its emptiness to a post
+  // that has a shift on it. So: something a deputy actually did has to be in there.
+  const SUBSTANCE_KEYS = [
+    'jail_universal_roster',      // the roster
+    'jail_timer_state_final',     // the shift log and the timer
+    'jail_rec_round_log',         // today's rec sheet
+    'jail_movement_log',
+    'jail_offline_cells',         // the cell tracker
+  ];
+  function payloadSubstance(data) {
+    let n = 0;
+    SUBSTANCE_KEYS.forEach(k => {
+      const raw = data ? data[k] : null;
+      if (typeof raw !== 'string' || !raw) return;
+      try {
+        const v = JSON.parse(raw);
+        if (Array.isArray(v)) { if (v.length) n++; return; }
+        if (v && typeof v === 'object') {
+          // The timer state is an object that always has fields; it counts only if the shift
+          // log inside it has lines, which is the part a deputy would miss.
+          if (k === 'jail_timer_state_final') { if (Array.isArray(v.log) && v.log.length) n++; return; }
+          if (Object.keys(v).length) n++;
+        }
+      } catch (e) { /* unreadable is not substance */ }
+    });
+    return n;
+  }
+  function isEmptyPayload(data) { return payloadSubstance(data) === 0; }
+
   // Checking the file isn't enough. A restore is destructive by nature -- the old keys have
   // to go before the new ones land, or two shifts sit in storage at once -- and the write
   // that lands them can still fail on a browser whose storage is full. That failure used to
@@ -1933,10 +1968,14 @@
          + `\n\nTo make room: download a backup, then use RESET SHIFT to clear old activity history, and try again.`;
   }
 
-  function buildBackupPayload() {
+  function currentAppData() {
     const data = {};
     appStorageKeys().forEach(k => { data[k] = storageGet(k); });
-    return { format: 2, exportDate: new Date().toISOString(), data };
+    return data;
+  }
+
+  function buildBackupPayload() {
+    return { format: 2, exportDate: new Date().toISOString(), data: currentAppData() };
   }
 
   function downloadBackup(filename) {
@@ -2838,6 +2877,7 @@
     stateSaveTimer = setTimeout(() => { saveHandoff(true); }, 20000);
   }
 
+  let emptySaveWarned = false;
   async function saveHandoff(silent) {
     if (postRole === 'viewer') {
       if (!silent) await appAlert("You're viewing this post, not running it. Take over first if you mean to save.");
@@ -2885,6 +2925,30 @@
     }
     if (!handoffDirHandle) return false;
     if (!(await handoffPermission(handoffDirHandle, true))) return false;
+
+    // An app with nothing in it must not write over a folder copy that has a shift in it.
+    // This is the one that matters: the holder autosaves every twenty seconds, so a browser
+    // that lost its storage would quietly replace the only good copy with an empty one before
+    // anybody had finished reading the screen. Refusing costs nothing -- there is nothing in
+    // this app worth saving by definition -- and it keeps the way back.
+    if (isEmptyPayload(currentAppData())) {
+      const existing = await readHandoffPayload();
+      if (existing && !isEmptyPayload(existing.data)) {
+        if (!emptySaveWarned) {
+          emptySaveWarned = true;
+          log.push({ type: 'event', time: new Date(),
+            text: 'HANDOFF NOT OVERWRITTEN -- this app is empty and the folder copy has a shift in it' });
+          renderLog();
+        }
+        if (!silent) {
+          await appAlert('This app has nothing in it -- no roster, no shift log -- and the folder still '
+            + 'holds a saved shift.\n\nIt has been left alone rather than overwritten. If this app should '
+            + 'have your shift in it, use RESTORE to take the folder copy back rather than saving over it.');
+        }
+        return false;
+      }
+    }
+
     try {
       const payload = buildBackupPayload();
       payload.handoff = {
@@ -3008,6 +3072,20 @@
       await appAlert(`That handoff file looks damaged -- ${problem}. Nothing has been changed. Keep working in this app and tell the last shift.`);
       return;
     }
+    // An empty handoff replaces a working post with nothing. Refused outright when this app
+    // has a shift on it -- there is no version of "the last shift left you an empty unit"
+    // that is worth wiping a roster for.
+    if (isEmptyPayload(payload.data)) {
+      if (!isEmptyPayload(currentAppData())) {
+        await appAlert('That handoff file is empty -- no roster, no shift log, no rec sheet.\n\n'
+          + 'Nothing has been changed here, because taking it would have cleared what this app '
+          + 'already has. It usually means the other computer was cleared or had never been set up.');
+        return;
+      }
+      // Nothing here either: harmless, but there is no reason to reload for it.
+      await appAlert('That handoff file is empty -- there is nothing in it to pick up.');
+      return;
+    }
     // This browser's identity must survive, or it would claim the post as a stranger.
     const extras = {};
     const keep = storageGet('jail_instance_id');
@@ -3047,14 +3125,27 @@
 
     const payload = await readHandoffPayload();
     if (!payload || !payload.handoff) return;
-    if (payload.handoff.instanceId === myInstance()) return;   // our own autosave
-    if (storageGet('jail_handoff_seen') === payload.handoff.savedAt) return;
+    if (isEmptyPayload(payload.data)) return;    // nothing in it to offer anybody
+
+    // An app that opens with nothing in it is always offered the folder copy -- both of the
+    // suppressions below exist to stop the prompt nagging a working post, and a post with no
+    // roster and no log is not a working post. This is the path back from a browser that lost
+    // its storage overnight, and it must not be suppressed by leftovers of the thing that
+    // was lost.
+    const weAreEmpty = isEmptyPayload(currentAppData());
+    if (!weAreEmpty) {
+      if (payload.handoff.instanceId === myInstance()) return;   // our own autosave
+      if (storageGet('jail_handoff_seen') === payload.handoff.savedAt) return;
+    }
     pendingHandoff = payload;
     const meta = payload.handoff;
     const theirNote = ((payload.data && payload.data['jail_passdown_out']) || '').trim();
-    document.getElementById('handoffPromptText').textContent =
-      `\u21bb Previous shift state available -- saved ${new Date(meta.savedAt).toLocaleString()}${meta.savedBy ? ' by ' + meta.savedBy : ''}.` +
-      (theirNote ? '  They left a pass-down note.' : '');
+    document.getElementById('handoffPromptText').textContent = weAreEmpty
+      ? `\u21bb This app opened with nothing in it. The folder still holds a shift saved `
+        + `${new Date(meta.savedAt).toLocaleString()}${meta.savedBy ? ' by ' + meta.savedBy : ''} -- `
+        + `roster, log and all. Press Pick Up Shift to get it back.`
+      : `\u21bb Previous shift state available -- saved ${new Date(meta.savedAt).toLocaleString()}${meta.savedBy ? ' by ' + meta.savedBy : ''}.`
+        + (theirNote ? '  They left a pass-down note.' : '');
     document.getElementById('handoffPrompt').style.display = 'block';
   }
 
