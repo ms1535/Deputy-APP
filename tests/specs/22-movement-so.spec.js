@@ -1,14 +1,19 @@
 'use strict';
 // "On the movement sheet, is it possible to fit the SO# in the name section as well?"
 //
-// It is, but the Name box on SHR-CC-25 is 2448 twips -- about 1.7 inches -- and a name plus a
+// It is, but the Name box on SHR-CC-25 is 2448 twips -- 1.7 inches -- and a name plus a
 // seven-digit number does not fit in it. A cell that overruns wraps onto a second line and
-// takes the row's height with it, and twenty-five taller rows is a second page of a one-page
-// form. So the column was widened by 600 twips and the Remarks column, which now carries a
-// two-digit count, gave them up: the table is the same total width and still fits the page.
+// takes the row's height with it, and taller rows push a one-page form onto two.
 //
-// And where even that isn't enough -- a hyphenated surname with a long first name -- the
-// first name drops to an initial rather than the row growing.
+// The first attempt gave the column 600 twips and shortened the name only when a character
+// count said it had to. It printed "ARMENTROUT, MATTHEW" over "#0443608" on two lines and the
+// sheet came out as page 1 of 2 -- the estimate of how much fits was simply wrong, and a
+// character count was the wrong instrument anyway.
+//
+// So: 1200 twips, taken from Remarks, which carries a two-digit count. And a row with a
+// number on it always drops the first name to an initial, the way the floorboard and their
+// own handwriting do. The longest that shape gets is 29 characters in a box that holds about
+// 31, so no row can grow, rather than most rows probably not growing.
 
 const { withApp } = require('../lib');
 
@@ -50,6 +55,8 @@ exports.run = async (base, t) => {
       { timeIn: '1000', timeOut: 'X', destination: 'FROM: Booking', name: 'CHARLIE, MARCUS', cell: '1C', so: 'IMPORTED', remarks: '30' },
       // Too long for the box even after widening it.
       { timeIn: '', timeOut: '1100', destination: 'Hospital', name: 'DELACRUZ-MARTINEZ, CHRISTOPHER', cell: '4G', so: '0110866', remarks: '27' },
+      // A long name with no number at all -- the one case the form has always been able to wrap.
+      { timeIn: '', timeOut: '1200', destination: 'Court', name: 'VANDERBILT-ECHO-FOXTROT, BARTHOLOMEW', cell: '5A', remarks: '26' },
     ], [
       { id: '0443608', cell: '1A', name: 'ALPHA, ANDREW', tags: [] },
       { id: '0039195', cell: '1B', name: 'BRAVO, BRENDAN', tags: [] },
@@ -58,22 +65,26 @@ exports.run = async (base, t) => {
     ]);
 
     const names = nameCells(xml).filter(Boolean);
-    t.soft(names[1] === 'ALPHA, ANDREW #0443608', 'the number goes in the name box', names[1]);
-    t.soft(names[2] === 'BRAVO, BRENDAN #0039195',
+    t.soft(names[1] === 'ALPHA, A #0443608', 'the number goes in the name box', names[1]);
+    t.soft(names[2] === 'BRAVO, B #0039195',
       'a row written before the app kept it is filled in from the roster', names[2]);
     t.soft(names[3] === 'CHARLIE, MARCUS',
-      'and a man with no number on file gets his name and nothing invented', names[3]);
+      'a man with no number keeps his whole name -- nothing is competing for the space', names[3]);
+    t.soft(names[5] === 'VANDERBILT-ECHO-FOXTROT, B',
+      'unless the name on its own would wrap, which it could before any of this', names[5]);
     t.soft(names[4] === 'DELACRUZ-MARTINEZ, C #0110866',
-      'a name too long for the box loses the first name, not the number', names[4]);
-    t.soft(names.every((n) => n.length <= 29), 'nothing written is wider than the box',
-      JSON.stringify(names.filter((n) => n.length > 29)));
+      'and the longest name anybody is likely to have still fits on one line', names[4]);
+    // 31 characters is what the widened box holds. A row that overruns wraps, grows taller,
+    // and takes the sheet onto a second page -- which is what the first attempt at this did.
+    t.soft(names.every((n) => n.length <= 31), 'nothing written can wrap the row',
+      JSON.stringify(names.filter((n) => n.length > 31)));
 
     // The column had to come from somewhere, and the table has to stay the same width or the
     // form no longer prints as one page.
     const grid = (xml.match(/<w:gridCol w:w="(\d+)"\/>/g) || []).map((g) => +g.replace(/\D/g, ''));
     const log = grid.slice(-6);
-    t.eq(log[3], 3048, 'the Name column is wider');
-    t.eq(log[5], 2491, 'and Remarks gave up exactly what Name gained');
+    t.eq(log[3], 3648, 'the Name column is wider');
+    t.eq(log[5], 1891, 'and Remarks gave up exactly what Name gained');
     t.eq(log.reduce((a, b) => a + b, 0), 1051 + 1296 + 2160 + 2448 + 1469 + 3091,
       'so the table is the width it always was');
 
