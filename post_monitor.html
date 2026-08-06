@@ -994,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.137 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.138 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.137</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.138</div>
 
 </div>
 
@@ -4037,7 +4037,12 @@
     const post = postInput.value || "Unit";
     // Both deputies work the same shift, so their names go together in that shift's slot
     // rather than being split one per slot -- ACO for days, BCO for afternoons.
-    const dutyNames = (dutyNamesInput.value || '').trim();
+    //
+    // Only from the Deputies on Duty box, and each of them once. The officer name and badge
+    // at the top of the app is who is running the post, not a second deputy on the floor --
+    // and whoever is running the post is already in this box.
+    const dutyNames = dedupePeople(
+      (dutyNamesInput.value || '').split(/\s*[\/,&]\s*|\s+and\s+/i)).join('/');
     const onBco = currentShiftColumn() === 2;
     const acoName = onBco ? '' : dutyNames;
     const bcoName = onBco ? dutyNames : '';
@@ -4093,9 +4098,43 @@
   // ("Smith/Jones"), so the movement sheet fills in correctly without re-typing.
   function onDutyNames() {
     const combined = (dutyNamesInput.value || '').trim();
-    const parts = combined.split(/\s*[\/,&]\s*|\s+and\s+/i).filter(Boolean);
+    const parts = dedupePeople(combined.split(/\s*[\/,&]\s*|\s+and\s+/i).filter(Boolean));
     if (parts.length >= 2) return [parts[0], parts[1]];
-    return [combined, ''];
+    return [parts[0] || '', ''];
+  }
+
+  // "Dep. Simms #1535" and "Simms" are one deputy written two ways, and a form that carries
+  // both prints her twice. Compared on the letters only -- no titles, no badge number, no
+  // punctuation -- and one is taken to be the other when either name contains the other's
+  // words. "Simms" matches "Simms #1535"; it does not match "Simmons".
+  function personKey(name) {
+    return String(name || '')
+      .toLowerCase()
+      .replace(/\b(dep|dep\.|deputy|ofc|ofc\.|officer|sgt|sgt\.|sergeant|cpl|cpl\.)\b/g, ' ')
+      .replace(/#\s*\d+/g, ' ')
+      .replace(/[^a-z ]/g, ' ')
+      .split(/\s+/).filter(Boolean).sort().join(' ');
+  }
+  function samePerson(a, b) {
+    const ka = personKey(a), kb = personKey(b);
+    if (!ka || !kb) return false;
+    if (ka === kb) return true;
+    const wa = ka.split(' '), wb = kb.split(' ');
+    const shorter = wa.length <= wb.length ? wa : wb;
+    const longer  = wa.length <= wb.length ? wb : wa;
+    // Every word of the shorter name has to appear in the longer one -- a surname on its own
+    // matches the same surname with a first name attached, and nothing else.
+    return shorter.every(w => longer.indexOf(w) !== -1);
+  }
+  // First spelling wins, because it is the one somebody chose to type.
+  function dedupePeople(names) {
+    const out = [];
+    (names || []).forEach(n => {
+      const t = String(n || '').trim();
+      if (!t) return;
+      if (!out.some(k => samePerson(k, t))) out.push(t);
+    });
+    return out;
   }
 
   // ==========================================
@@ -8708,8 +8747,10 @@
     document.getElementById('csTime').value =
       `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
     const [d1, d2] = onDutyNames();
-    document.getElementById('csDeputies').value = [officerInput.value, d1, d2]
-      .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('\n');
+    // Whoever is running the post plus whoever is on the floor -- but written once each.
+    // The exact-string check this used to do let "Dep. Simms #1535" and "Simms" both through.
+    document.getElementById('csDeputies').value =
+      dedupePeople([officerInput.value, d1, d2]).join('\n');
     document.getElementById('csArticles').value = '';
     document.getElementById('csAction').value = '';
     document.getElementById('csFunction').value = 'Search';
