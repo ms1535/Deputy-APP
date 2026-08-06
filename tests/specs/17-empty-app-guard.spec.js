@@ -25,7 +25,7 @@ const A_SHIFT = {
 };
 const handoffFile = (data, savedBy) => JSON.stringify({
   format: 2, exportDate: new Date().toISOString(), data,
-  handoff: { savedAt: new Date().toISOString(), savedBy: savedBy || 'Deputy Simms #1535', post: 'E5', instanceId: 'someone-else' },
+  handoff: { savedAt: new Date().toISOString(), savedBy: savedBy || 'Dep. Smith #402', post: 'E5', instanceId: 'someone-else' },
 });
 
 // Puts a file straight into the fake share, the way the last shift would have left it.
@@ -165,7 +165,7 @@ exports.run = async (base, t) => {
       + `localStorage.setItem('jail_handoff_seen', 'ANY');`,
   }, async (page, pageErrors) => {
     await linkFakeShare(page);
-    await putHandoff(page, handoffFile(A_SHIFT, 'Deputy Simms #1535'));
+    await putHandoff(page, handoffFile(A_SHIFT, 'Dep. Smith #402'));
     await page.evaluate(() => {
       const seen = JSON.parse(window.__share.__dirs['Post Monitor Backup-Handoff Folder'].__files['PostMonitor_Handoff.json']);
       localStorage.setItem('jail_handoff_seen', seen.handoff.savedAt);   // "already taken"

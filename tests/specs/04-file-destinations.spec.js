@@ -20,7 +20,7 @@ exports.run = async (base, t) => {
     await linkFakeShare(page);
     await page.evaluate(() => {
       document.getElementById('postInput').value = 'E5';
-      document.getElementById('officerInput').value = 'Deputy Simms #1535';
+      document.getElementById('officerInput').value = 'Dep. Smith #402';
       currentRoster = [{ id: 1, cell: '1A', name: 'TEST, INMATE', so: '2604517', tags: [] }];
       recRoundLog = { '1A': { name: 'TEST, INMATE', reason: 'Inmate Did Not Request Recreation Time', timeOut: 'X', timeIn: 'X' } };
       movementLog = [{ time: new Date().toISOString(), text: 'MOVED 1A to 2B' }];

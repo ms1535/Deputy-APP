@@ -12,7 +12,7 @@ const { withApp, autoAnswer } = require('../lib');
 
 const SHIFT = {
   jail_universal_roster: JSON.stringify([{ cell: '1A', name: 'TODAYS REAL ROSTER' }]),
-  jail_timer_profile: JSON.stringify({ officerName: 'Deputy Simms #1535' }),
+  jail_timer_profile: JSON.stringify({ officerName: 'Dep. Smith #402' }),
   jail_passdown_out: '2C waiting on a call back.',
   jail_timer_state_final: '{"intervalMinutes":52}',
 };

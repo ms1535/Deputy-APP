@@ -236,6 +236,8 @@
     color: var(--muted); cursor: pointer; display: flex; justify-content: space-between; align-items: center;
     width: 100%; font-family: inherit; }
   .drawer-toggle:hover { color: var(--text); border-color: var(--muted); }
+  /* "0 rounds left" is the good news at the end of a shift; it should read like it. */
+  #roundsRemaining.done { color: var(--ok); font-weight: 700; }
   .drawer-item { display: none; }
   body.drawer-open .drawer-item { display: block; }
   /* Shown only on a dorm post. A single-cell post never renders them at all, so nothing
@@ -767,7 +769,7 @@
       <div class="cs-title">🟢 Start of Shift</div>
       <div class="cs-field">
         <label>Who is on the post</label>
-        <input type="text" id="soDeputy" placeholder="e.g., Deputy Simms #1535">
+        <input type="text" id="soDeputy" placeholder="e.g., Dep. Smith #402">
       </div>
       <div class="cs-field">
         <label>Beginning count</label>
@@ -994,7 +996,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.145 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.146 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1242,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.145</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.146</div>
 
 </div>
 
@@ -4141,10 +4143,10 @@
     return [parts[0] || '', ''];
   }
 
-  // "Dep. Simms #1535" and "Simms" are one deputy written two ways, and a form that carries
+  // "Dep. Smith #402" and "Smith" are one deputy written two ways, and a form that carries
   // both prints her twice. Compared on the letters only -- no titles, no badge number, no
   // punctuation -- and one is taken to be the other when either name contains the other's
-  // words. "Simms" matches "Simms #1535"; it does not match "Simmons".
+  // words. "Smith" matches "Smith #402"; it does not match "Smithson".
   function personKey(name) {
     return String(name || '')
       .toLowerCase()
@@ -7762,7 +7764,37 @@
     return Date.now() > end.getTime();
   }
 
-  function timerHeld() { return !isOnRound && !!deadline && shiftIsOver(); }
+  // The shift's rounds are done when the next one falls after the shift ends -- that round
+  // belongs to whoever is relieving, and this shift is not late for it. Waiting for the clock
+  // to pass the shift end instead left the countdown demanding a round nobody owed, on the
+  // one part of the screen that is meant to mean "get up".
+  //
+  // Not the same as the post being finished. The round is still coming, and if the relief is
+  // late somebody still has to walk it -- which is what the held note underneath is for.
+  function shiftRoundsDone() {
+    const end = getShiftEndDate();
+    if (!end || !deadline || isOnRound) return false;
+    if (heldOverShiftMs && heldOverShiftMs === end.getTime()) return false;   // working past it
+    return deadline >= end.getTime();
+  }
+
+  // How many rounds this shift still owes: the one being counted down, plus however many more
+  // fit before the shift ends. Counted off the real deadline rather than dividing the time
+  // left by the interval, which was an estimate of a number the app already knows exactly.
+  function roundsLeftInShift() {
+    const end = getShiftEndDate();
+    if (!end) return null;
+    // Staying on past the end: there is no longer an end to count towards, and answering "0"
+    // to somebody who has just said they are still walking rounds is the wrong answer.
+    if (heldOverShiftMs && heldOverShiftMs === end.getTime()) return null;
+    const left = end.getTime() - Date.now();
+    if (left <= 0) return 0;
+    if (!deadline) return Math.ceil((left / 60000) / intervalMinutes);   // no round walked yet
+    if (deadline >= end.getTime()) return 0;
+    return 1 + Math.floor((end.getTime() - deadline) / (intervalMinutes * 60000));
+  }
+
+  function timerHeld() { return !isOnRound && !!deadline && (shiftIsOver() || shiftRoundsDone()); }
 
   // Held over, covering someone, or simply still at the desk -- put the alarm back exactly as
   // it was. Tied to this shift end, so setting a new shift starts clean.
@@ -10379,7 +10411,8 @@
       clockDisplay.textContent = fmtClock(remainingSeconds);
       clockDisplay.className = 'clock held';
       statusLabel.textContent = remainingSeconds <= 0
-        ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'SHIFT COMPLETE — TIMER HELD';
+        ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
+        : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
       masterBtn.textContent = "Start Next Round (Get Up)";
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime
@@ -10564,14 +10597,23 @@
     const shiftEndDate = getShiftEndDate();
     if (!shiftEndDate) { el.style.display = 'none'; return; }
 
-    const now = new Date();
-    const remainingMs = shiftEndDate.getTime() - now.getTime();
-    if (remainingMs <= 0) { el.style.display = 'none'; return; }
-
-    const remainingMin = remainingMs / 60000;
-    const roundsLeft = Math.ceil(remainingMin / intervalMinutes);
+    const roundsLeft = roundsLeftInShift();
+    // Null is "no longer knowable" -- held over past the end -- and is not the same as none.
+    if (roundsLeft === null) { el.style.display = 'none'; return; }
     el.style.display = 'block';
-    el.textContent = `~${roundsLeft} round${roundsLeft === 1 ? '' : 's'} left in shift (est., ${intervalMinutes}-min pace)`;
+    if (roundsLeft === 0) {
+      // Said out loud rather than the line disappearing, which is what it used to do -- a line
+      // that vanishes reads as a fault, and this is the good news at the end of a shift.
+      el.textContent = deadline && deadline > Date.now()
+        ? `0 rounds left this shift — the next one is due ${fmtTime(new Date(deadline))}, after you go home`
+        : '0 rounds left this shift';
+      el.classList.add('done');
+      return;
+    }
+    el.classList.remove('done');
+    el.textContent = deadline
+      ? `${roundsLeft} round${roundsLeft === 1 ? '' : 's'} left in shift`
+      : `~${roundsLeft} round${roundsLeft === 1 ? '' : 's'} left in shift (est., ${intervalMinutes}-min pace)`;
   }
 
   // The one thing this must never do is read as "the post is finished". It says whose turn
@@ -10585,11 +10627,17 @@
     const late = deadline - Date.now() <= 0;
     note.classList.toggle('late', late);
     const lateBy = Math.abs(leftMin) < 1 ? 'is OVERDUE' : `is OVERDUE by ${Math.abs(leftMin)} min`;
+    // Before the shift end and after it are two different sentences. "Shift ended at 1500" on
+    // a screen at 1440 is simply wrong, and wrong wording on this line is how somebody talks
+    // themselves out of walking a round.
+    const ended = shiftIsOver();
     document.getElementById('shiftHeldText').textContent = late
       ? `The post's round ${lateBy} and nobody has taken the timer. `
-        + `Your shift ended at ${fmtTime(end)}, so it isn't sounding -- but this round still has to be walked. `
-        + `Still at the desk?`
-      : `Shift ended at ${fmtTime(end)} -- your rounds are done, so the alarm is off. `
+        + (ended ? `Your shift ended at ${fmtTime(end)}, so it isn't sounding` : `It isn't sounding, because this one is the next shift's`)
+        + ` -- but this round still has to be walked. Still at the desk?`
+      : (ended
+          ? `Shift ended at ${fmtTime(end)} -- your rounds are done, so the alarm is off. `
+          : `Your rounds are done -- the next one falls after your shift ends at ${fmtTime(end)}, so the alarm is off. `)
         + `The next round is due in about ${leftMin} min and belongs to the next shift: the timer sounds again `
         + `the moment they press their shift. Still at the desk?`;
     note.style.display = 'block';

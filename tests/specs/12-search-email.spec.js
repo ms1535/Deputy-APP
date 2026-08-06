@@ -24,7 +24,7 @@ const catchMailto = () => {
 };
 
 const setup = (shiftStart) => `
-  document.getElementById('officerInput').value = 'Deputy Simms #1535';
+  document.getElementById('officerInput').value = 'Dep. Smith #402';
   document.getElementById('postInput').value = 'E5';
   document.getElementById('shiftStartInput').value = ${JSON.stringify(shiftStart)};
   searchEmails = { A: 'sgt.first@example.gov', B: 'sgt.second@example.gov', C: '' };

@@ -21,7 +21,7 @@ const { withApp } = require('../lib');
 const sheet = (page, rows, roster) => page.evaluate(async ({ rows, roster }) => {
   appAlert = async () => {}; appConfirm = async () => true;
   document.getElementById('postInput').value = 'E5';
-  document.getElementById('officerInput').value = 'Dep. Simms #1535';
+  document.getElementById('officerInput').value = 'Dep. Smith #402';
   currentRoster = roster;
   movementLog = rows;
   window.__doc = null;

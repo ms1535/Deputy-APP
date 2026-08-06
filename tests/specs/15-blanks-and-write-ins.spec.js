@@ -121,7 +121,7 @@ exports.run = async (base, t) => {
       // A write-in on its own is a real order -- "mattresses" is the whole request.
       setSupReqMisc(0, 'n', 'Mattresses'); setSupReqMisc(0, 'q', '6');
       setSupReqMisc(2, 'n', 'Blankets');           // second line left blank on purpose
-      document.getElementById('supReqBy').value = 'Dep. Simms #1535';
+      document.getElementById('supReqBy').value = 'Dep. Smith #402';
       document.getElementById('supReqLoc').value = 'E5';
       await submitSupplyRequest();
 

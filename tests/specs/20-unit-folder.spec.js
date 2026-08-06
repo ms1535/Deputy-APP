@@ -138,7 +138,7 @@ exports.run = async (base, t) => {
       window.__share.__dirs['Post Monitor Backup-Handoff Folder'].__files['PostMonitor_Handoff.json'] =
         JSON.stringify({
           format: 2, data: { jail_universal_roster: JSON.stringify([{ id: '1', cell: '1A', name: 'A, B', tags: [] }]) },
-          handoff: { savedAt: new Date().toISOString(), savedBy: 'Deputy Simms #1535', post: 'E5', instanceId: 'other' },
+          handoff: { savedAt: new Date().toISOString(), savedBy: 'Dep. Smith #402', post: 'E5', instanceId: 'other' },
         });
       let n = 0;
       appConfirm = async () => { n++; return true; };

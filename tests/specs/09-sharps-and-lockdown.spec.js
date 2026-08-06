@@ -16,7 +16,7 @@ const ROSTER = `
     { id: '2604518', cell: '1B', name: 'BRAVO, BRIAN', tags: ['NR'] },
     { id: '2604519', cell: '1C', name: "O'BRIEN, CHARLES", tags: [] }
   ];
-  document.getElementById('officerInput').value = 'Deputy Simms #1535';
+  document.getElementById('officerInput').value = 'Dep. Smith #402';
   document.getElementById('postInput').value = 'E5';
   renderRoster('');
 `;
@@ -168,7 +168,7 @@ exports.run = async (base, t) => {
   await withApp(base, { init: seed }, async (page) => {
     await page.evaluate(ROSTER);
     const normal = await page.evaluate(async () => {
-      document.getElementById('officerInput').value = 'Deputy Simms #1535';
+      document.getElementById('officerInput').value = 'Dep. Smith #402';
       document.getElementById('postInput').value = 'E5';
       postRole = 'holder';
       // A linked folder that then refuses permission: the readiness check sees a healthy
@@ -230,7 +230,7 @@ exports.run = async (base, t) => {
     }));
     t.soft(!!v.stored, 'the lockdown is recorded against the cell');
     t.soft(v.stored && v.stored.reason === 'Refusing orders / failure to comply', 'with the reason');
-    t.soft(v.stored && v.stored.by === 'Deputy Simms #1535', 'and who put him down');
+    t.soft(v.stored && v.stored.by === 'Dep. Smith #402', 'and who put him down');
     t.soft(/LOCKED DOWN/.test(v.roster), 'the roster row shows it');
     t.soft(/Refusing orders/.test(v.roster), 'the roster row shows why');
     t.soft(v.hasLift, 'the roster row offers a way to lift it');

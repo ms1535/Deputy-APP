@@ -15,7 +15,7 @@ const ROSTER = `
     { id: '2604517', cell: '1A', name: 'ALPHA, ANDREW', tags: [] },
     { id: '2604519', cell: '1C', name: "O'BRIEN, CHARLES", tags: [] }
   ];
-  document.getElementById('officerInput').value = 'Deputy Simms #1535';
+  document.getElementById('officerInput').value = 'Dep. Smith #402';
   renderRoster('');
 `;
 const seed = `localStorage.setItem('jail_inventory_done','skip');`;

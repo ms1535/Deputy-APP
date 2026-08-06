@@ -11,7 +11,7 @@ exports.run = async (base, t) => {
   await withApp(base, { init: autoAnswer('cancel') }, async (page, pageErrors) => {
     await page.evaluate(() => {
       localStorage.setItem('jail_inventory_done', 'skip');
-      document.getElementById('officerInput').value = 'Deputy Simms #1535';
+      document.getElementById('officerInput').value = 'Dep. Smith #402';
       document.getElementById('postInput').value = 'E5';
       document.getElementById('shiftStartInput').value = '07:00';
       const e = new Date(Date.now() + 8 * 3600000);
