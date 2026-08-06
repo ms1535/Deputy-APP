@@ -1,0 +1,157 @@
+'use strict';
+// "If a keep separate is made for an inmate we're supposed to send one in for each inmate.
+//  Is the app able to do that? If it's several keep separates can it create one for all of
+//  them so they all get k/s from each other, or decide who gets a k/s from who?"
+//
+// It could do neither. A keep separate was one pair at a time, and it offered exactly one
+// Miscellaneous Update -- for the inmate whose tag was clicked. The other man got the tag in
+// the app and no form at all, so the paperwork went in half done every time.
+//
+// Three men is not three separate problems. It is one order that reaches Slating as three
+// forms, each naming the other two. And there are two real shapes: everyone separate from
+// everyone (co-defendants, a three-way fight), or everyone separate from one man only -- he
+// is the problem and the others are fine together. The app asks rather than guessing, and
+// only when it matters: with two men the question has no meaning.
+
+const { withApp } = require('../lib');
+
+const ROSTER = () => {
+  currentRoster = [
+    { id: '0000001', cell: '1A', name: 'ALPHA, ANDREW', tags: [] },
+    { id: '0000002', cell: '1B', name: 'BRAVO, BRENDAN', tags: [] },
+    { id: '0000003', cell: '1C', name: 'CHARLIE, MARCUS', tags: [] },
+    { id: '0000004', cell: '1D', name: 'DELTA, DAVID', tags: [] },
+  ];
+  saveRosterData(); filterRoster();
+};
+
+// Drives the picker: a list of names to choose, then "That's everyone".
+const runKs = (page, from, choose, opts) => page.evaluate(async ({ from, choose, opts }) => {
+  const queue = choose.slice();
+  window.__forms = [];
+  window.__asked = [];
+  appAlert = async () => {};
+  appSelect = async (msg, options) => {
+    window.__asked.push(msg);
+    const want = queue.shift();
+    if (!want) return options.some((o) => o.value === '__done') ? '__done' : null;
+    const hit = options.find((o) => o.label.indexOf(want) !== -1);
+    return hit ? hit.value : null;
+  };
+  appConfirm = async (msg) => {
+    window.__asked.push(msg);
+    if (/Who From Whom/.test(msg) || /all of them are to be kept separate/.test(msg)) return !opts.hub;
+    if (/Update Slating|Miscellaneous Update/.test(msg)) return !opts.noForms;
+    return true;
+  };
+  // Catch each form as it opens instead of filling it in. Unless the test wants the queue
+  // left standing, each one is answered as though the deputy saved it, so the next opens --
+  // which is the real path the forms come out on.
+  openMiscUpdate = async (ctx) => {
+    window.__forms.push({ name: ctx.inmate.name, info: ctx.info, remaining: ctx.ksRemaining });
+    if (!opts.stall) await ksQueueAfterClose(true);
+  };
+  const inmate = currentRoster.find((r) => r.name.indexOf(from) !== -1);
+  await promptKeepSeparate(inmate);
+  return { forms: window.__forms, asked: window.__asked };
+}, { from, choose, opts: opts || {} });
+
+const ksOf = (page, who) => page.evaluate((w) => {
+  const r = currentRoster.find((x) => x.name.indexOf(w) !== -1);
+  return (r.ksWith || []).map((k) => k.name).sort();
+}, who);
+const events = (page) => page.evaluate(() => log.filter((e) => e.type === 'event').map((e) => e.text));
+
+exports.name = 'keep separate: who from whom, and a form for each of them';
+
+exports.run = async (base, t) => {
+  // ---- Two men: unchanged, and no question that has no meaning --------------------------------
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page, pageErrors) => {
+    await page.evaluate(ROSTER);
+    const out = await runKs(page, 'ALPHA', ['BRAVO']);
+
+    t.soft(!out.asked.some((m) => /Who From Whom|all of them/.test(m)),
+      'two men are not asked who is separate from whom', JSON.stringify(out.asked));
+    t.eq((await ksOf(page, 'ALPHA')).join(','), 'BRAVO, BRENDAN', 'the pair is linked');
+    t.eq((await ksOf(page, 'BRAVO')).join(','), 'ALPHA, ANDREW', 'both ways, as it always was');
+
+    // The gap that started this: the other man never got a form.
+    t.eq(out.forms.length, 2, 'a form for each of them, not one');
+    t.soft(out.forms[0].name === 'ALPHA, ANDREW' && /BRAVO, BRENDAN \(Slate #0000002\)/.test(out.forms[0].info),
+      "the first names the other man and his slate number", JSON.stringify(out.forms[0]));
+    t.soft(out.forms[1].name === 'BRAVO, BRENDAN' && /ALPHA, ANDREW \(Slate #0000001\)/.test(out.forms[1].info),
+      'and the second is the other way round', JSON.stringify(out.forms[1]));
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // ---- Three men, all from each other ----------------------------------------------------------
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE']);
+
+    t.soft(out.asked.some((m) => /all of them are to be kept separate from each other/.test(m)),
+      'three men are asked which shape it is', JSON.stringify(out.asked.slice(-1)));
+    t.eq((await ksOf(page, 'ALPHA')).join(' | '), 'BRAVO, BRENDAN | CHARLIE, MARCUS', 'A is kept from both');
+    t.eq((await ksOf(page, 'BRAVO')).join(' | '), 'ALPHA, ANDREW | CHARLIE, MARCUS',
+      'and B is kept from C as well, which is the point of the group');
+    t.eq((await ksOf(page, 'CHARLIE')).join(' | '), 'ALPHA, ANDREW | BRAVO, BRENDAN', 'and C from both');
+
+    t.eq(out.forms.length, 3, 'three forms, one per man');
+    t.soft(/BRAVO, BRENDAN[^.]*CHARLIE, MARCUS/.test(out.forms[0].info),
+      "each form names that man's own two", out.forms[0].info);
+    t.soft(/ALPHA, ANDREW[^.]*CHARLIE, MARCUS/.test(out.forms[1].info),
+      'including the pairing he was not clicked on', out.forms[1].info);
+    t.eq(out.forms[0].remaining, 2, 'and the dialog says how many are still to come');
+
+    t.soft(/KEEP SEPARATE SET: ALPHA, ANDREW \/ BRAVO, BRENDAN \/ CHARLIE, MARCUS \(all from each other\)/
+      .test((await events(page)).join('|')), 'the log names all three and the shape',
+      (await events(page)).slice(-1)[0]);
+  });
+
+  // ---- Three men, all from one --------------------------------------------------------------
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { hub: true });
+
+    t.eq((await ksOf(page, 'ALPHA')).join(' | '), 'BRAVO, BRENDAN | CHARLIE, MARCUS', 'A is kept from both');
+    t.eq((await ksOf(page, 'BRAVO')).join(' | '), 'ALPHA, ANDREW', 'but B is only kept from A');
+    t.eq((await ksOf(page, 'CHARLIE')).join(' | '), 'ALPHA, ANDREW',
+      'and C from A -- B and C are fine together, which is what was said');
+
+    t.eq(out.forms.length, 3, 'still a form for each man named');
+    t.soft(/BRAVO, BRENDAN[^.]*CHARLIE, MARCUS/.test(out.forms[0].info), "A's names both", out.forms[0].info);
+    t.soft(out.forms[1].info === 'Inmate is to be kept separate from ALPHA, ANDREW (Slate #0000001).',
+      "and B's names only A", out.forms[1].info);
+    t.soft(/\(all from ALPHA, ANDREW\)/.test((await events(page)).join('|')),
+      'the log says which shape it was', (await events(page)).slice(-1)[0]);
+  });
+
+  // ---- The forms are not quietly dropped ------------------------------------------------------
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { stall: true });
+    const left = await page.evaluate(async () => {
+      // Two still queued behind the one that just opened. Close without saving and say no.
+      appConfirm = async (m) => { window.__said = m; return false; };
+      appAlert = async () => {};
+      closeMiscUpdate();
+      await new Promise((r) => setTimeout(r, 50));
+      return { said: window.__said, queue: ksFormQueue.length };
+    });
+    t.soft(/more keep separate/.test(left.said || ''),
+      'closing one unsaved asks about the rest rather than dropping them', left.said);
+    t.eq(left.queue, 0, 'saying stop clears the queue');
+    t.soft(/KEEP SEPARATE FORMS NOT COMPLETED: 2 still owed to Slating/.test((await events(page)).join('|')),
+      'and the log records what is still owed, so it is not just forgotten',
+      (await events(page)).slice(-1)[0]);
+  });
+
+  // Saying no to the forms altogether still links the men -- the order stands either way.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await runKs(page, 'ALPHA', ['BRAVO'], { noForms: true });
+    t.eq(out.forms.length, 0, 'no forms opened when the deputy says no');
+    t.eq((await ksOf(page, 'BRAVO')).join(','), 'ALPHA, ANDREW', 'but the keep separate is still set');
+  });
+};

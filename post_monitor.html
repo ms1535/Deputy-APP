@@ -994,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.143 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.144 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.143</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.144</div>
 
 </div>
 
@@ -1392,6 +1392,7 @@
       <div class="cs-field"><label>Field to be Updated</label><input type="text" id="muField" placeholder="Remarks"></div>
       <div class="cs-field"><label>Information</label>
         <textarea id="muInfo" style="min-height:96px;" oninput="updateMiscNote()"></textarea>
+        <div class="vio-note" id="muQueueNote" style="display:none; color:var(--warn);"></div>
         <div class="vio-note" id="muNote"></div>
       </div>
       <div class="cs-grid">
@@ -6068,28 +6069,111 @@
     inmate.ksWith = [];
   }
 
-  async function promptKeepSeparate(inmate) {
-    const others = currentRoster.filter(r => r !== inmate && !ksList(inmate).some(k => k.key === ksKey(r)));
-    if (!others.length) { await appAlert('Nobody else on the roster to keep separate from.'); return false; }
-    const pick = await appSelect(`Keep ${inmate.name} separate from:`,
-      others.map(r => ({ value: String(currentRoster.indexOf(r)), label: `${r.cell} - ${r.name}` })), 'Keep Separate');
-    if (pick === null) return false;
-    const other = currentRoster[Number(pick)];
-    if (!other) return false;
+  // Slating wants a form for each inmate named in a keep separate, and a keep separate can be
+  // more than two men. Three co-defendants are not three separate problems -- they are one
+  // order that has to reach Slating as three forms, each naming the other two.
+  //
+  // Two shapes, because both happen. Everyone separate from everyone (co-defendants, a fight
+  // between three), or everyone separate from one man only (he is the problem; the others are
+  // fine together). The app asks rather than guessing, and only when it matters -- with two
+  // men there is no difference between the two.
+  function slateOf(r) { return (r && r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? ` (Slate #${r.id})` : ''; }
 
-    linkKeepSeparate(inmate, other);
+  async function promptKeepSeparate(inmate) {
+    const picked = [];
+    for (;;) {
+      const taken = picked.concat([inmate]);
+      const others = currentRoster.filter(r =>
+        !taken.includes(r) && !ksList(inmate).some(k => k.key === ksKey(r)));
+      if (!others.length) {
+        if (!picked.length) { await appAlert('Nobody else on the roster to keep separate from.'); return false; }
+        break;
+      }
+      const pick = await appSelect(
+        picked.length ? `Anyone else in this keep separate? (${picked.length} so far)`
+                      : `Keep ${inmate.name} separate from:`,
+        others.map(r => ({ value: String(currentRoster.indexOf(r)), label: `${r.cell} - ${r.name}` }))
+          .concat(picked.length ? [{ value: '__done', label: "That's everyone" }] : []),
+        'Keep Separate');
+      if (pick === null) { if (picked.length) break; return false; }
+      if (pick === '__done') break;
+      const other = currentRoster[Number(pick)];
+      if (!other) break;
+      picked.push(other);
+    }
+    if (!picked.length) return false;
+
+    // Everyone the order touches, and who is kept from whom.
+    const everyone = [inmate].concat(picked);
+    let mutual = true;
+    if (picked.length >= 2) {
+      mutual = await appConfirm(
+        `${everyone.length} men in this keep separate.\n\n`
+        + `OK -- all of them are to be kept separate from each other.\n`
+        + `Cancel -- they are each kept separate from ${inmate.name} only, and are fine together.`,
+        'Who From Whom?');
+    }
+    if (mutual) {
+      for (let i = 0; i < everyone.length; i++)
+        for (let j = i + 1; j < everyone.length; j++) linkKeepSeparate(everyone[i], everyone[j]);
+    } else {
+      picked.forEach(other => linkKeepSeparate(inmate, other));
+    }
+
     saveRosterData();
-    rememberInmateTags(inmate); rememberInmateTags(other);
+    everyone.forEach(rememberInmateTags);
     filterRoster();
-    log.push({ type: 'event', time: new Date(), text: `KEEP SEPARATE SET: ${inmate.name} / ${other.name}` });
+    log.push({ type: 'event', time: new Date(),
+      text: picked.length === 1
+        ? `KEEP SEPARATE SET: ${inmate.name} / ${picked[0].name}`
+        : `KEEP SEPARATE SET: ${everyone.map(r => r.name).join(' / ')}`
+          + (mutual ? ' (all from each other)' : ` (all from ${inmate.name})`) });
     renderLog(); saveState();
 
-    if (await appConfirm('Send a Miscellaneous Update to Slating for this keep separate?', 'Update Slating')) {
-      const slate = (other.id && other.id !== 'N/A') ? ` (Slate #${other.id})` : '';
-      openMiscUpdate({ inmate: inmate, field: 'Remarks',
-        info: `Inmate is to be kept separate from ${other.name}${slate}.` });
+    // Who each man's form has to name -- his own side of the order, not the whole group.
+    const forms = everyone.map(r => ({
+      inmate: r,
+      with: mutual ? everyone.filter(x => x !== r) : (r === inmate ? picked : [inmate]),
+    })).filter(f => f.with.length);
+
+    if (await appConfirm(
+        forms.length === 1
+          ? 'Send a Miscellaneous Update to Slating for this keep separate?'
+          : `Slating wants one for each inmate named. Open ${forms.length} Miscellaneous Updates, `
+            + `one after another? Each names that man's own keep separates.`,
+        'Update Slating')) {
+      ksFormQueue = forms.slice();
+      openNextKsForm();
     }
     return true;
+  }
+
+  // The forms go out one at a time -- the deputy fills and saves each, and the next opens
+  // behind it. Closing one without saving asks rather than quietly dropping the rest, because
+  // the whole point is that none of them gets forgotten.
+  let ksFormQueue = [];
+  function openNextKsForm() {
+    const next = ksFormQueue.shift();
+    if (!next) return;
+    const names = next.with.map(o => o.name + slateOf(o)).join(', ');
+    openMiscUpdate({ inmate: next.inmate, field: 'Remarks',
+      info: `Inmate is to be kept separate from ${names}.`,
+      ksRemaining: ksFormQueue.length });
+  }
+  async function ksQueueAfterClose(saved) {
+    if (!ksFormQueue.length) return;
+    if (saved) { openNextKsForm(); return; }
+    const go = await appConfirm(
+      `That one wasn't saved. ${ksFormQueue.length} more keep separate `
+      + `${ksFormQueue.length === 1 ? 'form is' : 'forms are'} still to do.\n\n`
+      + `OK -- carry on with the next one.\nCancel -- stop here.`, 'Keep Separate Forms', true);
+    if (go) openNextKsForm();
+    else {
+      log.push({ type: 'event', time: new Date(),
+        text: `KEEP SEPARATE FORMS NOT COMPLETED: ${ksFormQueue.length} still owed to Slating` });
+      ksFormQueue = [];
+      renderLog(); saveState();
+    }
   }
 
   window.addTagToInmate = async function(index, tagValue) {
@@ -9417,6 +9501,14 @@
       }
     }
     if (ctx && ctx.field) document.getElementById('muField').value = ctx.field;
+    // Say which one of the set this is, so a stack of forms doesn't feel like the app is stuck.
+    const queueNote = document.getElementById('muQueueNote');
+    if (queueNote) {
+      const left = ctx && ctx.ksRemaining ? ctx.ksRemaining : 0;
+      queueNote.textContent = left
+        ? `Keep separate: this is one of a set -- ${left} more after this one.` : '';
+      queueNote.style.display = left ? 'block' : 'none';
+    }
     if (ctx && ctx.info) document.getElementById('muInfo').value = ctx.info;
 
     updateMiscNote();
@@ -9426,7 +9518,11 @@
   window.closeMiscUpdate = function() {
     document.getElementById('miscOverlay').classList.remove('open');
     muPending = null;
+    // Cancelled by hand. A saved form closes through submitMiscUpdate, which sets this first.
+    if (!muClosingAfterSave) ksQueueAfterClose(false);
+    muClosingAfterSave = false;
   }
+  let muClosingAfterSave = false;
 
   async function getBlankMiscPdf() {
     return getBlankPdf('misc', 'SHR-CC-56 Miscellaneous Update PDF');
@@ -9492,6 +9588,7 @@
       text: `MISC UPDATE TO SLATING: ${name} -- ${field}` });
     renderLog(); saveState();
 
+    muClosingAfterSave = true;
     closeMiscUpdate();
     if (await appConfirm(
         `Miscellaneous Update saved to ${savedTo} as ${fileName}.` + saved.note + `\n\n` +
@@ -9499,6 +9596,8 @@
         `attach the PDF and send. A page can't attach a file to an email for you.`, 'Email Slating', true)) {
       emailSlating({ name, slate });
     }
+    // One down; if this was part of a keep separate, the next man's form opens behind it.
+    await ksQueueAfterClose(true);
   }
 
   // Slating takes these by email. The address is the JAK slating desk; anything else about
