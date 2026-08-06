@@ -33,6 +33,8 @@ const runKs = (page, from, choose, opts) => page.evaluate(async ({ from, choose,
   appAlert = async () => {};
   appSelect = async (msg, options) => {
     window.__asked.push(msg);
+    // The three-way question about the men among themselves.
+    if (options.some((o) => o.value === 'all')) return opts.shape || 'all';
     const want = queue.shift();
     if (!want) return options.some((o) => o.value === '__done') ? '__done' : null;
     const hit = options.find((o) => o.label.indexOf(want) !== -1);
@@ -40,8 +42,11 @@ const runKs = (page, from, choose, opts) => page.evaluate(async ({ from, choose,
   };
   appConfirm = async (msg) => {
     window.__asked.push(msg);
-    if (/Who From Whom/.test(msg) || /all of them are to be kept separate/.test(msg)) return !opts.hub;
     if (/Update Slating|Miscellaneous Update/.test(msg)) return !opts.noForms;
+    // "Keep X and Y separate from each other as well?" -- answered from a list the test gives.
+    const m = msg.match(/^Keep (.+?) and (.+?) separate from each other as well\?$/);
+    if (m) return (opts.pairs || []).some((p) =>
+      p.split('|').every((part) => m[1].indexOf(part) !== -1 || m[2].indexOf(part) !== -1));
     return true;
   };
   // Catch each form as it opens instead of filling it in. Unless the test wants the queue
@@ -90,8 +95,11 @@ exports.run = async (base, t) => {
     await page.evaluate(ROSTER);
     const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE']);
 
-    t.soft(out.asked.some((m) => /all of them are to be kept separate from each other/.test(m)),
-      'three men are asked which shape it is', JSON.stringify(out.asked.slice(-1)));
+    t.soft(out.asked.some((m) => /What about those 2 among themselves/.test(m)),
+      'three men are asked about the other two among themselves, by name',
+      JSON.stringify(out.asked.filter((m) => /among themselves/.test(m))));
+    t.soft(out.asked.some((m) => /is now kept separate from BRAVO, BRENDAN, CHARLIE, MARCUS/.test(m)),
+      'and the question names who he has just been kept from', JSON.stringify(out.asked.slice(-2)));
     t.eq((await ksOf(page, 'ALPHA')).join(' | '), 'BRAVO, BRENDAN | CHARLIE, MARCUS', 'A is kept from both');
     t.eq((await ksOf(page, 'BRAVO')).join(' | '), 'ALPHA, ANDREW | CHARLIE, MARCUS',
       'and B is kept from C as well, which is the point of the group');
@@ -104,7 +112,7 @@ exports.run = async (base, t) => {
       'including the pairing he was not clicked on', out.forms[1].info);
     t.eq(out.forms[0].remaining, 2, 'and the dialog says how many are still to come');
 
-    t.soft(/KEEP SEPARATE SET: ALPHA, ANDREW \/ BRAVO, BRENDAN \/ CHARLIE, MARCUS \(all from each other\)/
+    t.soft(/KEEP SEPARATE SET: ALPHA, ANDREW from BRAVO, BRENDAN, CHARLIE, MARCUS \(and all of them from each other\)/
       .test((await events(page)).join('|')), 'the log names all three and the shape',
       (await events(page)).slice(-1)[0]);
   });
@@ -112,7 +120,7 @@ exports.run = async (base, t) => {
   // ---- Three men, all from one --------------------------------------------------------------
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     await page.evaluate(ROSTER);
-    const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { hub: true });
+    const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { shape: 'first' });
 
     t.eq((await ksOf(page, 'ALPHA')).join(' | '), 'BRAVO, BRENDAN | CHARLIE, MARCUS', 'A is kept from both');
     t.eq((await ksOf(page, 'BRAVO')).join(' | '), 'ALPHA, ANDREW', 'but B is only kept from A');
@@ -123,8 +131,42 @@ exports.run = async (base, t) => {
     t.soft(/BRAVO, BRENDAN[^.]*CHARLIE, MARCUS/.test(out.forms[0].info), "A's names both", out.forms[0].info);
     t.soft(out.forms[1].info === 'Inmate is to be kept separate from ALPHA, ANDREW (Slate #0000001).',
       "and B's names only A", out.forms[1].info);
-    t.soft(/\(all from ALPHA, ANDREW\)/.test((await events(page)).join('|')),
-      'the log says which shape it was', (await events(page)).slice(-1)[0]);
+    t.soft(/are fine together\)/.test((await events(page)).join('|')),
+      'the log says the others were left able to share a cell', (await events(page)).slice(-1)[0]);
+  });
+
+  // ---- Picking the pairs one at a time --------------------------------------------------------
+  // The middle answer, and the reason there are three of them. One man fought two others on
+  // separate days: he is kept from both, and those two are still fine with each other -- but
+  // add a fourth who did fall out with one of them and the shape is neither end.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE', 'DELTA'],
+      { shape: 'pick', pairs: ['BRAVO|DELTA'] });
+
+    const pairQuestions = out.asked.filter((m) => /separate from each other as well/.test(m));
+    t.eq(pairQuestions.length, 3, 'every pair among the other three is asked about, by name');
+    t.soft(pairQuestions.every((m) => /^Keep [A-Z]+, [A-Z]+ and [A-Z]+, [A-Z]+ separate/.test(m)),
+      'each question names both men', JSON.stringify(pairQuestions));
+
+    t.eq((await ksOf(page, 'ALPHA')).join(' | '), 'BRAVO, BRENDAN | CHARLIE, MARCUS | DELTA, DAVID',
+      'he is kept from all three, which is not in question');
+    t.eq((await ksOf(page, 'BRAVO')).join(' | '), 'ALPHA, ANDREW | DELTA, DAVID',
+      'the one pair that was picked is linked');
+    t.eq((await ksOf(page, 'CHARLIE')).join(' | '), 'ALPHA, ANDREW',
+      'and the two that were not are still able to share a cell');
+    t.eq((await ksOf(page, 'DELTA')).join(' | '), 'ALPHA, ANDREW | BRAVO, BRENDAN', 'both ways');
+
+    t.eq(out.forms.length, 4, 'four men named, four forms');
+    const bravo = out.forms.find((f) => f.name === 'BRAVO, BRENDAN');
+    t.soft(/ALPHA, ANDREW[^.]*DELTA, DAVID/.test(bravo.info),
+      "and each form says exactly what was linked, not what the shape implies", bravo.info);
+    const charlie = out.forms.find((f) => f.name === 'CHARLIE, MARCUS');
+    t.soft(!/DELTA/.test(charlie.info), 'nobody gets a pairing on their form that was not set',
+      charlie.info);
+
+    t.soft(/and BRAVO, BRENDAN \/ DELTA, DAVID\)/.test((await events(page)).join('|')),
+      'the log names the extra pair rather than calling it a group', (await events(page)).slice(-1)[0]);
   });
 
   // ---- The forms are not quietly dropped ------------------------------------------------------

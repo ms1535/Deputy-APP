@@ -994,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.144 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.145 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.144</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.145</div>
 
 </div>
 
@@ -6103,37 +6103,64 @@
     }
     if (!picked.length) return false;
 
-    // Everyone the order touches, and who is kept from whom.
+    // Everyone the order touches. The ones just picked are kept from him by definition -- the
+    // open question is the men among themselves, and it is a real question: three co-defendants
+    // usually cannot be put together at all, but one man who fought three others separately
+    // leaves those three fine with each other.
+    //
+    // Three answers, not two. All of them, none of them, or the pairs picked one at a time --
+    // because the middle case is real too, and a yes/no forces it into whichever end is closer.
     const everyone = [inmate].concat(picked);
-    let mutual = true;
+    picked.forEach(other => linkKeepSeparate(inmate, other));
+
+    let shape = 'first';
+    const extra = [];      // the pairs among the others, whichever way they were chosen
     if (picked.length >= 2) {
-      mutual = await appConfirm(
-        `${everyone.length} men in this keep separate.\n\n`
-        + `OK -- all of them are to be kept separate from each other.\n`
-        + `Cancel -- they are each kept separate from ${inmate.name} only, and are fine together.`,
-        'Who From Whom?');
-    }
-    if (mutual) {
-      for (let i = 0; i < everyone.length; i++)
-        for (let j = i + 1; j < everyone.length; j++) linkKeepSeparate(everyone[i], everyone[j]);
-    } else {
-      picked.forEach(other => linkKeepSeparate(inmate, other));
+      const names = picked.map(r => r.name).join(', ');
+      shape = await appSelect(
+        `${inmate.name} is now kept separate from ${names}.\n\n`
+        + `What about those ${picked.length} among themselves?`,
+        [
+          { value: 'all', label: `All of them — none of these ${everyone.length} can be put together` },
+          { value: 'first', label: `Only from ${inmate.name} — the others are fine together` },
+          { value: 'pick', label: 'Let me pick which of them' },
+        ], 'Keep Separate');
+      if (shape === null) shape = 'first';
+
+      for (let i = 0; i < picked.length; i++) {
+        for (let j = i + 1; j < picked.length; j++) {
+          const a = picked[i], b = picked[j];
+          let yes = shape === 'all';
+          if (shape === 'pick') {
+            yes = await appConfirm(`Keep ${a.name} and ${b.name} separate from each other as well?`,
+              'Keep Separate');
+          }
+          if (yes) { linkKeepSeparate(a, b); extra.push(a.name + ' / ' + b.name); }
+        }
+      }
     }
 
     saveRosterData();
     everyone.forEach(rememberInmateTags);
     filterRoster();
+    // Named, and so is the shape of it -- "three men, all from each other" and "three men, all
+    // from Doe" are different orders and the log has to be able to tell them apart later.
     log.push({ type: 'event', time: new Date(),
       text: picked.length === 1
         ? `KEEP SEPARATE SET: ${inmate.name} / ${picked[0].name}`
-        : `KEEP SEPARATE SET: ${everyone.map(r => r.name).join(' / ')}`
-          + (mutual ? ' (all from each other)' : ` (all from ${inmate.name})`) });
+        : `KEEP SEPARATE SET: ${inmate.name} from ${picked.map(r => r.name).join(', ')}`
+          + (extra.length === (picked.length * (picked.length - 1)) / 2
+              ? ' (and all of them from each other)'
+              : extra.length ? ` (and ${extra.join('; ')})`
+                             : ` (${picked.map(r => r.name).join(', ')} are fine together)`) });
     renderLog(); saveState();
 
     // Who each man's form has to name -- his own side of the order, not the whole group.
     const forms = everyone.map(r => ({
       inmate: r,
-      with: mutual ? everyone.filter(x => x !== r) : (r === inmate ? picked : [inmate]),
+      // Read back off the roster, so each form says exactly what was linked -- including the
+      // pairs picked one at a time, which no rule about the shape would reproduce.
+      with: everyone.filter(x => x !== r && ksList(r).some(k => k.key === ksKey(x))),
     })).filter(f => f.with.length);
 
     if (await appConfirm(
