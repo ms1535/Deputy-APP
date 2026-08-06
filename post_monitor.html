@@ -994,7 +994,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.142 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.143 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1240,7 +1240,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.142</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.143</div>
 
 </div>
 
@@ -10688,22 +10688,37 @@
     // round missed hours ago, and the app cannot tell them apart -- but the answers are
     // opposite. One should move the countdown, the other must not. Refusing to move it and
     // saying nothing, which is what this used to do, is the worst of the three.
-    const later = log.filter(e => e.type === 'complete' &&
-      new Date(e.time).getTime() > manualEndTime.getTime())
-      .sort((a, b) => new Date(a.time) - new Date(b.time));
+    //
+    // Either side, not just later. A time typed wrong goes wrong in both directions -- 1156
+    // for 1106, and 1106 for 1156 -- and only the first of those used to be offered as a
+    // correction. The second quietly logged a second round. Anything finishing within an hour
+    // and a half of what was just entered is close enough to ask about; further away than that
+    // and it is a different round, not a typo.
+    const CORRECTION_WINDOW_MS = 90 * 60000;
+    // An exact match on the finish time counts too: fixing only the start time leaves the
+    // finish where it was, and two rounds on one post do not end in the same minute.
+    const near = log.filter(e => e.type === 'complete' &&
+        Math.abs(new Date(e.time).getTime() - manualEndTime.getTime()) <= CORRECTION_WINDOW_MS)
+      .sort((a, b) => Math.abs(new Date(a.time) - manualEndTime) - Math.abs(new Date(b.time) - manualEndTime));
     let correcting = false;
-    if (later.length && !isOnRound) {
-      const target = later[0];
+    let correctedFrom = null;
+    if (near.length && !isOnRound) {
+      const target = near[0];
       correcting = await appConfirm(
         `A round is already logged as finishing at ${hhmmColon(new Date(target.time))}.\n\n` +
-        `OK -- this corrects that round. The countdown re-runs from the time you entered.\n` +
-        `Cancel -- this is a separate round you missed. The logged round and the countdown stay put.`,
+        `OK -- this corrects that round to ${hhmmColon(manualEndTime)}. The countdown re-runs from the time you entered.\n` +
+        `Cancel -- this is a separate round. The logged round and the countdown stay put.`,
         'Correct That Round?');
       if (correcting) {
         const ci = log.indexOf(target);
         if (ci >= 0) {
           let si = -1;
           for (let i = ci - 1; i >= 0; i--) { if (log[i].type === 'start') { si = i; break; } }
+          // Held before it goes, so the correction can be written down rather than just made.
+          correctedFrom = {
+            finish: hhmmColon(new Date(target.time)),
+            start: si >= 0 ? hhmmColon(new Date(log[si].time)) : null,
+          };
           log.splice(ci, 1);
           if (si >= 0) log.splice(si, 1);   // its own start goes with it
         }
@@ -10716,6 +10731,16 @@
       allowedMinutes: intervalMinutes, hadTrays: false, hadMeds: false, hadCount: false,
       isManual: true, manualNote: reason || null
     });
+    // A log book gets a line through the mistake and the correction beside it, not a clean
+    // page. Same here: the round moves, and the log says it moved and what it moved from.
+    // Without this the entry simply reads 1106, as though 1156 had never been written.
+    if (correctedFrom) {
+      log.push({ type: 'event', time: new Date(),
+        text: `ROUND TIME CORRECTED: finish ${correctedFrom.finish} -> ${hhmmColon(manualEndTime)}`
+          + (correctedFrom.start && correctedFrom.start !== hhmmColon(manualStartTime)
+              ? `, start ${correctedFrom.start} -> ${hhmmColon(manualStartTime)}` : '')
+          + (reason ? ` (${reason})` : '') });
+    }
     log.sort((a, b) => a.time - b.time);
 
     // Filling in an older missed round must not drag the countdown back to that round's
