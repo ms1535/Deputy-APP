@@ -984,7 +984,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.134 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.135 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1230,7 +1230,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.134</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.135</div>
 
 </div>
 
@@ -4156,8 +4156,58 @@
     ]},
   ];
 
-  // E5's blocks above are its real workbook, cell for cell. A dorm has no such sheet here
-  // yet, so its board is built from the roster: every cell that has somebody in it becomes a
+  // B4's real workbook, the same way: thirteen cells, four to a row of the sheet, at the row
+  // numbers their own file uses. Two columns to a cell rather than E5's three -- B4 writes the
+  // name and the SO number in one box ("ARMENTROUT, M #0003428") where E5 keeps them apart.
+  // Cell 01 is the ADA cell and has three beds; every other cell has four.
+  const B4_BLOCKS = [
+    { headerRow: 0, entryStartRow: 1, totalRow: 5, pods: [
+        { id: '1',  label: '01  ADA (3-5)', col: 0, letters: ['A','B','C'] },
+        { id: '2',  label: '02  (3-5)',     col: 3, letters: ['A','B','C','D'] },
+        { id: '3',  label: '03  (3-5)',     col: 6, letters: ['A','B','C','D'] },
+        { id: '4',  label: '04  (3-5)',     col: 9, letters: ['A','B','C','D'] },
+    ]},
+    { headerRow: 7, entryStartRow: 8, totalRow: 12, pods: [
+        { id: '5',  label: '05  (3-5)',     col: 0, letters: ['A','B','C','D'] },
+        { id: '6',  label: '06  (3-5)',     col: 3, letters: ['A','B','C','D'] },
+        { id: '7',  label: '07  (3-5)',     col: 6, letters: ['A','B','C','D'] },
+        { id: '8',  label: '08  (6-9)',     col: 9, letters: ['A','B','C','D'] },
+    ]},
+    { headerRow: 14, entryStartRow: 15, totalRow: 19, pods: [
+        { id: '9',  label: '09  (3-5)',     col: 0, letters: ['A','B','C','D'] },
+        { id: '10', label: '10  (2-3)',     col: 3, letters: ['A','B','C','D'] },
+        { id: '11', label: '11  (6-9)',     col: 6, letters: ['A','B','C','D'] },
+        { id: '12', label: '12  (3-5)',     col: 9, letters: ['A','B','C','D'] },
+    ]},
+    { headerRow: 21, entryStartRow: 22, totalRow: 26, pods: [
+        { id: '13', label: '13  (Restriction)', col: 0, letters: ['A','B','C','D'] },
+    ]},
+  ];
+
+  // Their column widths, so a printed copy sits where the eye expects it.
+  const B4_WIDTHS = [4.3, 32.4, 4.6, 5.0, 32.4, 4.6, 3.6, 32.4, 4.6, 3.3, 32.4];
+
+  // A board is a layout plus how a name is written in it. `span` is columns per cell;
+  // `combined` puts the name and SO number in one box, which is B4's convention.
+  const NAMED_BOARDS = {
+    E5: { blocks: () => FLOORBOARD_BLOCKS, span: 3, combined: false, cf: true, e5Totals: true },
+    B4: { blocks: () => B4_BLOCKS, span: 2, combined: true, cf: false, widths: B4_WIDTHS,
+          footer: 'b4', title: false },
+  };
+
+  // Which board to print. The post's own name picks it, so a third unit handing over a
+  // workbook is another entry here rather than another app. Anything else falls back: a dorm
+  // gets a board built from its roster, a single-cell post gets E5's, which is what every
+  // build before this one printed for everybody.
+  function floorboardLayout() {
+    const post = (postInput.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (NAMED_BOARDS[post]) return NAMED_BOARDS[post];
+    if (isDorm()) return { blocks: dormFloorboardBlocks, span: 3, combined: false, cf: false, dormNote: true };
+    return NAMED_BOARDS.E5;
+  }
+
+  // E5's blocks above are its real workbook, cell for cell. A unit with no board of its own
+  // yet gets one built from the roster: every cell that has somebody in it becomes a
   // column of beds, four columns to a row of the sheet. It prints and it counts correctly --
   // it just isn't anybody's official floorboard until their own workbook has been matched,
   // which is a job for the day somebody hands one over.
@@ -4191,7 +4241,9 @@
   window.exportFloorboardXLSX = async function() {
     if (!ensureExcelJS()) { await appAlert("Export engine failed to start. Please reload the page and try again."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
-    const blocks = isDorm() ? dormFloorboardBlocks() : FLOORBOARD_BLOCKS;
+    const layout = floorboardLayout();
+    const blocks = layout.blocks();
+    const span = layout.span;
 
     // Real sheet convention: the qualifier keyword itself is appended to the name text
     // (e.g. "ZERVIS, M (WORKS) (SP)"), and Excel's own conditional formatting -- not a
@@ -4225,7 +4277,7 @@
       let marks = r.tags || [];
       if (recLossFor(r.cell, r.name)) marks = ['NOREC'].concat(marks);
       if (lockdowns[r.cell] && lockdowns[r.cell].name === r.name) marks = ['LOCK'].concat(marks);
-      podMap[pod][letter] = { so, name: nameCellValue(r.name, marks) };
+      podMap[pod][letter] = { so, name: nameCellValue(r.name, marks), raw: r.name, marks };
     });
 
     // Cells marked down for maintenance in the Cell Tracker show as CLOSED so the
@@ -4290,11 +4342,24 @@
     // Centred over the board rather than sitting in the corner. The board runs A..O and the
     // date holds O1, so the title merges across everything up to it -- half a column left of
     // dead centre, which doesn't read as off at this width.
-    setCell(1, 1, `${unit.toUpperCase()} HOUSING FLOORBOARD`, { size: 10, bold: true, align: 'center' });
-    ws.mergeCells(1, 1, 1, 14);
+    if (layout.title !== false) {
+      setCell(1, 1, `${unit.toUpperCase()} HOUSING FLOORBOARD`, { size: 10, bold: true, align: 'center' });
+      ws.mergeCells(1, 1, 1, 14);
 
-    setCell(1, 15, { formula: 'TODAY()', result: new Date() }, { align: null });
-    ws.getCell(1, 15).numFmt = 'm/d/yyyy';
+      setCell(1, 15, { formula: 'TODAY()', result: new Date() }, { align: null });
+      ws.getCell(1, 15).numFmt = 'm/d/yyyy';
+    }
+
+    // "ARMENTROUT, M #0003428" -- surname, first initial, and the SO number, the way B4
+    // writes it by hand. Tag keywords ride along on the end exactly as they do on E5's board.
+    function combinedNameCell(entry) {
+      const parts = String(entry.raw || '').split(',');
+      const surname = (parts[0] || '').trim();
+      const initial = (parts[1] || '').trim().charAt(0);
+      const who = surname + (initial ? ', ' + initial : '');
+      const tags = KEYWORD_ORDER.filter(t => (entry.marks || []).includes(t)).map(t => KEYWORD_TEXT[t]);
+      return who + (entry.so ? ' #' + entry.so : '') + (tags.length ? ' ' + tags.join(' ') : '');
+    }
 
     const podTotals = {};
     const podTotalCellRef = {};
@@ -4304,31 +4369,39 @@
       block.pods.forEach(pod => {
         const headerRowNum = block.headerRow + 1;
         const col = pod.col + 1;
-        setCell(headerRowNum, col, pod.label, { align: 'center' });
-        ws.mergeCells(headerRowNum, col, headerRowNum, col + 2);
+        setCell(headerRowNum, col, pod.label, { size: layout.combined ? 11 : 8, bold: layout.combined, align: 'center' });
+        ws.mergeCells(headerRowNum, col, headerRowNum, col + span - 1);
 
         let count = 0;
         pod.letters.forEach((letter, i) => {
           const rowNum = block.entryStartRow + 1 + i;
-          setCell(rowNum, col, letter, { size: 6, align: 'center', border: BOX_BORDER });
+          setCell(rowNum, col, letter, { size: layout.combined ? 9 : 6, bold: layout.combined, align: 'center', border: BOX_BORDER });
           const entry = (podMap[pod.id] || {})[letter];
           const closedText = (closedMap[pod.id] || {})[letter];
-          setCell(rowNum, col + 1, entry ? entry.so : null, { size: 8, align: 'center', border: BOX_BORDER });
-          setCell(rowNum, col + 2, entry ? entry.name : (closedText || null), { size: 6, align: null, border: BOX_BORDER });
+          if (layout.combined) {
+            // One box: "ARMENTROUT, M #0003428". The keyword suffixes ride along on the name
+            // the way they do on E5's board, so a lockdown still shows on the printed page.
+            setCell(rowNum, col + 1, entry ? combinedNameCell(entry) : (closedText || null),
+              { size: 9, align: null, border: BOX_BORDER });
+          } else {
+            setCell(rowNum, col + 1, entry ? entry.so : null, { size: 8, align: 'center', border: BOX_BORDER });
+            setCell(rowNum, col + 2, entry ? entry.name : (closedText || null), { size: 6, align: null, border: BOX_BORDER });
+          }
           if (entry) { count++; placedCells.add(pod.id + letter); }
         });
         podTotals[pod.id] = count;
 
         const totalRowNum = block.totalRow + 1;
-        const nameCol = colLetter(col + 2);
+        const nameCol = colLetter(col + span - 1);
         const nameFirstRow = block.entryStartRow + 1;
         const nameLastRow = block.entryStartRow + pod.letters.length;
         const nameRange = `${nameCol}${nameFirstRow}:${nameCol}${nameLastRow}`;
-        setCell(totalRowNum, col, 'Total:', { align: 'center' });
-        setCell(totalRowNum, col + 2, { formula: `COUNTIFS(${nameRange},"<>CLOSED*",${nameRange},"<>")`, result: count }, { align: 'center', border: BOTTOM_BORDER });
-        podTotalCellRef[pod.id] = colLetter(col + 2) + totalRowNum;
+        setCell(totalRowNum, col, 'Total:', { size: layout.combined ? 9 : 8, align: 'center' });
+        setCell(totalRowNum, col + span - 1, { formula: `COUNTIFS(${nameRange},"<>CLOSED*",${nameRange},"<>")`, result: count },
+          { size: layout.combined ? 11 : 8, bold: layout.combined, align: 'center', border: BOTTOM_BORDER });
+        podTotalCellRef[pod.id] = nameCol + totalRowNum;
 
-        CF_RULES.forEach(rule => {
+        if (layout.cf) CF_RULES.forEach(rule => {
           ws.addConditionalFormatting({
             ref: nameRange,
             rules: [{
@@ -4346,10 +4419,29 @@
       });
     });
 
+    // B4's foot: the two standing labels their sheet carries, the UPDATED stamp in the shape
+    // they write it ("8/01/2026 Cco"), and a housing total that adds the thirteen cells rather
+    // than being typed in.
+    if (layout.footer === 'b4') {
+      const ids = Object.keys(podTotalCellRef);
+      const grand = ids.reduce((n, id) => n + (podTotals[id] || 0), 0);
+      setCell(22, 8, 'Double Mat', { size: 11, align: null });
+      setCell(23, 8, 'Runners', { size: 11, align: null,
+        fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00B0F0' } } });
+      setCell(25, 5, 'UPDATED :', { size: 11, bold: true, align: 'right' });
+      ws.mergeCells(25, 5, 25, 7);
+      setCell(25, 8, `${new Date().toLocaleDateString('en-US')} ${invShiftLabel()}`, { size: 11, align: 'left' });
+      setCell(26, 10, 'Housing Total:', { size: 11, bold: true, align: 'right' });
+      setCell(26, 11, { formula: ids.map(id => podTotalCellRef[id]).join('+'), result: grand },
+        { size: 14, bold: true, align: 'center', border: BOTTOM_BORDER });
+      ws.columns = (layout.widths || []).map(w => ({ width: w }));
+      return await finishFloorboard(wb, placedCells);
+    }
+
     // WEST / EAST / Housing Total below are E5's own sheet -- its pod ids at its row numbers.
-    // A dorm has neither, so it gets one honest total under the last row of cells, and a line
-    // saying the layout is the app's guess until this unit's real workbook is matched.
-    if (isDorm()) {
+    // A unit with a board built from its roster has neither, so it gets one honest total under
+    // the last row of cells, and a line saying the layout is a stand-in.
+    if (layout.dormNote) {
       const ids = Object.keys(podTotalCellRef);
       const grandDorm = ids.reduce((n, id) => n + (podTotals[id] || 0), 0);
       const last = blocks.length ? blocks[blocks.length - 1].totalRow + 3 : 4;
@@ -5567,12 +5659,18 @@
         // in a clean fixed order, and can insert stray characters into a token.
         let soNum = "";
         let nameIdx = i + 1;
-        for (let scan = 1; scan <= 4; scan++) {
+        let soScan = 0;
+        // Six, not four. The worksheet runs cell, surname, first, middle initial, SO# -- and a
+        // man with a two-word surname ("DUDLEY ALREDGE, JOSHUA") pushes his SO number to the
+        // fifth token, where the old window stopped short of it. He imported with no SO#, so
+        // his box on the floorboard printed a name and no number.
+        for (let scan = 1; scan <= 6; scan++) {
             // Slashes or colons mean a date or a clock time; stripping them out turns
             // 07/29/2026 into a plausible-looking 8 digit SO#.
             if (tokens[i + scan] && /[\/:]/.test(tokens[i + scan])) continue;
             if (tokens[i + scan] && /^\d{5,9}$/.test(tokens[i + scan].replace(/[^0-9]/g, ''))) {
                 soNum = tokens[i + scan].replace(/[^0-9]/g, '');
+                soScan = scan;
                 if (scan === 1) {
                     nameIdx = i + 2;
                 } else if (scan === 2 && !/^[A-Z]{2,}$/i.test(tokens[i + 1])) {
@@ -5586,6 +5684,20 @@
         let firstTok = (tokens[nameIdx+1] || "");
         let rawNext = (tokens[nameIdx] || "").toUpperCase();
         let nameChunk = firstTok ? `${lastTok}, ${firstTok}` : lastTok;
+
+        // With the SO number found, the words between it and the cell id ARE the name, so the
+        // surname doesn't have to be guessed at one word long. Only from four tokens out --
+        // below that the shape is something other than this report and is left as it was.
+        if (soScan >= 4 && nameIdx === i + 1) {
+            const fields = tokens.slice(i + 1, i + soScan).map(t => t.replace(/,$/, ''))
+                                 .filter(t => /^[A-Za-z][A-Za-z'\-]*$/.test(t));
+            // A lone letter on the end is the middle initial, not part of the first name.
+            if (fields.length >= 3 && fields[fields.length - 1].length === 1) fields.pop();
+            if (fields.length >= 2) {
+                const first = fields.pop();
+                nameChunk = fields.join(' ') + ', ' + first;
+            }
+        }
         nameChunk = nameChunk.replace(/[^a-zA-Z,\- ]/g, "").trim();
         let upperClean = nameChunk.toUpperCase();
 
