@@ -238,6 +238,10 @@
   .drawer-toggle:hover { color: var(--text); border-color: var(--muted); }
   .drawer-item { display: none; }
   body.drawer-open .drawer-item { display: block; }
+  /* Shown only on a dorm post. A single-cell post never renders them at all, so nothing
+     about E5 moves by a pixel. */
+  .dorm-only { display: none; }
+  body.dorm-post .dorm-only { display: block; }
   .accordion-header { background: #22292f; padding: 12px; font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--info); cursor: pointer; display: flex; justify-content: space-between; align-items: center; letter-spacing: 0.04em; }
   .accordion-content { display: none; padding: 12px; background: var(--panel); flex-direction: column; gap: 8px; }
   
@@ -687,6 +691,14 @@
         <div class="sup-head" style="grid-template-columns:1fr;"><span>Out of the Unit</span></div>
         <div class="list-container" id="activeEscortsList"></div>
       </div>
+      <!-- Dorm posts only. A gen-pop unit comes out together, so rec is one event with a list
+           of exceptions rather than forty send-outs -- and the exceptions are the men who are
+           locked down, serving loss of rec, or already marked No Rec, which the app knows
+           without being told twice. Not rendered at all on a single-cell post. -->
+      <div id="dayroomGroup" class="dorm-only" style="margin-bottom:8px;">
+        <div class="sup-head" style="grid-template-columns:1fr;"><span>Dayroom</span></div>
+        <div class="list-container" id="dayroomBox"></div>
+      </div>
       <div class="sup-head" style="grid-template-columns:1fr;" id="recGroupLabel"><span>Out for Rec</span></div>
       <div class="list-container" id="recListContainer"></div>
       <!-- Above cleaning supplies on purpose: a mop bucket left in a cell is a nuisance, a
@@ -972,7 +984,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.132 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.133 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -984,6 +996,22 @@
         <input type="email" id="searchEmailC" placeholder="leave blank if it isn't your shift" oninput="saveSearchEmails()" onblur="tidySearchEmail(this)">
         <div class="log-empty" style="margin-top:4px;">The app sends to whichever matches the hours you're working. You can paste straight from Outlook &mdash; <i>"Osborn, Ryan M." &lt;rmosborn@…&gt;</i> &mdash; and it keeps just the address.</div>
       </div>
+      <!-- The one setting that changes how the app thinks rather than how it looks. Left on
+           single cell unless somebody says otherwise: a post that is set up wrong should be
+           set up wrong loudly, on the day it is installed, not quietly on a busy shift. -->
+      <div class="interval-row">
+        <label>How this post is laid out</label>
+        <select id="postProfileSelect" class="custom-select">
+          <option value="cells" selected>One inmate per cell</option>
+          <option value="dorm">Dorm — several beds in a cell</option>
+        </select>
+      </div>
+      <div class="alert-style-caption" id="postProfileCaption" style="color:var(--muted);"></div>
+      <div class="dorm-only">
+        <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="loadDemoDormRoster()">Load a sample dorm unit (demo)</button>
+        <div class="log-empty" style="margin-top:4px;">Eight cells, six beds each, made-up names &mdash; for showing somebody what this looks like. It replaces the roster, and it asks first.</div>
+      </div>
+
       <div class="interval-row">
         <label>Observation Interval</label>
         <div class="stepper">
@@ -1202,7 +1230,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.132</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.133</div>
 
 </div>
 
@@ -1738,6 +1766,88 @@
     updateDataHealth();
   }
 
+  // ---- What shape this post is -----------------------------------------------------------
+  // E5 is one man to a cell, so a cell id names a person. A general-population dorm puts four
+  // to eight beds in a cell -- but every man is assigned a physical bed, so "13A" (cell 13,
+  // bed A) is exactly as unique as "1A" is here, and the id parser already reads it as cell 13
+  // bed A without being told. That is why this is a setting and not a second app.
+  //
+  // What actually changes: the wording, the way rec is run (a dorm comes out together), and
+  // the fact that a search covers a cell full of men rather than one man's property.
+  let postProfile = 'cells';
+  function isDorm() { return postProfile === 'dorm'; }
+  // The physical room a slot is in. In a dorm 13A and 13B are the same room; in E5 the room
+  // and the slot are the same thing.
+  function cellOf(slot) { return isDorm() ? splitCellId(slot).pod : String(slot || ''); }
+  // How a slot reads on a row: "1A" here, "13·B" there.
+  function slotLabel(slot) {
+    if (!isDorm()) return String(slot || '');
+    const { pod, letter } = splitCellId(slot);
+    return letter ? pod + '·' + letter : String(slot || '');
+  }
+  // And in a sentence, where the words matter more than the width.
+  function slotSentence(slot) {
+    const { pod, letter } = splitCellId(slot);
+    if (!isDorm() || !letter) return 'cell ' + String(slot || '');
+    return 'cell ' + pod + ', bed ' + letter;
+  }
+  const POST_PROFILE_NOTE = {
+    cells: 'One inmate to a cell, the way E5 runs. Rec is sent out and secured a cell at a time.',
+    dorm: 'Beds inside a cell — 13A is cell 13, bed A. The unit comes out together, and a cell '
+        + 'search covers everyone in that cell.'
+  };
+  function applyPostProfile() {
+    const sel = document.getElementById('postProfileSelect');
+    if (sel) sel.value = postProfile;
+    const cap = document.getElementById('postProfileCaption');
+    if (cap) cap.textContent = POST_PROFILE_NOTE[postProfile] || '';
+    document.body.classList.toggle('dorm-post', isDorm());
+    if (typeof renderRoster === 'function') filterRoster();
+    if (typeof renderRecTracker === 'function') { renderRecTracker(); renderDayroom(); }
+    if (typeof renderSearches === 'function') renderSearches();
+  }
+  function loadPostProfile() {
+    postProfile = storageGet('jail_post_profile') === 'dorm' ? 'dorm' : 'cells';
+    applyPostProfile();
+  }
+  // A unit to demonstrate with, so nobody has to type forty-eight names to show somebody what
+  // a dorm post looks like. Plainly fictional names, and it asks before it replaces anything.
+  window.loadDemoDormRoster = async function() {
+    const FIRST = ['JOHN', 'CARL', 'MARCUS', 'DERRICK', 'ANTHONY', 'LUIS', 'DAVID', 'TERRY',
+                   'RAYMOND', 'OMAR', 'KEVIN', 'SEAN', 'ANDRE', 'PHILIP', 'JOEL', 'VICTOR'];
+    const LAST = ['SMITH', 'JUNO', 'CALDWELL', 'REYES', 'OKAFOR', 'BRANNON', 'HALE', 'PIERCE',
+                  'MUNSON', 'DELACRUZ', 'FAIRBANK', 'ROSS', 'IVERSON', 'NAKAMURA', 'BOWERS', 'QUINN'];
+    if (currentRoster.length && !(await appConfirm(
+      `This replaces the ${currentRoster.length}-name roster with a made-up one for demonstrating. `
+      + `Anything already on today's rec sheet stays as it is.\n\nLoad the sample unit?`, 'Sample Unit', true))) return;
+    const roster = [];
+    let n = 0;
+    for (let cell = 11; cell <= 18; cell++) {
+      'ABCDEF'.split('').forEach(bed => {
+        roster.push({
+          id: String(2700000 + n * 37),
+          cell: String(cell) + bed,
+          // Shifted on each pass through the surnames, so 48 men are 48 different names --
+          // two of the same name in a demo is a bug report waiting to happen.
+          name: LAST[n % LAST.length] + ', ' + FIRST[(n + Math.floor(n / LAST.length) * 5) % FIRST.length],
+          tags: []
+        });
+        n++;
+      });
+    }
+    currentRoster = roster;
+    saveRosterData();
+    filterRoster();
+    await appAlert('Sample unit loaded: cells 11 to 18, beds A to F, 48 men.\n\n'
+      + 'Open the Active Floor Tracker and press DAYROOM OPEN to see how rec runs on a post like this.');
+  };
+
+  window.setPostProfile = function(v) {
+    postProfile = v === 'dorm' ? 'dorm' : 'cells';
+    storageSet('jail_post_profile', postProfile);
+    applyPostProfile();
+  };
+
   // OVERDUE ALERT STYLE (glow default / strobe opt-in)
   let alertStyle = 'glow';
   const alertStyleSelect = document.getElementById('alertStyleSelect');
@@ -1748,6 +1858,9 @@
     alertStyleSelect.value = alertStyle;
     alertStyleCaption.style.display = (alertStyle === 'strobe') ? 'block' : 'none';
   }
+  const postProfileSelect = document.getElementById('postProfileSelect');
+  if (postProfileSelect) postProfileSelect.addEventListener('change', () => setPostProfile(postProfileSelect.value));
+
   alertStyleSelect.addEventListener('change', () => {
     alertStyle = alertStyleSelect.value === 'strobe' ? 'strobe' : 'glow';
     storageSet('jail_alert_style', alertStyle);
@@ -3660,6 +3773,10 @@
     // Inner whitespace stripped too: a cell id never contains a space, but "2 A" gets typed at
     // the desk and used to come out the far side as "2 A" -- which then matched nothing.
     const s = String(cellId || '').replace(/\s+/g, '').toUpperCase();
+    // A numbered bed -- "13-2" -- and only ever hyphenated, because "132" on its own can't be
+    // told apart from cell 132. Lettered beds are the common case and need no hyphen.
+    const numbered = s.match(/^([A-Z0-9]+)-(\d+)$/);
+    if (numbered) return { pod: numbered[1], letter: numbered[2] };
     const m = s.match(/^([A-Z0-9]+?)-?([A-Z])$/);
     if (m) return { pod: m[1], letter: m[2] };
     return { pod: s, letter: '' };
@@ -3673,7 +3790,8 @@
     const { pod, letter } = splitCellId(raw);
     if (!letter) return raw;
     const podNorm = /^\d+$/.test(pod) ? String(parseInt(pod, 10)) : pod;
-    return podNorm + letter;
+    // A numbered bed keeps its hyphen, or "13-2" would come back as cell 132.
+    return /^\d+$/.test(letter) ? podNorm + '-' + String(parseInt(letter, 10)) : podNorm + letter;
   }
 
   // Shared export styling -- matches the real E5 workbook (Bahnschrift font, thin
@@ -3947,9 +4065,42 @@
     ]},
   ];
 
+  // E5's blocks above are its real workbook, cell for cell. A dorm has no such sheet here
+  // yet, so its board is built from the roster: every cell that has somebody in it becomes a
+  // column of beds, four columns to a row of the sheet. It prints and it counts correctly --
+  // it just isn't anybody's official floorboard until their own workbook has been matched,
+  // which is a job for the day somebody hands one over.
+  function dormFloorboardBlocks() {
+    const beds = {};
+    currentRoster.forEach(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      if (!letter) return;
+      (beds[pod] || (beds[pod] = [])).push(letter);
+    });
+    const cells = Object.keys(beds).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const PER_ROW = 4;
+    const blocks = [];
+    let headerRow = 1;
+    for (let i = 0; i < cells.length; i += PER_ROW) {
+      const slice = cells.slice(i, i + PER_ROW);
+      const pods = slice.map((id, n) => ({
+        id: id,
+        label: 'CELL ' + id,
+        col: n * 4,
+        letters: Array.from(new Set(beds[id])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+      }));
+      const deepest = Math.max.apply(null, pods.map(p => p.letters.length));
+      const entryStartRow = headerRow + 1;
+      blocks.push({ headerRow: headerRow, entryStartRow: entryStartRow, totalRow: entryStartRow + deepest, pods: pods });
+      headerRow = entryStartRow + deepest + 2;
+    }
+    return blocks;
+  }
+
   window.exportFloorboardXLSX = async function() {
     if (!ensureExcelJS()) { await appAlert("Export engine failed to start. Please reload the page and try again."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
+    const blocks = isDorm() ? dormFloorboardBlocks() : FLOORBOARD_BLOCKS;
 
     // Real sheet convention: the qualifier keyword itself is appended to the name text
     // (e.g. "ZERVIS, M (WORKS) (SP)"), and Excel's own conditional formatting -- not a
@@ -4058,7 +4209,7 @@
     const podTotalCellRef = {};
     const placedCells = new Set();
 
-    FLOORBOARD_BLOCKS.forEach(block => {
+    blocks.forEach(block => {
       block.pods.forEach(pod => {
         const headerRowNum = block.headerRow + 1;
         const col = pod.col + 1;
@@ -4104,6 +4255,27 @@
       });
     });
 
+    // WEST / EAST / Housing Total below are E5's own sheet -- its pod ids at its row numbers.
+    // A dorm has neither, so it gets one honest total under the last row of cells, and a line
+    // saying the layout is the app's guess until this unit's real workbook is matched.
+    if (isDorm()) {
+      const ids = Object.keys(podTotalCellRef);
+      const grandDorm = ids.reduce((n, id) => n + (podTotals[id] || 0), 0);
+      const last = blocks.length ? blocks[blocks.length - 1].totalRow + 3 : 4;
+      setCell(last, 2, 'Housing Total:', { align: 'right' });
+      setCell(last, 3, ids.length
+        ? { formula: ids.map(id => podTotalCellRef[id]).join('+'), result: grandDorm }
+        : grandDorm, { align: 'center', border: BOTTOM_BORDER });
+      setCell(last + 2, 1,
+        'Layout built from the roster -- replace with this unit\'s own floorboard when there is one.',
+        { size: 7, align: null, border: null });
+      ws.columns = [
+        {width:3.7},{width:8.3},{width:18},{width:6.7},{width:3.7},{width:8.3},{width:21.1},{width:6.7},
+        {width:3.7},{width:8.3},{width:23.4},{width:6.4},{width:3.6},{width:8.3},{width:19.6},{width:7.1},{width:7.1}
+      ];
+      return await finishFloorboard(wb, placedCells);
+    }
+
     const west = (podTotals['1']||0) + (podTotals['2']||0) + (podTotals['6']||0);
     const east = (podTotals['3']||0) + (podTotals['4']||0) + (podTotals['5']||0);
     const grand = west + east;
@@ -4121,6 +4293,12 @@
       {width:3.7},{width:8.3},{width:23.4},{width:6.4},{width:3.6},{width:8.3},{width:19.6},{width:7.1},{width:7.1}
     ];
 
+    return await finishFloorboard(wb, placedCells);
+  }
+
+  // Saving it, and saying so -- including anybody the board had no slot for, which is the one
+  // failure that is invisible on the printed page.
+  async function finishFloorboard(wb, placedCells) {
     const post3 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
     const fbName = `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`;
     const fbSaved = await downloadWorkbook(wb, fbName);
@@ -5037,9 +5215,139 @@
     }).join(''));
   }
 
+  // ---- Dayroom (dorm posts) --------------------------------------------------------------
+  // One event for the whole unit, and the rec sheet still gets a line per man -- written when
+  // the unit is secured, because that is the first moment both ends of the time are known.
+  //
+  // Who stays in is not asked for twice: a man locked down, serving loss of rec, already
+  // marked No Rec, or out of the unit is an exception the app is already holding. Anyone else
+  // came out, because in a dorm they did.
+  let dayroom = null;    // { openMs } while the unit is out
+
+  function loadDayroom() {
+    const saved = storageGet('jail_dayroom');
+    if (!saved) { dayroom = null; return; }
+    try {
+      const d = JSON.parse(saved);
+      dayroom = (d && Number.isFinite(d.openMs)) ? { openMs: d.openMs } : null;
+    } catch (e) { dayroom = null; }
+    // A dayroom left open across a date change is yesterday's; it can't be secured today.
+    if (dayroom && midnightOf(dayroom.openMs) !== midnightOf(Date.now())) dayroom = null;
+  }
+  function saveDayroom() {
+    if (dayroom) storageSet('jail_dayroom', JSON.stringify(dayroom));
+    else { try { localStorage.removeItem('jail_dayroom'); } catch (e) {} }
+  }
+
+  // Why this man isn't coming out, or null if he is. Two strings, because they answer to two
+  // different people: `sheet` is the wording the rec sheet is allowed to carry, and `note` is
+  // what actually happened. A lockdown goes on the sheet as "Voluntarily Locked Down Early"
+  // and into the log as "fighting in the dayroom", which is the version somebody asks about.
+  function dayroomException(r) {
+    if (activeEscorts.some(e => e.cell === r.cell && e.name === r.name)) {
+      const e = activeEscorts.find(x => x.cell === r.cell && x.name === r.name);
+      return { sheet: 'Court Appearance', note: 'Out of the unit -- ' + (e.destination || 'destination not recorded') };
+    }
+    const lock = lockdowns[r.cell] && lockdowns[r.cell].name === r.name ? lockdowns[r.cell] : null;
+    if (lock) return { sheet: 'Voluntarily Locked Down Early', note: 'Locked down -- ' + lock.reason };
+    const rl = recLossFor(r.cell, r.name);
+    if (rl) return { sheet: REC_LOSS_REASON, note: REC_LOSS_REASON + (rl.charge ? ' -- ' + rl.charge : '') };
+    const logged = recRoundLog[r.cell];
+    if (logged && logged.reason) return { sheet: logged.reason, note: logged.reason };
+    return null;
+  }
+  function dayroomSplit() {
+    const out = [], staying = [];
+    currentRoster.forEach(r => {
+      const why = dayroomException(r);
+      (why ? staying : out).push({ r: r, why: why });   // why is null for anybody coming out
+    });
+    return { out: out, staying: staying };
+  }
+
+  function renderDayroom() {
+    const box = document.getElementById('dayroomBox');
+    if (!box || !isDorm()) return;
+    const { out, staying } = dayroomSplit();
+    const stayLine = staying.length
+      ? staying.map(s => `${escapeHTML(slotLabel(s.r.cell))} ${escapeHTML(s.r.name)} — ${escapeHTML(s.why.note)}`).join('<br>')
+      : 'Nobody staying in.';
+
+    if (!dayroom) {
+      setListHTML(box, `
+        <div class="item-row">
+          <div class="item-content">
+            <div class="title-text">Unit secured</div>
+            <div class="visit-status">${out.length} would come out · ${staying.length} staying in</div>
+            <div class="visit-status" style="color:var(--muted);">${stayLine}</div>
+          </div>
+          <div class="item-actions">
+            <button class="quick-btn" style="background:var(--highlight); color:#fff; border:none;" onclick="openDayroom()">DAYROOM OPEN</button>
+          </div>
+        </div>`);
+      return;
+    }
+    const mins = Math.floor((Date.now() - dayroom.openMs) / 60000);
+    const held = mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+    setListHTML(box, `
+      <div class="item-row rec-item">
+        <div class="item-content">
+          <div class="title-text">Dayroom open since ${escapeHTML(fmtHHMM(new Date(dayroom.openMs)))} (${escapeHTML(held)})</div>
+          <div class="visit-status" style="color:var(--highlight);">${out.length} out · ${staying.length} in cell</div>
+          <div class="visit-status" style="color:var(--muted);">${stayLine}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="secureDayroom()">SECURE THE UNIT</button>
+        </div>
+      </div>`);
+  }
+
+  window.openDayroom = async function() {
+    if (dayroom) return;
+    if (currentRoster.length === 0) { await appAlert('The roster is empty -- import it first and the dayroom will know who is out.'); return; }
+    const { out, staying } = dayroomSplit();
+    dayroom = { openMs: Date.now() };
+    saveDayroom();
+    // Named, not counted: who did not come out is the part somebody asks about afterwards.
+    log.push({ type: 'event', time: new Date(),
+      text: `DAYROOM OPENED -- ${out.length} out, ${staying.length} in cell`
+        + (staying.length ? ' (' + staying.map(s => `${s.r.cell} ${s.r.name}: ${s.why.note}`).join('; ') + ')' : '') });
+    renderLog(); saveState(); renderDayroom(); filterRoster();
+  };
+
+  window.secureDayroom = async function() {
+    if (!dayroom) return;
+    const openMs = dayroom.openMs;
+    const now = Date.now();
+    const outAt = fmtHHMM(new Date(openMs)), inAt = fmtHHMM(new Date(now));
+    const { out, staying } = dayroomSplit();
+    // The rec sheet is written here, both ends at once. Anything already on the sheet is left
+    // alone -- a man sent out on his own earlier has his own times and they are the true ones.
+    let wrote = 0;
+    out.forEach(({ r }) => {
+      if (recRoundLog[r.cell]) return;
+      recRoundLog[r.cell] = { name: r.name, reason: null, timeOut: outAt, timeIn: inAt };
+      wrote++;
+    });
+    staying.forEach(({ r, why }) => {
+      if (recRoundLog[r.cell]) return;
+      recRoundLog[r.cell] = { name: r.name, reason: why.sheet, timeOut: 'X', timeIn: 'X' };
+    });
+    saveRecRoundLog();
+    dayroom = null; saveDayroom();
+    const mins = Math.floor((now - openMs) / 60000);
+    log.push({ type: 'event', time: new Date(),
+      text: `DAYROOM SECURED -- open ${mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm'}`
+        + `, ${wrote} recorded on the rec sheet, ${staying.length} in cell` });
+    renderLog(); saveState(); renderDayroom(); filterRoster();
+    await appAlert(`Unit secured. ${wrote} men are on today's rec sheet as out ${outAt} and back ${inAt}.`
+      + (staying.length ? `\n\n${staying.length} stayed in and are on the sheet with their reason.` : ''));
+  };
+
   function renderRecTracker() {
     const list = document.getElementById('recListContainer');
     updateFloorOutSummary();
+    renderDayroom();
 
     if(activeRec.length === 0) {
         setListHTML(list, '<div class="log-empty" style="text-align:center;">Nobody out for rec.</div>');
@@ -5074,7 +5382,7 @@
         return `
         <div class="${rowClass}">
             <div class="item-content">
-                <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(r.cell)})${tabletTag}</div>
+                <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(slotLabel(r.cell))})${tabletTag}</div>
                 <div class="visit-status" style="color: ${isOver ? 'var(--over)' : 'var(--highlight)'};">${statusText}</div>
             </div>
             <div class="item-actions" style="display:flex; gap:6px;">
@@ -5669,7 +5977,7 @@
       <div class="item-row">
         <div class="item-content">
           <div class="title-text">
-            ${escapeHTML(r.cell)} — ${escapeHTML(r.name)}
+            ${escapeHTML(slotLabel(r.cell))} — ${escapeHTML(r.name)}
             <div class="tag-container" style="margin-left:6px;">
                 ${tagsHtml}
                 <select class="tag-add-select" data-opts="tag" onfocus="fillRosterSelect(this)" onmousedown="fillRosterSelect(this)" onchange="addTagToInmate(${realIndex}, this.value); this.value='';">
@@ -6763,8 +7071,11 @@
     }
     
     const recentSet = getRecentSearchedCells();
-    let activeCells = currentRoster.map(r => r.cell);
-    
+    // A dorm search covers a room full of men, so the draw is over cells and not over beds --
+    // otherwise "13A" and "13B" are two separate targets for one search, and a unit of eight
+    // cells looks like a unit of forty-eight.
+    let activeCells = Array.from(new Set(currentRoster.map(r => cellOf(r.cell))));
+
     let eligibleCells = activeCells.filter(cell => !recentSet.has(cell));
     
     if (eligibleCells.length < 2) {
@@ -6798,7 +7109,9 @@
 
   window.completeSearch = function(id, cellName) {
     const now = Date.now();
-    log.push({ type: 'event', text: `RANDOM SHAKEDOWN CONDUCTED: ${cellName}`, time: new Date(now) });
+    // On a dorm post the target is the cell, so the line reads "cell 13" rather than a bed
+    // nobody searched on its own.
+    log.push({ type: 'event', text: `RANDOM SHAKEDOWN CONDUCTED: ${isDorm() ? 'cell ' + cellName : cellName}`, time: new Date(now) });
     dailySearchTargets = dailySearchTargets.filter(s => s.id !== id);
     
     searchHistory.push({ cell: cellName, timestamp: now });
@@ -8054,7 +8367,7 @@
     csState = CS_ITEMS.map((_, i) => ({ v: naDefaults.includes(i) ? 'na' : 'good', c: '' }));
     const now = new Date();
     document.getElementById('csLocation').value =
-      [postInput.value, prefillCell ? 'Cell ' + prefillCell : ''].filter(Boolean).join(' ');
+      [postInput.value, prefillCell ? 'Cell ' + cellOf(prefillCell) : ''].filter(Boolean).join(' ');
     document.getElementById('csDate').value =
       `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
     document.getElementById('csTime').value =
@@ -8169,7 +8482,7 @@
     if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?")) logTime = roundStartTime;
     log.push({ type: 'event', time: logTime,
       text: `CELL ${fn.toUpperCase()} CONDUCTED: ${loc}${flagged.length ? ' -- ' + flagged.join('; ') : ' -- all conditions good'}` });
-    if (cellOnly) { searchHistory.push({ cell: cellOnly, timestamp: Date.now() }); saveSearches(); }
+    if (cellOnly) { searchHistory.push({ cell: cellOf(cellOnly), timestamp: Date.now() }); saveSearches(); }
     renderLog(); saveState();
 
     saveNaDefaults();
@@ -9099,7 +9412,9 @@
     // normalizeCellId, not just upper-case: the search FORM normalises, the roster normalises,
     // and this one didn't -- so "01c" went into the history as "01C", never matched "1C", and
     // the generator could hand back a cell searched yesterday.
-    const cellClean = normalizeCellId(cell);
+    // On a dorm post the room is what gets searched, so that is what the ten-day memory
+    // holds -- otherwise doing cell 13 by hand leaves 13 eligible to be drawn tomorrow.
+    const cellClean = cellOf(normalizeCellId(cell));
     const now = new Date();
     let finalLogTime = now;
     if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?")) {
@@ -10009,6 +10324,9 @@
     loadProfile();
     loadDirData();
     loadIntercomData();
+    // Before the roster and the rec panel: everything below reads differently on a dorm post.
+    loadPostProfile();
+    loadDayroom();
     loadVisits();
     loadOfflineCells();
     loadKnownInmates();
