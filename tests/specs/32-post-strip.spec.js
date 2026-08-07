@@ -66,9 +66,16 @@ exports.run = async (base, t) => {
     t.soft(/rounds left/.test(calm.text), 'with the rounds still owed', calm.text);
     t.soft(/share ✓/.test(calm.text), 'and whether the folder is getting this shift', calm.text);
 
-    // The whole point of the muted default.
-    const lit = calm.parts.filter((p) => p.cls === 'warn' || p.cls === 'bad');
-    t.eq(lit.length, 0, `nothing is coloured on a quiet post -- got ${JSON.stringify(lit)}`);
+    // The whole point of the muted default -- and this check used to count only warn and bad,
+    // which is how a permanently-green "share ✓" got past the rule it was breaking. A loophole
+    // in a spec is worse than no spec: it reads as enforcement.
+    const lit = calm.parts.filter((p) => p.cls !== '' && p.cls !== 'unit');
+    t.eq(lit.length, 0,
+      `NOTHING is coloured on a quiet post, green included -- got ${JSON.stringify(lit)}`);
+    const share = calm.parts.find((p) => /share/.test(p.t));
+    t.soft(share && share.cls === '',
+      'a working share is grey: it is true on every healthy shift, so it is never news',
+      JSON.stringify(share));
 
     // Saying "0 off unit · 0 at rec · 0 requests" is how a line stops being read.
     t.soft(!/\b0 /.test(calm.text), 'and nothing on it counts to nought', calm.text);
@@ -100,10 +107,15 @@ exports.run = async (base, t) => {
       fresh.text);
 
     // ---- Rounds done ---------------------------------------------------------------------------
+    // The one thing that keeps a colour while nothing is wrong, and deliberately so: it is not
+    // a steady state but a change, and one that changes what the deputy does next.
     const done = await strip(page, { unit: 'E5', roster: 29, endsInMins: 20 });
     t.soft(/rounds done/.test(done.text), 'a finished set of rounds says so', done.text);
     const d = done.parts.find((p) => /rounds done/.test(p.t));
     t.soft(d && d.cls === 'good', 'as good news, not as a fault', JSON.stringify(d));
+    const greens = done.parts.filter((p) => p.cls === 'good');
+    t.eq(greens.length, 1,
+      `and it is the ONLY green on the strip, so green means one thing -- got ${JSON.stringify(greens)}`);
 
     // ---- The folder, which is the one thing on here about the app ------------------------------
     for (const [opts, want, why] of [

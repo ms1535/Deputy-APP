@@ -1049,7 +1049,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.161 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.162 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1310,7 +1310,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.161</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.162</div>
 
 </div>
 
@@ -8567,7 +8567,14 @@
     const unit = (postInput.value || '').trim();
     if (unit) add(unit, 'unit');
 
-    // Rounds owed. Nought is good news on this post, not a fault, so it is not red.
+    // Rounds owed. Nought is good news on this post, not a fault, so it is not red -- and it is
+    // the one thing on the strip that keeps a colour while nothing is wrong.
+    //
+    // That is deliberate rather than an oversight. It is not a steady state: it is absent for
+    // most of a shift and appears when the last round of the set is walked, which is a change,
+    // and one that changes what the deputy does next -- they stop getting up. With the share
+    // tick now grey, green on this strip means exactly one thing, which is the only way a
+    // colour stays worth reading.
     const left = roundsLeftInShift();
     if (left === 0) add('rounds done', 'good');
     else if (left !== null) add(`${left} round${left === 1 ? '' : 's'} left`);
@@ -8593,12 +8600,18 @@
 
     // Is any of this reaching the folder? The one thing on the strip that is about the app
     // rather than the floor, and the one nobody thinks to check until relief.
+    //
+    // A working share is grey, not green. It is true on every healthy shift from the moment the
+    // folder is linked, so colouring it spends the eye's attention on the one thing that is
+    // never news -- and a review was right that this contradicted the rule the rest of the
+    // strip follows. The tick still says it is fine; it just does not shout it. The four ways
+    // it can be wrong are all red, which is where the attention belongs.
     if (!HANDOFF_SUPPORTED) { /* nothing useful to say on a browser without it */ }
     else if (!handoffDirHandle) add('no folder', 'bad');
     else if (handoffNeedsReallow) add('folder locked', 'bad');
     else if (leaseUnwritable) add('folder not writable', 'bad');
     else if (postRole === 'viewer') add('view only', 'bad');
-    else add('share ✓', 'good');
+    else add('share ✓');
 
     // Called off the once-a-second tick, so it only touches the DOM when the line has actually
     // changed -- a review already pulled us up for rebuilding panels every second.
