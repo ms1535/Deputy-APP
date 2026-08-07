@@ -26,9 +26,11 @@ const seeded = (extra) => `
 // Drives the flow the way the modal presents it: cell, then which item, then the fault.
 // `answers` are fed to the prompts in order; `email` decides whether the Viapath email is
 // accepted or turned down.
-// `together` answers the "put the others on the same email?" question; it defaults to no so
-// the older checks below still describe one fault going out on its own.
-const report = (page, { where, item, fault, email = false, extraConfirm = true, together = false }) =>
+// One press of the button. `faults` is what gets typed in before answering "no" to "anything
+// else out?" -- one entry is the ordinary case, several is the batch. `together` answers the
+// question about items that were already waiting from before; it defaults to no so the older
+// checks below still describe one fault going out on its own.
+const press = (page, { faults, email = false, extraConfirm = true, together = false }) =>
   page.evaluate(async (a) => {
     window.__mailto = null;
     window.__said = [];
@@ -38,13 +40,17 @@ const report = (page, { where, item, fault, email = false, extraConfirm = true, 
       if (tag === 'a') el.click = () => { window.__mailto = el.href; };
       return el;
     };
-    const prompts = [a.where, a.fault];
-    let p = 0;
+    // The flow asks where, then what is wrong, once per item.
+    const prompts = [];
+    a.faults.forEach((f) => prompts.push(f.where, f.fault));
+    let p = 0, picked = 0;
     appPrompt = async () => (p < prompts.length ? prompts[p++] : null);
-    appSelect = async () => a.item;
+    appSelect = async () => a.faults[Math.min(picked++, a.faults.length - 1)].item;
     appConfirm = async (m) => {
       if (/Open an email to Viapath/.test(m)) return a.email;
-      if (/in the same email/.test(m)) return a.together;
+      if (/on the same email as well/.test(m)) return a.together;
+      // Keep going until everything in the list has been typed in, then stop.
+      if (/Is anything else out|try again/.test(m)) return p < prompts.length;
       return a.extraConfirm;
     };
     appAlert = async (m) => { window.__said.push(m); };
@@ -56,7 +62,11 @@ const report = (page, { where, item, fault, email = false, extraConfirm = true, 
       open: viapathIssues.map((v) => ({ cell: v.cell, place: v.place, item: v.item, fault: v.fault, ticket: v.ticket })),
       events: log.filter((e) => e.type === 'event').map((e) => e.text),
     };
-  }, { where, item, fault, email, extraConfirm, together });
+  }, { faults, email, extraConfirm, together });
+
+// The single-fault case, which is most of this spec.
+const report = (page, { where, item, fault, ...rest }) =>
+  press(page, Object.assign({ faults: [{ where, item, fault }] }, rest));
 
 const partsOf = (mailto) => ({
   subject: decodeURIComponent(((mailto || '').match(/subject=([^&]*)/) || [])[1] || ''),
@@ -264,22 +274,32 @@ exports.run = async (base, t) => {
       out.said.join('|'));
   });
 
-  // ---- Several out at once -------------------------------------------------------------------
-  // "What if we have multiple video screens or phones broken -- should they each get an email?"
+  // ---- Several out at once, in one sitting ----------------------------------------------------
+  // "Not sure how you get multiples put in."
   //
-  // No. They are several repairs and one visit. A tech sent out for cell 4B who is not told
-  // about 7A and 11C makes the trip three times, and two of those emails sit unread while men
-  // wait to ring home. So: tracked apart, because they come back one at a time and each keeps
-  // its own clock and its own ticket -- emailed together, because that is one journey.
+  // You couldn't, really. The button took one fault and stopped, so three dead phones meant
+  // pressing it three times and only being asked about grouping them at the end of the third.
+  // It now keeps asking until told there is nothing else, and what gets typed in one sitting
+  // goes out on one email.
+  //
+  // They are several repairs and one visit: tracked apart, because they come back one at a
+  // time -- emailed together, because a tech sent out for cell 4B who is not told about 7A and
+  // 11C makes the trip three times.
   await withApp(base, { init: seeded() }, async (page, pageErrors) => {
     await page.evaluate(() => { document.getElementById('postInput').value = 'E5'; });
-    await report(page, { where: '4B', item: 'PHONE', fault: 'no dial tone', email: true });
-    await report(page, { where: '7A', item: 'PHONE', fault: 'handset cut off', email: false });
+    const third = await press(page, {
+      email: true,
+      faults: [
+        { where: '4B', item: 'PHONE', fault: 'no dial tone' },
+        { where: '7A', item: 'PHONE', fault: 'handset cut off' },
+        { where: '11C', item: 'PHONE', fault: 'rings out' },
+      ],
+    });
 
-    const third = await report(page, {
-      where: '11C', item: 'PHONE', fault: 'rings out', email: true, together: true });
-
-    t.eq(third.open.length, 3, 'three dead phones are still three separate repairs');
+    t.eq(third.open.length, 3, 'three dead phones go in on one press of the button');
+    t.eq(third.events.filter((e) => /VIAPATH REPAIR REQUESTED/.test(e)).length, 3,
+      'and the log gets a line each, because it is read a row at a time');
+    t.eq((third.mailto || '').length > 0, true, 'one email, not three');
     const { subject, body } = partsOf(third.mailto);
     t.soft(/E5 - 3 inmate phones out of service/.test(subject),
       'but one email, and the subject says how many and what they are', subject);
@@ -294,12 +314,37 @@ exports.run = async (base, t) => {
     t.soft(/out \d/.test(body), 'and how long each has been out', body);
     t.soft(/one visit/.test(body), 'and it asks for the one visit that is the whole point', body);
 
-    // The two that were already waiting have now been chased, whatever button did it.
-    t.soft(/VIAPATH FOLLOW-UP SENT: Cell 4B inmate phone, Cell 7A inmate phone -- carried on the same email/
-      .test(third.events.join('|')),
-      'the ones carried along are recorded as chased, by name', third.events.slice(-1)[0]);
+    // All three were reported together, so none of them is a follow-up on anything.
+    t.soft(!/FOLLOW-UP/.test(third.events.join('|')),
+      'nothing typed in this sitting is recorded as a chase -- it is all new', third.events.join('|'));
 
-    // Each still clears on its own. This is why they are not merged into one row.
+    // ---- The ticket that comes back ----------------------------------------------------------
+    // "When I spaced them out it put them all under one fix it ticket." Viapath answer an
+    // email, not an item, so one number usually comes back for the lot. Typing it onto three
+    // rows by hand is how two of them end up without one.
+    const ticketed = await page.evaluate(async () => {
+      appPrompt = async () => 'VP-77120';
+      appConfirm = async (m) => { window.__askedAbout = m; return true; };
+      await viapathTicket(viapathIssues[0].id);
+      return {
+        asked: window.__askedAbout,
+        tickets: viapathIssues.map((v) => v.ticket),
+        events: log.filter((e) => e.type === 'event').map((e) => e.text),
+      };
+    });
+    t.soft(/went to Viapath on the same email as/.test(ticketed.asked || ''),
+      'putting a ticket on one row asks whether it covers the others it was emailed with',
+      ticketed.asked);
+    t.soft(/Say no if Viapath gave each one its own number/.test(ticketed.asked || ''),
+      'and says plainly when the answer is no', ticketed.asked);
+    t.soft(JSON.stringify(ticketed.tickets) === '["VP-77120","VP-77120","VP-77120"]',
+      'one ticket lands on all three without being typed three times',
+      JSON.stringify(ticketed.tickets));
+    t.soft(/one ticket covering all of them/.test(ticketed.events.join('|')),
+      'and the log says it is one ticket rather than three', ticketed.events.slice(-1)[0]);
+
+    // Each still clears on its own. A shared ticket number is not a shared repair -- this is
+    // the exact thing that must not follow from putting them on one email.
     const afterFix = await page.evaluate(async () => {
       appConfirm = async () => true;
       await viapathFixed(viapathIssues.find((v) => v.cell === '7A').id);
@@ -313,6 +358,74 @@ exports.run = async (base, t) => {
     t.soft(/CLEARED: Cell 7A inmate phone/.test(afterFix.events.join('|')),
       'and only that one is logged as working again');
 
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // A row Viapath gave its own number to keeps it -- the offer is only ever to fill blanks.
+  await withApp(base, { init: seeded() }, async (page) => {
+    await press(page, {
+      email: true,
+      faults: [
+        { where: '4B', item: 'PHONE', fault: 'no dial tone' },
+        { where: '7A', item: 'PHONE', fault: 'handset cut off' },
+      ],
+    });
+    const out = await page.evaluate(async () => {
+      appConfirm = async () => true;
+      appPrompt = async () => 'VP-90001';
+      await viapathTicket(viapathIssues[1].id);      // 7A gets its own number first
+      window.__asked = null;
+      appConfirm = async (m) => { window.__asked = m; return true; };
+      appPrompt = async () => 'VP-90002';
+      await viapathTicket(viapathIssues[0].id);      // then 4B gets a different one
+      return { asked: window.__asked, tickets: viapathIssues.map((v) => v.ticket) };
+    });
+    t.soft(out.asked === null, 'a row that already has its own ticket is never asked about');
+    t.soft(JSON.stringify(out.tickets) === '["VP-90002","VP-90001"]',
+      'and is not overwritten by the next one typed in', JSON.stringify(out.tickets));
+  });
+
+  // Saying no when Viapath gave each one its own number.
+  await withApp(base, { init: seeded() }, async (page) => {
+    await press(page, {
+      email: true,
+      faults: [
+        { where: '4B', item: 'PHONE', fault: 'no dial tone' },
+        { where: '7A', item: 'PHONE', fault: 'handset cut off' },
+      ],
+    });
+    const tickets = await page.evaluate(async () => {
+      appPrompt = async () => 'VP-77120';
+      appConfirm = async () => false;
+      await viapathTicket(viapathIssues[0].id);
+      return viapathIssues.map((v) => v.ticket);
+    });
+    t.soft(JSON.stringify(tickets) === '["VP-77120",""]',
+      'saying no leaves the other one blank, ready for its own number', JSON.stringify(tickets));
+  });
+
+  // Backing out of the very first item, then saying there is nothing else, must not leave a
+  // half-made entry or send an email about nothing.
+  await withApp(base, { init: seeded() }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__mailto = null;
+      const origCreate = document.createElement.bind(document);
+      document.createElement = (tag) => {
+        const el = origCreate(tag);
+        if (tag === 'a') el.click = () => { window.__mailto = el.href; };
+        return el;
+      };
+      appPrompt = async () => null;                 // cancels at "which cell"
+      appConfirm = async () => false;               // and says no to trying again
+      appAlert = async () => {};
+      await handleViapathClick();
+      document.createElement = origCreate;
+      return { mailto: window.__mailto, open: viapathIssues.length,
+               events: log.filter((e) => e.type === 'event').map((e) => e.text) };
+    });
+    t.eq(out.open, 0, 'backing out of the first item adds nothing to the list');
+    t.soft(out.mailto === null, 'and sends no email about nothing');
+    t.soft(!/VIAPATH/.test(out.events.join('|')), 'and writes nothing to the log');
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
 
@@ -392,6 +505,8 @@ exports.run = async (base, t) => {
   await withApp(base, { init: seeded() }, async (page) => {
     const nothing = await page.evaluate(async () => {
       appPrompt = async () => null;
+      appConfirm = async () => false;      // no, nothing else, don't try again
+      appAlert = async () => {};
       await handleViapathClick();
       return viapathIssues.length;
     });
@@ -400,6 +515,8 @@ exports.run = async (base, t) => {
     const noItem = await page.evaluate(async () => {
       appPrompt = async () => '4B';
       appSelect = async () => null;
+      appConfirm = async () => false;
+      appAlert = async () => {};
       await handleViapathClick();
       return viapathIssues.length;
     });

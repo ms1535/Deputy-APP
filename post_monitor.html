@@ -1009,7 +1009,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.152 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.153 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1270,7 +1270,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.152</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.153</div>
 
 </div>
 
@@ -3675,16 +3675,19 @@
     return true;
   }
 
-  window.handleViapathClick = async function() {
+  // One fault: where, which of the two, what is wrong with it. Returns the new entry, or null
+  // if the deputy backed out or it turned out to be something already on the list.
+  async function askOneViapathFault(nth) {
     const typed = await appPrompt(
+      (nth ? `Item ${nth}. ` : '') +
       'Which cell is it in?\n\nIf it is not in a cell -- a dayroom phone, the visitation room -- ' +
       'type where it is instead.', '', 'Viapath Repair');
-    if (typed === null) return;
+    if (typed === null) return null;
     const where = viapathWhere(typed);
-    if (!where) return;
+    if (!where) return null;
 
     const item = await appSelect('Which one is it?', VIAPATH_ITEMS, 'Viapath Repair');
-    if (!item) return;
+    if (!item) return null;
 
     // Three shifts reporting the same dead phone three times is how a vendor learns to skim
     // our emails. If it is already on the list, this is a chase, not a new report.
@@ -3697,69 +3700,102 @@
           `Send Viapath a follow-up on it instead?`, 'Already Reported', true)) {
         await viapathChase(already.id);
       }
-      return;
+      return null;
     }
 
     const fault = await appPrompt(
       `What is wrong with the ${viapathItemLabel(item).toLowerCase()}?\n\n` +
       `A line is enough -- "no dial tone", "screen stays black", "call drops after a minute".`,
       '', 'Viapath Repair');
-    if (fault === null) return;
+    if (fault === null) return null;
 
     const entry = { id: Date.now() + Math.random(), cell: where.cell, place: where.place, item,
                     fault: String(fault).trim(), atMs: Date.now(),
                     by: (officerInput.value || '').trim(), ticket: '' };
     viapathIssues.push(entry);
     saveViapath();
+    renderViapath();
+    return entry;
+  }
+
+  window.handleViapathClick = async function() {
+    // Reporting three dead phones used to mean pressing the button three times and answering
+    // the "put them together?" question at the end of the third. So the button keeps asking
+    // until told there is nothing else, the same way the keep-separate picking does -- what
+    // gets typed in one sitting goes out in one email.
+    const batch = [];
+    for (;;) {
+      const entry = await askOneViapathFault(batch.length ? batch.length + 1 : 0);
+      if (entry) batch.push(entry);
+      if (!await appConfirm(
+          batch.length
+            ? `Logged:\n\n${batch.map(v => `  • ${viapathLabel(v)} -- ${v.fault || 'no detail given'}`).join('\n')}` +
+              `\n\nIs anything else out? Everything added here goes to Viapath on one email.`
+            : `Nothing has been added. Do you want to try again?`,
+          'Anything Else Out?', false)) break;
+    }
+    if (!batch.length) return;
 
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && await appConfirm('Log this for the current active floor round?')) {
+    if (isOnRound && await appConfirm(
+        `Log ${batch.length === 1 ? 'this' : 'these'} for the current active floor round?`)) {
       finalLogTime = roundStartTime;
     }
-    log.push({ type: 'event', time: finalLogTime,
+    // A line each, not one line for the batch: the log is read a row at a time.
+    batch.forEach(entry => log.push({ type: 'event', time: finalLogTime,
       text: `VIAPATH REPAIR REQUESTED: ${viapathLabel(entry)}` +
-            (entry.fault ? ` -- ${entry.fault}` : '') });
+            (entry.fault ? ` -- ${entry.fault}` : '') }));
     renderViapath();
     renderLog(); saveState();
 
     // A video screen out matters more today if somebody's family is booked on it.
-    const clash = entry.item === 'VIDEO' && entry.cell
-      ? visits.filter(vv => currentRoster.some(r => r.name === vv.name && r.cell === entry.cell)).length
-      : 0;
+    const clashes = batch.filter(e => e.item === 'VIDEO' && e.cell).map(e => ({
+      cell: e.cell,
+      n: visits.filter(vv => currentRoster.some(r => r.name === vv.name && r.cell === e.cell)).length,
+    })).filter(c => c.n);
 
-    // Anything else already waiting goes in the same message unless the deputy says otherwise.
-    // Offered rather than assumed: a fault reported ten minutes ago is worth adding, and one
-    // Viapath already have a date for might be better left alone -- the deputy knows which.
-    const waiting = viapathIssues.filter(v => v.id !== entry.id);
-    let sending = [entry];
+    // Anything already waiting from before goes in the same message unless the deputy says
+    // otherwise. Offered rather than assumed: a fault reported ten minutes ago is worth adding,
+    // and one Viapath already have a date for might be better left alone -- the deputy knows.
+    const ids = new Set(batch.map(e => e.id));
+    const waiting = viapathIssues.filter(v => !ids.has(v.id));
+    let sending = batch.slice();
     if (waiting.length && await appConfirm(
-        `${waiting.length === 1 ? 'One other item is' : `${waiting.length} other items are`} ` +
-        `still out on this unit:\n\n` +
+        `${waiting.length === 1 ? 'One other item was' : `${waiting.length} other items were`} ` +
+        `already out before this:\n\n` +
         waiting.map(v => `  • ${viapathLabel(v)} -- out ${viapathOutFor(v.atMs)}` +
                          (v.ticket ? ` (ticket ${v.ticket})` : '')).join('\n') +
-        `\n\nPut ${waiting.length === 1 ? 'it' : 'them'} in the same email? One message means one ` +
-        `visit -- a tech sent out for ${viapathLabel(entry)} alone would not know about the rest.`,
+        `\n\nPut ${waiting.length === 1 ? 'it' : 'them'} on the same email as well? One message ` +
+        `means one visit.`,
         'One Email or Several', true)) {
-      sending = [entry].concat(waiting);
+      sending = batch.concat(waiting);
     }
 
     const sent = await offerViapathEmail(sending, false);
-    if (sent && sending.length > 1) {
-      // The extras have been chased, whatever the button that did it was called.
-      waiting.forEach(v => { v.chases = (v.chases || 0) + 1; v.lastChaseMs = Date.now(); });
+    if (sent) {
+      // Viapath answer an email, not an item -- so everything that went on this one is marked
+      // as having gone together, and a ticket number that comes back can be put on all of them
+      // at once instead of being typed onto three rows by hand.
+      const group = Date.now();
+      sending.forEach(v => { v.emailGroup = group; });
+      const carried = sending.filter(v => !ids.has(v.id));
+      carried.forEach(v => { v.chases = (v.chases || 0) + 1; v.lastChaseMs = Date.now(); });
       saveViapath();
-      log.push({ type: 'event', time: new Date(),
-        text: `VIAPATH FOLLOW-UP SENT: ${viapathNames(waiting)} -- carried on the same email` });
+      if (carried.length) {
+        log.push({ type: 'event', time: new Date(),
+          text: `VIAPATH FOLLOW-UP SENT: ${viapathNames(carried)} -- carried on the same email` });
+      }
       renderViapath();
       renderLog(); saveState();
     }
-    if (!sent || clash) {
+    if (!sent || clashes.length) {
       await appAlert(
-        (sent ? '' : `${viapathLabel(entry)} is on the repair list. Nothing has been sent yet -- ` +
-                     `use CHASE on the row when you want the email.\n\n`) +
-        (clash ? `There ${clash === 1 ? 'is 1 video visit' : `are ${clash} video visits`} on today's ` +
-                 `list for cell ${entry.cell}. Somebody needs telling.` : ''));
+        (sent ? '' : `${viapathNames(batch)} ${batch.length === 1 ? 'is' : 'are'} on the repair ` +
+                     `list. Nothing has been sent yet -- use CHASE on a row when you want the ` +
+                     `email.\n\n`) +
+        clashes.map(c => `There ${c.n === 1 ? 'is 1 video visit' : `are ${c.n} video visits`} on ` +
+                         `today's list for cell ${c.cell}. Somebody needs telling.`).join('\n'));
     }
   };
 
@@ -3802,11 +3838,32 @@
     if (t === null) return;
     const was = v.ticket;
     v.ticket = String(t).trim();
+
+    // Several faults on one email usually come back as one ticket number, and typing it onto
+    // three rows by hand is how two of them end up without one. Only offered to rows that
+    // actually went on that email, and only to ones with nothing on them yet -- a row Viapath
+    // gave its own number to keeps it.
+    let alsoOn = [];
+    if (v.ticket && v.ticket !== was && v.emailGroup) {
+      const sameEmail = viapathIssues.filter(x =>
+        x.id !== v.id && x.emailGroup === v.emailGroup && !x.ticket);
+      if (sameEmail.length && await appConfirm(
+          `${viapathLabel(v)} went to Viapath on the same email as:\n\n` +
+          sameEmail.map(x => `  • ${viapathLabel(x)}`).join('\n') +
+          `\n\nIs ticket ${v.ticket} covering ${sameEmail.length === 1 ? 'that as well' : 'those as well'}?` +
+          `\n\nSay no if Viapath gave each one its own number.`,
+          'One Ticket or Several', true)) {
+        sameEmail.forEach(x => { x.ticket = v.ticket; });
+        alsoOn = sameEmail;
+      }
+    }
+
     saveViapath();
     renderViapath();
     if (v.ticket && v.ticket !== was) {
       log.push({ type: 'event', time: new Date(),
-        text: `VIAPATH TICKET # RECORDED: ${viapathLabel(v)} -- ticket ${v.ticket}` });
+        text: `VIAPATH TICKET # RECORDED: ${viapathNames([v].concat(alsoOn))} -- ticket ${v.ticket}` +
+              (alsoOn.length ? ' (one ticket covering all of them)' : '') });
       renderLog(); saveState();
     }
   };
