@@ -1009,7 +1009,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.153 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.154 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1270,7 +1270,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.153</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.154</div>
 
 </div>
 
@@ -1626,7 +1626,7 @@
     if (r) r(value);
   }
 
-  function openModal({ title, message, showInput = false, showSelect = false, showWhen = false, options = [], defaultValue = '', okText = 'OK', showCancel = true, danger = false }) {
+  function openModal({ title, message, showInput = false, showSelect = false, showWhen = false, options = [], defaultValue = '', okText = 'OK', cancelText = 'Cancel', showCancel = true, danger = false }) {
     return new Promise(resolve => {
       modalResolve = resolve;
       modalTitleEl.textContent = title;
@@ -1657,7 +1657,7 @@
       if (showCancel) {
         const cancelBtn = document.createElement('button');
         cancelBtn.className = 'modal-btn';
-        cancelBtn.textContent = 'Cancel';
+        cancelBtn.textContent = cancelText;
         cancelBtn.onclick = () => resolveModal((showInput || showSelect || showWhen) ? null : false);
         modalActionsEl.appendChild(cancelBtn);
       }
@@ -1690,8 +1690,17 @@
   function appAlert(message, title = 'Notice') {
     return openModal({ title, message, showCancel: false, okText: 'OK' });
   }
-  function appConfirm(message, title = 'Confirm', danger = false) {
-    return openModal({ title, message, showCancel: true, okText: danger ? 'Confirm' : 'OK', danger });
+  // Both buttons say what they will do. "OK / Cancel" makes the deputy work out which one is
+  // which from the wording of the question, and Cancel in particular reads as "get me out of
+  // all of this" rather than "no, not that" -- so a question answered no by pressing Cancel
+  // feels like abandoning the job, and a question where Cancel is the ordinary answer (is
+  // anything else out? -- no) looks like the wrong button every time.
+  //
+  // Pass yesText/noText as what happens, not as yes and no: "Send a follow-up" / "Leave it".
+  function appConfirm(message, title = 'Confirm', danger = false, yesText = '', noText = '') {
+    return openModal({ title, message, showCancel: true, danger,
+                       okText: yesText || (danger ? 'Confirm' : 'Yes'),
+                       cancelText: noText || 'No' });
   }
   function appPrompt(message, defaultValue = '', title = 'Enter Value') {
     return openModal({ title, message, showInput: true, defaultValue, showCancel: true, okText: 'OK' });
@@ -1860,7 +1869,8 @@
                   'MUNSON', 'DELACRUZ', 'FAIRBANK', 'ROSS', 'IVERSON', 'NAKAMURA', 'BOWERS', 'QUINN'];
     if (currentRoster.length && !(await appConfirm(
       `This replaces the ${currentRoster.length}-name roster with a made-up one for demonstrating. `
-      + `Anything already on today's rec sheet stays as it is.\n\nLoad the sample unit?`, 'Sample Unit', true))) return;
+      + `Anything already on today's rec sheet stays as it is.\n\nLoad the sample unit?`, 'Sample Unit', true,
+      'Load the sample unit', 'Keep my roster'))) return;
     const roster = [];
     let n = 0;
     for (let cell = 11; cell <= 18; cell++) {
@@ -2185,7 +2195,8 @@
           await appAlert(`That backup looks damaged -- ${problem}. Nothing has been changed, so what's in the app right now is still safe.`);
           return;
         }
-        if (!(await appConfirm(`Restore ${entries.length} saved item(s) from this backup? Everything currently in the app will be replaced.`, "Restore", true))) return;
+        if (!(await appConfirm(`Restore ${entries.length} saved item(s) from this backup? Everything currently in the app will be replaced.`, "Restore", true,
+        'Restore the backup', 'Keep what is here'))) return;
 
         const failedKey = replaceAppStorage(entries);
         if (failedKey) { await appAlert(outOfRoomMessage('the restore', failedKey), 'Restore Stopped'); return; }
@@ -2824,7 +2835,7 @@
       `Filled forms and exports are going into "${(outDirHandle || handoffDirHandle).name}", `
       + `in with the handoff and the backups.\n\n`
       + `Create a "Completed Forms" folder in ${handoffDirHandle.name} and keep the paperwork separate?`,
-      'Completed Forms');
+      'Completed Forms', false, 'Create the folder', 'Leave them together');
     if (!yes) { storageSet('jail_paper_folder_asked', 'no'); return; }
     try {
       doneDirHandle = await handoffDirHandle.getDirectoryHandle('Completed Forms', { create: true });
@@ -2973,7 +2984,8 @@
     if (!await appConfirm(
       `Take over ${heldBy && heldBy.post ? heldBy.post : 'this post'} from ${who}?\n\n` +
       `Their app drops to view only, and this one loads whatever they last saved. ` +
-      `Only do this if they've finished with it.`, 'Take Over', true)) return;
+      `Only do this if they've finished with it.`, 'Take Over', true,
+      'Take over the post', 'Leave it with them')) return;
     await claimPost();
     const payload = await readHandoffPayload();
     if (payload && payload.data) { await applyHandoffPayload(payload); return; }
@@ -3032,7 +3044,8 @@
           (carrying.length
             ? `\n\nThe next deputy is taking on:\n\n` + carrying.map(x => `  \u2022 ${x}`).join('\n')
             : '') +
-          `\n\nSave the handoff anyway?`, 'Before Relief', true);
+          `\n\nSave the handoff anyway?`, 'Before Relief', true,
+          'Save it anyway', 'Go back and sort it');
         if (!ok) return false;
         // Named, not counted. "5 unresolved items" tells whoever reads this back nothing.
         log.push({ type: 'event', time: new Date(),
@@ -3178,7 +3191,8 @@
     if (!payload) { await appAlert("No handoff file found in the linked folder."); return; }
     const meta = payload.handoff || {};
     const when = meta.savedAt ? new Date(meta.savedAt).toLocaleString() : 'an earlier shift';
-    if (!(await appConfirm(`Pick up the shift saved ${when}${meta.savedBy ? ' by ' + meta.savedBy : ''}? Anything currently in this app will be replaced.`, "Pick Up Shift", true))) return;
+    if (!(await appConfirm(`Pick up the shift saved ${when}${meta.savedBy ? ' by ' + meta.savedBy : ''}? Anything currently in this app will be replaced.`, "Pick Up Shift", true,
+      'Pick up that shift', 'Keep what is here'))) return;
 
     await applyHandoffPayload(payload);
   }
@@ -3214,7 +3228,7 @@
         `That handoff was saved on ${theirPost}, and this post is ${mine}.\n\n`
         + `Taking it replaces this unit's roster, log and rec sheet with ${theirPost}'s. `
         + `Usually this means the wrong unit's folder is linked.\n\nTake it anyway?`,
-        'Different Unit', true);
+        'Different Unit', true, 'Take it anyway', 'Leave it');
       if (!ok) return;
     }
 
@@ -3435,7 +3449,7 @@
 
     if (!await appConfirm(
         `${subject}\n\n${body}\n\nOpen an email to Slating with this in it?`,
-        'Email Slating')) return;
+        'Email Slating', false, 'Open the email', "Don't send it")) return;
     const a = document.createElement('a');
     a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
@@ -3664,7 +3678,7 @@
 
     if (!await appConfirm(
         `To: ${VIAPATH_EMAIL}\nCc: ${VIAPATH_EMAIL_2}\n\n${subject}\n\n${body}\n\nOpen an email to Viapath with this in it?`,
-        'Email Viapath')) return false;
+        'Email Viapath', false, 'Open the email', "Don't send it")) return false;
     const a = document.createElement('a');
     a.href = `mailto:${VIAPATH_EMAIL}?cc=${encodeURIComponent(VIAPATH_EMAIL_2)}` +
              `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -3697,7 +3711,8 @@
           `${viapathLabel(already)} is already reported -- out ${viapathOutFor(already.atMs)}` +
           `${already.ticket ? `, ticket ${already.ticket}` : ''}.\n\n` +
           `Fault as reported: ${already.fault || 'no detail given'}\n\n` +
-          `Send Viapath a follow-up on it instead?`, 'Already Reported', true)) {
+          `Send Viapath a follow-up on it instead?`, 'Already Reported', true,
+          'Send a follow-up', 'Leave it as it is')) {
         await viapathChase(already.id);
       }
       return null;
@@ -3731,15 +3746,18 @@
           batch.length
             ? `Logged:\n\n${batch.map(v => `  • ${viapathLabel(v)} -- ${v.fault || 'no detail given'}`).join('\n')}` +
               `\n\nIs anything else out? Everything added here goes to Viapath on one email.`
-            : `Nothing has been added. Do you want to try again?`,
-          'Anything Else Out?', false)) break;
+            : `Nothing has been added yet.`,
+          'Anything Else Out?', false,
+          batch.length ? 'Add another item' : 'Try again',
+          batch.length ? "No, that's everything" : 'Close')) break;
     }
     if (!batch.length) return;
 
     const now = new Date();
     let finalLogTime = now;
     if (isOnRound && await appConfirm(
-        `Log ${batch.length === 1 ? 'this' : 'these'} for the current active floor round?`)) {
+        `Log ${batch.length === 1 ? 'this' : 'these'} for the current active floor round?`,
+        'Confirm', false, 'Log it on the round', 'Log it at the time now')) {
       finalLogTime = roundStartTime;
     }
     // A line each, not one line for the batch: the log is read a row at a time.
@@ -3768,7 +3786,8 @@
                          (v.ticket ? ` (ticket ${v.ticket})` : '')).join('\n') +
         `\n\nPut ${waiting.length === 1 ? 'it' : 'them'} on the same email as well? One message ` +
         `means one visit.`,
-        'One Email or Several', true)) {
+        'One Email or Several', true,
+        'Put them all on one email', 'Just the new ones')) {
       sending = batch.concat(waiting);
     }
 
@@ -3852,7 +3871,8 @@
           sameEmail.map(x => `  • ${viapathLabel(x)}`).join('\n') +
           `\n\nIs ticket ${v.ticket} covering ${sameEmail.length === 1 ? 'that as well' : 'those as well'}?` +
           `\n\nSay no if Viapath gave each one its own number.`,
-          'One Ticket or Several', true)) {
+          'One Ticket or Several', true,
+          'Yes, it covers them all', 'No, each has its own')) {
         sameEmail.forEach(x => { x.ticket = v.ticket; });
         alsoOn = sameEmail;
       }
@@ -3871,7 +3891,8 @@
   window.viapathFixed = async function(id) {
     const v = viapathIssues.find(x => x.id === id);
     if (!v) return;
-    if (!await appConfirm(`Is ${viapathLabel(v)} working again?`, 'Back in Service')) return;
+    if (!await appConfirm(`Is ${viapathLabel(v)} working again?`, 'Back in Service',
+        false, 'Yes, take it off the list', 'Not yet')) return;
     viapathIssues = viapathIssues.filter(x => x.id !== id);
     saveViapath();
     log.push({ type: 'event', time: new Date(),
@@ -4274,7 +4295,8 @@
     storageSet('jail_rec_round_log_date', todayKey());
   }
   window.resetRecRoundLog = async function() {
-    if (!(await appConfirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log)."))) return;
+    if (!(await appConfirm("Start a fresh rec sheet? This clears today's Time Out/In and reason entries (does not touch your roster or activity log).",
+        'Confirm', false, 'Start a fresh sheet', 'Keep this one'))) return;
     recRoundLog = {};
     saveRecRoundLog();
     await appAlert("New rec sheet started.");
@@ -4288,7 +4310,8 @@
     const escortWarning = activeEscorts.length
       ? ` ${activeEscorts.length} inmate(s) currently escorted out will also be cleared.`
       : '';
-    if (!(await appConfirm(`Start a fresh movement sheet? This clears all ${movementLog.length} logged movement(s).${escortWarning} Your roster and activity log are not affected.`, "Confirm", true))) return;
+    if (!(await appConfirm(`Start a fresh movement sheet? This clears all ${movementLog.length} logged movement(s).${escortWarning} Your roster and activity log are not affected.`, "Confirm", true,
+        'Start a fresh sheet', 'Keep this one'))) return;
     movementLog = [];
     activeEscorts = [];
     saveMovementLog();
@@ -4300,8 +4323,10 @@
   // Wipes every trace of app data so the next load behaves exactly like a first-ever
   // install -- for handing the app to someone else, or starting a post over clean.
   window.factoryReset = async function() {
-    if (!(await appConfirm("Erase ALL app data -- roster, cell tracker, activity log, rec sheet, movement sheet, visits, searches, saved names and settings -- and start over as a brand-new install?\n\nThis cannot be undone. Download a backup first if you might want any of it back.", "Start Fresh", true))) return;
-    if (!(await appConfirm("Last check: everything will be erased. Continue?", "Start Fresh", true))) return;
+    if (!(await appConfirm("Erase ALL app data -- roster, cell tracker, activity log, rec sheet, movement sheet, visits, searches, saved names and settings -- and start over as a brand-new install?\n\nThis cannot be undone. Download a backup first if you might want any of it back.", "Start Fresh", true,
+        'Erase everything', 'Keep my data'))) return;
+    if (!(await appConfirm("Last check: everything will be erased. Continue?", "Start Fresh", true,
+        'Yes, erase it all', 'Stop, keep my data'))) return;
     Object.keys(localStorage)
       .filter(k => k.startsWith('jail_') || k.startsWith('jak_'))
       .forEach(k => localStorage.removeItem(k));
@@ -4362,7 +4387,7 @@
       left.slice(0, 8).map(r => `${r.cell} ${r.name}`).join('\n') +
       (left.length > 8 ? `\n...and ${left.length - 8} more` : '') +
       `\n\nAnyone already recorded, out at rec, or off the unit is left alone.`,
-      'Finish the Rec Sheet', true)) return;
+      'Finish the Rec Sheet', true, `Mark all ${left.length}`, 'Leave them blank')) return;
 
     left.forEach(r => {
       // Somebody serving a loss of rec gets the disciplinary reason, not "didn't request it".
@@ -5123,7 +5148,7 @@
     // Cancel means it isn't back yet, so they stay on the tracker -- that's the reminder.
     if (target && target.tablet && !(await appConfirm(
         `${target.name} (${target.cell}) took a tablet out.\n\nHave you got it back?`,
-        'Tablet Back?'))) return;
+        'Tablet Back?', false, 'Got it back', 'Not yet'))) return;
     if(target) {
         const minsOut = Math.floor((Date.now() - target.startTime) / 60000);
         if (target.tablet) {
@@ -5427,7 +5452,8 @@
     const e = recLossFor(r.cell, r.name);
     if (!e) return;
     const d = recLossDays(e);
-    if (!(await appConfirm(`End ${r.name}'s (${r.cell}) rec restriction now?\n\nDay ${d.dayNo} of ${e.days} -- ${d.left} day${d.left === 1 ? '' : 's'} still to serve.`, 'End Rec Restriction', true))) return;
+    if (!(await appConfirm(`End ${r.name}'s (${r.cell}) rec restriction now?\n\nDay ${d.dayNo} of ${e.days} -- ${d.left} day${d.left === 1 ? '' : 's'} still to serve.`, 'End Rec Restriction', true,
+        'End the restriction', 'Leave it running'))) return;
     delete recLoss[r.cell];
     saveRecLoss();
     log.push({ type: 'event', time: new Date(),
@@ -5526,7 +5552,8 @@
     if (!r) return;
     const entry = lockdowns[r.cell];
     if (!entry) return;
-    if (!(await appConfirm(`Let ${r.name} (${r.cell}) back out?\n\nLocked down since ${fmtTime(new Date(entry.sinceMs))} -- ${entry.reason}.`, 'Lift Lockdown'))) return;
+    if (!(await appConfirm(`Let ${r.name} (${r.cell}) back out?\n\nLocked down since ${fmtTime(new Date(entry.sinceMs))} -- ${entry.reason}.`, 'Lift Lockdown', false,
+        'Let him back out', 'Keep him locked down'))) return;
     const mins = Math.floor((Date.now() - entry.sinceMs) / 60000);
     const held = mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
     delete lockdowns[r.cell];
@@ -5594,7 +5621,7 @@
       const ok = await appConfirm(
         `${inmate.name} (${inmate.cell}) is flagged NO RAZOR.\n\n` +
         `Do not hand over a razor unless a supervisor has cleared it and the flag is out of date.\n\n` +
-        `Sign one out anyway?`, 'NO RAZOR FLAG', true);
+        `Sign one out anyway?`, 'NO RAZOR FLAG', true, 'Sign it out anyway', 'No razor');
       if (!ok) {
         if (picked.length === 1) return;      // razor was the only thing -- nothing to do
         picked.splice(picked.indexOf('Razor'), 1);
@@ -5764,7 +5791,7 @@
       if (hit.cancelled) return;
       if (hit.none && currentRoster.length && !(await appConfirm(
           `Nobody on the roster matches "${typed.trim()}".\n\nLog the supplies against "${normalizeCellId(typed.trim())}" anyway?`,
-          'Supplies Out'))) return;
+          'Supplies Out', false, 'Log it anyway', 'Go back'))) return;
       const cell = hit.inmate ? hit.inmate.cell : normalizeCellId(typed.trim());
       const name = hit.inmate ? hit.inmate.name : cell;
       activeClean.push({ id: Date.now(), cell, name, items: picked.slice(), outMs: Date.now() });
@@ -6164,7 +6191,8 @@
   }
   
   window.clearRoster = async function() {
-    if(await appConfirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.", "Confirm", true)) {
+    if(await appConfirm("Are you sure you want to WIPE the entire Universal Roster? This will clear the population count.", "Confirm", true,
+        'Wipe the roster', 'Keep it')) {
         currentRoster = [];
         saveRosterData();
         filterRoster();
@@ -6536,7 +6564,7 @@
           let yes = shape === 'all';
           if (shape === 'pick') {
             yes = await appConfirm(`Keep ${a.name} and ${b.name} separate from each other as well?`,
-              'Keep Separate');
+              'Keep Separate', false, 'Yes, keep them apart', 'No, they are fine');
           }
           if (yes) { linkKeepSeparate(a, b); extra.push(a.name + ' / ' + b.name); }
         }
@@ -6571,7 +6599,7 @@
           ? 'Send a Miscellaneous Update to Slating for this keep separate?'
           : `Slating wants one for each inmate named. Open ${forms.length} Miscellaneous Updates, `
             + `one after another? Each names that man's own keep separates.`,
-        'Update Slating')) {
+        'Update Slating', false, 'Open the forms', 'Not now')) {
       ksFormQueue = forms.slice();
       openNextKsForm();
     }
@@ -6596,7 +6624,7 @@
     const go = await appConfirm(
       `That one wasn't saved. ${ksFormQueue.length} more keep separate `
       + `${ksFormQueue.length === 1 ? 'form is' : 'forms are'} still to do.\n\n`
-      + `OK -- carry on with the next one.\nCancel -- stop here.`, 'Keep Separate Forms', true);
+      , 'Keep Separate Forms', true, 'Carry on with the next', 'Stop here');
     if (go) openNextKsForm();
     else {
       log.push({ type: 'event', time: new Date(),
@@ -6677,7 +6705,7 @@
         `${r.name} (${r.cell}) is serving a loss of rec.\n\n` +
         `Day ${d.dayNo} of ${e.days} -- ${d.left} day${d.left === 1 ? '' : 's'} left, through ${d.endsOn.toLocaleDateString('en-US')}.` +
         (e.charge ? `\n${e.charge}` : '') +
-        `\n\nSend him out for rec anyway?`, 'On Loss of Rec', true);
+        `\n\nSend him out for rec anyway?`, 'On Loss of Rec', true, 'Send him out anyway', 'Keep him in');
       if (!ok) return;
       log.push({ type: 'event', time: new Date(),
         text: `LOSS OF REC OVERRIDDEN: ${r.name} (${r.cell}) sent out on day ${d.dayNo} of ${e.days}` });
@@ -6698,7 +6726,8 @@
       let inmate = currentRoster[index];
       if (tagValue === KS_TAG && ksList(inmate).length) {
           const who = ksList(inmate).map(k => k.name).join(', ');
-          if (!await appConfirm(`Remove the keep separate between ${inmate.name} and ${who}? It comes off both.`, 'Keep Separate', true)) return;
+          if (!await appConfirm(`Remove the keep separate between ${inmate.name} and ${who}? It comes off both.`, 'Keep Separate', true,
+            'Remove it', 'Leave it in place')) return;
           unlinkKeepSeparate(inmate);
           log.push({ type: 'event', time: new Date(), text: `KEEP SEPARATE REMOVED: ${inmate.name} / ${who}` });
           renderLog(); saveState();
@@ -7002,7 +7031,8 @@
     if (destIdx > -1) offlineCells.splice(destIdx, 1);
 
     let vacatedStatus = 'EMPTY';
-    if (await appConfirm(`Does cell ${fromCell} need cleaning before it's used again?`, 'Vacated Cell')) {
+    if (await appConfirm(`Does cell ${fromCell} need cleaning before it's used again?`, 'Vacated Cell', false,
+        'Yes, needs cleaning', 'No, it is ready')) {
       vacatedStatus = 'CLEANING';
     }
     if (!offlineCells.find(c => c.cell === fromCell)) {
@@ -7043,7 +7073,8 @@
 
     // Slating won't know about an in-unit move unless someone tells them -- but a board
     // correction is a move that already happened, and they were told at the time.
-    if (!boardFixMode && await appConfirm(`Send a Miscellaneous Update to Slating for this move?`, 'Update Slating')) {
+    if (!boardFixMode && await appConfirm(`Send a Miscellaneous Update to Slating for this move?`, 'Update Slating', false,
+        'Open the form', 'Not now')) {
       const post = postInput.value || '';
       const where = post ? `${post}-${fromCell} to ${post}-${toCell}` : `${fromCell} to ${toCell}`;
       openMiscUpdate({
@@ -7987,7 +8018,8 @@
       return;
     }
     if (dailySearchTargets.length > 0) {
-      if(!(await appConfirm("You already have pending targets. Wipe them and generate new ones?"))) return;
+      if(!(await appConfirm("You already have pending targets. Wipe them and generate new ones?", 'Confirm', false,
+        'Generate new ones', 'Keep the ones I have'))) return;
     }
     
     const recentSet = getRecentSearchedCells();
@@ -9457,7 +9489,8 @@
     const flagged = csState.map((st, i) => st.v !== 'good' ? `${CS_ITEMS[i]}: ${st.v.toUpperCase()}` : null).filter(Boolean);
     const now = new Date();
     let logTime = now;
-    if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?")) logTime = roundStartTime;
+    if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?",
+        'Confirm', false, 'Log it on the round', 'Log it at the time now')) logTime = roundStartTime;
     log.push({ type: 'event', time: logTime,
       text: `CELL ${fn.toUpperCase()} CONDUCTED: ${loc}${flagged.length ? ' -- ' + flagged.join('; ') : ' -- all conditions good'}` });
     if (cellOnly) { searchHistory.push({ cell: cellOf(cellOnly), timestamp: Date.now() }); saveSearches(); }
@@ -9846,7 +9879,8 @@
     await appAlert(`Conduct notice saved to ${savedTo} as ${fileName}.` + saved.note +
       (overflow ? '\n\nThe narrative ran past seven lines, so "Continuation page used" is ticked -- carry the rest onto a second sheet.' : ''));
 
-    if (await appConfirm('Send a Miscellaneous Update to Slating for this charge?', 'Update Slating')) {
+    if (await appConfirm('Send a Miscellaneous Update to Slating for this charge?', 'Update Slating', false,
+        'Open the form', 'Not now')) {
       openMiscUpdate({ inmate: { name: name, id: so }, field: 'Remarks',
                        info: chargeMiscInfo(codes, sanctions) });
     }
@@ -10013,7 +10047,8 @@
 
     const lines = wrapMiscInfo(infoText);
     if (lines.length > MU_LINES) {
-      if (!await appConfirm(`The information runs to ${lines.length} lines but the form only has ${MU_LINES}. Save anyway and lose the rest?`)) return;
+      if (!await appConfirm(`The information runs to ${lines.length} lines but the form only has ${MU_LINES}. Save anyway and lose the rest?`,
+          'Too Long for the Form', true, 'Save and lose the rest', 'Go back and shorten it')) return;
     }
 
     const blank = await getBlankMiscPdf();
@@ -10067,7 +10102,8 @@
     if (await appConfirm(
         `Miscellaneous Update saved to ${savedTo} as ${fileName}.` + saved.note + `\n\n` +
         `Open an email to Slating? It comes up addressed with the subject filled in -- you ` +
-        `attach the PDF and send. A page can't attach a file to an email for you.`, 'Email Slating', true)) {
+        `attach the PDF and send. A page can't attach a file to an email for you.`, 'Email Slating', true,
+        'Open the email', 'Not now')) {
       emailSlating({ name, slate });
     }
     // One down; if this was part of a keep separate, the next man's form opens behind it.
@@ -10370,7 +10406,8 @@
       if (occupant) {
         await appAlert(`Cell ${cell} still has ${occupant.name} in it, so it can't be closed. The work order is logged against the cell -- move or remove the inmate first, then set the cell to MAINTENANCE in the Cell Tracker.`);
         cellNote = ` -- CELL ${cell}`;
-      } else if (await appConfirm(`Close cell ${cell} for maintenance under this work order?`, "Close Cell", true)) {
+      } else if (await appConfirm(`Close cell ${cell} for maintenance under this work order?`, "Close Cell", true,
+                 'Close the cell', 'Leave it open')) {
         const existing = offlineCells.find(c => c.cell === cell);
         if (existing) {
           if (!isClosedStatus(existing.status) || !existing.since) existing.since = Date.now();
@@ -10391,7 +10428,8 @@
 
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?",
+        'Confirm', false, 'Log it on the round', 'Log it at the time now')) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `ARCHIBUS WORK ORDER SUBMITTED (${wo})${cellNote}`, time: finalLogTime });
@@ -10410,7 +10448,8 @@
     const cellClean = cellOf(normalizeCellId(cell));
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?",
+        'Confirm', false, 'Log it on the round', 'Log it at the time now')) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `AD-HOC SEARCH CONDUCTED: Cell ${cellClean}`, time: finalLogTime });
@@ -10453,7 +10492,8 @@
     }
     const now = new Date();
     let finalLogTime = now;
-    if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?")) {
+    if (isOnRound && await appConfirm("Log this retroactively for the current active floor round?",
+        'Confirm', false, 'Log it on the round', 'Log it at the time now')) {
       finalLogTime = roundStartTime;
     }
     log.push({ type: 'event', text: `SUPERVISOR ON POST: ${supName}`, time: finalLogTime });
@@ -10895,7 +10935,8 @@
         && !shiftIsUnderway()
         && storageGet('jail_inventory_done') !== todayKey() + '|' + invShiftLabel()) {
       storageSet('jail_inventory_done', todayKey() + '|' + invShiftLabel());
-      if (await appConfirm('Run the post inventory before this first round?', 'Post Inventory')) {
+      if (await appConfirm('Run the post inventory before this first round?', 'Post Inventory', false,
+          'Run the inventory', 'Skip it for now')) {
         // They're staying at the desk to do it. The round starts when they press the button
         // again on the way out, which is when it actually starts.
         openPostInventory();
@@ -10962,7 +11003,8 @@
   });
 
   clearBtn.addEventListener('click', async () => {
-    if(await appConfirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)", "Confirm", true)) {
+    if(await appConfirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)", "Confirm", true,
+        'Wipe the log', 'Keep it')) {
       storageSet('jail_timer_state_final', JSON.stringify({}));
       if (tickHandle) clearInterval(tickHandle);
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
@@ -11417,9 +11459,9 @@
     if (isOnRound && roundStartTime) {
       closeLiveRound = await appConfirm(
         `A round is running now, started ${String(roundStartTime.getHours()).padStart(2,'0')}:${String(roundStartTime.getMinutes()).padStart(2,'0')}.\n\n` +
-        `OK -- this entry IS that round, close it with the times above.\n` +
-        `Cancel -- leave it running and just add this missed round to the log.`,
-        'Round In Progress');
+        `Which is this?`,
+        'Round In Progress', false,
+        'This IS that round -- close it', 'A separate missed round');
       if (closeLiveRound) {
         const liveIdx = log.findIndex(e => e.type === 'start' && !e.isManual &&
           new Date(e.time).getTime() === roundStartTime.getTime());
@@ -11449,9 +11491,10 @@
       const target = near[0];
       correcting = await appConfirm(
         `A round is already logged as finishing at ${hhmmColon(new Date(target.time))}.\n\n` +
-        `OK -- this corrects that round to ${hhmmColon(manualEndTime)}. The countdown re-runs from the time you entered.\n` +
-        `Cancel -- this is a separate round. The logged round and the countdown stay put.`,
-        'Correct That Round?');
+        `Correcting it re-runs the countdown from the time you entered. ` +
+        `A separate round leaves the logged round and the countdown where they are.`,
+        'Correct That Round?', false,
+        `Correct it to ${hhmmColon(manualEndTime)}`, 'A separate round');
       if (correcting) {
         const ci = log.indexOf(target);
         if (ci >= 0) {

@@ -10,6 +10,23 @@ const { serve, makeT, Failure } = require('./lib');
 
 const SPEC_DIR = path.join(__dirname, 'specs');
 
+// No spec here takes a minute. One that runs longer is not slow, it is stuck -- the usual
+// cause being a stubbed appConfirm that answers a question the app has since reworded, so a
+// loop never gets its way out. Left alone that hangs the whole run and reports nothing, which
+// is worse than a failure: a failure names the check. This turns it back into one.
+const SPEC_TIMEOUT_MS = 120000;
+const withTimeout = (p, label) => {
+  let timer;
+  return Promise.race([
+    p.finally(() => clearTimeout(timer)),
+    new Promise((_, rej) => {
+      timer = setTimeout(() => rej(new Error(
+        `spec timed out after ${SPEC_TIMEOUT_MS / 1000}s -- probably a prompt nothing answers ` +
+        `(a stub matching on wording the app no longer uses)`)), SPEC_TIMEOUT_MS);
+    }),
+  ]);
+};
+
 (async () => {
   const filter = process.argv[2];
   const specs = fs.readdirSync(SPEC_DIR)
@@ -29,7 +46,7 @@ const SPEC_DIR = path.join(__dirname, 'specs');
     const label = mod.name || file.replace('.spec.js', '');
     let err = null;
     try {
-      await mod.run(base, t);
+      await withTimeout(mod.run(base, t), label);
     } catch (e) {
       err = e;
     }

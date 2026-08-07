@@ -46,11 +46,14 @@ const press = (page, { faults, email = false, extraConfirm = true, together = fa
     let p = 0, picked = 0;
     appPrompt = async () => (p < prompts.length ? prompts[p++] : null);
     appSelect = async () => a.faults[Math.min(picked++, a.faults.length - 1)].item;
-    appConfirm = async (m) => {
-      if (/Open an email to Viapath/.test(m)) return a.email;
-      if (/on the same email as well/.test(m)) return a.together;
+    // Matched on the modal title, not the wording: the wording is what gets rewritten when
+    // somebody at a desk says a question reads wrong, and a stub keyed to it turns that into a
+    // spec that hangs rather than one that fails.
+    appConfirm = async (m, title) => {
+      if (title === 'Email Viapath') return a.email;
+      if (title === 'One Email or Several') return a.together;
       // Keep going until everything in the list has been typed in, then stop.
-      if (/Is anything else out|try again/.test(m)) return p < prompts.length;
+      if (title === 'Anything Else Out?') return p < prompts.length;
       return a.extraConfirm;
     };
     appAlert = async (m) => { window.__said.push(m); };

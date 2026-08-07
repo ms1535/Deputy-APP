@@ -20,7 +20,12 @@ const roundAt = (page, start, finish, opts) => page.evaluate(async ({ start, fin
   document.getElementById('manualReasonInput').value = (opts && opts.reason) || '';
   window.__asked = '';
   appAlert = async () => {};
-  appConfirm = async (m) => { window.__asked = m; return !(opts && opts.separate); };
+  // Captures the buttons as well as the message: what a correction will become is now said on
+  // the button that does it, which is where somebody deciding is actually looking.
+  appConfirm = async (m, title, danger, yes, no) => {
+    window.__asked = [m, yes, no].filter(Boolean).join('\n');
+    return !(opts && opts.separate);
+  };
   await submitManualRound();
   return window.__asked;
 }, { start, finish, opts: opts || {} });
@@ -42,7 +47,10 @@ exports.run = async (base, t) => {
     const asked = await roundAt(page, '10:30', '11:06');
     t.soft(/already logged as finishing at 11:56/.test(asked),
       'entering the right time offers to correct the wrong one, by name', asked);
-    t.soft(/corrects that round to 11:06/.test(asked), 'and says what it will become', asked);
+    t.soft(/Correct it to 11:06/.test(asked),
+      'and says what it will become, on the button that does it', asked);
+    t.soft(/A separate round/.test(asked),
+      'with the other button naming the other outcome rather than reading Cancel', asked);
 
     t.eq((await rounds(page)).join(','), '1106', 'one round, at the right time');
     const ev = (await events(page)).join('|');
