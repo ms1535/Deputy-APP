@@ -198,6 +198,102 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
 
+  // ---- Two copies under one Windows login --------------------------------------------------
+  // The one case where the heartbeat was NOT authoritative. myInstance() is kept in
+  // localStorage, and every file:// page shares a single origin -- so two copies of the app
+  // open on the same login read the same instance id. Both guards then fail together:
+  //
+  //   evaluatePost():  lease.holder === myInstance()  -> "that's my lease, it's free"
+  //   heartbeat():     lease.holder !== myInstance()  -> never true, so it never steps down
+  //
+  // Not a fraction of a second. Permanent, and silent. The fix is a per-load token that is
+  // NOT persisted, plus a register of which loads are still beating -- kept in the very
+  // localStorage that caused the problem, since that is exactly what both copies can see.
+  await withApp(base, { init: `(${LEASE_SHARE.toString()})();` }, async (page, pageErrors) => {
+    await LINK(page);
+    const out = await page.evaluate(async () => {
+      await claimPost();                       // this copy takes the post
+      const first = { role: postRole, load: myLoad(), inst: myInstance() };
+
+      // The other copy: same instance id (same login), its own load token, and beating.
+      const other = 'L-other-copy';
+      const live = JSON.parse(localStorage.getItem('jail_live_copies') || '{}');
+      live[other] = Date.now();
+      localStorage.setItem('jail_live_copies', JSON.stringify(live));
+      window.__leaseFiles['PostMonitor_Post.json'] = JSON.stringify({
+        holder: myInstance(), load: other, claim: 'theirs',
+        name: 'Dep. Smith #402', browser: 'Chrome', post: 'E5', at: Date.now() });
+
+      await heartbeat();
+      const afterBeat = postRole;
+      await evaluatePost();
+      return { first, afterBeat, afterEval: postRole, sameInstance: true };
+    });
+
+    t.soft(out.first.role === 'holder', 'the first copy holds the post', out.first.role);
+    t.soft(typeof out.first.load === 'string' && out.first.load !== out.first.inst,
+      'a load token exists and is not the stored instance id', JSON.stringify(out.first));
+    t.soft(out.afterBeat === 'viewer',
+      'a second copy on the same login is seen by the heartbeat, which used to be blind to it',
+      out.afterBeat);
+    t.soft(out.afterEval === 'viewer',
+      'and evaluatePost does not hand the post straight back', out.afterEval);
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // The other half of that: reopening the app must still reclaim its own lease immediately.
+  // Waiting out the five-minute stale window every morning would be a worse bug than the one
+  // being fixed, so the test is that a lease from a load which has STOPPED beating is ours.
+  await withApp(base, { init: `(${LEASE_SHARE.toString()})();` }, async (page) => {
+    await LINK(page);
+    const out = await page.evaluate(async () => {
+      // A lease left by our own previous session, seconds ago, whose load is not beating.
+      window.__leaseFiles['PostMonitor_Post.json'] = JSON.stringify({
+        holder: myInstance(), load: 'L-last-session', claim: 'old',
+        name: 'Dep. Smith #402', browser: 'Chrome', post: 'E5', at: Date.now() - 8000 });
+      localStorage.setItem('jail_live_copies', JSON.stringify({}));
+      await evaluatePost();
+      return postRole;
+    });
+    t.soft(out === 'holder',
+      'reopening picks its own post straight back up rather than waiting out the stale window',
+      out);
+  });
+
+  // A lease with no load token at all -- written by an older build -- must not lock the app out.
+  await withApp(base, { init: `(${LEASE_SHARE.toString()})();` }, async (page) => {
+    await LINK(page);
+    const out = await page.evaluate(async () => {
+      window.__leaseFiles['PostMonitor_Post.json'] = JSON.stringify({
+        holder: myInstance(), claim: 'old', name: 'Dep. Smith #402',
+        browser: 'Chrome', post: 'E5', at: Date.now() });
+      await evaluatePost();
+      return postRole;
+    });
+    t.soft(out === 'holder', 'a lease from a build before load tokens is still our own', out);
+  });
+
+  // A copy that stopped beating is gone, whatever it left in the register.
+  await withApp(base, { init: `(${LEASE_SHARE.toString()})();` }, async (page) => {
+    await LINK(page);
+    const out = await page.evaluate(async () => {
+      const stale = {};
+      stale['L-crashed-copy'] = Date.now() - 10 * 60000;
+      localStorage.setItem('jail_live_copies', JSON.stringify(stale));
+      window.__leaseFiles['PostMonitor_Post.json'] = JSON.stringify({
+        holder: myInstance(), load: 'L-crashed-copy', claim: 'theirs',
+        name: 'Dep. Smith #402', browser: 'Chrome', post: 'E5', at: Date.now() });
+      await evaluatePost();
+      const role = postRole;
+      const register = JSON.parse(localStorage.getItem('jail_live_copies') || '{}');
+      return { role, stillListed: Object.keys(register).indexOf('L-crashed-copy') !== -1 };
+    });
+    t.soft(out.role === 'holder',
+      'a copy that stopped beating does not hold the post from beyond the grave', out.role);
+    t.soft(!out.stillListed, 'and it is pruned from the register rather than left there forever');
+  });
+
   // ---- The heartbeat still converges -----------------------------------------------------------
   // The read-back narrows the window; it does not close it, because a file on a share has no
   // compare-and-swap. The heartbeat is what finally settles a split, and it must keep doing so.

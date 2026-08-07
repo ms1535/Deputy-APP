@@ -1009,7 +1009,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.156 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.157 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1270,7 +1270,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.156</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.157</div>
 
 </div>
 
@@ -2913,10 +2913,69 @@
   let leaseTimer = null, stateSaveTimer = null;
   let leaseUnwritable = false;            // folder wouldn't take the lease -- running locally
 
+  // Two identities, and they are not the same thing.
+  //
+  // The instance id is stored, and answers "is this the same app that had the post before?" --
+  // which is what lets a reopen pick its own post straight back up instead of waiting out the
+  // five-minute stale window every morning.
+  //
+  // The load token is NOT stored, and answers "is this the same running copy?". It has to
+  // exist because every file:// page shares one origin, so localStorage is shared too: two
+  // copies of the app open under one Windows login read the SAME instance id. Both lease
+  // guards then failed together -- evaluatePost saw its own id and called the lease free, and
+  // heartbeat's `lease.holder !== myInstance()` was never true, so it never stepped down. Not
+  // a fraction of a second like the cross-machine race: permanent, and silent.
   function myInstance() {
     let v = storageGet('jail_instance_id');
     if (!v) { v = 'i' + Math.random().toString(36).slice(2, 10); storageSet('jail_instance_id', v); }
     return v;
+  }
+  const MY_LOAD = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  function myLoad() { return MY_LOAD; }
+
+  // Which loads are still running. Kept in the very localStorage that caused the problem,
+  // because that is precisely what both copies can see -- a copy that is beating is here, and
+  // one that has stopped is gone whether it closed cleanly or the machine was switched off.
+  const LIVE_KEY = 'jail_live_copies';
+  const LIVE_BEAT_MS = 5000;
+  const LIVE_STALE_MS = 20000;
+  function readLiveCopies() {
+    try { return JSON.parse(storageGet(LIVE_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function beatLiveCopy() {
+    const m = readLiveCopies(), now = Date.now();
+    Object.keys(m).forEach(k => { if (now - m[k] > LIVE_STALE_MS) delete m[k]; });
+    m[myLoad()] = now;
+    storageSet(LIVE_KEY, JSON.stringify(m));
+  }
+  function dropLiveCopy() {
+    const m = readLiveCopies();
+    delete m[myLoad()];
+    storageSet(LIVE_KEY, JSON.stringify(m));
+  }
+  function siblingAlive(load) {
+    if (!load || load === myLoad()) return false;
+    const m = readLiveCopies(), now = Date.now();
+    // Prune while we are here, so a copy that was switched off does not sit in the register
+    // holding a post from beyond the grave.
+    let changed = false;
+    Object.keys(m).forEach(k => { if (now - m[k] > LIVE_STALE_MS) { delete m[k]; changed = true; } });
+    if (changed) storageSet(LIVE_KEY, JSON.stringify(m));
+    return !!m[load] && (now - m[load]) < LIVE_STALE_MS;
+  }
+  beatLiveCopy();
+  setInterval(beatLiveCopy, LIVE_BEAT_MS);
+  window.addEventListener('pagehide', dropLiveCopy);
+
+  // Somebody else's lease, and are they still on it? The three answers in order of certainty:
+  // our own current load is never somebody else; a load that is still beating on this login
+  // is; and beyond that we are down to the freshness of a file written by another machine.
+  function leaseHeldByOther(lease) {
+    if (!lease) return false;
+    if (lease.load && lease.load === myLoad()) return false;      // ours, this run
+    if (siblingAlive(lease.load)) return true;                    // another copy, right here
+    if (lease.holder === myInstance()) return false;              // our own finished session
+    return (Date.now() - lease.at) < LEASE_STALE_MS;              // another machine, still warm
   }
   function browserLabel() {
     const ua = navigator.userAgent;
@@ -2947,7 +3006,7 @@
     try {
       const fh = await (writeDir()).getFileHandle(LEASE_FILE, { create: true });
       const w = await fh.createWritable();
-      await w.write(JSON.stringify({ holder: myInstance(), claim,
+      await w.write(JSON.stringify({ holder: myInstance(), load: myLoad(), claim,
         name: officerInput.value || 'Unknown',
         browser: browserLabel(), post: postInput.value || '', at: Date.now() }));
       await w.close();
@@ -3029,7 +3088,7 @@
   async function heartbeat() {
     if (!handoffDirHandle) return;
     const lease = await readLease();
-    if (lease && lease.holder !== myInstance() && (Date.now() - lease.at) < LEASE_STALE_MS) {
+    if (leaseHeldByOther(lease)) {
       postRole = 'viewer';
       heldBy = lease;
       if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
@@ -3049,7 +3108,7 @@
   async function evaluatePost() {
     if (!handoffDirHandle) { postRole = 'none'; updatePostLockUI(); return; }
     const lease = await readLease();
-    const free = !lease || lease.holder === myInstance() || (Date.now() - lease.at) > LEASE_STALE_MS;
+    const free = !leaseHeldByOther(lease);
     // claimPost settles the role itself when it fails -- viewer if somebody else got there,
     // none if the folder would not take it. Either way it is not this app's post.
     if (free) { await claimPost(); }
