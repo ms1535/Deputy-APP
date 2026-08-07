@@ -1021,7 +1021,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.158 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.159 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1282,7 +1282,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.158</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.159</div>
 
 </div>
 
@@ -11585,30 +11585,49 @@
     updateShiftEndAlert();
   }
 
+  // What the next deputy actually sits down to: the minutes left on the timer at handoff,
+  // assuming this shift walks the rounds that fall due before it ends. Always between nought
+  // and one full interval, because it is the gap between the shift end and the next deadline
+  // after it.
+  //
+  // The banner used to measure from the last round ALREADY WALKED -- interval minus (shift end
+  // minus that round) -- which ignores every round still to come. That goes negative the moment
+  // the shift end is more than one interval past the last round, which is nearly all shift, so
+  // it sat there from the first round of the day telling a deputy with two rounds still to walk
+  // that they were about to hand over late. A banner that is up all afternoon is not read at
+  // the one moment it means something.
+  function timerLeftAtHandoff() {
+    const end = getShiftEndDate();
+    if (!end || !deadline) return null;
+    const step = intervalMinutes * 60000;
+    if (!(step > 0)) return null;
+    let d = deadline;
+    while (d < end.getTime()) d += step;      // the deadline in force when they sit down
+    return (d - end.getTime()) / 60000;
+  }
+
   function updateShiftEndAlert() {
     const alertEl = document.getElementById('shiftEndAlert');
     if (!alertEl) return;
+    const hide = () => { alertEl.style.display = 'none'; };
     const shiftEndDate = getShiftEndDate();
-    if (!shiftEndDate || !lastRoundCompleteTime || isOnRound) { alertEl.style.display = 'none'; return; }
+    if (!shiftEndDate || !lastRoundCompleteTime || isOnRound) return hide();
 
-    const now = new Date();
-    if (now.getTime() > shiftEndDate.getTime() + 15 * 60 * 1000) { alertEl.style.display = 'none'; return; }
+    const now = Date.now();
+    if (now > shiftEndDate.getTime() + 15 * 60 * 1000) return hide();
+    // Only once it is something anybody can act on. At half past one, with two rounds still
+    // owed, "get one in before you leave" is not advice -- the rounds in between will change
+    // the answer anyway.
+    if (shiftEndDate.getTime() - now > intervalMinutes * 60000) return hide();
 
-    const elapsedAtEndMin = (shiftEndDate.getTime() - lastRoundCompleteTime.getTime()) / 60000;
-    const bufferLeftMin = intervalMinutes - elapsedAtEndMin;
-    const threshold = intervalMinutes * 0.4;
+    const leftAtHandoff = timerLeftAtHandoff();
+    if (leftAtHandoff === null || leftAtHandoff >= intervalMinutes * 0.4) return hide();
 
-    if (bufferLeftMin < threshold) {
-      const roundedBuffer = Math.round(bufferLeftMin);
-      alertEl.style.display = 'block';
-      if (roundedBuffer <= 0) {
-        alertEl.textContent = `⚠ At your shift end (${shiftEndInput.value}), a round would already be overdue by handoff. Get one in before you leave.`;
-      } else {
-        alertEl.textContent = `⚠ Leaving at ${shiftEndInput.value} without another round hands the next shift a timer with only ~${roundedBuffer} min left. Consider getting one more in before you go.`;
-      }
-    } else {
-      alertEl.style.display = 'none';
-    }
+    alertEl.style.display = 'block';
+    alertEl.textContent =
+      `⚠ After your last round of this shift, handing over at ${shiftEndInput.value} leaves ` +
+      `the next deputy about ${Math.round(leftAtHandoff)} min on the timer. One more round ` +
+      `before you go gives them a full ${intervalMinutes}.`;
   }
 
   window.setShiftStartNow = function() {
