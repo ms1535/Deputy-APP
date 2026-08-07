@@ -917,6 +917,18 @@
   </div>
 
   <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('viapathContent', 'viapathArrow')">
+      <span>☎️ Phone / Video Repairs <span id="viapathCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ ALL WORKING ]</span></span>
+      <span id="viapathArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="viapathContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Inmate phones and video visit screens belong to Viapath, not the county -- no Archibus work order, no cell coming off the count. This is what has been reported to them and how long it has been out.</div>
+      <div class="list-container" id="viapathList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="handleViapathClick()">☎️ Report a Phone or Video Screen Down</button>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('dirContent', 'dirArrow')">
       <span>📞 Post Extensions Directory</span>
       <span id="dirArrow">▶</span>
@@ -996,7 +1008,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.150 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.151 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1193,6 +1205,7 @@
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
     <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" style="grid-column: span 3;">📋 Post Inventory (SHR-CC-136)</button>
     <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
+    <button class="quick-btn" id="btnViapath" onclick="handleViapathClick()" style="grid-column: span 3;">☎️ Phone / Video Screen Down (Viapath)</button>
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
     <button class="quick-btn" id="btnLockdown" onclick="handleLockdownClick()" style="grid-column: span 3; background:var(--over-dim); color:var(--over); border-color:var(--over);">🔒 Lock Down Early (with reason)</button>
     <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
@@ -1256,7 +1269,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.150</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.151</div>
 
 </div>
 
@@ -3005,6 +3018,11 @@
       activeRec.forEach(r => carrying.push(`${r.name} (${r.cell}) is out for rec`));
       Object.entries(lockdowns).forEach(([cell, l]) => carrying.push(`${l.name || 'Unknown'} (${cell}) is locked down -- ${l.reason}`));
       asks.forEach(a => carrying.push(`Still to do: ${a.cell ? a.cell + ' -- ' : ''}${a.what}`));
+      // Not a mistake and not fixable from this post -- but the next deputy is the one who gets
+      // asked about it, so they hear it from the app rather than from a man at the door.
+      viapathIssues.forEach(v => carrying.push(
+        `${viapathLabel(v)} is out ${viapathOutFor(v.atMs)} -- with Viapath` +
+        (v.ticket ? ` (ticket ${v.ticket})` : '')));
 
       if (fix.length) {
         const ok = await appConfirm(
@@ -3304,6 +3322,7 @@
       if (contentId === 'rosterContent') filterRoster();
       if (contentId === 'recContent') renderRecTracker();
       if (contentId === 'cellTrackerContent') renderOfflineCells();
+      if (contentId === 'viapathContent') renderViapath();
       if (contentId === 'supplyContent') renderSupply();
       if (contentId === 'violationContent') renderViolationPanel();
     }
@@ -3533,6 +3552,244 @@
         </div>
         `;
     }).join('');
+  }
+
+  // ==========================================
+  // 5b. PHONE / VIDEO VISIT REPAIRS (VIAPATH / GTL)
+  // ==========================================
+  // The inmate phones and the video visit screens are not the county's to fix. They belong to
+  // Viapath (GTL as was), and getting one repaired means emailing our contact there and then
+  // waiting -- days, sometimes. Nothing in the app knew that, so a dead phone lived in whatever
+  // the deputy who found it happened to write in the logbook, and the next shift's first sign
+  // of it was a man at the door asking why he can't call home.
+  //
+  // Deliberately its own track. This is not Archibus and it is not Slating: no work order gets
+  // raised, the cell does not come off the count, and nobody at the jail is being told. The
+  // only thing that closes it is Viapath turning up.
+  const VIAPATH_EMAIL = 'richard.clark@viapath.com';
+  const VIAPATH_EMAIL_2 = 'richard.day@viapath.com';   // secondary, copied in
+  const VIAPATH_ITEMS = [
+    { value: 'PHONE', label: 'Inmate phone' },
+    { value: 'VIDEO', label: 'Video visit screen' },
+  ];
+  const viapathItemLabel = (item) => (VIAPATH_ITEMS.find(x => x.value === item) || {}).label || 'Item';
+
+  let viapathIssues = [];
+
+  function loadViapath() {
+    const saved = storageGet('jail_viapath');
+    if (saved) { try { viapathIssues = JSON.parse(saved) || []; } catch (e) { viapathIssues = []; } }
+  }
+  function saveViapath() { storageSet('jail_viapath', JSON.stringify(viapathIssues)); }
+
+  // "Cell 4B inmate phone", or "Dayroom video visit screen" when it isn't in a cell at all --
+  // the phone on the dayroom wall and the professional visitation room are both real places
+  // something breaks, and neither of them has a cell number.
+  function viapathLabel(v) {
+    const where = v.cell ? `Cell ${v.cell}` : (v.place || 'Unit');
+    return `${where} ${viapathItemLabel(v.item).toLowerCase()}`;
+  }
+
+  // Days matter here in a way minutes don't: the question anyone asks about a broken phone is
+  // "how long has it been like that", and by the time it's worth asking the answer is in days.
+  function viapathOutFor(ms) {
+    const mins = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ${mins % 60}m`;
+    return `${Math.floor(hrs / 24)}d ${hrs % 24}h`;
+  }
+
+  // A cell, or somewhere in the unit that isn't one. Short and with a digit in it is a cell;
+  // anything else is a place, kept as typed. Getting this wrong only changes whether the word
+  // "Cell" is printed in front of it, so it errs towards leaving what was typed alone.
+  function viapathWhere(typed) {
+    const flat = String(typed || '').replace(/\s+/g, '').toUpperCase();
+    if (!flat) return null;
+    if (/\d/.test(flat) && flat.length <= 6) {
+      // On a dorm post the phone is the room's, not the bed's -- same as an ad-hoc search.
+      return { cell: cellOf(normalizeCellId(flat)), place: '' };
+    }
+    return { cell: '', place: String(typed).trim().toUpperCase() };
+  }
+
+  // Viapath is outside the building, so unlike the Slating emails this one carries a body:
+  // there is no PDF going with it and no shared system to look the fault up in. Left unsigned
+  // -- Outlook puts the deputy's own block underneath.
+  async function offerViapathEmail(v, chasing) {
+    const unit = (postInput.value || 'E5').trim();
+    const subject = `${chasing ? 'Follow-up: ' : ''}${unit} ${viapathLabel(v)} out of service`;
+    const body = [
+      `Franklin County Sheriff's Office - JAK`,
+      `Unit: ${unit}`,
+      `Location: ${v.cell ? 'Cell ' + v.cell : (v.place || 'Unit')}`,
+      `Equipment: ${viapathItemLabel(v.item)}`,
+      `Fault: ${v.fault || 'no detail given'}`,
+      `Reported: ${new Date(v.atMs).toLocaleString()}`,
+      v.ticket ? `Your ticket #: ${v.ticket}` : '',
+      '',
+      chasing
+        ? `Following up -- this has now been out of service for ${viapathOutFor(v.atMs)}. Please advise when it can be looked at.`
+        : `Please advise when this can be looked at.`,
+    ].filter((line, i, all) => line !== '' || (all[i - 1] !== '' && i !== all.length - 1)).join('\n');
+
+    if (!await appConfirm(
+        `To: ${VIAPATH_EMAIL}\nCc: ${VIAPATH_EMAIL_2}\n\n${subject}\n\n${body}\n\nOpen an email to Viapath with this in it?`,
+        'Email Viapath')) return false;
+    const a = document.createElement('a');
+    a.href = `mailto:${VIAPATH_EMAIL}?cc=${encodeURIComponent(VIAPATH_EMAIL_2)}` +
+             `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    log.push({ type: 'event', time: new Date(),
+      text: `EMAIL TO VIAPATH STARTED: ${viapathLabel(v)}${chasing ? ' (follow-up)' : ''}` });
+    renderLog(); saveState();
+    return true;
+  }
+
+  window.handleViapathClick = async function() {
+    const typed = await appPrompt(
+      'Which cell is it in?\n\nIf it is not in a cell -- a dayroom phone, the visitation room -- ' +
+      'type where it is instead.', '', 'Viapath Repair');
+    if (typed === null) return;
+    const where = viapathWhere(typed);
+    if (!where) return;
+
+    const item = await appSelect('Which one is it?', VIAPATH_ITEMS, 'Viapath Repair');
+    if (!item) return;
+
+    // Three shifts reporting the same dead phone three times is how a vendor learns to skim
+    // our emails. If it is already on the list, this is a chase, not a new report.
+    const already = viapathIssues.find(v => v.cell === where.cell && v.place === where.place && v.item === item);
+    if (already) {
+      if (await appConfirm(
+          `${viapathLabel(already)} is already reported -- out ${viapathOutFor(already.atMs)}` +
+          `${already.ticket ? `, ticket ${already.ticket}` : ''}.\n\n` +
+          `Fault as reported: ${already.fault || 'no detail given'}\n\n` +
+          `Send Viapath a follow-up on it instead?`, 'Already Reported', true)) {
+        await viapathChase(already.id);
+      }
+      return;
+    }
+
+    const fault = await appPrompt(
+      `What is wrong with the ${viapathItemLabel(item).toLowerCase()}?\n\n` +
+      `A line is enough -- "no dial tone", "screen stays black", "call drops after a minute".`,
+      '', 'Viapath Repair');
+    if (fault === null) return;
+
+    const entry = { id: Date.now() + Math.random(), cell: where.cell, place: where.place, item,
+                    fault: String(fault).trim(), atMs: Date.now(),
+                    by: (officerInput.value || '').trim(), ticket: '' };
+    viapathIssues.push(entry);
+    saveViapath();
+
+    const now = new Date();
+    let finalLogTime = now;
+    if (isOnRound && await appConfirm('Log this for the current active floor round?')) {
+      finalLogTime = roundStartTime;
+    }
+    log.push({ type: 'event', time: finalLogTime,
+      text: `VIAPATH REPAIR REQUESTED: ${viapathLabel(entry)}` +
+            (entry.fault ? ` -- ${entry.fault}` : '') });
+    renderViapath();
+    renderLog(); saveState();
+
+    // A video screen out matters more today if somebody's family is booked on it.
+    const clash = entry.item === 'VIDEO' && entry.cell
+      ? visits.filter(vv => currentRoster.some(r => r.name === vv.name && r.cell === entry.cell)).length
+      : 0;
+
+    const sent = await offerViapathEmail(entry, false);
+    if (!sent || clash) {
+      await appAlert(
+        (sent ? '' : `${viapathLabel(entry)} is on the repair list. Nothing has been sent yet -- ` +
+                     `use CHASE on the row when you want the email.\n\n`) +
+        (clash ? `There ${clash === 1 ? 'is 1 video visit' : `are ${clash} video visits`} on today's ` +
+                 `list for cell ${entry.cell}. Somebody needs telling.` : ''));
+    }
+  };
+
+  window.viapathChase = async function(id) {
+    const v = viapathIssues.find(x => x.id === id);
+    if (!v) return;
+    const sent = await offerViapathEmail(v, true);
+    if (!sent) return;
+    v.chases = (v.chases || 0) + 1;
+    v.lastChaseMs = Date.now();
+    saveViapath();
+    log.push({ type: 'event', time: new Date(),
+      text: `VIAPATH FOLLOW-UP SENT: ${viapathLabel(v)} -- out ${viapathOutFor(v.atMs)}` });
+    renderViapath();
+    renderLog(); saveState();
+  };
+
+  // Viapath answer with a ticket number of their own. It is the only handle anybody has on the
+  // job, so it goes on the row and rides the handoff -- the next shift chasing it should not
+  // have to go and find the email.
+  window.viapathTicket = async function(id) {
+    const v = viapathIssues.find(x => x.id === id);
+    if (!v) return;
+    const t = await appPrompt(`Viapath ticket # for ${viapathLabel(v)}:`, v.ticket || '', 'Viapath Ticket');
+    if (t === null) return;
+    const was = v.ticket;
+    v.ticket = String(t).trim();
+    saveViapath();
+    renderViapath();
+    if (v.ticket && v.ticket !== was) {
+      log.push({ type: 'event', time: new Date(),
+        text: `VIAPATH TICKET # RECORDED: ${viapathLabel(v)} -- ticket ${v.ticket}` });
+      renderLog(); saveState();
+    }
+  };
+
+  window.viapathFixed = async function(id) {
+    const v = viapathIssues.find(x => x.id === id);
+    if (!v) return;
+    if (!await appConfirm(`Is ${viapathLabel(v)} working again?`, 'Back in Service')) return;
+    viapathIssues = viapathIssues.filter(x => x.id !== id);
+    saveViapath();
+    log.push({ type: 'event', time: new Date(),
+      text: `VIAPATH REPAIR CLEARED: ${viapathLabel(v)} back in service -- was out ${viapathOutFor(v.atMs)}` +
+            (v.ticket ? ` (ticket ${v.ticket})` : '') });
+    renderViapath();
+    renderLog(); saveState();
+  };
+
+  // Anything out longer than this stops being a note and starts being something to chase.
+  const VIAPATH_OLD_HRS = 48;
+
+  function renderViapath() {
+    const list = document.getElementById('viapathList');
+    const count = document.getElementById('viapathCount');
+    if (!list) return;
+    if (count) count.textContent = viapathIssues.length ? `[ ${viapathIssues.length} OUT ]` : '[ ALL WORKING ]';
+    if (count) count.style.color = viapathIssues.length ? 'var(--over)' : 'var(--muted)';
+    if (!viapathIssues.length) {
+      setListHTML(list, '<div class="log-empty" style="text-align:center;">No phones or video screens reported out.</div>');
+      return;
+    }
+    const html = viapathIssues.map(v => {
+      const old = (Date.now() - v.atMs) >= VIAPATH_OLD_HRS * 3600000;
+      const detail = [
+        v.fault || 'no detail given',
+        `out ${viapathOutFor(v.atMs)}`,
+        v.ticket ? `ticket ${v.ticket}` : '',
+        v.chases ? `${v.chases} follow-up${v.chases === 1 ? '' : 's'}` : '',
+      ].filter(Boolean).join(' -- ');
+      return `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text" style="margin-bottom:4px;">${escapeHTML(viapathLabel(v))}</div>
+          <div class="sub-text" style="color:${old ? 'var(--over)' : 'var(--warn)'};">${escapeHTML(detail)}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="viapathTicket(${v.id})">TICKET #</button>
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="viapathChase(${v.id})">CHASE</button>
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="viapathFixed(${v.id})">FIXED</button>
+        </div>
+      </div>`;
+    }).join('');
+    setListHTML(list, html);
   }
 
   // ==========================================
@@ -11139,6 +11396,7 @@
     loadDayroom();
     loadVisits();
     loadOfflineCells();
+    loadViapath();
     loadKnownInmates();
     loadRosterData();
     loadRecData();
@@ -11185,6 +11443,7 @@
     renderSharpsTracker();
     renderAsks();
     renderOfflineCells();
+    renderViapath();
     populateVisitDropdown();
     renderActiveEscorts();
     renderSupply();

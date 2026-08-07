@@ -6,7 +6,7 @@ node tests/run.js restore      # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. Takes about 80 seconds.
+Exit code is non-zero if anything fails. 27 specs, about two and a half minutes.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -29,11 +29,14 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `07-accessibility` | Sections open from the keyboard, touch targets are thumb-sized on a phone, pinch-zoom isn't blocked, no row runs off the edge. |
 | `08-offline-and-boot` | No external requests anywhere in the file, every panel opens without throwing, the dated build marker is present. |
 
+Specs `09` upward were each written alongside the change they guard; the file name says what
+it covers and the comment at the top of it says why, in the words it was asked for.
+
 ## Why these
 
 Every one of them covers something that has already broken, most of it more than once. Six of
-the eight fail on a copy of the app that was edited from an older base — including both of the
-data-loss bugs. That is the point: the suite is what notices when work is silently undone.
+the first eight fail on a copy of the app that was edited from an older base — including both
+of the data-loss bugs. That is the point: the suite is what notices when work is silently undone.
 
 ## Checking work that was built somewhere else
 
