@@ -406,14 +406,28 @@
 
   .panel-footnote { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--panel-edge); }
   .panel-footnote-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin-bottom: 5px; }
-  .backup-row { border: 1px solid var(--panel-edge); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .backup-row { border: 1px solid rgba(255,255,255,0.05); background: rgba(0,0,0,0.16); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
   .backup-row-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
   .backup-row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
-  .util-link { background: none; border: none; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; padding: 0; }
-  .excel-btn { color: var(--ok); }
-  .backup-btn { color: var(--info); }
-  .restore-btn { color: var(--warn); }
-  .clear-btn { color: var(--over); }
+  /* Utility and admin controls sit exactly where they always have -- established hand position
+     on a live-post tool is a real requirement, not something to trade for composition. What
+     changes is only their weight: a screen where Export CSV is as green as a completed round
+     spends colour on things that are never urgent, which is what makes the genuinely urgent
+     ones easy to miss. So these read as a class: muted at rest, their own colour on hover and
+     focus, and full colour reserved for state that has actually changed. */
+  .util-link { background: none; border: none; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; padding: 0; color: var(--muted); transition: color 0.12s ease; }
+  .util-link:hover, .util-link:focus-visible { color: var(--text); }
+  .excel-btn:hover, .excel-btn:focus-visible { color: var(--ok); }
+  .backup-btn:hover, .backup-btn:focus-visible { color: var(--info); }
+  .restore-btn:hover, .restore-btn:focus-visible { color: var(--warn); }
+  /* The two that cannot be undone keep a permanent tint -- muted enough not to shout across the
+     screen, red enough that a hand going for Export CSV knows what is next to it. */
+  .clear-btn { color: #bd7d7d; }
+  .clear-btn:hover, .clear-btn:focus-visible { color: var(--over); }
+  /* Save Handoff lives in this row but is not a utility -- it is pressed at relief, every
+     shift, on purpose. It stays lit so it does not recede with its neighbours. */
+  #handoffSaveBtn { color: var(--info); }
+  #handoffSaveBtn:hover, #handoffSaveBtn:focus-visible { color: var(--text); }
   
   .log-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
   .log-empty { font-size: 11px; color: var(--muted); font-style: italic; }
@@ -1035,7 +1049,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.160 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.161 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1242,7 +1256,7 @@
   </div>
 
 
-  <button class="util-link sidebar-col" id="manualEntryToggle" style="color: var(--info); text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
+  <button class="util-link backup-btn sidebar-col" id="manualEntryToggle" style="text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
   <div class="add-form manual sidebar-col" id="manualEntryForm" style="display:none; margin-top:0;">
     <input type="time" id="manualStartTimeInput" title="Round Start Time">
     <input type="time" id="manualTimeInput" title="Round Finish Time">
@@ -1296,7 +1310,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.160</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.161</div>
 
 </div>
 

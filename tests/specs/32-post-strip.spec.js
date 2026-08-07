@@ -131,6 +131,46 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
 
+  // ---- Utility controls recede without becoming unreadable --------------------------------
+  // Export CSV was as green as a completed round, and Reset Shift as red as an overdue one. A
+  // screen that spends its brightest colours on things which are never urgent is a screen where
+  // the urgent ones do not stand out. So the utility class is muted at rest and comes up on
+  // hover -- but muted is not the same as dim, and this app has always chosen readability over
+  // composition. Every one of them still has to be legible at 10px on the panel background.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const seen = await page.evaluate(() => {
+      const lin = (c) => { c /= 255; return c > 0.03928 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92; };
+      const lum = (rgb) => {
+        const [r, g, b] = rgb.match(/\d+/g).map(Number);
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      };
+      const bgLum = lum(getComputedStyle(document.body).backgroundColor.match(/\d+/) 
+        ? getComputedStyle(document.body).backgroundColor : 'rgb(18,22,26)');
+      document.getElementById('handoffSaveBtn').style.display = 'inline';
+      return Array.from(document.querySelectorAll('.util-link')).map((b) => {
+        const col = getComputedStyle(b).color;
+        const l = lum(col);
+        const hi = Math.max(l, bgLum), lo = Math.min(l, bgLum);
+        return { text: b.textContent.trim().slice(0, 28), col,
+                 ratio: +(((hi + 0.05) / (lo + 0.05)).toFixed(2)),
+                 handoff: b.id === 'handoffSaveBtn' };
+      });
+    });
+
+    t.soft(seen.length >= 5, 'the utility controls are found', String(seen.length));
+    const unreadable = seen.filter((b) => b.ratio < 4.5);
+    t.eq(unreadable.length, 0,
+      `every utility control clears 4.5:1 on the page background -- ${JSON.stringify(unreadable)}`);
+
+    // Save Handoff sits in that row but is not a utility: it is pressed at relief, every shift.
+    const handoff = seen.find((b) => b.handoff);
+    const others = seen.filter((b) => !b.handoff && !/backup|restore|another device/i.test(b.text));
+    t.soft(handoff && others.length &&
+      others.every((o) => o.col !== handoff.col),
+      'and Save Handoff does not recede with them, because it is a shift action',
+      JSON.stringify({ handoff: handoff && handoff.col, others: others.map((o) => o.col) }));
+  });
+
   // ---- It does not churn the DOM once a second -------------------------------------------------
   // The strip is rendered off tick(). A review has already pulled this app up for rebuilding
   // panels every second, and this one sits at the top of the screen where a repaint is visible.
