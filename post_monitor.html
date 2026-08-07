@@ -1009,7 +1009,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.154 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.155 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1270,7 +1270,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.154</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.155</div>
 
 </div>
 
@@ -3656,10 +3656,18 @@
     const unit = (postInput.value || 'E5').trim();
     const subject = `${chasing ? 'Follow-up: ' : ''}${viapathSubjectFor(list, unit)}`;
 
+    // No timestamp on something reported today -- the email carries its own date, and a second
+    // one in the body is clutter. A date does earn its place on anything older, because that is
+    // the whole basis of a follow-up. Never the time of day, and never "out 3d 4h": that is the
+    // app's own row tag, written for a deputy glancing at a panel, and it has no business in a
+    // message going outside the building.
+    const reportedToday = (ms) => new Date(ms).toDateString() === new Date().toDateString();
+    const onDate = (ms) => new Date(ms).toLocaleDateString();
+
     const one = (v, n) => [
       `${n ? n + '. ' : ''}${v.cell ? 'Cell ' + v.cell : (v.place || 'Unit')} - ${viapathItemLabel(v.item)}`,
       `${n ? '   ' : ''}Fault: ${v.fault || 'no detail given'}`,
-      `${n ? '   ' : ''}Reported: ${new Date(v.atMs).toLocaleString()} (out ${viapathOutFor(v.atMs)})`,
+      reportedToday(v.atMs) ? '' : `${n ? '   ' : ''}Reported: ${onDate(v.atMs)}`,
       v.ticket ? `${n ? '   ' : ''}Your ticket #: ${v.ticket}` : '',
     ].filter(Boolean).join('\n');
 
@@ -3669,7 +3677,7 @@
       : ['', `${list.length} items are out of service:`, '', list.map((v, i) => one(v, i + 1)).join('\n\n')];
     const tail = chasing
       ? (list.length === 1
-          ? `Following up -- this has now been out of service for ${viapathOutFor(list[0].atMs)}. Please advise when it can be looked at.`
+          ? `Following up -- this has been out of service${reportedToday(list[0].atMs) ? '' : ` since ${onDate(list[0].atMs)}`}. Please advise when it can be looked at.`
           : `Following up on the above. Please advise when these can be looked at.`)
       : (list.length === 1
           ? `Please advise when this can be looked at.`

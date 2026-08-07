@@ -110,7 +110,14 @@ exports.run = async (base, t) => {
     t.soft(/Cell 4B/.test(body) && /Inmate phone/.test(body) && /no dial tone/.test(body),
       'and the body carries what an outside vendor needs to act on it', body);
     t.soft(/Franklin County/.test(body), 'saying which agency it is from', body);
-    t.soft(/Reported:/.test(body), 'and when it was reported', body);
+    // Reported today, so no date line: the email carries its own timestamp and a second one in
+    // the body is clutter. And never the app's own "out 3d 4h" row tag, which is written for a
+    // deputy glancing at a panel and means nothing to a vendor.
+    t.soft(!/Reported:/.test(body),
+      'nothing reported today gets a timestamp -- the email is already dated', body);
+    t.soft(!/\bout \d+[dhm]/.test(body),
+      'and the app\'s how-long-it-has-been-out tag stays in the app', body);
+    t.soft(!/\d{1,2}:\d{2}/.test(body), 'no time of day anywhere in it', body);
     t.soft(/EMAIL TO VIAPATH STARTED/.test(out.events.join('|')), 'and the log records it going');
 
     // Nothing has happened to the cell. This is the whole point of it being its own track.
@@ -314,7 +321,8 @@ exports.run = async (base, t) => {
       'each with its own fault -- they are not the same repair', body);
     t.soft(/1\./.test(body) && /2\./.test(body) && /3\./.test(body),
       'numbered, so a reply can point at one of them', body);
-    t.soft(/out \d/.test(body), 'and how long each has been out', body);
+    t.soft(!/\bout \d+[dhm]/.test(body),
+      'and none of them carries the app\'s out-for tag', body);
     t.soft(/one visit/.test(body), 'and it asks for the one visit that is the whole point', body);
 
     // All three were reported together, so none of them is a follow-up on anything.
@@ -502,6 +510,36 @@ exports.run = async (base, t) => {
       'and the log names what went on it -- one email', out.events.slice(-1)[0]);
     t.soft(/-- one email/.test(out.events.join('|')),
       'saying plainly that it was one message and not several');
+  });
+
+  // ---- Something out since before today --------------------------------------------------------
+  // A date earns its place here, because a follow-up is entirely about how long it has sat.
+  // Still a plain date: no time of day, and not the app's row tag.
+  await withApp(base, { init: seeded() }, async (page) => {
+    const out = await page.evaluate(async () => {
+      const then = new Date(Date.now() - 3 * 86400000);
+      viapathIssues = [{ id: 1, cell: '4B', place: '', item: 'PHONE', fault: 'no dial tone',
+                         atMs: then.getTime(), ticket: 'VP-77120' }];
+      saveViapath();
+      window.__mailto = null;
+      const origCreate = document.createElement.bind(document);
+      document.createElement = (tag) => {
+        const el = origCreate(tag);
+        if (tag === 'a') el.click = () => { window.__mailto = el.href; };
+        return el;
+      };
+      appConfirm = async () => true;
+      await viapathChase(1);
+      document.createElement = origCreate;
+      return { mailto: window.__mailto, expect: then.toLocaleDateString() };
+    });
+    const { body } = partsOf(out.mailto);
+    t.soft(new RegExp('Reported: ' + out.expect.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(body),
+      'something out since before today says which day it was reported', body);
+    t.soft(/since /.test(body), 'and the follow-up line dates it rather than counting hours', body);
+    t.soft(!/\bout \d+[dhm]/.test(body), 'still no out-for tag', body);
+    t.soft(!/\d{1,2}:\d{2}/.test(body), 'and still no time of day', body);
+    t.soft(/VP-77120/.test(body), 'with their own ticket number on it', body);
   });
 
   // ---- Backing out ----------------------------------------------------------------------------
