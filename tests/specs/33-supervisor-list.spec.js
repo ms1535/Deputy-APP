@@ -35,6 +35,82 @@ const stored = (page) => page.evaluate(() => {
 exports.name = 'the supervisor list, which changes without the app changing';
 
 exports.run = async (base, t) => {
+  // ---- It has to be on top of the thing that opened it ----------------------------------------
+  // "You can't access the move list -- it pops up right behind the sergeant list."
+  //
+  // The editor is reached from the Start of Shift box, and every full-screen overlay in this app
+  // shares one z-index. With equal z-index the later element in the document paints on top, and
+  // the editor is written before the Start of Shift box -- so pressing EDIT LIST opened it
+  // behind the box that opened it. The prompt on top of that then looked like it was buried too.
+  //
+  // Three layers, and the order is the order they were opened in.
+  await withApp(base, { init: seeded() }, async (page, pageErrors) => {
+    // The boot curtain sits at 9999 for the first 700ms and would answer the hit-test instead
+    // of the prompt. Waiting for it is not a workaround: the thing under test is what a deputy
+    // touches on a running app, and on a running app the curtain is gone.
+    await page.waitForFunction(() => {
+      const l = document.getElementById('loadingOverlay');
+      return !l || getComputedStyle(l).display === 'none';
+    }, null, { timeout: 10000 });
+
+    const layers = await page.evaluate(async () => {
+      const z = (id) => {
+        const el = document.getElementById(id);
+        const v = getComputedStyle(el).zIndex;
+        return { open: el.classList.contains('open'), z: v === 'auto' ? 0 : Number(v) };
+      };
+      openShiftStart();
+      openSupEditor();
+      const i = SUPERVISORS.findIndex((s) => s.n === 'Sgt. Jonathan Moore');
+      moveSupervisor(i);                                  // not awaited: leave the prompt up
+      await new Promise((r) => setTimeout(r, 200));
+
+      // What a finger actually lands on in the middle of the prompt.
+      const box = document.querySelector('#modalOverlay .modal-box')
+        || document.getElementById('modalOverlay').firstElementChild;
+      const r = box.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const chain = []; let n = hit;
+      while (n && n !== document.body) { chain.push(n.id || n.className || n.tagName); n = n.parentElement; }
+
+      return { shift: z('shiftOpenOverlay'), sup: z('supEditOverlay'), modal: z('modalOverlay'),
+               chain, onScreen: r.top >= 0 && r.bottom <= window.innerHeight && r.height > 0 };
+    });
+
+    t.soft(layers.shift.open && layers.sup.open, 'both boxes are up at once');
+    t.soft(layers.sup.z > layers.shift.z,
+      'the supervisor list sits above the Start of Shift box that opened it',
+      JSON.stringify({ sup: layers.sup.z, shift: layers.shift.z }));
+    t.soft(layers.modal.z > layers.sup.z,
+      'and the prompt sits above the supervisor list, because it is the thing being answered',
+      JSON.stringify({ modal: layers.modal.z, sup: layers.sup.z }));
+    t.soft(layers.chain[0] && /modal/i.test(layers.chain.join(' ')),
+      'so a finger in the middle of the prompt lands on the prompt', JSON.stringify(layers.chain));
+    t.soft(layers.onScreen, 'and the prompt is fully on the screen rather than half off it');
+
+    // Shutting the editor must put the lift back, or the next overlay inherits it.
+    const after = await page.evaluate(() => {
+      resolveModal(null);
+      closeSupEditor();
+      const el = document.getElementById('supEditOverlay');
+      return { open: el.classList.contains('open'), stacked: el.classList.contains('stacked') };
+    });
+    t.soft(!after.open && !after.stacked,
+      'closing it drops the lift as well as the box', JSON.stringify(after));
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // Opened on its own it needs no lift -- a permanent raise would only move the same collision
+  // to whatever overlay is added next.
+  await withApp(base, { init: seeded() }, async (page) => {
+    const solo = await page.evaluate(() => {
+      openSupEditor();
+      return document.getElementById('supEditOverlay').classList.contains('stacked');
+    });
+    t.soft(!solo, 'nothing is lifted when there is nothing to be lifted above');
+  });
+
   // ---- Moving somebody to another company -----------------------------------------------------
   // The common one. A sergeant moves from B Company to C and the board changes on Monday.
   await withApp(base, { init: seeded() }, async (page, pageErrors) => {

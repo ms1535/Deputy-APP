@@ -473,6 +473,12 @@
   /* CELL SEARCH CHECKLIST */
   .cs-overlay { position: fixed; inset: 0; background: rgba(6,8,10,0.8); display: none; align-items: flex-start; justify-content: center; z-index: 1100; padding: 16px; overflow-y: auto; }
   .cs-overlay.open { display: flex; }
+  /* An overlay opened FROM another overlay has to sit above the one that opened it. All the
+     cs-overlays share a z-index, so with equal z-index the later one in the document paints on
+     top -- and the supervisor editor, which is reached from the Start of Shift box, is written
+     before it. It opened behind the box that opened it. Still under the modal at 1200, because
+     a prompt is always the thing being answered. */
+  .cs-overlay.stacked { z-index: 1150; }
   .cs-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; width: 100%; max-width: 720px; box-shadow: 0 16px 48px rgba(0,0,0,0.7); }
   /* The small dialogs (cleaning supplies, med pass) sit on .cs-box, which had no rules at
      all -- so they rendered see-through over whatever was behind them. */
@@ -1070,7 +1076,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.163 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.164 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1331,7 +1337,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.163</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.164</div>
 
 </div>
 
@@ -10946,10 +10952,19 @@
   window.openSupEditor = function() {
     document.getElementById('supFilter').value = '';
     renderSupEditor();
-    document.getElementById('supEditOverlay').classList.add('open');
+    const el = document.getElementById('supEditOverlay');
+    // Reached from the Start of Shift box, so it has to come up above it rather than behind.
+    el.classList.add('open');
+    el.classList.toggle('stacked', anotherOverlayOpen('supEditOverlay'));
   };
+  // Is some other full-screen overlay already up? Only then does this one need lifting -- a
+  // permanent raise would just move the same collision to the next overlay added.
+  function anotherOverlayOpen(exceptId) {
+    return Array.from(document.querySelectorAll('.cs-overlay.open'))
+      .some(o => o.id !== exceptId);
+  }
   window.closeSupEditor = function() {
-    document.getElementById('supEditOverlay').classList.remove('open');
+    document.getElementById('supEditOverlay').classList.remove('open', 'stacked');
     // Whatever is open behind it is showing the old list.
     const soSups = document.getElementById('soSups');
     if (soSups && document.getElementById('shiftOpenOverlay').classList.contains('open')) {
@@ -11901,6 +11916,10 @@
   function timerLeftAtHandoff() {
     const end = getShiftEndDate();
     if (!end || !deadline) return null;
+    // A handoff that has already happened is not one anybody can be handed a timer at. Without
+    // this the loop below never runs and the answer comes back as the gap between the deadline
+    // and a time this morning -- nineteen hours, presented as if it were minutes on a clock.
+    if (end.getTime() <= Date.now()) return null;
     const step = intervalMinutes * 60000;
     if (!(step > 0)) return null;
     let d = deadline;

@@ -139,8 +139,14 @@ exports.run = async (base, t) => {
       }
       return out;
     });
-    t.soft(spread.every((n) => n !== null && n >= 0 && n < 52),
-      'the time inherited is always between nought and one full interval',
-      JSON.stringify(spread.filter((n) => n === null || n < 0 || n >= 52).slice(0, 5)));
+    // Only the end time is set here, with no shift start -- a real configuration, and the one
+    // where a time later than now can still resolve to earlier today. The answer then is not a
+    // number at all: a handoff already past is not one anybody gets handed a timer at.
+    t.soft(spread.every((n) => n === null || (n >= 0 && n < 52)),
+      'the time inherited is either between nought and one full interval, or no answer at all',
+      JSON.stringify(spread.filter((n) => n !== null && (n < 0 || n >= 52)).slice(0, 5)));
+    t.soft(spread.some((n) => n !== null && n > 0),
+      'and it is a real number for the ordinary case rather than null throughout',
+      JSON.stringify(spread.slice(0, 6)));
   });
 };
