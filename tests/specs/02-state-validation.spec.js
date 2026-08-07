@@ -81,4 +81,36 @@ exports.run = async (base, t) => {
     t.soft(v.n === 2, 'good state: both log lines kept');
     t.soft(v.hadCount === true, 'good state: COUNT flag kept');
   });
+
+  // ---- "Saved locally" has to survive the page being reopened -----------------------------
+  // The timestamp lived in memory, so every reopen reported "not yet" on the one line whose
+  // job is to say whether the work is safe -- at exactly the moment somebody wants telling
+  // that it is. Nothing was lost; the line was simply wrong about it.
+  await withApp(base, {
+    init: `localStorage.setItem('jail_last_local_save', String(Date.now() - 20 * 60000));`,
+  }, async (page) => {
+    const health = await page.evaluate(() => ({
+      ms: lastLocalSaveMs,
+      text: document.getElementById('dataHealth').textContent,
+    }));
+    t.soft(health.ms > 0, 'the last local save is remembered across a reopen');
+    t.soft(!/Saved locally not yet/.test(health.text),
+      'so the health line does not claim nothing has been saved', health.text);
+    t.soft(/Saved locally \d/.test(health.text), 'it names the time', health.text);
+  });
+
+  // A time from a broken or hostile save is not shown at all.
+  await withApp(base, {
+    init: `localStorage.setItem('jail_last_local_save', String(Date.now() + 86400000));`,
+  }, async (page) => {
+    const text = await page.evaluate(() => document.getElementById('dataHealth').textContent);
+    t.soft(/not yet/.test(text), 'a save time in the future is ignored rather than displayed', text);
+  });
+
+  await withApp(base, { init: `localStorage.setItem('jail_last_local_save', 'yesterday');` },
+    async (page, pageErrors) => {
+      const text = await page.evaluate(() => document.getElementById('dataHealth').textContent);
+      t.soft(/not yet/.test(text), 'and so is one that is not a number', text);
+      t.soft(pageErrors.length === 0, 'without throwing on the way in', pageErrors[0]);
+    });
 };

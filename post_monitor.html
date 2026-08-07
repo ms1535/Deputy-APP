@@ -996,7 +996,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.147 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.148 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1242,7 +1242,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.147</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.148</div>
 
 </div>
 
@@ -7887,6 +7887,10 @@
     const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, traysAwaitingPickup, shiftStartRosterCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
     lastLocalSaveMs = Date.now();
+    // Kept in storage, not just in memory. It was in memory only, so every reopen reported
+    // "Saved locally not yet" on the one line whose whole job is to say whether the work is
+    // safe -- at the moment after a reload when somebody most wants to be told that it is.
+    storageSet('jail_last_local_save', String(lastLocalSaveMs));
     updateDataHealth();
   }
 
@@ -7909,6 +7913,16 @@
   function loadState() {
     const savedWarn = storageGet('jail_timer_warning_val');
     if (savedWarn !== null) warningSelect.value = savedWarn;
+
+    // When the work was last written down, from before this page existed. Read before the
+    // early return, because a browser with settings but no shift has still saved something
+    // and should say when.
+    const lastSave = Number(storageGet('jail_last_local_save'));
+    if (Number.isFinite(lastSave) && lastSave > 0 && lastSave <= Date.now()) lastLocalSaveMs = lastSave;
+    // Called either way. The line starts life as static markup with no time in it at all, so
+    // an app that has never saved anything sat there reading "Saved locally · Folder not
+    // linked" -- a sentence with a hole in it rather than an answer.
+    updateDataHealth();
 
     const saved = storageGet('jail_timer_state_final');
     if (!saved) return;
