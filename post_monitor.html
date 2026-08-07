@@ -1009,7 +1009,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.155 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.156 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1270,7 +1270,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.155</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.156</div>
 
 </div>
 
@@ -2254,11 +2254,19 @@
 
   async function maybeAutoBackup() {
     // Two guards, and they are not the same guard. The in-memory one stops the ticker
-    // starting a second write while the first is still going. The stored one is the record
-    // that this shift's snapshot actually exists -- and it is only written once the file is
-    // on disk. Marking it up front (which is what this used to do) meant a share that hung
-    // or a tab closed mid-write left the shift stamped as backed up with nothing saved, and
+    // starting a second write while the first is still going. The stored one records that
+    // this shift's snapshot has been written -- and it is only set once the write has come
+    // back. Marking it up front (which is what this used to do) meant a share that hung or a
+    // tab closed mid-write left the shift stamped as backed up with nothing saved, and
     // nothing would ever try again.
+    //
+    // How much that marker proves depends on where the snapshot went. On the share it is
+    // solid: createWritable/write/close all completed. Down the Downloads fallback it is not
+    // -- a page can start a download and can never be told whether it landed, so the marker
+    // there means "handed to the browser", not "on disk". The alternative is retrying a
+    // download nobody can confirm, once a minute, for the rest of the shift, which is worse.
+    // So it is recorded, and where it went is carried with it so the app can stop claiming
+    // more than it knows.
     if (!autoBackupEnabled || autoBackupInProgress) return;
     const shiftEnd = getShiftEndDate();
     if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
@@ -2277,13 +2285,16 @@
       const stamp = shiftEnd.toISOString().split('T')[0] + '_' +
         String(shiftEnd.getHours()).padStart(2, '0') + String(shiftEnd.getMinutes()).padStart(2, '0');
       const where = await writeBackupFile(`Post_Monitor_AutoBackup_${post}_${stamp}.json`);
-      // The snapshot is down. Recorded here rather than after the handoff, because the
-      // handoff has its own retry every time anything changes -- the snapshot doesn't.
+      // Recorded here rather than after the handoff, because the handoff has its own retry
+      // every time anything changes -- the snapshot doesn't.
       storageSet('jail_last_auto_backup', shiftId);
+      storageSet('jail_last_auto_backup_where', where);
       autoBackupRetryAt = 0;
       await saveHandoff(true);
       log.push({ type: 'event', time: new Date(),
-        text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share' ? ' TO THE SHARE FOLDER' : ' TO DOWNLOADS') });
+        text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share'
+          ? ' TO THE SHARE FOLDER'
+          : ' TO DOWNLOADS -- CHECK IT ARRIVED, THE APP CANNOT') });
       renderLog();
     } catch (e) {
       autoBackupRetryAt = Date.now() + AUTO_BACKUP_RETRY_MS;
@@ -2768,10 +2779,18 @@
     const folder = !handoffDirHandle ? 'Folder not linked'
       : linkedIsWrongFolder() ? 'Wrong folder linked'
       : postRole === 'viewer' ? 'Folder linked -- view only'
+      : leaseUnwritable ? 'Folder not writable'
       : 'Folder linked';
-    el.className = 'data-health sidebar-col ' + (!handoffDirHandle || linkedIsWrongFolder() ? 'warn' : 'ok');
+    // A snapshot that went to Downloads is not a snapshot anyone else can reach, and the app
+    // cannot even confirm it landed -- a page is told nothing about a download it starts. So
+    // it is called what it is rather than counted as a backup taken.
+    const lastBackupTo = storageGet('jail_last_auto_backup_where');
+    const backupNote = lastBackupTo === 'download'
+      ? ' \u00b7 Last auto-backup went to Downloads, not the share -- check it arrived' : '';
+    el.className = 'data-health sidebar-col ' +
+      (!handoffDirHandle || linkedIsWrongFolder() || leaseUnwritable || backupNote ? 'warn' : 'ok');
     el.textContent = `Saved locally ${shortSavedTime(lastLocalSaveMs)} \u00b7 ${folder}` +
-      (lastShareSaveMs ? ` \u00b7 Share ${shortSavedTime(lastShareSaveMs)}` : '');
+      (lastShareSaveMs ? ` \u00b7 Share ${shortSavedTime(lastShareSaveMs)}` : '') + backupNote;
   }
 
   async function pickHandoffFolder() {
@@ -2892,6 +2911,7 @@
   let postRole = 'none';                  // 'holder' | 'viewer' | 'none'
   let heldBy = null;                      // the other instance's lease, when we're a viewer
   let leaseTimer = null, stateSaveTimer = null;
+  let leaseUnwritable = false;            // folder wouldn't take the lease -- running locally
 
   function myInstance() {
     let v = storageGet('jail_instance_id');
@@ -2918,16 +2938,21 @@
       return JSON.parse(await (await fh.getFile()).text());
     } catch (e) { return null; }
   }
+  // Returns the claim it stamped on the lease, or null if it could not write at all. The claim
+  // is fresh every time: it is what a read-back compares against, so two claims that looked
+  // alike would make the check decorative.
   async function writeLease() {
-    if (!handoffDirHandle) return false;
+    if (!handoffDirHandle) return null;
+    const claim = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     try {
       const fh = await (writeDir()).getFileHandle(LEASE_FILE, { create: true });
       const w = await fh.createWritable();
-      await w.write(JSON.stringify({ holder: myInstance(), name: officerInput.value || 'Unknown',
+      await w.write(JSON.stringify({ holder: myInstance(), claim,
+        name: officerInput.value || 'Unknown',
         browser: browserLabel(), post: postInput.value || '', at: Date.now() }));
       await w.close();
-      return true;
-    } catch (e) { return false; }
+      return claim;
+    } catch (e) { return null; }
   }
 
   function updatePostLockUI() {
@@ -2939,6 +2964,15 @@
         `${heldBy.name && heldBy.name !== 'Unknown' ? ' by ' + heldBy.name : ''} -- active ${agoText(heldBy.at)}. ` +
         `You're viewing only; nothing here is being saved to the folder.`;
       bar.style.display = 'block';
+    } else if (leaseUnwritable) {
+      // Not somebody else's post -- a folder that would not take the lease. The app carries on
+      // working locally, which is right, but saying nothing would leave a deputy to discover at
+      // relief that the folder has none of it.
+      document.getElementById('postLockText').textContent =
+        `\u26a0 The post folder could not be written to, so this app has not taken the post. ` +
+        `Everything is still being kept on this computer, but nothing here is being saved to ` +
+        `the folder. Press RECONNECT, or check the share is there.`;
+      bar.style.display = 'block';
     } else {
       bar.style.display = 'none';
     }
@@ -2948,13 +2982,47 @@
     updateSettingsHint();
   }
 
+  // Taking the post is a write followed by a read-back, and only the read-back makes it true.
+  //
+  // It used to be neither: writeLease() already returned false when it could not write, and
+  // claimPost threw that away and declared itself the holder. A share that dropped at the wrong
+  // moment produced an app running a whole shift believing the folder had it, writing nothing,
+  // while another computer was free to believe exactly the same thing.
+  //
+  // The read-back also narrows the other half of it -- two computers claiming the same stale
+  // lease in the same second. It does not close that window, and nothing here can: a JSON file
+  // on an SMB share has no compare-and-swap, so between our write and our read somebody else's
+  // write can still land and be gone again. It turns a 45-second split-brain into a fraction of
+  // a second, and the heartbeat remains what actually settles a split.
+  const LEASE_SETTLE_MS = 400;
   async function claimPost() {
-    await writeLease();
+    const claim = await writeLease();
+    if (!claim) return leaseLost(null, 'unwritable');
+
+    // Long enough for a write that was already in flight to land on top of ours.
+    await new Promise(r => setTimeout(r, LEASE_SETTLE_MS));
+    const back = await readLease();
+    if (!back || back.claim !== claim) return leaseLost(back, 'overwritten');
+
     postRole = 'holder';
     heldBy = null;
+    leaseUnwritable = false;
     if (leaseTimer) clearInterval(leaseTimer);
     leaseTimer = setInterval(heartbeat, LEASE_BEAT_MS);
     updatePostLockUI();
+    return true;
+  }
+
+  // Didn't get it. Either the folder would not take the lease, or somebody else's claim was on
+  // it when we looked. Never 'holder', and never silent -- an app quietly running a shift that
+  // is not reaching the folder is the failure this is all here to prevent.
+  function leaseLost(lease, why) {
+    if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+    leaseUnwritable = (why === 'unwritable');
+    if (lease && lease.holder !== myInstance()) { postRole = 'viewer'; heldBy = lease; }
+    else { postRole = 'none'; heldBy = null; }
+    updatePostLockUI();
+    return false;
   }
 
   // Also how a holder finds out someone else took the post: read before writing.
@@ -2968,15 +3036,24 @@
       updatePostLockUI();
       return;
     }
-    if (postRole === 'holder') await writeLease();
+    // A refresh, not a claim, so no read-back: we already hold it. A failed refresh is not
+    // grounds to drop the post -- the share may be back before the next beat -- but it does
+    // mean the folder is not getting this shift, and that is worth saying. If it stays down,
+    // our lease goes stale and the other app takes over properly.
+    if (postRole === 'holder') {
+      const refreshed = await writeLease();
+      if (!refreshed !== leaseUnwritable) { leaseUnwritable = !refreshed; updatePostLockUI(); }
+    }
   }
 
   async function evaluatePost() {
     if (!handoffDirHandle) { postRole = 'none'; updatePostLockUI(); return; }
     const lease = await readLease();
     const free = !lease || lease.holder === myInstance() || (Date.now() - lease.at) > LEASE_STALE_MS;
+    // claimPost settles the role itself when it fails -- viewer if somebody else got there,
+    // none if the folder would not take it. Either way it is not this app's post.
     if (free) { await claimPost(); }
-    else { postRole = 'viewer'; heldBy = lease; updatePostLockUI(); }
+    else { postRole = 'viewer'; heldBy = lease; leaseUnwritable = false; updatePostLockUI(); }
   }
 
   window.takeOverPost = async function() {
@@ -2986,7 +3063,16 @@
       `Their app drops to view only, and this one loads whatever they last saved. ` +
       `Only do this if they've finished with it.`, 'Take Over', true,
       'Take over the post', 'Leave it with them')) return;
-    await claimPost();
+    if (!await claimPost()) {
+      // Loading their shift on top of ours after failing to take the post would be the worst
+      // of both: their state, and no lease saying we are running it.
+      await appAlert(heldBy
+        ? `The post has not been taken -- ${heldBy.name && heldBy.name !== 'Unknown' ? heldBy.name : 'the other app'} ` +
+          `claimed it at the same moment. Nothing here has changed. Try again if they have really finished.`
+        : `The post has not been taken: the folder could not be written to. Nothing here has ` +
+          `changed. Check the share, then try again.`);
+      return;
+    }
     const payload = await readHandoffPayload();
     if (payload && payload.data) { await applyHandoffPayload(payload); return; }
     await appAlert('Post taken over. Nothing was saved to the folder yet, so this app keeps what it already has.');

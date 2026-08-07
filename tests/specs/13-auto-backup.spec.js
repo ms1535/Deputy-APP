@@ -37,6 +37,50 @@ const backupLines = (page) => page.evaluate(() =>
 exports.name = 'the automatic end-of-shift backup';
 
 exports.run = async (base, t) => {
+  // ---- What the marker is actually worth --------------------------------------------------
+  // On the share it means the file is down: createWritable/write/close all came back. Down the
+  // Downloads fallback it cannot mean that -- a page starts a download and is never told
+  // whether it landed. Retrying something unconfirmable once a minute for the rest of the
+  // shift would be worse, so it is recorded and then said out loud, rather than counted as a
+  // backup taken and forgotten about.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const out = await page.evaluate(async () => {
+        // No folder linked, so the fallback is the only path.
+        handoffDirHandle = null;
+        autoBackupEnabled = true;
+        currentRoster = [{ id: '1', cell: '1A', name: 'ALPHA, ANDREW', tags: [] }];
+        const end = new Date(Date.now() - 60000);
+        document.getElementById('shiftEndInput').value =
+          String(end.getHours()).padStart(2, '0') + ':' + String(end.getMinutes()).padStart(2, '0');
+        let downloads = 0;
+        downloadBackup = () => { downloads++; };
+        await maybeAutoBackup();
+        updateDataHealth();
+        return {
+          downloads,
+          where: localStorage.getItem('jail_last_auto_backup_where'),
+          marked: localStorage.getItem('jail_last_auto_backup') !== null,
+          health: document.getElementById('dataHealth').textContent,
+          cls: document.getElementById('dataHealth').className,
+          logLine: (log.filter((e) => /AUTOMATIC END-OF-SHIFT BACKUP/.test(e.text || '')).pop() || {}).text,
+        };
+      });
+
+      t.eq(out.downloads, 1, 'with no folder linked the snapshot goes to Downloads');
+      t.soft(out.marked, 'and the shift is marked, so it does not retry a download every minute');
+      t.eq(out.where, 'download', 'but where it went is remembered alongside it');
+      t.soft(/went to Downloads, not the share/.test(out.health),
+        'the health line says the snapshot is not on the share', out.health);
+      t.soft(/check it arrived/.test(out.health),
+        'and asks the deputy to confirm what the app cannot', out.health);
+      t.soft(/warn/.test(out.cls), 'shown as a warning rather than as a healthy backup', out.cls);
+      t.soft(/THE APP CANNOT/.test(out.logLine || ''),
+        'and the log does not claim the file is down', out.logLine);
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
   // ---- The share hangs mid-write ---------------------------------------------------------
   // A county share dropping off the network doesn't throw, it just stops answering. The
   // deputy goes home, the tab closes, and the snapshot never happened.
