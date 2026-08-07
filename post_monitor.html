@@ -792,6 +792,26 @@
     </div>
   </div>
 
+  <!-- Supervisors move companies, get promoted and step down, and none of that used to be
+       possible without editing the file. The shipped list is a starting point, not a fact. -->
+  <div class="cs-overlay" id="supEditOverlay">
+    <div class="cs-box">
+      <div class="cs-title">👤 Supervisor List</div>
+      <div class="vio-note" style="margin-bottom:8px;">Moving somebody to another company, adding a new promotion, or taking off somebody who has stepped down. Changes stay on this computer and ride the handoff and backups.</div>
+      <div class="cs-field">
+        <input type="text" id="supFilter" placeholder="Type a name to find them fast" oninput="renderSupEditor()">
+      </div>
+      <div class="list-container" id="supEditList" style="max-height:300px; overflow-y:auto;"></div>
+      <div class="cs-actions">
+        <button class="modal-btn" onclick="closeSupEditor()">Done</button>
+        <button class="modal-btn primary" onclick="addSupervisor()">+ Add a supervisor</button>
+      </div>
+      <div class="cs-actions" style="margin-top:4px;">
+        <button class="modal-btn" style="font-size:9px;" onclick="resetSupervisors()">Reset to the built-in list</button>
+      </div>
+    </div>
+  </div>
+
   <div class="cs-overlay" id="shiftOpenOverlay">
     <div class="cs-box">
       <div class="cs-title">🟢 Start of Shift</div>
@@ -806,6 +826,7 @@
       <div class="cs-field">
         <label style="display:flex; align-items:center; gap:8px;">
           <span style="flex:1;">Supervisors working today</span>
+          <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="openSupEditor()">Edit list</button>
           <button type="button" class="modal-btn" style="padding:3px 8px; font-size:9px;" onclick="clearShiftSups()">Clear</button>
         </label>
         <div class="vio-check" id="soSups" style="max-height:230px; overflow-y:auto;"></div>
@@ -1049,7 +1070,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.162 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.163 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1310,7 +1331,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.162</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.163</div>
 
 </div>
 
@@ -10897,7 +10918,184 @@
   // Both facilities, because Pike supervisors pick up overtime here. E5 is JAK, so JAK
   // comes first and this shift's company first of all -- but the whole list is reachable
   // without hunting, and anyone not on it can still be typed.
-  const SUPERVISORS = [{"n": "Chief Geoffrey Stobart", "b": "", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Major Andrew Eing", "b": "M-2", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Captain Vincent Brammer", "b": "C-4", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Captain Fran Taylor", "b": "C-14", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Lt. Matthew Stice", "b": "L-48", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Sgt. Ronald Rhoads", "b": "S-77", "o": "F/S", "f": "JAK", "g": "Professional Services"}, {"n": "Sgt. Jennilee Muncy", "b": "S-92", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Lt. Andrew Hutchings", "b": "L-5", "o": "S/S", "f": "JAK", "g": "Classifications"}, {"n": "Sgt. Lewis Schrader", "b": "S-38", "o": "S/S", "f": "JAK", "g": "Classifications"}, {"n": "Sgt. Debra Thompson", "b": "S-88", "o": "R/F", "f": "JAK", "g": "Classifications"}, {"n": "Lt. Amber Reed", "b": "L-21", "o": "F/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Shannon Clyburn", "b": "S-75", "o": "S/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Matthew Kish", "b": "S-98", "o": "F/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Roy Lyons", "b": "S-16", "o": "R/F", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Ryan Osborn", "b": "S-91", "o": "M/T", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. James Stratton", "b": "S-36", "o": "W/R", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. John Young", "b": "S-93", "o": "S/M", "f": "JAK", "g": "A Company (1st)"}, {"n": "Lt. Dustin Little", "b": "S-61", "o": "S/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Steven Hulet", "b": "S-125", "o": "R/F", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Amanda McNally", "b": "S-117", "o": "F/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Jonathan Moore", "b": "S-68", "o": "W/R", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Cory Oakley", "b": "S-111", "o": "S/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Jonathan Shoopman", "b": "S-118", "o": "S/M", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. James Swaim", "b": "S-141", "o": "T/W", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Lt. Joseph Wiley", "b": "L-56", "o": "F/S", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Ben Damschroder", "b": "S-148", "o": "T/W", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. James Groves", "b": "S-107", "o": "S/M", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Christopher Gyke", "b": "S-100", "o": "R/F", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Nikki Hopson", "b": "S-119", "o": "W/R", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. David Knight", "b": "S-59", "o": "S/S", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Thomas Williams", "b": "S-154", "o": "R/F", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Major Carl Trowbridge", "b": "M-10", "o": "S/S", "f": "PIKE", "g": "Administration"}, {"n": "Captain Griffin Bluestone", "b": "C-17", "o": "S/S", "f": "PIKE", "g": "Administration"}, {"n": "Lt. Tony Hopson", "b": "L-26", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Wayne Ferrell", "b": "S-89", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Charlie Frizzell", "b": "S-109", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Joe Frazier", "b": "S-3", "o": "S/S", "f": "PIKE", "g": "Classifications"}, {"n": "Sgt. Jason Badertscher", "b": "S-102", "o": "W/R", "f": "PIKE", "g": "Classifications"}, {"n": "Lt. Charles Vanvlack", "b": "L-25", "o": "S/S", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Matthew Andrews", "b": "S-49", "o": "F/S", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Richard Brown", "b": "S-95", "o": "S/M", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Patrick Cremeans", "b": "S-85", "o": "R/F", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Shawn Gilliam", "b": "S-136", "o": "M/T", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Mark Montrose", "b": "S-22", "o": "T/W", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Lt. Jill Brady", "b": "L-35", "o": "F/S", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Skyler Gist", "b": "S-113", "o": "S/M", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Andrew Massie", "b": "S-129", "o": "R/F", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Damien Neely", "b": "S-64", "o": "S/S", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Jordan Riley", "b": "S-132", "o": "W/R", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Heather Riley", "b": "S-144", "o": "T/W", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Lt. Stan Moran", "b": "L-59", "o": "F/S", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Zackaryah Lewis", "b": "S-139", "o": "W/R", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Troy Meek", "b": "S-135", "o": "S/S", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Corbin Quire", "b": "S-116", "o": "R/F", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Chad Parsley", "b": "S-141", "o": "S/M", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Alena Griffin", "b": "S-150", "o": "R/F", "f": "PIKE", "g": "C Company (3rd)"}];
+  const BUILT_IN_SUPERVISORS = [{"n": "Chief Geoffrey Stobart", "b": "", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Major Andrew Eing", "b": "M-2", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Captain Vincent Brammer", "b": "C-4", "o": "S/S", "f": "JAK", "g": "Administration"}, {"n": "Captain Fran Taylor", "b": "C-14", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Lt. Matthew Stice", "b": "L-48", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Sgt. Ronald Rhoads", "b": "S-77", "o": "F/S", "f": "JAK", "g": "Professional Services"}, {"n": "Sgt. Jennilee Muncy", "b": "S-92", "o": "S/S", "f": "JAK", "g": "Professional Services"}, {"n": "Lt. Andrew Hutchings", "b": "L-5", "o": "S/S", "f": "JAK", "g": "Classifications"}, {"n": "Sgt. Lewis Schrader", "b": "S-38", "o": "S/S", "f": "JAK", "g": "Classifications"}, {"n": "Sgt. Debra Thompson", "b": "S-88", "o": "R/F", "f": "JAK", "g": "Classifications"}, {"n": "Lt. Amber Reed", "b": "L-21", "o": "F/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Shannon Clyburn", "b": "S-75", "o": "S/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Matthew Kish", "b": "S-98", "o": "F/S", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Roy Lyons", "b": "S-16", "o": "R/F", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. Ryan Osborn", "b": "S-91", "o": "M/T", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. James Stratton", "b": "S-36", "o": "W/R", "f": "JAK", "g": "A Company (1st)"}, {"n": "Sgt. John Young", "b": "S-93", "o": "S/M", "f": "JAK", "g": "A Company (1st)"}, {"n": "Lt. Dustin Little", "b": "S-61", "o": "S/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Steven Hulet", "b": "S-125", "o": "R/F", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Amanda McNally", "b": "S-117", "o": "F/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Jonathan Moore", "b": "S-68", "o": "W/R", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Cory Oakley", "b": "S-111", "o": "S/S", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. Jonathan Shoopman", "b": "S-118", "o": "S/M", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Sgt. James Swaim", "b": "S-141", "o": "T/W", "f": "JAK", "g": "B Company (2nd)"}, {"n": "Lt. Joseph Wiley", "b": "L-56", "o": "F/S", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Ben Damschroder", "b": "S-148", "o": "T/W", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. James Groves", "b": "S-107", "o": "S/M", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Christopher Gyke", "b": "S-100", "o": "R/F", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Nikki Hopson", "b": "S-119", "o": "W/R", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. David Knight", "b": "S-59", "o": "S/S", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Sgt. Thomas Williams", "b": "S-154", "o": "R/F", "f": "JAK", "g": "C Company (3rd)"}, {"n": "Major Carl Trowbridge", "b": "M-10", "o": "S/S", "f": "PIKE", "g": "Administration"}, {"n": "Captain Griffin Bluestone", "b": "C-17", "o": "S/S", "f": "PIKE", "g": "Administration"}, {"n": "Lt. Tony Hopson", "b": "L-26", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Wayne Ferrell", "b": "S-89", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Charlie Frizzell", "b": "S-109", "o": "S/S", "f": "PIKE", "g": "Professional Services"}, {"n": "Sgt. Joe Frazier", "b": "S-3", "o": "S/S", "f": "PIKE", "g": "Classifications"}, {"n": "Sgt. Jason Badertscher", "b": "S-102", "o": "W/R", "f": "PIKE", "g": "Classifications"}, {"n": "Lt. Charles Vanvlack", "b": "L-25", "o": "S/S", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Matthew Andrews", "b": "S-49", "o": "F/S", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Richard Brown", "b": "S-95", "o": "S/M", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Patrick Cremeans", "b": "S-85", "o": "R/F", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Shawn Gilliam", "b": "S-136", "o": "M/T", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Sgt. Mark Montrose", "b": "S-22", "o": "T/W", "f": "PIKE", "g": "A Company (1st)"}, {"n": "Lt. Jill Brady", "b": "L-35", "o": "F/S", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Skyler Gist", "b": "S-113", "o": "S/M", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Andrew Massie", "b": "S-129", "o": "R/F", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Damien Neely", "b": "S-64", "o": "S/S", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Jordan Riley", "b": "S-132", "o": "W/R", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Sgt. Heather Riley", "b": "S-144", "o": "T/W", "f": "PIKE", "g": "B Company (2nd)"}, {"n": "Lt. Stan Moran", "b": "L-59", "o": "F/S", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Zackaryah Lewis", "b": "S-139", "o": "W/R", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Troy Meek", "b": "S-135", "o": "S/S", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Corbin Quire", "b": "S-116", "o": "R/F", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Chad Parsley", "b": "S-141", "o": "S/M", "f": "PIKE", "g": "C Company (3rd)"}, {"n": "Sgt. Alena Griffin", "b": "S-150", "o": "R/F", "f": "PIKE", "g": "C Company (3rd)"}];
+
+  // The shipped list is where a post starts, not where it stays: supervisors move companies,
+  // get promoted onto it and step down off it, and none of that used to be possible without
+  // editing the file. Edits live in localStorage, so they ride the handoff and the backups with
+  // everything else -- and the built-in list stays untouched underneath, so RESET always works.
+  const SUP_COMPANIES = ['A Company (1st)', 'B Company (2nd)', 'C Company (3rd)',
+                         'Administration', 'Professional Services', 'Classifications'];
+  const SUP_FACILITIES = ['JAK', 'PIKE'];
+  let SUPERVISORS = BUILT_IN_SUPERVISORS.slice();
+
+  function loadSupervisors() {
+    const saved = storageGet('jail_supervisors');
+    if (!saved) { SUPERVISORS = BUILT_IN_SUPERVISORS.slice(); return; }
+    try {
+      const parsed = JSON.parse(saved);
+      // A damaged or empty file must not leave a post with no supervisors to tick.
+      SUPERVISORS = (Array.isArray(parsed) && parsed.length && parsed.every(s => s && s.n))
+        ? parsed : BUILT_IN_SUPERVISORS.slice();
+    } catch (e) { SUPERVISORS = BUILT_IN_SUPERVISORS.slice(); }
+  }
+  function saveSupervisors() { storageSet('jail_supervisors', JSON.stringify(SUPERVISORS)); }
+  const supLabel = (s) => s.n + (s.b ? ' ' + s.b : '');
+  const supPersonKey = (s) => supLabel(s).toLowerCase();
+
+  window.openSupEditor = function() {
+    document.getElementById('supFilter').value = '';
+    renderSupEditor();
+    document.getElementById('supEditOverlay').classList.add('open');
+  };
+  window.closeSupEditor = function() {
+    document.getElementById('supEditOverlay').classList.remove('open');
+    // Whatever is open behind it is showing the old list.
+    const soSups = document.getElementById('soSups');
+    if (soSups && document.getElementById('shiftOpenOverlay').classList.contains('open')) {
+      const ticked = shiftSupsPicked();
+      soSups.innerHTML = shiftSupChecks(ticked);
+    }
+  };
+
+  window.renderSupEditor = function() {
+    const list = document.getElementById('supEditList');
+    if (!list) return;
+    const q = (document.getElementById('supFilter').value || '').trim().toLowerCase();
+    const shown = SUPERVISORS
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => !q || supLabel(s).toLowerCase().includes(q) || (s.g || '').toLowerCase().includes(q))
+      .sort((a, b) => (a.s.f === b.s.f ? 0 : a.s.f === 'JAK' ? -1 : 1) ||
+                      String(a.s.g).localeCompare(String(b.s.g)) || a.s.n.localeCompare(b.s.n));
+    if (!shown.length) {
+      setListHTML(list, '<div class="log-empty" style="text-align:center;">Nobody matches that.</div>');
+      return;
+    }
+    let lastGroup = null, html = '';
+    shown.forEach(({ s, i }) => {
+      const group = s.f + ' · ' + s.g;
+      if (group !== lastGroup) {
+        html += `<div style="font-size:9px; color:var(--muted); letter-spacing:.06em; margin:8px 0 2px;">${escapeHTML(group.toUpperCase())}</div>`;
+        lastGroup = group;
+      }
+      html += `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text" style="margin-bottom:4px;">${escapeHTML(supLabel(s))}</div>
+          <div class="sub-text">${escapeHTML(s.o ? 'off ' + s.o : 'off days not set')}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="moveSupervisor(${i})">MOVE</button>
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="editSupervisor(${i})">EDIT</button>
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="removeSupervisor(${i})">OFF LIST</button>
+        </div>
+      </div>`;
+    });
+    setListHTML(list, html);
+  };
+
+  // The common one, and the reason this exists: a sergeant moves from B Company to C.
+  window.moveSupervisor = async function(i) {
+    const s = SUPERVISORS[i];
+    if (!s) return;
+    const co = await appSelect(`Which company is ${supLabel(s)} on now?`,
+      SUP_COMPANIES.map(c => ({ value: c, label: c + (c === s.g ? '  (now)' : '') })), 'Move Supervisor');
+    if (!co) return;
+    let fac = s.f;
+    if (await appConfirm(`Is ${supLabel(s)} still at ${s.f}?`, 'Facility', false,
+                         `Yes, still ${s.f}`, `No, moved to ${s.f === 'JAK' ? 'PIKE' : 'JAK'}`)) {
+      fac = s.f;
+    } else {
+      fac = s.f === 'JAK' ? 'PIKE' : 'JAK';
+    }
+    if (co === s.g && fac === s.f) return;
+    const wasG = s.g, wasF = s.f;
+    s.g = co; s.f = fac;
+    saveSupervisors();
+    renderSupEditor();
+    log.push({ type: 'event', time: new Date(),
+      text: `SUPERVISOR LIST: ${supLabel(s)} moved from ${wasF} ${wasG} to ${fac} ${co}` });
+    renderLog(); saveState();
+  };
+
+  window.editSupervisor = async function(i) {
+    const s = SUPERVISORS[i];
+    if (!s) return;
+    const n = await appPrompt('Name and rank:', s.n, 'Edit Supervisor');
+    if (n === null || !String(n).trim()) return;
+    const b = await appPrompt('Badge (leave blank if you do not know it):', s.b || '', 'Edit Supervisor');
+    if (b === null) return;
+    const o = await appPrompt('Days off, as they are written on the board (e.g. F/S):', s.o || '', 'Edit Supervisor');
+    if (o === null) return;
+    const was = supLabel(s);
+    s.n = String(n).trim(); s.b = String(b).trim(); s.o = String(o).trim().toUpperCase();
+    saveSupervisors();
+    renderSupEditor();
+    if (was !== supLabel(s)) {
+      log.push({ type: 'event', time: new Date(),
+        text: `SUPERVISOR LIST: ${was} changed to ${supLabel(s)}` });
+      renderLog(); saveState();
+    }
+  };
+
+  window.removeSupervisor = async function(i) {
+    const s = SUPERVISORS[i];
+    if (!s) return;
+    if (!await appConfirm(
+        `Take ${supLabel(s)} off the supervisor list?\n\n` +
+        `Anything already logged with their name on it is not touched.`,
+        'Off the List', true, 'Take them off', 'Leave them on')) return;
+    SUPERVISORS.splice(i, 1);
+    saveSupervisors();
+    renderSupEditor();
+    log.push({ type: 'event', time: new Date(),
+      text: `SUPERVISOR LIST: ${supLabel(s)} taken off the list` });
+    renderLog(); saveState();
+  };
+
+  window.addSupervisor = async function() {
+    const n = await appPrompt('Name and rank, the way it goes in the book:', '', 'New Supervisor');
+    if (n === null || !String(n).trim()) return;
+    const b = await appPrompt('Badge (leave blank if you do not know it):', '', 'New Supervisor');
+    if (b === null) return;
+    const fac = await appSelect('Which facility?',
+      SUP_FACILITIES.map(f => ({ value: f, label: f })), 'New Supervisor');
+    if (!fac) return;
+    const co = await appSelect('Which company?',
+      SUP_COMPANIES.map(c => ({ value: c, label: c })), 'New Supervisor');
+    if (!co) return;
+    const o = await appPrompt('Days off, as they are written on the board (e.g. F/S):', '', 'New Supervisor');
+    if (o === null) return;
+
+    const entry = { n: String(n).trim(), b: String(b).trim(), o: String(o).trim().toUpperCase(),
+                    f: fac, g: co };
+    // Somebody already on under a different company is a move, not a second person on the board.
+    const dup = SUPERVISORS.findIndex(x => supPersonKey(x) === supPersonKey(entry));
+    if (dup > -1) {
+      await appAlert(`${supLabel(entry)} is already on the list, under ${SUPERVISORS[dup].f} ` +
+                     `${SUPERVISORS[dup].g}.\n\nUse MOVE on their row to change it.`);
+      return;
+    }
+    SUPERVISORS.push(entry);
+    saveSupervisors();
+    document.getElementById('supFilter').value = '';
+    renderSupEditor();
+    log.push({ type: 'event', time: new Date(),
+      text: `SUPERVISOR LIST: ${supLabel(entry)} added to ${fac} ${co}` });
+    renderLog(); saveState();
+  };
+
+  window.resetSupervisors = async function() {
+    if (!await appConfirm(
+        'Put the supervisor list back to the one the app shipped with?\n\n' +
+        'Every move, addition and removal made on this computer is undone.',
+        'Reset Supervisor List', true, 'Put it back', 'Keep my changes')) return;
+    SUPERVISORS = BUILT_IN_SUPERVISORS.slice();
+    saveSupervisors();
+    renderSupEditor();
+    log.push({ type: 'event', time: new Date(), text: 'SUPERVISOR LIST: reset to the built-in list' });
+    renderLog(); saveState();
+  };
 
   function supervisorOptions() {
     const shiftCo = { 1: 'A Company (1st)', 2: 'B Company (2nd)', 3: 'C Company (3rd)' }[currentShiftColumn()];
@@ -12021,6 +12219,7 @@
     loadOfflineCells();
     loadViapath();
     loadArchibus();
+    loadSupervisors();
     loadKnownInmates();
     loadRosterData();
     loadRecData();

@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { serve, makeT, Failure } = require('./lib');
+const { serve, makeT, Failure, withApp } = require('./lib');
 
 const SPEC_DIR = path.join(__dirname, 'specs');
 
@@ -38,6 +38,32 @@ const withTimeout = (p, label) => {
   if (!specs.length) { console.error('No specs matched.'); process.exit(1); }
 
   const { server, base } = await serve();
+
+  // Preflight. A reference error at the top of the file takes the whole app down, and every
+  // spec then fails for the same reason -- eight minutes of red to say one thing. This is that
+  // one thing, in two seconds, before anything else runs. (Learned the hard way: a helper named
+  // supKey collided with an existing supKey and the suite reported 0/32 with no diagnosis.)
+  try {
+    const boot = await withApp(base, {}, async (page, pageErrors) => ({
+      errors: pageErrors.slice(),
+      alive: await page.evaluate(() => typeof tick === 'function' && typeof saveState === 'function'),
+    }));
+    if (boot.errors.length || !boot.alive) {
+      console.log('FAIL  the app does not load');
+      (boot.errors.length ? boot.errors : ['no error thrown, but the app never finished starting'])
+        .slice(0, 3).forEach((e) => console.log(`        - ${e}`));
+      console.log('');
+      console.log('Nothing else was run: with the page broken every spec fails for this reason.');
+      server.close();
+      process.exit(1);
+    }
+  } catch (e) {
+    console.log('FAIL  the app does not load');
+    console.log(`        - ${e && e.message ? e.message : e}`);
+    server.close();
+    process.exit(1);
+  }
+
   let failed = 0, softFailed = 0, checks = 0;
   const started = Date.now();
 
