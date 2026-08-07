@@ -996,7 +996,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.148 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.149 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1093,6 +1093,20 @@
           <span id="alarmVolumeDisplay" style="font-size:11px; color:var(--muted); min-width:32px; text-align:right;">100%</span>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Only when what came back looks interrupted: a round left running, or a countdown from
+       hours ago. Both put something false on the screen -- an eight-hour "ACTIVE FLOOR ROUND",
+       or a clock glowing overdue for a round that was due before the app was even closed --
+       and neither is fixed by the deputy staring at it. Everything else about a reopen is
+       silent on purpose: the app resuming a shift correctly is not news. -->
+  <div class="log-empty full-span" id="recoveryBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
+    <div id="recoveryText"></div>
+    <div id="recoverySummary" style="font-weight:400; opacity:0.85; margin-top:3px;"></div>
+    <div style="margin-top:7px;">
+      <button class="quick-btn" id="recoveryFixBtn" onclick="recoveryFix()" style="width:auto; padding:6px 12px; background:var(--info-dim); color:var(--info); border-color:var(--info);"></button>
+      <button class="quick-btn" id="recoveryKeepBtn" onclick="recoveryKeep()" style="width:auto; padding:6px 12px; margin-left:6px;"></button>
     </div>
   </div>
 
@@ -1242,7 +1256,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.148</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.149</div>
 
 </div>
 
@@ -10630,6 +10644,138 @@
       : `~${roundsLeft} round${roundsLeft === 1 ? '' : 's'} left in shift (est., ${intervalMinutes}-min pace)`;
   }
 
+  // ---- What came back, when what came back looks wrong ------------------------------------
+  // The app resuming a shift correctly is not news, and a screen that appears on every open
+  // gets pressed through without reading. So this appears for two states only, both of which
+  // put something false on screen that the deputy cannot fix by looking at it:
+  //
+  //   a round still running after longer than a round takes -- "ACTIVE FLOOR ROUND 8h 14m"
+  //   a countdown from hours ago -- a clock glowing overdue for a round due before it closed
+  //
+  // There is deliberately no START FRESH on it. That button wipes a shift, it already sits
+  // behind two confirmations, and the last place it belongs is beside the one somebody presses
+  // every morning without looking.
+  const STALE_ROUND_MINS = () => Math.max(intervalMinutes || 52, 45);
+  const STALE_TIMER_MS = 4 * 60 * 60 * 1000;
+
+  function interruptedState() {
+    if (isOnRound && roundStartTime) {
+      const mins = Math.floor((Date.now() - roundStartTime.getTime()) / 60000);
+      if (mins > STALE_ROUND_MINS()) return { kind: 'round', mins, at: roundStartTime.getTime() };
+      return null;
+    }
+    if (!isOnRound && deadline && Date.now() - deadline > STALE_TIMER_MS) {
+      return { kind: 'timer', mins: Math.floor((Date.now() - deadline) / 60000), at: deadline };
+    }
+    return null;
+  }
+
+  // What is being held, so the bar answers "is my shift still here?" without anybody having
+  // to go and count. Only the things that are actually there get a mention.
+  function recoveredSummary() {
+    const bits = [];
+    if (currentRoster.length) bits.push(`${currentRoster.length} on the roster`);
+    const away = activeEscorts.length;
+    if (away) bits.push(`${away} out of the unit`);
+    if (activeRec.length) bits.push(`${activeRec.length} out for rec`);
+    if (activeSharps.length) bits.push(`${activeSharps.length} razor/clipper${activeSharps.length === 1 ? '' : 's'} out`);
+    const locks = Object.keys(lockdowns).length;
+    if (locks) bits.push(`${locks} locked down`);
+    if (asks.length) bits.push(`${asks.length} request${asks.length === 1 ? '' : 's'} waiting`);
+    const events = log.filter(e => e.type === 'event').length;
+    if (events) bits.push(`${events} line${events === 1 ? '' : 's'} in the shift log`);
+    return bits.length ? 'All still here: ' + bits.join(' · ') + '.' : 'Nothing else was in the app.';
+  }
+
+  const fmtDayTime = (ms) => {
+    const d = new Date(ms);
+    const today = midnightOf(ms) === midnightOf(Date.now());
+    return (today ? '' : d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }) + ' ')
+      + fmtTime(d);
+  };
+  const spanText = (mins) => mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+
+  let recoveryShown = null;
+  function renderRecoveryBar() {
+    const bar = document.getElementById('recoveryBar');
+    if (!bar) return;
+    const st = interruptedState();
+    // Answered once for this particular state -- reloading the page does not ask again about
+    // the same round.
+    if (!st || storageGet('jail_recovery_ack') === String(st.at)) {
+      bar.style.display = 'none'; recoveryShown = null; return;
+    }
+    recoveryShown = st;
+    const fix = document.getElementById('recoveryFixBtn');
+    const keep = document.getElementById('recoveryKeepBtn');
+    if (st.kind === 'round') {
+      document.getElementById('recoveryText').textContent =
+        `⏱ This app was left mid-round. The round has been open since ${fmtDayTime(st.at)} `
+        + `— ${spanText(st.mins)}, which is longer than a round takes.`;
+      fix.textContent = 'Write it up';
+      keep.textContent = "It's still running";
+    } else {
+      document.getElementById('recoveryText').textContent =
+        `⏱ The countdown came back from an earlier shift. A round was due at `
+        + `${fmtDayTime(st.at)} — ${spanText(st.mins)} ago — so the clock is showing overdue for `
+        + `a round that was due before this app was opened.`;
+      fix.textContent = 'Stand the timer down';
+      keep.textContent = 'Keep counting';
+    }
+    document.getElementById('recoverySummary').textContent = recoveredSummary();
+    bar.style.display = 'block';
+  }
+
+  function ackRecovery() {
+    if (recoveryShown) storageSet('jail_recovery_ack', String(recoveryShown.at));
+    renderRecoveryBar();
+  }
+
+  window.recoveryFix = async function() {
+    const st = recoveryShown;
+    if (!st) return;
+    if (st.kind === 'round') {
+      // Straight into the manual entry with the real start time already in it. The finish
+      // time is the one thing the app cannot know, and it is the deputy's to say.
+      ackRecovery();
+      const start = new Date(st.at);
+      document.getElementById('manualStartTimeInput').value =
+        String(start.getHours()).padStart(2, '0') + ':' + String(start.getMinutes()).padStart(2, '0');
+      document.getElementById('manualReasonInput').value = 'App closed mid-round';
+      manualEntryForm.style.display = 'flex';
+      document.getElementById('manualTimeInput').focus();
+      await appAlert('The round is in the box below with its real start time.\n\n'
+        + 'Put in the time you actually got back to the desk and press LOG THIS ROUND. '
+        + 'If you never finished it, say so in the reason line.');
+      return;
+    }
+    // Stand the timer down: the countdown stops claiming a round is overdue. Nothing else is
+    // touched -- roster, log, sheets and trackers all stay exactly as they came back.
+    const wasDue = deadline;
+    isOnRound = false;
+    deadline = null;
+    heldOverShiftMs = null;
+    log.push({ type: 'event', time: new Date(),
+      text: `TIMER STOOD DOWN ON REOPEN -- countdown was left overdue from ${fmtDayTime(wasDue)}; `
+          + `roster, log and sheets kept` });
+    ackRecovery();
+    renderLog(); saveState(); tick();
+    await appAlert('Timer stood down. Nothing else was touched.\n\n'
+      + 'Press the big button when you start your first round and the countdown begins again.');
+  };
+
+  window.recoveryKeep = function() {
+    const st = recoveryShown;
+    if (st) {
+      log.push({ type: 'event', time: new Date(),
+        text: st.kind === 'round'
+          ? `ROUND CONFIRMED STILL RUNNING ON REOPEN -- open since ${fmtDayTime(st.at)}`
+          : `COUNTDOWN KEPT ON REOPEN -- round due ${fmtDayTime(st.at)} still stands` });
+      renderLog(); saveState();
+    }
+    ackRecovery();
+  };
+
   // The one thing this must never do is read as "the post is finished". It says whose turn
   // the next round is, and how long is left on it.
   function updateHeldNote() {
@@ -11017,6 +11163,8 @@
 
     tick();
     if (isOnRound || deadline) startTicker();
+    // After everything is loaded, so the summary can say what is actually being held.
+    renderRecoveryBar();
 
     masterBtn.disabled = false;
 
