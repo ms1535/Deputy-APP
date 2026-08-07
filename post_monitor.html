@@ -996,7 +996,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.149 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.150 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1256,7 +1256,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.149</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.150</div>
 
 </div>
 
@@ -10696,13 +10696,23 @@
   const spanText = (mins) => mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
 
   let recoveryShown = null;
+  // Two different things, kept apart on purpose. `answered` is written down and survives a
+  // reload -- somebody said "it's still running" or stood the timer down, and that stands.
+  // `hidden` only lasts this session: the bar has been acted on but the action isn't finished,
+  // so it gets out of the way without pretending the job is done. Marking something done
+  // before it is done is the exact fault that let an end-of-shift backup record itself as
+  // saved with nothing on the disk.
+  let recoveryHiddenThisSession = null;
+  let recoveryAwaitingWriteUp = null;
+
   function renderRecoveryBar() {
     const bar = document.getElementById('recoveryBar');
     if (!bar) return;
     const st = interruptedState();
     // Answered once for this particular state -- reloading the page does not ask again about
     // the same round.
-    if (!st || storageGet('jail_recovery_ack') === String(st.at)) {
+    if (!st || storageGet('jail_recovery_ack') === String(st.at)
+            || recoveryHiddenThisSession === String(st.at)) {
       bar.style.display = 'none'; recoveryShown = null; return;
     }
     recoveryShown = st;
@@ -10737,7 +10747,13 @@
     if (st.kind === 'round') {
       // Straight into the manual entry with the real start time already in it. The finish
       // time is the one thing the app cannot know, and it is the deputy's to say.
-      ackRecovery();
+      //
+      // Hidden for this session only -- NOT written down as answered. Opening the box is not
+      // writing the round up: get called away between the two and the round is still open,
+      // and the app has to still say so the next time it is opened.
+      recoveryHiddenThisSession = String(st.at);
+      recoveryAwaitingWriteUp = String(st.at);
+      renderRecoveryBar();
       const start = new Date(st.at);
       document.getElementById('manualStartTimeInput').value =
         String(start.getHours()).padStart(2, '0') + ':' + String(start.getMinutes()).padStart(2, '0');
@@ -10971,6 +10987,12 @@
   document.getElementById('manualEntryToggle').addEventListener('click', () => {
     const opening = manualEntryForm.style.display === 'none';
     manualEntryForm.style.display = opening ? 'grid' : 'none';
+    // Shutting the box on a round that was never written up puts the bar back where it was.
+    if (!opening && recoveryAwaitingWriteUp) {
+      recoveryHiddenThisSession = null;
+      recoveryAwaitingWriteUp = null;
+      renderRecoveryBar();
+    }
     if (opening) {
       const now = new Date();
       const past = new Date(now.getTime() - (15 * 60000));
@@ -11086,6 +11108,13 @@
       lastRoundCompleteTime = manualEndTime;
       roundStartTime = manualStartTime;
       deadline = calculateSmartDeadline(manualEndTime);
+    }
+
+    // The round is on the log now, so an interrupted-shift bar that was waiting on this one
+    // is finally answered -- and only now.
+    if (recoveryAwaitingWriteUp) {
+      storageSet('jail_recovery_ack', recoveryAwaitingWriteUp);
+      recoveryAwaitingWriteUp = null;
     }
 
     document.getElementById('manualStartTimeInput').value = '';

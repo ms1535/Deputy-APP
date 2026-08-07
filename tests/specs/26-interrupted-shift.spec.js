@@ -100,9 +100,50 @@ exports.run = async (base, t) => {
     t.soft(/App closed mid-round/.test(wrote.reason), 'and a reason nobody has to think up', wrote.reason);
     t.soft(/time you actually got back to the desk/.test(wrote.said),
       'and it says what the app cannot know: when the round ended', wrote.said);
-    t.soft((await bar(page)).shown === false, 'the bar stands down once it is answered');
+    t.soft((await bar(page)).shown === false, 'and the bar gets out of the way');
+
+    // But opening the box is not writing the round up. Nothing is recorded as answered until
+    // the round is actually logged -- otherwise a deputy called away between the two comes
+    // back to an app that has quietly stopped mentioning an open round.
+    t.soft(await page.evaluate(() => localStorage.getItem('jail_recovery_ack')) === null,
+      'nothing is written down as answered just for opening the box');
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => typeof renderRecoveryBar === 'function');
+    await page.waitForTimeout(400);
+    t.soft((await bar(page)).shown, 'so reopening the app asks again');
+
+    // Logging the round is what settles it.
+    const settled = await page.evaluate(async () => {
+      appAlert = async () => {}; appConfirm = async () => true;
+      await recoveryFix();
+      document.getElementById('manualTimeInput').value = '23:59';
+      await submitManualRound();
+      return {
+        ack: localStorage.getItem('jail_recovery_ack'),
+        rounds: log.filter((e) => e.type === 'complete').length,
+      };
+    });
+    t.soft(settled.rounds === 1, 'the round goes on the log', String(settled.rounds));
+    t.soft(settled.ack !== null, 'and only then is it recorded as answered', String(settled.ack));
+
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => typeof renderRecoveryBar === 'function');
+    await page.waitForTimeout(400);
+    t.soft((await bar(page)).shown === false, 'and it stops asking');
 
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // Shutting the box without logging anything puts the bar back where it was, in the same
+  // session -- no reload needed to be reminded of a round nobody wrote up.
+  await withApp(base, {
+    init: seeded(STATE({ isOnRound: true, roundStartTime: new Date(Date.now() - 5 * 3600000).toISOString() })),
+  }, async (page) => {
+    await page.evaluate(async () => { appAlert = async () => {}; await recoveryFix(); });
+    t.soft((await bar(page)).shown === false, 'out of the way while the box is open');
+    await page.click('#manualEntryToggle');
+    await page.waitForTimeout(200);
+    t.soft((await bar(page)).shown, 'and back the moment the box is shut with nothing logged');
   });
 
   // Saying it is still running is a real answer, and goes on the log as one.
