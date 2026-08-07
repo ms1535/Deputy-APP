@@ -930,6 +930,18 @@
   </div>
 
   <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('archibusContent', 'archibusArrow')">
+      <span>🔧 Maintenance / Archibus <span id="archibusCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE OPEN ]</span></span>
+      <span id="archibusArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="archibusContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">County work orders raised from this post, and how long they have been open. A cell taken out of service also shows in the Cell Tracker; this is the work order itself, including the ones that are not about a cell at all.</div>
+      <div class="list-container" id="archibusList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="handleArchibusClick()">🔧 Log an Archibus Work Order</button>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('dirContent', 'dirArrow')">
       <span>📞 Post Extensions Directory</span>
       <span id="dirArrow">▶</span>
@@ -1009,7 +1021,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.157 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.158 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1270,7 +1282,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.157</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.158</div>
 
 </div>
 
@@ -1926,8 +1938,16 @@
   // covered automatically -- the old fixed list had silently stopped capturing the movement
   // sheet, rec data, tag memory and intercom directory.
   const APP_KEY_PREFIXES = ['jail_', 'jak_'];
+
+  // Two keys identify THIS machine rather than describing the shift, and carrying them would
+  // do real harm. The instance id is how the post lease tells one app from another: restore a
+  // backup taken on the post computer onto a second machine and both would answer to the same
+  // id, so the second could claim a post the first is actively holding. The live-copy register
+  // is the same mistake one layer down. Neither is shift data; both stay where they are made.
+  const MACHINE_ONLY_KEYS = ['jail_instance_id', 'jail_live_copies'];
   function appStorageKeys() {
-    return Object.keys(localStorage).filter(k => APP_KEY_PREFIXES.some(p => k.startsWith(p)));
+    return Object.keys(localStorage).filter(k =>
+      APP_KEY_PREFIXES.some(p => k.startsWith(p)) && MACHINE_ONLY_KEYS.indexOf(k) === -1);
   }
 
   // Restoring wipes this machine's storage and then writes the file's. If the file turns out
@@ -2000,7 +2020,13 @@
     };
 
     wipe();
-    const failed = writeAll(entries.concat(Object.entries(extras || {})));
+    // Only the incoming file is filtered. A backup written by an older build still carries this
+    // machine's identity, and letting it in would clone that identity onto a second computer --
+    // two apps answering to one instance id, either free to claim a post the other is holding.
+    // `extras` is the opposite case: it is what the app deliberately puts back, which is how
+    // the identity survives a restore at all, so it goes in untouched.
+    const fromFile = entries.filter(([k]) => MACHINE_ONLY_KEYS.indexOf(k) === -1);
+    const failed = writeAll(fromFile.concat(Object.entries(extras || {})));
     if (!failed) {
       if (storageFull) { storageFull = false; updateStorageAlert(); }
       return null;
@@ -3181,6 +3207,9 @@
       viapathIssues.forEach(v => carrying.push(
         `${viapathLabel(v)} is out ${viapathOutFor(v.atMs)} -- with Viapath` +
         (v.ticket ? ` (ticket ${v.ticket})` : '')));
+      archibusJobs.forEach(j => carrying.push(
+        `${archibusLabel(j)} -- Archibus ${j.wo}, open ${viapathOutFor(j.atMs)}` +
+        (j.note ? ` (${j.note})` : '')));
 
       if (fix.length) {
         const ok = await appConfirm(
@@ -3483,6 +3512,7 @@
       if (contentId === 'recContent') renderRecTracker();
       if (contentId === 'cellTrackerContent') renderOfflineCells();
       if (contentId === 'viapathContent') renderViapath();
+      if (contentId === 'archibusContent') renderArchibus();
       if (contentId === 'supplyContent') renderSupply();
       if (contentId === 'violationContent') renderViolationPanel();
     }
@@ -4090,6 +4120,112 @@
           <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="viapathTicket(${v.id})">TICKET #</button>
           <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="viapathChase(${v.id})">CHASE</button>
           <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="viapathFixed(${v.id})">FIXED</button>
+        </div>
+      </div>`;
+    }).join('');
+    setListHTML(list, html);
+  }
+
+  // ==========================================
+  // 5c. ARCHIBUS WORK ORDERS
+  // ==========================================
+  // A work order used to get one line in the log and then vanish. That is fine for a cell taken
+  // out of service -- the Cell Tracker carries that, and it comes off the count so nobody can
+  // miss it -- but most work orders are not a cell. A dryer, a dayroom light, a door that will
+  // not latch, a shower running cold. Those got logged once by the deputy who raised them and
+  // were then invisible to the next three shifts, who had no way of knowing whether anything
+  // had been reported at all. Same failure as the dead phone, same answer: it stays on a list
+  // until somebody says it is done.
+  let archibusJobs = [];
+  function loadArchibus() {
+    const saved = storageGet('jail_archibus');
+    if (saved) { try { archibusJobs = JSON.parse(saved) || []; } catch (e) { archibusJobs = []; } }
+  }
+  function saveArchibus() { storageSet('jail_archibus', JSON.stringify(archibusJobs)); }
+
+  // Anything open longer than this has stopped being a note and started being something to
+  // ask about. Longer than the Viapath one: county maintenance is not a vendor with a contract.
+  const ARCHIBUS_OLD_HRS = 72;
+
+  function archibusLabel(j) {
+    const where = j.cell ? `Cell ${j.cell}` : (j.place || 'Unit');
+    return `${where} -- ${j.what || 'work order'}`;
+  }
+  const archibusNames = (list) => list.map(archibusLabel).join(', ');
+
+  window.archibusNote = async function(id) {
+    const j = archibusJobs.find(x => x.id === id);
+    if (!j) return;
+    const note = await appPrompt(
+      `Anything to add about ${archibusLabel(j)}?\n\n` +
+      `Whatever a deputy coming on would want to know -- "maintenance looked at it Tuesday", ` +
+      `"parts on order".`, j.note || '', 'Work Order Note');
+    if (note === null) return;
+    j.note = String(note).trim();
+    saveArchibus();
+    renderArchibus();
+    if (j.note) {
+      log.push({ type: 'event', time: new Date(),
+        text: `ARCHIBUS WORK ORDER UPDATE (${j.wo}): ${archibusLabel(j)} -- ${j.note}` });
+      renderLog(); saveState();
+    }
+  };
+
+  window.archibusDone = async function(id) {
+    const j = archibusJobs.find(x => x.id === id);
+    if (!j) return;
+    if (!await appConfirm(
+        `Has the work on ${archibusLabel(j)} been done?\n\n` +
+        `Work order ${j.wo} -- open ${viapathOutFor(j.atMs)}.`,
+        'Work Order Done', false, 'Yes, take it off the list', 'Not yet')) return;
+    archibusJobs = archibusJobs.filter(x => x.id !== id);
+    saveArchibus();
+    log.push({ type: 'event', time: new Date(),
+      text: `ARCHIBUS WORK ORDER COMPLETED (${j.wo}): ${archibusLabel(j)} -- was open ${viapathOutFor(j.atMs)}` });
+    renderArchibus();
+    renderLog(); saveState();
+
+    // The cell tracker is a separate record and does not follow along by itself: a cell can be
+    // down for a reason this work order never covered. Offered, so the deputy decides.
+    if (j.cell) {
+      const closed = offlineCells.find(c => c.cell === j.cell && isClosedStatus(c.status));
+      if (closed && await appConfirm(
+          `Cell ${j.cell} is still down for maintenance in the Cell Tracker.\n\nPut it back in service?`,
+          'Cell Back Open', false, 'Put it back in service', 'Leave it down')) {
+        const idx = offlineCells.indexOf(closed);
+        await updateOfflineCellStatus(idx, 'EMPTY');
+      }
+    }
+  };
+
+  function renderArchibus() {
+    const list = document.getElementById('archibusList');
+    const count = document.getElementById('archibusCount');
+    if (!list) return;
+    if (count) {
+      count.textContent = archibusJobs.length ? `[ ${archibusJobs.length} OPEN ]` : '[ NONE OPEN ]';
+      count.style.color = archibusJobs.length ? 'var(--warn)' : 'var(--muted)';
+    }
+    if (!archibusJobs.length) {
+      setListHTML(list, '<div class="log-empty" style="text-align:center;">No work orders open from this post.</div>');
+      return;
+    }
+    const html = archibusJobs.map(j => {
+      const old = (Date.now() - j.atMs) >= ARCHIBUS_OLD_HRS * 3600000;
+      const detail = [
+        `WO ${j.wo}`,
+        `open ${viapathOutFor(j.atMs)}`,
+        j.note || '',
+      ].filter(Boolean).join(' -- ');
+      return `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text" style="margin-bottom:4px;">${escapeHTML(archibusLabel(j))}</div>
+          <div class="sub-text" style="color:${old ? 'var(--over)' : 'var(--warn)'};">${escapeHTML(detail)}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="archibusNote(${j.id})">NOTE</button>
+          <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="archibusDone(${j.id})">DONE</button>
         </div>
       </div>`;
     }).join('');
@@ -10547,6 +10683,15 @@
     if (!woNum || woNum.trim() === "") return;
     const wo = woNum.trim().toUpperCase();
 
+    // Already on the list: this is an update, not a second work order. Raising the same number
+    // twice is how a list stops being trusted.
+    const dup = archibusJobs.find(j => j.wo === wo);
+    if (dup) {
+      await appAlert(`Work order ${wo} is already on the list -- ${archibusLabel(dup)}, open ` +
+                     `${viapathOutFor(dup.atMs)}.\n\nUse NOTE on its row to add to it.`);
+      return;
+    }
+
     // A work order is often (not always) for a specific cell. When it is, tie the number to
     // that cell in the Cell Tracker so it carries through to the Floorboard export, and
     // offer to take the cell down if the fault makes it unusable.
@@ -10579,13 +10724,42 @@
       }
     }
 
+    // What it is actually for. A number on its own tells the next deputy nothing -- they get
+    // asked "did anyone report the dryer", not "is WO-40912 still open".
+    const whatRaw = await appPrompt(
+      `What is the work order for?\n\n` +
+      `A few words is enough -- "dryer not heating", "dayroom light out", "shower runs cold".`,
+      '', 'Archibus Work Order');
+    const what = whatRaw === null ? '' : String(whatRaw).trim();
+
+    // Not in a cell and not described: ask where, so the row means something on a handover.
+    let place = '';
+    if (!cell) {
+      const whereRaw = await appPrompt(
+        `Whereabouts? (leave blank if it is not one spot)\n\n` +
+        `"laundry", "dayroom", "sally port".`, '', 'Archibus Work Order');
+      place = whereRaw === null ? '' : String(whereRaw).trim().toUpperCase();
+    }
+
     const now = new Date();
     let finalLogTime = now;
     if (isOnRound && await appConfirm("Log this Archibus work order retroactively for the current active floor round?",
         'Confirm', false, 'Log it on the round', 'Log it at the time now')) {
       finalLogTime = roundStartTime;
     }
-    log.push({ type: 'event', text: `ARCHIBUS WORK ORDER SUBMITTED (${wo})${cellNote}`, time: finalLogTime });
+
+    // The work order stays on a list until somebody says the work is done. A cell taken out of
+    // service is carried by the Cell Tracker as well, and that is deliberate: the cell coming
+    // back is a different fact from the work being finished.
+    const job = { id: Date.now() + Math.random(), wo, what, cell, place,
+                  atMs: now.getTime(), by: (officerInput.value || '').trim(), note: '' };
+    archibusJobs.push(job);
+    saveArchibus();
+    renderArchibus();
+
+    log.push({ type: 'event',
+      text: `ARCHIBUS WORK ORDER SUBMITTED (${wo})${cellNote}` + (what ? ` -- ${what}` : ''),
+      time: finalLogTime });
     renderLog();
     saveState();
   }
@@ -11723,6 +11897,7 @@
     loadVisits();
     loadOfflineCells();
     loadViapath();
+    loadArchibus();
     loadKnownInmates();
     loadRosterData();
     loadRecData();
