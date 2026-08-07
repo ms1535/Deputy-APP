@@ -925,6 +925,7 @@
       <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Inmate phones and video visit screens belong to Viapath, not the county -- no Archibus work order, no cell coming off the count. This is what has been reported to them and how long it has been out.</div>
       <div class="list-container" id="viapathList"></div>
       <button class="quick-btn" style="margin-top:6px;" onclick="handleViapathClick()">☎️ Report a Phone or Video Screen Down</button>
+      <button class="quick-btn" id="viapathChaseAllBtn" style="margin-top:6px; display:none;" onclick="viapathChaseAll()">📧 One Follow-up Email Covering All Of Them</button>
     </div>
   </div>
 
@@ -1008,7 +1009,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.151 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.152 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1269,7 +1270,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.151</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.152</div>
 
 </div>
 
@@ -3613,25 +3614,53 @@
     return { cell: '', place: String(typed).trim().toUpperCase() };
   }
 
+  // Named, never counted: "3 items" tells whoever reads the log back nothing they can act on.
+  const viapathNames = (list) => list.map(viapathLabel).join(', ');
+
+  // What to call a pile of them in a subject line. All phones is worth saying out loud -- a
+  // vendor reading "3 inmate phones" learns something from it that "3 items" hides.
+  function viapathSubjectFor(list, unit) {
+    if (list.length === 1) return `${unit} ${viapathLabel(list[0])} out of service`;
+    const kinds = new Set(list.map(v => v.item));
+    const what = kinds.size === 1
+      ? `${viapathItemLabel(list[0].item).toLowerCase()}s`
+      : 'phones and video visit screens';
+    return `${unit} - ${list.length} ${what} out of service`;
+  }
+
   // Viapath is outside the building, so unlike the Slating emails this one carries a body:
   // there is no PDF going with it and no shared system to look the fault up in. Left unsigned
   // -- Outlook puts the deputy's own block underneath.
-  async function offerViapathEmail(v, chasing) {
+  //
+  // Takes a list, not one fault. Several dead phones are several repairs -- each keeps its own
+  // row, its own clock and its own ticket, because they come back one at a time -- but they are
+  // one visit. A tech sent out for cell 4B who is not told about 7A and 11C makes the trip
+  // three times, and two of those emails sit unread while a man waits to ring home.
+  async function offerViapathEmail(items, chasing) {
+    const list = Array.isArray(items) ? items.filter(Boolean) : [items].filter(Boolean);
+    if (!list.length) return false;
     const unit = (postInput.value || 'E5').trim();
-    const subject = `${chasing ? 'Follow-up: ' : ''}${unit} ${viapathLabel(v)} out of service`;
-    const body = [
-      `Franklin County Sheriff's Office - JAK`,
-      `Unit: ${unit}`,
-      `Location: ${v.cell ? 'Cell ' + v.cell : (v.place || 'Unit')}`,
-      `Equipment: ${viapathItemLabel(v.item)}`,
-      `Fault: ${v.fault || 'no detail given'}`,
-      `Reported: ${new Date(v.atMs).toLocaleString()}`,
-      v.ticket ? `Your ticket #: ${v.ticket}` : '',
-      '',
-      chasing
-        ? `Following up -- this has now been out of service for ${viapathOutFor(v.atMs)}. Please advise when it can be looked at.`
-        : `Please advise when this can be looked at.`,
-    ].filter((line, i, all) => line !== '' || (all[i - 1] !== '' && i !== all.length - 1)).join('\n');
+    const subject = `${chasing ? 'Follow-up: ' : ''}${viapathSubjectFor(list, unit)}`;
+
+    const one = (v, n) => [
+      `${n ? n + '. ' : ''}${v.cell ? 'Cell ' + v.cell : (v.place || 'Unit')} - ${viapathItemLabel(v.item)}`,
+      `${n ? '   ' : ''}Fault: ${v.fault || 'no detail given'}`,
+      `${n ? '   ' : ''}Reported: ${new Date(v.atMs).toLocaleString()} (out ${viapathOutFor(v.atMs)})`,
+      v.ticket ? `${n ? '   ' : ''}Your ticket #: ${v.ticket}` : '',
+    ].filter(Boolean).join('\n');
+
+    const head = [`Franklin County Sheriff's Office - JAK`, `Unit: ${unit}`];
+    const middle = list.length === 1
+      ? ['', one(list[0], 0)]
+      : ['', `${list.length} items are out of service:`, '', list.map((v, i) => one(v, i + 1)).join('\n\n')];
+    const tail = chasing
+      ? (list.length === 1
+          ? `Following up -- this has now been out of service for ${viapathOutFor(list[0].atMs)}. Please advise when it can be looked at.`
+          : `Following up on the above. Please advise when these can be looked at.`)
+      : (list.length === 1
+          ? `Please advise when this can be looked at.`
+          : `Please advise when these can be looked at. They are all in the same unit and could be done in one visit.`);
+    const body = head.concat(middle, ['', tail]).join('\n');
 
     if (!await appConfirm(
         `To: ${VIAPATH_EMAIL}\nCc: ${VIAPATH_EMAIL_2}\n\n${subject}\n\n${body}\n\nOpen an email to Viapath with this in it?`,
@@ -3641,7 +3670,7 @@
              `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     log.push({ type: 'event', time: new Date(),
-      text: `EMAIL TO VIAPATH STARTED: ${viapathLabel(v)}${chasing ? ' (follow-up)' : ''}` });
+      text: `EMAIL TO VIAPATH STARTED: ${viapathNames(list)}${chasing ? ' (follow-up)' : ''}` });
     renderLog(); saveState();
     return true;
   }
@@ -3699,7 +3728,32 @@
       ? visits.filter(vv => currentRoster.some(r => r.name === vv.name && r.cell === entry.cell)).length
       : 0;
 
-    const sent = await offerViapathEmail(entry, false);
+    // Anything else already waiting goes in the same message unless the deputy says otherwise.
+    // Offered rather than assumed: a fault reported ten minutes ago is worth adding, and one
+    // Viapath already have a date for might be better left alone -- the deputy knows which.
+    const waiting = viapathIssues.filter(v => v.id !== entry.id);
+    let sending = [entry];
+    if (waiting.length && await appConfirm(
+        `${waiting.length === 1 ? 'One other item is' : `${waiting.length} other items are`} ` +
+        `still out on this unit:\n\n` +
+        waiting.map(v => `  • ${viapathLabel(v)} -- out ${viapathOutFor(v.atMs)}` +
+                         (v.ticket ? ` (ticket ${v.ticket})` : '')).join('\n') +
+        `\n\nPut ${waiting.length === 1 ? 'it' : 'them'} in the same email? One message means one ` +
+        `visit -- a tech sent out for ${viapathLabel(entry)} alone would not know about the rest.`,
+        'One Email or Several', true)) {
+      sending = [entry].concat(waiting);
+    }
+
+    const sent = await offerViapathEmail(sending, false);
+    if (sent && sending.length > 1) {
+      // The extras have been chased, whatever the button that did it was called.
+      waiting.forEach(v => { v.chases = (v.chases || 0) + 1; v.lastChaseMs = Date.now(); });
+      saveViapath();
+      log.push({ type: 'event', time: new Date(),
+        text: `VIAPATH FOLLOW-UP SENT: ${viapathNames(waiting)} -- carried on the same email` });
+      renderViapath();
+      renderLog(); saveState();
+    }
     if (!sent || clash) {
       await appAlert(
         (sent ? '' : `${viapathLabel(entry)} is on the repair list. Nothing has been sent yet -- ` +
@@ -3707,6 +3761,21 @@
         (clash ? `There ${clash === 1 ? 'is 1 video visit' : `are ${clash} video visits`} on today's ` +
                  `list for cell ${entry.cell}. Somebody needs telling.` : ''));
     }
+  };
+
+  // Coming on to a unit with four dead phones on it: one email, everything on it, current
+  // ages and their own ticket numbers. This is the button for the start of a shift.
+  window.viapathChaseAll = async function() {
+    if (!viapathIssues.length) return;
+    if (viapathIssues.length === 1) { await viapathChase(viapathIssues[0].id); return; }
+    const list = viapathIssues.slice();
+    if (!await offerViapathEmail(list, true)) return;
+    list.forEach(v => { v.chases = (v.chases || 0) + 1; v.lastChaseMs = Date.now(); });
+    saveViapath();
+    log.push({ type: 'event', time: new Date(),
+      text: `VIAPATH FOLLOW-UP SENT: ${viapathNames(list)} -- one email` });
+    renderViapath();
+    renderLog(); saveState();
   };
 
   window.viapathChase = async function(id) {
@@ -3764,6 +3833,10 @@
     if (!list) return;
     if (count) count.textContent = viapathIssues.length ? `[ ${viapathIssues.length} OUT ]` : '[ ALL WORKING ]';
     if (count) count.style.color = viapathIssues.length ? 'var(--over)' : 'var(--muted)';
+    // Only worth offering when there is more than one; with a single fault the row's own
+    // CHASE is the same thing, and two buttons that do one job is how a panel stops being read.
+    const all = document.getElementById('viapathChaseAllBtn');
+    if (all) all.style.display = viapathIssues.length > 1 ? 'block' : 'none';
     if (!viapathIssues.length) {
       setListHTML(list, '<div class="log-empty" style="text-align:center;">No phones or video screens reported out.</div>');
       return;

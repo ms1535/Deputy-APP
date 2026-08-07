@@ -26,7 +26,9 @@ const seeded = (extra) => `
 // Drives the flow the way the modal presents it: cell, then which item, then the fault.
 // `answers` are fed to the prompts in order; `email` decides whether the Viapath email is
 // accepted or turned down.
-const report = (page, { where, item, fault, email = false, extraConfirm = true }) =>
+// `together` answers the "put the others on the same email?" question; it defaults to no so
+// the older checks below still describe one fault going out on its own.
+const report = (page, { where, item, fault, email = false, extraConfirm = true, together = false }) =>
   page.evaluate(async (a) => {
     window.__mailto = null;
     window.__said = [];
@@ -40,7 +42,11 @@ const report = (page, { where, item, fault, email = false, extraConfirm = true }
     let p = 0;
     appPrompt = async () => (p < prompts.length ? prompts[p++] : null);
     appSelect = async () => a.item;
-    appConfirm = async (m) => (/Open an email to Viapath/.test(m) ? a.email : a.extraConfirm);
+    appConfirm = async (m) => {
+      if (/Open an email to Viapath/.test(m)) return a.email;
+      if (/in the same email/.test(m)) return a.together;
+      return a.extraConfirm;
+    };
     appAlert = async (m) => { window.__said.push(m); };
     await handleViapathClick();
     document.createElement = origCreate;
@@ -50,7 +56,12 @@ const report = (page, { where, item, fault, email = false, extraConfirm = true }
       open: viapathIssues.map((v) => ({ cell: v.cell, place: v.place, item: v.item, fault: v.fault, ticket: v.ticket })),
       events: log.filter((e) => e.type === 'event').map((e) => e.text),
     };
-  }, { where, item, fault, email, extraConfirm });
+  }, { where, item, fault, email, extraConfirm, together });
+
+const partsOf = (mailto) => ({
+  subject: decodeURIComponent(((mailto || '').match(/subject=([^&]*)/) || [])[1] || ''),
+  body: decodeURIComponent(((mailto || '').match(/body=([^&]*)/) || [])[1] || ''),
+});
 
 const panel = (page) => page.evaluate(() => ({
   count: document.getElementById('viapathCount').textContent,
@@ -251,6 +262,130 @@ exports.run = async (base, t) => {
     t.soft(/1 video visit on today's list for cell 4B/.test(out.said.join('|')),
       'a screen going down with a visit booked on it says so, while somebody can still ring',
       out.said.join('|'));
+  });
+
+  // ---- Several out at once -------------------------------------------------------------------
+  // "What if we have multiple video screens or phones broken -- should they each get an email?"
+  //
+  // No. They are several repairs and one visit. A tech sent out for cell 4B who is not told
+  // about 7A and 11C makes the trip three times, and two of those emails sit unread while men
+  // wait to ring home. So: tracked apart, because they come back one at a time and each keeps
+  // its own clock and its own ticket -- emailed together, because that is one journey.
+  await withApp(base, { init: seeded() }, async (page, pageErrors) => {
+    await page.evaluate(() => { document.getElementById('postInput').value = 'E5'; });
+    await report(page, { where: '4B', item: 'PHONE', fault: 'no dial tone', email: true });
+    await report(page, { where: '7A', item: 'PHONE', fault: 'handset cut off', email: false });
+
+    const third = await report(page, {
+      where: '11C', item: 'PHONE', fault: 'rings out', email: true, together: true });
+
+    t.eq(third.open.length, 3, 'three dead phones are still three separate repairs');
+    const { subject, body } = partsOf(third.mailto);
+    t.soft(/E5 - 3 inmate phones out of service/.test(subject),
+      'but one email, and the subject says how many and what they are', subject);
+    // "3 items" would hide the thing a vendor most needs to notice: it is all the phones.
+    t.soft(!/3 items out/.test(subject), 'named rather than counted, so the pattern is visible', subject);
+    t.soft(/Cell 4B/.test(body) && /Cell 7A/.test(body) && /Cell 11C/.test(body),
+      'every one of them is on it', body);
+    t.soft(/no dial tone/.test(body) && /handset cut off/.test(body) && /rings out/.test(body),
+      'each with its own fault -- they are not the same repair', body);
+    t.soft(/1\./.test(body) && /2\./.test(body) && /3\./.test(body),
+      'numbered, so a reply can point at one of them', body);
+    t.soft(/out \d/.test(body), 'and how long each has been out', body);
+    t.soft(/one visit/.test(body), 'and it asks for the one visit that is the whole point', body);
+
+    // The two that were already waiting have now been chased, whatever button did it.
+    t.soft(/VIAPATH FOLLOW-UP SENT: Cell 4B inmate phone, Cell 7A inmate phone -- carried on the same email/
+      .test(third.events.join('|')),
+      'the ones carried along are recorded as chased, by name', third.events.slice(-1)[0]);
+
+    // Each still clears on its own. This is why they are not merged into one row.
+    const afterFix = await page.evaluate(async () => {
+      appConfirm = async () => true;
+      await viapathFixed(viapathIssues.find((v) => v.cell === '7A').id);
+      return {
+        left: viapathIssues.map((v) => v.cell),
+        events: log.filter((e) => e.type === 'event').map((e) => e.text),
+      };
+    });
+    t.soft(JSON.stringify(afterFix.left) === '["4B","11C"]',
+      'one coming back does not take the others off with it', JSON.stringify(afterFix.left));
+    t.soft(/CLEARED: Cell 7A inmate phone/.test(afterFix.events.join('|')),
+      'and only that one is logged as working again');
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // Saying no keeps it to the one just reported -- a fault Viapath already have a date for is
+  // better left alone, and the deputy is the one who knows that.
+  await withApp(base, { init: seeded() }, async (page) => {
+    await report(page, { where: '4B', item: 'PHONE', fault: 'no dial tone', email: true });
+    const alone = await report(page, {
+      where: '7A', item: 'PHONE', fault: 'handset cut off', email: true, together: false });
+    const { subject, body } = partsOf(alone.mailto);
+    t.soft(/E5 Cell 7A inmate phone out of service/.test(subject),
+      'declining keeps the email to the one just reported', subject);
+    t.soft(!/4B/.test(body), 'and the other one is not on it', body);
+    t.soft(!/carried on the same email/.test(alone.events.join('|')),
+      'nor is it recorded as having been chased');
+  });
+
+  // A phone and a screen is a mixed bag, and the subject has to stay honest about that.
+  await withApp(base, { init: seeded() }, async (page) => {
+    await page.evaluate(() => { document.getElementById('postInput').value = 'E5'; });
+    await report(page, { where: '4B', item: 'PHONE', fault: 'no dial tone' });
+    const mixed = await report(page, {
+      where: '9A', item: 'VIDEO', fault: 'screen stays black', email: true, together: true });
+    const { subject, body } = partsOf(mixed.mailto);
+    t.soft(/E5 - 2 phones and video visit screens out of service/.test(subject),
+      'two different things are not called two of one thing', subject);
+    t.soft(/Inmate phone/.test(body) && /Video visit screen/.test(body),
+      'and the body names each kind', body);
+  });
+
+  // ---- One email at the start of a shift ------------------------------------------------------
+  // Coming on to a unit with several already out, nothing new to report, and a vendor who has
+  // gone quiet. This is the button that exists for that.
+  await withApp(base, { init: seeded() }, async (page) => {
+    await page.evaluate(() => { document.getElementById('postInput').value = 'E5'; });
+    await report(page, { where: '4B', item: 'PHONE', fault: 'no dial tone' });
+
+    const oneOnly = await page.evaluate(() =>
+      document.getElementById('viapathChaseAllBtn').style.display);
+    t.eq(oneOnly, 'none', 'with one fault out there is no all-of-them button -- the row has CHASE');
+
+    await report(page, { where: '9A', item: 'VIDEO', fault: 'screen stays black' });
+    t.soft(await page.evaluate(() =>
+      document.getElementById('viapathChaseAllBtn').style.display === 'block'),
+      'it appears as soon as there is more than one');
+
+    const out = await page.evaluate(async () => {
+      window.__mailto = null;
+      const origCreate = document.createElement.bind(document);
+      document.createElement = (tag) => {
+        const el = origCreate(tag);
+        if (tag === 'a') el.click = () => { window.__mailto = el.href; };
+        return el;
+      };
+      appConfirm = async () => true;
+      await viapathChaseAll();
+      document.createElement = origCreate;
+      return {
+        mailto: window.__mailto,
+        chases: viapathIssues.map((v) => v.chases),
+        events: log.filter((e) => e.type === 'event').map((e) => e.text),
+      };
+    });
+    const { subject, body } = partsOf(out.mailto);
+    t.soft(/^Follow-up: /.test(subject), 'it goes as a follow-up, not a fresh report', subject);
+    t.soft(/Cell 4B/.test(body) && /Cell 9A/.test(body), 'covering everything still out', body);
+    t.soft(JSON.stringify(out.chases) === '[1,1]', 'each row counts the chase',
+      JSON.stringify(out.chases));
+    t.soft(/VIAPATH FOLLOW-UP SENT: Cell 4B inmate phone, DAYROOM video visit screen|VIAPATH FOLLOW-UP SENT: Cell 4B inmate phone, Cell 9A video visit screen/
+      .test(out.events.join('|')),
+      'and the log names what went on it -- one email', out.events.slice(-1)[0]);
+    t.soft(/-- one email/.test(out.events.join('|')),
+      'saying plainly that it was one message and not several');
   });
 
   // ---- Backing out ----------------------------------------------------------------------------
