@@ -244,6 +244,14 @@
      about E5 moves by a pixel. */
   .dorm-only { display: none; }
   body.dorm-post .dorm-only { display: block; }
+  .post-strip { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; margin:8px 0 4px;
+    font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.02em; line-height:1.5; }
+  .post-strip:empty { display:none; }
+  .post-strip .ps { color: var(--muted); white-space: nowrap; }
+  .post-strip .ps.unit { color: var(--text); font-weight:700; }
+  .post-strip .ps.warn { color: var(--warn); }
+  .post-strip .ps.bad  { color: var(--over); font-weight:700; }
+  .post-strip .ps.good { color: var(--ok); }
   .accordion-header { background: #22292f; padding: 12px; font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--info); cursor: pointer; display: flex; justify-content: space-between; align-items: center; letter-spacing: 0.04em; }
   .accordion-content { display: none; padding: 12px; background: var(--panel); flex-direction: column; gap: 8px; }
   
@@ -610,6 +618,12 @@
         <button class="quick-btn" style="width:auto; padding:5px 10px;" onclick="resumeAfterShiftEnd()">Still on post</button>
       </div>
     </div>
+    <!-- One line, directly under the clock, for the questions asked most often and currently
+         answered by opening three panels: how many rounds are owed, who is off the floor, what
+         is still to do, and whether the folder is getting any of this. Muted when everything is
+         ordinary -- a strip that is always lit is a strip nobody reads. Only the exceptions
+         take a colour. -->
+    <div class="post-strip" id="postStrip" role="status" aria-live="polite"></div>
     <button class="action-btn" id="masterBtn">Start First Round</button>
     <!-- Directly under the button you press to get up, because that is the one moment you are
          guaranteed to be looking at this corner of the screen and the one moment the list is
@@ -982,7 +996,7 @@
 
   <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('searchContent', 'searchArrow')">
-      <span>🔍 Random Cell Search Generator</span>
+      <span>🔍 Random Cell Search Generator <span style="font-size:10px; color:var(--text);">[ <span id="searchTargetSummary">NONE DRAWN</span> ]</span></span>
       <span id="searchArrow">▶</span>
     </div>
     <div class="accordion-content" id="searchContent">
@@ -1021,7 +1035,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.159 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.160 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1282,7 +1296,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.159</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.160</div>
 
 </div>
 
@@ -8365,6 +8379,14 @@
 
   function renderSearches() {
     const list = document.getElementById('searchList');
+    // On the header, so a shift that has already drawn its cells does not have to open the
+    // panel to find out -- which is the only reason anybody opened it.
+    const sum = document.getElementById('searchTargetSummary');
+    if (sum) {
+      sum.textContent = dailySearchTargets.length
+        ? `${dailySearchTargets.length} TO SEARCH` : 'NONE DRAWN';
+      sum.style.color = dailySearchTargets.length ? 'var(--warn)' : 'var(--muted)';
+    }
     if(dailySearchTargets.length === 0) {
         list.innerHTML = '<div class="log-empty" style="text-align:center;">No pending searches. Click Generate.</div>';
         return;
@@ -8517,6 +8539,60 @@
   }
 
   function timerHeld() { return !isOnRound && !!deadline && (shiftIsOver() || shiftRoundsDone()); }
+
+  // The strip under the clock. Everything on it is already known somewhere else in the app --
+  // the point is that it is known in four different panels, and answering "where are we" meant
+  // opening all of them. Nothing here is new state and nothing here is clickable: it is a
+  // readout, and it stays grey until something on it actually wants attention.
+  function renderPostStrip() {
+    const el = document.getElementById('postStrip');
+    if (!el) return;
+    const bits = [];
+    const add = (text, cls) => bits.push({ text, cls: cls || '' });
+
+    const unit = (postInput.value || '').trim();
+    if (unit) add(unit, 'unit');
+
+    // Rounds owed. Nought is good news on this post, not a fault, so it is not red.
+    const left = roundsLeftInShift();
+    if (left === 0) add('rounds done', 'good');
+    else if (left !== null) add(`${left} round${left === 1 ? '' : 's'} left`);
+
+    // Who is not on the floor. Two different things, and a deputy counting heads needs both.
+    const away = Math.max(0, currentRoster.length - floorCount());
+    if (away) add(`${away} off unit`, 'warn');
+    if (activeRec.length) add(`${activeRec.length} at rec`);
+
+    // Still to do, and how stale the oldest is -- an hour-old request is the one that gets
+    // forgotten, so it is the one that changes colour.
+    if (asks.length) {
+      const oldest = Math.max(...asks.map(a => Date.now() - (a.atMs || Date.now())));
+      const mins = Math.floor(oldest / 60000);
+      add(`${asks.length} request${asks.length === 1 ? '' : 's'}` + (mins >= 20 ? ` (${mins}m)` : ''),
+          mins >= 45 ? 'bad' : 'warn');
+    }
+
+    // Deliberately NOT here: dead phones and open work orders. Both run for days, both already
+    // carry a count on their own header, and both are named in the handoff list. This strip is
+    // about the next hour -- putting a fortnight-old work order on it pushes the request that
+    // has been waiting 51 minutes onto a second line.
+
+    // Is any of this reaching the folder? The one thing on the strip that is about the app
+    // rather than the floor, and the one nobody thinks to check until relief.
+    if (!HANDOFF_SUPPORTED) { /* nothing useful to say on a browser without it */ }
+    else if (!handoffDirHandle) add('no folder', 'bad');
+    else if (handoffNeedsReallow) add('folder locked', 'bad');
+    else if (leaseUnwritable) add('folder not writable', 'bad');
+    else if (postRole === 'viewer') add('view only', 'bad');
+    else add('share ✓', 'good');
+
+    // Called off the once-a-second tick, so it only touches the DOM when the line has actually
+    // changed -- a review already pulled us up for rebuilding panels every second.
+    const html = bits.map(b =>
+      `<span class="ps ${b.cls}">${escapeHTML(b.text)}</span>`).join('<span class="ps">·</span>');
+    if (html !== lastPostStripHtml) { el.innerHTML = html; lastPostStripHtml = html; }
+  }
+  let lastPostStripHtml = null;
 
   // Held over, covering someone, or simply still at the desk -- put the alarm back exactly as
   // it was. Tied to this shift end, so setting a new shift starts clean.
@@ -11144,6 +11220,7 @@
   function tick() {
     const now = Date.now();
     maybeAutoBackup().catch(() => {});
+    renderPostStrip();
 
     // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app was
     // never reloaded (loadRecRoundLog/loadRecData only check the date at load time). Rec is
