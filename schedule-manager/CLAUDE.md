@@ -12,5 +12,8 @@ The short version:
 - A move is for one day and never carries forward. One body holds one slot per day.
 - Branch from `origin/main`, never from an older copy of the file.
 - `node schedule-manager/tests/run.js` must pass before you push. Fix a bug, add a spec.
-- Bump the dated build marker in both places.
+- Bump the dated build marker in all three places.
+- **Fetch at the start; commit and push when the work is done. Every time, without being
+  asked** — see *Committing and pushing* in AGENTS.md. Never push to `main`, and never open a
+  pull request unless asked.
 - **Never commit the real roster.** Test fixtures use invented names.

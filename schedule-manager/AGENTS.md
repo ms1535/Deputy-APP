@@ -94,6 +94,24 @@ Needs Playwright and a Chromium. It looks for `playwright`, then
 
 See `tests/README.md` for how the suite is laid out.
 
+## Committing and pushing — do it without being asked
+
+**This is standing authorisation. Michael does not want to ask for it every time, and should
+not have to.**
+
+Fetch and branch at the start of a session. When a piece of work is finished — tests green,
+build marker bumped — commit it and push it to your own branch, without waiting to be told.
+Never leave finished work sitting in the working tree at the end of a turn: this repo is
+checked out in a container that gets reclaimed, and anything unpushed is simply gone.
+
+- Commit in real pieces, one concern each, with a message that says **why**.
+- Push to your own branch. Never to `main`.
+- **Do not open a pull request unless you are asked to.**
+- Red tests are not something to commit around. Fix it, or say plainly that it is broken.
+
+Stop and ask before anything that destroys work that is not yours — a force push, a hard reset
+over somebody else's commits, deleting a branch.
+
 ## Build numbers
 
 The marker is `Build 2026-08-08.N`. It is the `BUILD` constant at the top of the script — one

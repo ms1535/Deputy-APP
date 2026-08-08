@@ -10,5 +10,9 @@ The short version:
 - Branch from `origin/main`, never from an older copy of the file.
 - `node tests/run.js` must pass before you push. Fix a bug, add a spec.
 - Bump the dated build marker in all three places.
+- **Fetch at the start; commit and push when the work is done. Every time, without being
+  asked** — see *Committing and pushing* in AGENTS.md. Never push to `main`, and never open a
+  pull request unless asked. Finished work must not be left unpushed at the end of a turn; the
+  container it lives in gets reclaimed.
 
 Claude's branch is `claude/app-appearance-vwgy0x`.
