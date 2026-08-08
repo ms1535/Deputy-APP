@@ -78,7 +78,11 @@ exports.name = 'the folder that has to be re-allowed every time';
 
 exports.run = async (base, t) => {
   // ---- Reopened, permission lapsed --------------------------------------------------------
-  await withApp(base, { init: `(${LOCKED_SHARE.toString()})();` }, async (page, pageErrors) => {
+  // A post with a shift on it. That matters now: the bar says something different, and much
+  // louder, when the app opens with nothing in it -- see the block at the end.
+  const WORKING = `localStorage.setItem('jail_universal_roster', JSON.stringify([
+      { id: '1', cell: '1A', name: 'ALPHA, ANDREW', tags: [] }]));`;
+  await withApp(base, { init: `(${LOCKED_SHARE.toString()})(); ${WORKING}` }, async (page, pageErrors) => {
     await REOPENED(page);
     let v = await view(page);
 
@@ -132,7 +136,7 @@ exports.run = async (base, t) => {
 
   // ---- The prompt gets dismissed ----------------------------------------------------------
   // Then the bar is the way back, and pressing it asks again.
-  await withApp(base, { init: `(${LOCKED_SHARE.toString()})(); window.__perm.denyOnce = true;` },
+  await withApp(base, { init: `(${LOCKED_SHARE.toString()})(); ${WORKING} window.__perm.denyOnce = true;` },
     async (page, pageErrors) => {
       await REOPENED(page);
       await page.mouse.click(400, 300);
@@ -165,6 +169,81 @@ exports.run = async (base, t) => {
       t.soft(v.asked === 0, 'and it never asks for a permission it already has');
       t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
     });
+
+  // ---- Opened with nothing in it, in front of a folder it cannot read yet -------------------
+  // The state that cost a deputy a shift. Storage was empty on open, the folder had not been
+  // allowed yet -- so the app could not see that the folder was holding the shift, and said
+  // nothing about it. The screen was blank with a caption about a browser permission, and they
+  // went and restored a backup from the day before instead.
+  //
+  // Same button, same click. What has to change is what it says is at stake.
+  await withApp(base, { init: `(${LOCKED_SHARE.toString()})();` }, async (page, pageErrors) => {
+    await REOPENED(page);
+    const v = await view(page);
+
+    t.soft(v.bar, 'the bar is up');
+    t.soft(/opened with nothing in it/.test(v.barText),
+      'and leads with the thing the deputy can see for themselves', v.barText);
+    t.soft(/cannot see whether it is holding your shift/.test(v.barText),
+      'saying what the app does not know, rather than implying nothing is there', v.barText);
+    t.soft(/do not go looking for a backup/i.test(v.barText),
+      'and heads off the thing they will otherwise do next', v.barText);
+    t.soft(/Allow the folder and get my shift back/.test(v.barText),
+      'the button says what pressing it gets you, not what it does technically', v.barText);
+    t.soft(/Deputy APP/.test(v.barText),
+      'and the folder is still named, because it was named in the other wording too', v.barText);
+
+    // It must not read as routine when it is not.
+    t.soft(!/Nothing is lost and there is nothing to find again/.test(v.barText),
+      'and it does not tell somebody with a blank screen that nothing is lost', v.barText);
+    // Not just the class. The bar carries its ordinary amber as an inline style, so a rule that
+    // does not out-rank it leaves the screen unchanged while the spec goes green -- which is
+    // exactly what happened the first time this was written.
+    const look = await page.evaluate(() => {
+      const el = document.getElementById('reconnectBar');
+      const cs = getComputedStyle(el);
+      return { recover: el.classList.contains('recover'),
+               colour: cs.color, border: cs.borderTopColor, bg: cs.backgroundColor };
+    });
+    const ordinary = await page.evaluate(() => {
+      const el = document.getElementById('reconnectBar');
+      el.classList.remove('recover');
+      const c = getComputedStyle(el).color;
+      el.classList.add('recover');
+      return c;
+    });
+    t.soft(look.recover, 'shown as the recovery it is rather than as housekeeping');
+    t.soft(look.colour !== ordinary,
+      'and it actually looks different on screen, not just in the class list',
+      JSON.stringify({ recover: look.colour, ordinary }));
+
+    // And the click still does the whole job: permission back, then the shift offered.
+    await page.evaluate(() => {
+      window.__share.__dirs['Post Monitor Backup-Handoff Folder'].__files['PostMonitor_Handoff.json'] =
+        JSON.stringify({
+          format: 2,
+          data: { jail_universal_roster: JSON.stringify([{ id: '9', cell: '2B', name: 'BRAVO, BEN', tags: [] }]) },
+          handoff: { savedAt: new Date(Date.now() - 3600000).toISOString(), savedBy: 'Dep. Smith #402',
+                     post: 'E5', instanceId: 'someone-else' },
+        });
+    });
+    await page.click('#drawerToggle');
+    await page.waitForTimeout(900);
+
+    const offered = await page.evaluate(() => ({
+      shown: document.getElementById('handoffPrompt').style.display === 'block',
+      text: document.getElementById('handoffPromptText').textContent,
+      barGone: document.getElementById('reconnectBar').style.display === 'none',
+    }));
+    t.soft(offered.barGone, 'the bar goes once the folder is allowed');
+    t.soft(offered.shown, 'and the shift in the folder is offered straight away', offered.text);
+    t.soft(/opened with nothing in it/.test(offered.text),
+      'in the wording written for an app that lost its storage', offered.text);
+    t.soft(/Press Pick Up Shift to get it back/.test(offered.text),
+      'with the one thing to press', offered.text);
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
 
   // ---- Nothing linked at all ---------------------------------------------------------------
   // A deputy on a fresh browser has no folder to reconnect to. That is the LINK case, and

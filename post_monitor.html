@@ -479,6 +479,11 @@
      before it. It opened behind the box that opened it. Still under the modal at 1200, because
      a prompt is always the thing being answered. */
   .cs-overlay.stacked { z-index: 1150; }
+  /* A blank app in front of an unread folder is not housekeeping. The bar carries its ordinary
+     amber inline, so this has to out-rank it -- and a class that changes nothing on screen is
+     worse than no class, because the spec passes on it. */
+  #reconnectBar.recover { background: #33191a !important; border-color: var(--over) !important; color: var(--over) !important; }
+  #reconnectBar.recover .quick-btn { background: var(--over) !important; color: #fff !important; }
   .cs-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; width: 100%; max-width: 720px; box-shadow: 0 16px 48px rgba(0,0,0,0.7); }
   /* The small dialogs (cleaning supplies, med pass) sit on .cs-box, which had no rules at
      all -- so they rendered see-through over whatever was behind them. */
@@ -592,13 +597,12 @@
        folder-structure fault, so it gets said plainly here instead, with the one click that
        fixes it. Usually never seen -- the first click anywhere on the page asks for it. -->
   <div class="log-empty full-span" id="reconnectBar" style="display:none; background:#33280f; border:1px solid var(--warn); color:var(--warn); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
-    <span>&#128274; <strong>The unit folder needs re-allowing.</strong>
-    Nothing is lost and there is nothing to find again &mdash; the browser forgets the
-    permission every time this app is closed.
-    <span style="font-weight:400; opacity:0.85;">Press the button and choose
-    <strong>Allow</strong>. Until then, forms and sheets can't be saved to
-    &ldquo;<span id="reconnectFolderName">the folder</span>&rdquo;.</span></span>
-    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--warn); color:#111; border:none;" onclick="reconnectHandoffFolder()">Reconnect the folder</button>
+    <span>&#128274; <strong id="reconnectLead">The unit folder needs re-allowing.</strong>
+    <span style="font-weight:400; opacity:0.85;" id="reconnectRest">Nothing is lost and there is
+    nothing to find again &mdash; the browser forgets the permission every time this app is
+    closed. Press the button and choose <strong>Allow</strong>. Until then, forms and sheets
+    can't be saved to &ldquo;<span id="reconnectFolderName">the folder</span>&rdquo;.</span></span>
+    <button class="quick-btn" id="reconnectBtn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--warn); color:#111; border:none;" onclick="reconnectHandoffFolder()">Reconnect the folder</button>
   </div>
 
   <!-- Every unit's folder on the share is called "Deputy APP", so picking the wrong one is a
@@ -1076,7 +1080,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.164 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.165 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1337,7 +1341,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.164</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.165</div>
 
 </div>
 
@@ -2351,8 +2355,10 @@
     if (!autoBackupEnabled || autoBackupInProgress) return;
     const shiftEnd = getShiftEndDate();
     if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
-    // Nothing worth saving yet.
-    if (log.length === 0 && currentRoster.length === 0) return;
+    // Nothing worth saving. The same test the handoff uses, rather than a looser one of its
+    // own: an app that is empty by that measure has nothing to snapshot, and writing a
+    // snapshot of nothing into a unit's folder is worse than not writing one.
+    if (isEmptyPayload(currentAppData())) return;
     // One snapshot per shift, keyed by that shift's end time -- also covers the case where
     // the app was closed at shift end and is only reopened later.
     const shiftId = shiftEnd.toISOString();
@@ -2360,7 +2366,7 @@
     if (Date.now() < autoBackupRetryAt) return;
     autoBackupInProgress = true;
     try {
-      const post = (postInput.value || 'Unit').replace(/[^a-zA-Z0-9]/g, '');
+      const post = ((postInput.value || '').trim() || 'UnnamedPost').replace(/[^a-zA-Z0-9]/g, '');
       // Shift end time is part of the name, not just the date: three shifts land on the same
       // day, and on the share a repeated name overwrites rather than being renamed for you.
       const stamp = shiftEnd.toISOString().split('T')[0] + '_' +
@@ -2697,7 +2703,11 @@
       // use it is already there.
       try {
         const payload = await readHandoffPayload();
-        const p = payload && payload.handoff && payload.handoff.post;
+        let p = payload && payload.handoff && payload.handoff.post;
+        // A handoff written by an app that did not know its own post carries the placeholder.
+        // Believing it would rename a real unit's folder to "UNIT" and put the wrong-folder
+        // warning up on the unit's own computer.
+        if (p && String(p).trim().toUpperCase() === 'UNIT') p = '';
         return p ? String(p).trim().toUpperCase().replace(/\s+/g, '') : null;
       } catch (e2) { return null; }
     }
@@ -2760,14 +2770,38 @@
   // anything, press Allow. The bar is for when that prompt gets dismissed.
   let handoffNeedsReallow = false;
 
-  function updateReconnectBar() {
+  function updateReconnectBar(appIsEmpty) {
     const bar = document.getElementById('reconnectBar');
     if (!bar) return;
     const show = !!handoffDirHandle && handoffNeedsReallow && !linkedIsWrongFolder();
     bar.style.display = show ? 'block' : 'none';
     if (show) {
+      // Same button, different stakes. On a working post this is housekeeping; on an app that
+      // opened with nothing in it, it is the shift.
+      const empty = !!appIsEmpty;
+      bar.classList.toggle('recover', empty);
+      const lead = document.getElementById('reconnectLead');
+      const rest = document.getElementById('reconnectRest');
+      const btn = document.getElementById('reconnectBtn');
+      // Both versions carry the folder-name span, because both versions are read -- rewriting
+      // one of them out of existence takes the folder's name off the screen for good.
+      const named = '&ldquo;<span id="reconnectFolderName"></span>&rdquo;';
+      if (lead) lead.innerHTML = empty
+        ? 'This app opened with nothing in it.'
+        : 'The unit folder needs re-allowing.';
+      if (rest) rest.innerHTML = empty
+        ? 'The unit folder ' + named + ' has not been allowed yet, so the app cannot see whether '
+          + 'it is holding your shift. Do not start a fresh shift and do not go looking for a '
+          + 'backup: press the button, choose <strong>Allow</strong>, and if a saved shift is in '
+          + 'there you will be offered it straight away.'
+        : 'Nothing is lost and there is nothing to find again &mdash; the browser forgets the '
+          + 'permission every time this app is closed. Press the button and choose '
+          + '<strong>Allow</strong>. Until then, forms and sheets can\'t be saved to '
+          + named + '.';
+      // After the rewrite, never before it.
       const nameEl = document.getElementById('reconnectFolderName');
       if (nameEl) nameEl.textContent = handoffDirHandle.name;
+      if (btn) btn.textContent = empty ? 'Allow the folder and get my shift back' : 'Reconnect the folder';
     }
   }
 
@@ -3313,7 +3347,10 @@
       payload.handoff = {
         savedAt: new Date().toISOString(),
         savedBy: officerInput.value || 'Unknown',
-        post: postInput.value || 'Unit',
+        // Never the placeholder. "Unit" is what the app calls a post it does not know the name
+        // of, and writing it into a real unit's folder puts a made-up post name on a shared
+        // file -- which readFolderUnit() will later read back as the folder's unit.
+        post: (postInput.value || '').trim(),
         instanceId: myInstance()
       };
       const fh = await (writeDir()).getFileHandle(handoffFileName(), { create: true });
@@ -3492,7 +3529,13 @@
     if (!granted) {
       setHandoffStatus(handoffDirHandle.name + ' -- press RECONNECT to re-allow (one click)');
       updateSettingsHint();
-      updateReconnectBar();
+      // An app that opens with nothing in it, in front of a folder it cannot read yet, is the
+      // worst thing this bar can be silent about. The deputy is looking at a blank screen and
+      // a caption about a browser permission, with no way of knowing the shift is sitting in
+      // the folder a click away -- so one of them went and restored a backup from the day
+      // before instead. The bar has to say what pressing it gets you, and it is not "a
+      // permission".
+      updateReconnectBar(isEmptyPayload(currentAppData()));
       askForFolderBackOnFirstTouch();
       return;
     }
