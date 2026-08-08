@@ -189,6 +189,19 @@ exports.run = async (base, t) => {
       'printing roll call gives the names and not the post grid', JSON.stringify(modes.inRoll));
     t.soft(modes.inLineup.posts !== 'none' && modes.inLineup.rollcall === 'none',
       'printing the lineup gives the post grid and not the names', JSON.stringify(modes.inLineup));
+
+    // Every heading belongs to a block roll call does not print, so they leak through as
+    // orphans above the names unless they are taken out with their block.
+    await page.evaluate(() => document.body.classList.add('mode-rollcall'));
+    await page.emulateMedia({ media: 'print' });
+    await page.waitForTimeout(120);
+    const heads = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('#pane-today h2, #pane-today h3'))
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => el.textContent.trim()));
+    t.soft(heads.length === 1, 'roll call carries one heading, its own', heads.join(' | '));
+    t.soft(/Roll call/.test(heads[0] || ''), 'and it is the roll call heading', heads.join(' | '));
+    await page.evaluate(() => document.body.classList.remove('mode-rollcall'));
     await page.emulateMedia({ media: 'screen' });
   });
 };
