@@ -184,7 +184,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.2';
+const BUILD = 'Build 2026-08-08.3';
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
@@ -975,9 +975,21 @@ function renderAlignment() {
   h += '<p class="hint">Each column is a pair of days off. Everyone in that column works the '
      + 'other five days. This is what decides who is even in the building before anything else '
      + 'is considered.</p>';
-  h += '<div class="row noprint" style="margin-bottom:10px">'
-     + '<button class="btn primary" type="button" onclick="pasteAlignment()">Paste the sheet in</button>'
+  h += '<div class="row noprint" style="margin-bottom:6px">'
+     + '<label class="btn primary" for="alignFile" style="display:inline-flex;align-items:center">'
+     + 'Load the sheet from a file</label>'
+     + '<input type="file" id="alignFile" accept=".rtf,.docx,.xlsx,.xlsm,.csv,.txt" style="display:none">'
+     + '<button class="btn" type="button" onclick="pasteAlignment()">Or paste it in</button>'
      + '<button class="btn" type="button" onclick="window.print()">Print</button></div>';
+  h += '<p class="hint">Reads the quarterly sheet straight out of Word (<code>.rtf</code> or '
+     + '<code>.docx</code>), Excel, or a plain text copy. Nothing is uploaded &mdash; the file is '
+     + 'read on this computer.</p>';
+  if (!state.deputies.length) {
+    h += '<div class="banner warn">There is nobody on the roster yet. Load the quarterly sheet '
+       + 'above and everyone lands in their days-off column at once. If you just want to see how '
+       + 'the app behaves first, <button class="btn small" type="button" '
+       + 'onclick="loadExampleRoster()">load an example roster</button> and clear it later.</div>';
+  }
 
   h += '<div class="tablewrap"><table class="align" id="alignTable"><thead><tr><th></th>'
      + sorted.map((g) => '<th>' + esc(g.name) + '</th>').join('') + '</tr></thead><tbody>';
@@ -1045,6 +1057,48 @@ function renderAlignment() {
   h += '</tbody></table></div></div>';
 
   $('pane-alignment').innerHTML = h;
+  const af = $('alignFile');
+  if (af) af.addEventListener('change', onAlignmentFile);
+}
+
+// Somewhere to start from when the real sheet is not to hand. Invented names, the same shape
+// as the quarterly grid, so every screen has something in it to look at.
+async function loadExampleRoster() {
+  const ok = await confirmBox('Load an example roster?',
+    'This puts 24 invented deputies and 7 sergeants on the books so you can see how the app '
+    + 'behaves. Loading your real sheet afterwards replaces them.', 'Load it');
+  if (!ok) return;
+
+  const names = [
+    ['BAINBRIDGE', 'CALLOWAY', 'DRAYTON', 'ELLSWORTH', 'FAIRWEATHER', 'GARRIDO', 'HALSTEAD'],
+    ['IRVINE', 'JEFFERS', 'KENDRICK', 'LOWRY', 'MARCHETTI', 'NORQUIST', 'OAKLEY'],
+    ['PRENTICE', 'QUILLEN', 'RADFORD', 'STALLWORTH', 'THORNBURY', 'UNDERHILL', 'VANCE'],
+    ['X', 'X', 'X', 'WEATHERBY', 'X', 'YARBROUGH', 'ZANETTI'],
+  ];
+  const cols = ['M/T', 'T/W', 'W/R', 'R/F', 'F/S', 'S/S', 'S/M'];
+  const grid = [[''].concat(cols)]
+    .concat(names.map((r, i) => [String(i + 1)].concat(r)))
+    .concat([[''].concat(cols.map((c, i) => 'SGT. ' + 'ABBOTT BRENNAN CROSBY DALTON EASTON FLEET GRANGER'.split(' ')[i]))]);
+
+  const parsed = parseAlignment(grid);
+  if (parsed.error) { await alertBox('The example could not be built', parsed.error); return; }
+  const result = applyAlignment(parsed, true, 'Example roster');
+
+  // Give them standing posts, otherwise the daily screen has nothing to show.
+  const posts = state.posts;
+  state.deputies.filter((d) => !d.supervisor).forEach((d, i) => {
+    d.standingPostId = posts[i % posts.length].id;
+  });
+  // And a few certifications, so the overtime list has something to filter on.
+  const certFor = { 'Hospital Watch': 'Hospital Watch', Transport: 'Transport',
+                    Booking: 'Booking', 'Master Control': 'Master Control' };
+  state.deputies.forEach((d) => {
+    const p = post(d.standingPostId);
+    if (p && certFor[p.name]) d.certs = [certFor[p.name]];
+  });
+  saveState();
+  renderAll();
+  await alignmentReport(result);
 }
 
 function editGroup(id, field, value) {
@@ -1055,63 +1109,244 @@ function editGroup(id, field, value) {
   renderAll();
 }
 
-/* Reading the pasted sheet. It arrives as tab-separated text out of Word or Excel: a header
-   row of days-off pairs, then a numbered row per spot. X means the spot is open. A row whose
-   cells begin SGT. or LT. is the supervisor line. Anything else is ignored rather than
+/* Reading a realignment sheet. Whatever it was written in, it comes down to a grid of cells:
+   a header row of days-off pairs, then a numbered row per spot. X means the spot is open. A
+   row whose cells carry a rank is the supervisor line. Anything else is ignored rather than
    guessed at -- a name in the wrong column is worse than a name that did not import. */
-function parseAlignment(text) {
-  const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
-  const cells = (l) => (l.includes('\t') ? l.split('\t') : l.split(/\s{2,}/)).map((c) => c.trim());
+
+// Text into a grid. Word and Excel both put tabs between cells, but a sheet that has been
+// through a PDF or a plain-text save comes back with runs of spaces instead.
+function toRows(text) {
+  return String(text || '').split(/\r?\n/)
+    .map((l) => l.replace(/\s+$/, ''))
+    .filter((l) => l.trim())
+    .map((l) => (l.includes('\t') ? l.split('\t') : l.split(/\s{2,}/)).map((c) => c.trim()));
+}
+
+// A days-off pair, however much whitespace the document put inside it ("M / T", "M/T ").
+const DAYS_OFF_PAIR = /^[MTWRFS]\/[MTWRFS]$/;
+const asPair = (cell) => {
+  const t = String(cell == null ? '' : cell).replace(/\s+/g, '').toUpperCase();
+  return DAYS_OFF_PAIR.test(t) ? t : null;
+};
+
+function parseAlignment(input) {
+  const rows = Array.isArray(input) ? input.map((r) => r.map((c) => String(c == null ? '' : c).trim()))
+                                    : toRows(input);
+  if (!rows.length) return { error: 'There was nothing in it to read.' };
 
   let headerAt = -1, cols = [];
-  for (let i = 0; i < lines.length; i++) {
-    const c = cells(lines[i]).filter(Boolean);
-    const pairs = c.filter((x) => /^[MTWRFS]\s*\/\s*[MTWRFS]$/i.test(x));
-    if (pairs.length >= 3) {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].filter((x) => asPair(x)).length >= 3) {
       headerAt = i;
-      cols = cells(lines[i]).map((x) => (/^[MTWRFS]\s*\/\s*[MTWRFS]$/i.test(x.trim())
-        ? x.trim().toUpperCase().replace(/\s/g, '') : null));
+      cols = rows[i].map(asPair);
       break;
     }
   }
-  if (headerAt < 0) return { error: 'No heading row of days-off pairs (M/T, T/W, …) was found.' };
-
-  const rows = [];       // { slot, byCol: {colName: name} }
+  if (headerAt < 0) {
+    // Say what it actually saw. "No heading row" on its own leaves nowhere to go.
+    const sample = rows.slice(0, 3)
+      .map((r) => r.filter(Boolean).slice(0, 8).join(' | ')).filter(Boolean);
+    return { error: 'No heading row of days-off pairs (M/T, T/W, W/R, …) was found. '
+      + 'The heading row has to come through as its own row, with each column in its own cell.'
+      + (sample.length ? ' What was read instead: ' + sample.join('  //  ') : '') };
+  }
+  const spots = [];      // { slot, byCol: {colName: name} }
+  const loose = [];      // rows with no spot number, kept in case the sheet has no number column
   const sups = {};
   let maxSlot = 0;
 
-  // A rank followed by a name. The sheet writes "SGT. OSGOOD", and one cell on the paper holds
-  // two of them ("LT. REED  SGT. KISH"), so they are pulled out by match rather than by split.
+  // The tail of the paper: the headcount line and anything counting bodies. These sit under
+  // the grid in the same columns, so without this they read as a row of deputies.
+  const FOOTER = /\b(on duty|monday|tuesday|wednesday|thursday|friday|saturday|sunday|total|spots available|assigned to)\b/i;
+
+  // The names in one row, by column. X marks an open spot; so does an empty cell.
+  const namesIn = (c, columns, slot) => {
+    const byCol = {};
+    columns.forEach((name, idx) => {
+      if (!name) return;
+      const v = String(c[idx] || '').trim();
+      if (!v || v.toUpperCase() === 'X') return;
+      if (asPair(v)) return;                       // a repeated heading cell
+      if (slot !== null && Number(v) === slot) return;  // the spot number itself
+      byCol[name] = v;
+    });
+    return byCol;
+  };
+
+  // A rank followed by a name. The sheet writes "SGT. OSGOOD", one cell on the paper holds two
+  // of them ("LT. REED  SGT. KISH"), and a sheet that has been through RTF comes back as
+  // "SGT . OSBORN" -- so the space around the full stop is optional.
   // Two patterns rather than one: a /g regex carries lastIndex between calls, and reusing it
   // for the row test makes every other row silently fail to match.
-  const RANK_SRC = '(?:SGT|LT|CPL|CPT|CAPT)\\s*\\.?\\s+[A-Za-z][A-Za-z\'\\-]+';
-  const isRank = new RegExp(RANK_SRC, 'i');
+  // The separator after the rank is required -- a full stop or a space. Without it "LT" also
+  // matches the front of an ordinary surname, and a deputy row gets read as the sergeant line.
+  const RANK_SRC = '(?:SGT|LT|CPL|CPT|CAPT)\\s*(?:\\.\\s*|\\s+)[A-Za-z][A-Za-z\'\\-]+';
+  const isRank = new RegExp('^\\s*' + RANK_SRC, 'i');
+  // "SGT . OSBORN" is what a sheet that has been through RTF gives back. Tidy it on the way in
+  // so the roster does not carry the document's formatting around forever.
+  const tidyRank = (s) => s.replace(/\s*\.\s*/, '. ').replace(/\s+/g, ' ').trim();
 
-  for (let i = headerAt + 1; i < lines.length; i++) {
-    const c = cells(lines[i]);
-    if (c.some((x) => isRank.test(x.trim()))) {
+  for (let i = headerAt + 1; i < rows.length; i++) {
+    const c = rows[i];
+    if (c.some((x) => isRank.test(x))) {
       cols.forEach((name, idx) => {
         if (!name) return;
         const found = String(c[idx] || '').match(new RegExp(RANK_SRC, 'gi'));
-        if (found) sups[name] = (sups[name] ? sups[name] + ';' : '') + found.join(';');
+        if (found) sups[name] = (sups[name] ? sups[name] + ';' : '') + found.map(tidyRank).join(';');
       });
       continue;
     }
     const first = c.find((x) => x !== '');
     const slot = Number(first);
-    if (!Number.isInteger(slot) || slot < 1 || slot > 99) continue;
+    if (!Number.isInteger(slot) || slot < 1 || slot > 99) { loose.push(c); continue; }
     maxSlot = Math.max(maxSlot, slot);
-    const byCol = {};
-    cols.forEach((name, idx) => {
-      if (!name) return;
-      const v = (c[idx] || '').trim();
-      if (v && v.toUpperCase() !== 'X') byCol[name] = v;
-    });
-    rows.push({ slot, byCol });
+    spots.push({ slot, byCol: namesIn(c, cols, slot) });
   }
 
-  if (!rows.length) return { error: 'The heading row was found, but no numbered rows under it.' };
-  return { cols: cols.filter(Boolean), rows, sups, maxSlot };
+  // A sheet that came without its number column still reads -- but only as a fallback, and
+  // only if the strict pass found nothing. Taking every unnumbered row positionally is what
+  // turned the "Deputies On Duty" line at the foot of the paper into seven extra deputies
+  // called MONDAY 63, TUESDAY 64 and so on.
+  if (!spots.length) {
+    loose.filter((c) => !FOOTER.test(c.join(' '))).forEach((c, i) => {
+      const byCol = namesIn(c, cols, null);
+      if (Object.keys(byCol).length) { maxSlot = Math.max(maxSlot, i + 1); spots.push({ slot: i + 1, byCol }); }
+    });
+  }
+
+  const nameCount = spots.reduce((n, s) => n + Object.keys(s.byCol).length, 0);
+  if (!nameCount && !Object.keys(sups).length) {
+    return { error: 'The heading row was found, but there were no names under it. '
+      + 'Check that the names came through as their own cells rather than one run of text.' };
+  }
+  return { cols: cols.filter(Boolean), rows: spots, sups, maxSlot, nameCount };
+}
+
+/* Loading the sheet from the file it already lives in.
+
+   The quarterly sheet is a Word document. Asking a supervisor to select a table, copy it, and
+   paste it into a box is a step that can go wrong in ways they cannot see -- and it did. So
+   the app reads the file itself, in whichever of the four forms it turns up in. All of it is
+   local; nothing is uploaded. */
+
+// RTF: \cell between cells, \row between rows. Everything else is control words to step over.
+function rtfToRows(text) {
+  const s = String(text || '').replace(
+    /\{\\\*?\\(pict|fonttbl|colortbl|stylesheet|info|themedata|colorschememapping|latentstyles|datastore|generator)[^]*?\}/g, ' ');
+  const out = [];
+  let row = [], cell = '';
+  const push = () => { row.push(cell.replace(/\s+/g, ' ').trim()); cell = ''; };
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '\\') {
+      const m = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(s.slice(i));
+      if (m) {
+        const w = m[1];
+        if (w === 'cell') push();
+        else if (w === 'row') { push(); out.push(row); row = []; }
+        else if (w === 'par' || w === 'line') cell += ' ';
+        else if (w === 'u' && m[2]) cell += String.fromCharCode(Number(m[2]) & 0xffff);
+        i += m[0].length; continue;
+      }
+      const h = /^\\'([0-9a-fA-F]{2})/.exec(s.slice(i));
+      if (h) { cell += String.fromCharCode(parseInt(h[1], 16)); i += 4; continue; }
+      cell += s[i + 1] || ''; i += 2; continue;
+    }
+    if (c === '{' || c === '}') { i++; continue; }
+    cell += c; i++;
+  }
+  if (cell.trim() || row.length) { push(); out.push(row); }
+  return out.filter((r) => r.some((x) => x));
+}
+
+// .docx is a zip of XML, same as .xlsx. The tables are w:tbl / w:tr / w:tc.
+async function docxToRows(buffer) {
+  const files = await unzip(buffer);
+  const xml = files['word/document.xml'];
+  if (!xml) throw new Error('That .docx has no document inside it.');
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const out = [];
+  const text = (node, tag) => {
+    const ts = node.getElementsByTagName(tag);
+    let s = '';
+    for (let k = 0; k < ts.length; k++) s += ts[k].textContent;
+    return s.replace(/\s+/g, ' ').trim();
+  };
+  const tbls = doc.getElementsByTagName('w:tbl');
+  for (let t = 0; t < tbls.length; t++) {
+    const trs = tbls[t].getElementsByTagName('w:tr');
+    for (let r = 0; r < trs.length; r++) {
+      const tcs = trs[r].getElementsByTagName('w:tc');
+      const row = [];
+      for (let c = 0; c < tcs.length; c++) row.push(text(tcs[c], 'w:t'));
+      if (row.some((x) => x)) out.push(row);
+    }
+  }
+  return out;
+}
+
+async function readGridFile(file) {
+  const name = (file.name || '').toLowerCase();
+  if (/\.rtf$/.test(name)) return rtfToRows(await file.text());
+  if (/\.docx$/.test(name)) return docxToRows(await file.arrayBuffer());
+  if (/\.(xlsx|xlsm)$/.test(name)) {
+    const sheets = await readXlsx(await file.arrayBuffer());
+    const s = sheets.find((x) => x.rows.length > 1) || sheets[0];
+    return s ? s.rows : [];
+  }
+  if (/\.csv$/.test(name)) return readCsv(await file.text())[0].rows;
+  if (/\.docx?$/.test(name)) {
+    throw new Error('That is the old Word format, which cannot be read directly. Open it in '
+      + 'Word and use File → Save As to save it as .rtf or .docx, then load that. Or copy the '
+      + 'grid and use "Paste the sheet in" instead.');
+  }
+  return toRows(await file.text());
+}
+
+async function onAlignmentFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+
+  let rows;
+  try {
+    rows = await readGridFile(file);
+  } catch (e) {
+    await alertBox('That file could not be read', (e && e.message) || String(e));
+    return;
+  }
+
+  const parsed = parseAlignment(rows);
+  if (parsed.error) {
+    await alertBox('That did not read as a realignment sheet', parsed.error);
+    return;
+  }
+
+  const ok = await confirmBox('Read ' + file.name + '?',
+    parsed.nameCount + ' names across ' + parsed.cols.length + ' days-off columns'
+    + (Object.keys(parsed.sups).length ? ', plus the supervisor row' : '')
+    + '. This replaces the roster that is there now. Standing posts and certifications are kept '
+    + 'for anybody whose name is on both.', 'Read it in');
+  if (!ok) return;
+
+  const quarter = (file.name || '').replace(/\.[a-z]+$/i, '').replace(/[_]+/g, ' ').trim();
+  const result = applyAlignment(parsed, true, state.quarter || quarter);
+  saveState();
+  renderAll();
+  await alignmentReport(result);
+}
+
+async function alignmentReport(result) {
+  let msg = '<p><strong>' + result.added + '</strong> names read into ' + result.groups + ' groups.</p>';
+  if (result.supervisors) msg += '<p>' + result.supervisors + ' supervisors.</p>';
+  if (result.vacant) msg += '<p>' + result.vacant + ' open spots (the X marks).</p>';
+  if (result.kept) msg += '<p class="hint">' + result.kept + ' people already on the roster kept '
+    + 'their standing post and certifications.</p>';
+  msg += '<p class="hint">Next: give people their standing post on the <strong>Roster</strong> '
+    + 'tab. That is what makes the daily screen fill itself in.</p>';
+  await showModal('Realignment read', msg, [{ label: 'OK', primary: true, value: true }]);
 }
 
 async function pasteAlignment() {
@@ -1139,16 +1374,7 @@ async function pasteAlignment() {
   const result = applyAlignment(parsed, v.replace, v.quarter);
   saveState();
   renderAll();
-
-  let msg = '<p><strong>' + result.added + '</strong> names read into '
-    + result.groups + ' groups.</p>';
-  if (result.supervisors) msg += '<p>' + result.supervisors + ' supervisors.</p>';
-  if (result.vacant) msg += '<p>' + result.vacant + ' open spots (the X marks).</p>';
-  if (result.kept) msg += '<p class="hint">' + result.kept + ' people already on the roster kept '
-    + 'their standing post and certifications.</p>';
-  msg += '<p class="hint">Nobody has a standing post yet unless they already had one. Set those '
-    + 'on the Roster &mdash; that is what makes the daily screen fill itself in.</p>';
-  await showModal('Realignment read', msg, [{ label: 'OK', primary: true, value: true }]);
+  await alignmentReport(result);
 }
 
 function applyAlignment(parsed, replace, quarter) {
@@ -1466,14 +1692,29 @@ function renderLeave() {
   let h = '';
   h += '<div class="card"><h2>Leave book</h2>';
   h += '<p class="hint">Somebody in the leave book is off the daily screen, and the post they '
-     + 'normally hold shows a gap. Import the spreadsheet the leave book is kept in, or add '
-     + 'entries by hand.</p>';
+     + 'normally hold shows a gap. Import the spreadsheet the leave book is kept in, or type '
+     + 'entries in one at a time.</p>';
+
+  if (!state.deputies.length) {
+    // Leave belongs to a person, so there is nothing useful to do here until there is a
+    // roster. Say that here rather than letting them press a button that refuses.
+    h += '<div class="banner warn"><strong>The roster has to come first.</strong> Leave is '
+       + 'recorded against a person, so there is nobody to record it against yet. Go to '
+       + '<button class="btn small" type="button" onclick="showTab(\'alignment\')">Realignment'
+       + '</button> and load the quarterly sheet.</div></div>';
+    $('pane-leave').innerHTML = h;
+    return;
+  }
+
   h += '<div class="row noprint">'
-     + '<button class="btn primary" type="button" onclick="addLeave()">Add leave by hand</button>'
-     + '<label class="btn" for="leaveFile" style="display:inline-flex;align-items:center">Import a spreadsheet</label>'
-     + '<input type="file" id="leaveFile" accept=".xlsx,.xlsm,.csv" style="display:none"></div>';
-  h += '<p class="hint">Reads .xlsx and .csv straight off the disk. Nothing is uploaded &mdash; '
-     + 'this page never talks to the network.</p></div>';
+     + '<label class="btn primary" for="leaveFile" style="display:inline-flex;align-items:center">'
+     + 'Import the leave book</label>'
+     + '<input type="file" id="leaveFile" accept=".xlsx,.xlsm,.csv" style="display:none">'
+     + '<button class="btn" type="button" onclick="addLeave()">Type one in</button></div>';
+  h += '<p class="hint">Reads <code>.xlsx</code> and <code>.csv</code> straight off the disk, and '
+     + 'asks which column is which. Nothing is uploaded &mdash; this page never talks to the '
+     + 'network. If the book is a Word document, save it as a spreadsheet first, or type the '
+     + 'entries in.</p></div>';
 
   const from = addDays(current.date, -3), to = addDays(current.date, 10);
   h += '<div class="card"><h2>Out between ' + esc(from) + ' and ' + esc(to) + '</h2>';
