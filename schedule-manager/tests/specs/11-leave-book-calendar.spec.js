@@ -165,6 +165,37 @@ exports.run = async (base, t) => {
       'and does not blame the deputy who is standing on it', out.away.join('; '));
   });
 
+  // ---- "back on" has to walk the run ------------------------------------------------------
+  // The book writes one line per day, so a week off is seven lines. Reading the return date off
+  // the end of one line tells the supervisor somebody is in tomorrow when they are away all
+  // week -- and it is the kind of wrong that gets found out at 6am.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      // Off Saturday and Sunday, so a run ending Friday does not mean back on Saturday.
+      deputies: [{ name: 'ALPHA', group: 'S/S', post: 'E5' }],
+    }),
+  }, async (page) => {
+    const out = await page.evaluate(() => {
+      const id = state.deputies[0].id;
+      const day = (d, hours) => ({ id: 'l' + d, deputyId: id, type: 'VA8', start: d, end: d,
+        hours, category: 'Requested', note: '', source: 't' });
+      // Wednesday 12th through Friday 14th of August 2026, one line each.
+      state.leave = [day('2026-08-12', 8), day('2026-08-13', 8), day('2026-08-14', 8)];
+      const wed = backOnAfter(id, '2026-08-12');
+
+      // A part day in the middle is not an absence, so the run stops there.
+      state.leave = [day('2026-08-12', 8), day('2026-08-13', 4)];
+      const stops = backOnAfter(id, '2026-08-12');
+      return { wed, stops };
+    });
+
+    t.softEq(out.wed, '2026-08-17',
+      'a run of single-day lines is walked to the end, and past the weekend they are off');
+    t.softEq(out.stops, '2026-08-13',
+      'a part day is not an absence, so the run ends there');
+  });
+
   // ---- names, and the three ways matching fails -------------------------------------------
   await withApp(base, {
     init: seed({

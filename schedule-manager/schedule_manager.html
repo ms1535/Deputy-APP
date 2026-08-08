@@ -190,7 +190,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.5';
+const BUILD = 'Build 2026-08-08.6';
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
@@ -420,6 +420,22 @@ const fullDayLeave = (list) =>
   list.filter((l) => Number(l.hours || FULL_SHIFT_HOURS) >= FULL_SHIFT_HOURS);
 const partDayLeave = (list) =>
   list.filter((l) => Number(l.hours || FULL_SHIFT_HOURS) < FULL_SHIFT_HOURS);
+
+// The next day this deputy is actually standing a post: not on leave, and not on their regular
+// days off. The leave book writes one line per day, so a week off is seven separate lines --
+// reading "back on" off the end of a single line says somebody is in tomorrow when they are
+// away until next Tuesday. It has to walk forward.
+function backOnAfter(depId, dateStr) {
+  const d = deputy(depId);
+  let day = dateStr;
+  for (let i = 0; i < 400; i++) {
+    day = addDays(day, 1);
+    if (fullDayLeave(leaveOn(depId, day)).length) continue;
+    if (d && isRegularDayOff(d, day)) continue;
+    return day;
+  }
+  return null;   // still away a year out: something is wrong, and a blank says so
+}
 
 // Is this one of the deputy's two regular days off? No group means no rotation on file,
 // and somebody with no rotation is treated as working rather than quietly vanishing.
@@ -746,8 +762,9 @@ function renderToday() {
     h += '<div class="tablewrap"><table id="leaveToday"><thead><tr><th>Name</th><th>Type</th>'
        + '<th>Back on</th><th>Their post</th><th class="noprint"></th></tr></thead><tbody>';
     day.onLeave.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
+      const back = backOnAfter(x.dep.id, current.date);
       h += '<tr><td>' + esc(x.dep.name) + '</td><td><span class="tag leave">' + esc(x.leave.type) + '</span></td>'
-         + '<td>' + esc(addDays(x.leave.end, 1)) + '</td>'
+         + '<td>' + (back ? esc(prettyDate(back).replace(/,\s*\d{4}$/, '')) : '—') + '</td>'
          + '<td>' + esc(x.dep.standingPostId ? postName(x.dep.standingPostId) : '—') + '</td>'
          + '<td class="noprint"><button class="btn small" type="button" onclick="askMove(\''
          + x.dep.id + '\')">Place anyway</button></td></tr>';
