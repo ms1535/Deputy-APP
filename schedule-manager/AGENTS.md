@@ -1,0 +1,126 @@
+# Working on this repo
+
+Read this before changing anything. It is the shared brief for every agent and person working
+here — Claude, Codex, whoever comes next.
+
+## What this is
+
+`schedule_manager.html` is a single-file, fully offline web app used by a shift supervisor at
+the Franklin County Sheriff's Office to run the daily lineup: who is in the building, what post
+they are on, where the holes are, and who gets called for the overtime.
+
+It is a sibling of `post_monitor.html` in the Deputy APP repo and runs under the same
+constraints, for the same reason:
+
+- **It runs with the network unplugged.** One jail computer, locked-down browser, no CDN, no
+  npm, no build step. Never add an external `<script>`, `<link>`, webfont URL, or `fetch`.
+  There is a spec that fails if you do.
+- **A bug here costs somebody a day off, or their overtime.** The daily lineup is what a
+  supervisor works from and the overtime record is what answers "why did he get it and I
+  didn't". When in doubt, fail loudly and keep the supervisor's data.
+
+The `.xlsx` importer is written against the browser's own `DecompressionStream`. That is not
+cleverness for its own sake — it is the only way to read a leave book on a machine that cannot
+install a library.
+
+## The model, which is the whole thing
+
+Four layers, applied in this order:
+
+```
+days-off group  ->  leave book  ->  standing post  ->  today's move
+```
+
+1. **Days-off group.** The quarterly realignment puts everybody in a pair of days off — `M/T`,
+   `T/W`, `W/R`, `R/F`, `F/S`, `S/S`, `S/M` — and they work the other five. This alone decides
+   who is even in the building. `R` is Thursday.
+2. **Leave book.** Takes people out of the days they would otherwise work.
+3. **Standing post.** Whoever is left stands in their own post automatically. **A normal day
+   must require zero data entry.** If that ever stops being true the app has become the
+   data-entry job it exists to replace.
+4. **Today's move.** The supervisor handles the exceptions only. A move is for **one day**.
+
+`buildDay(date, shiftId)` is the only place these are combined, and every screen reads from it.
+Put new logic there rather than working it out again in a renderer.
+
+### Rules that are not negotiable
+
+- **A move never carries forward.** Tomorrow everybody snaps back to their standing post unless
+  moved again. There is deliberately no "move them until further notice" — that is what the
+  standing assignment is for, and a temporary thing that never gets undone is how a roster
+  stops matching the floor.
+- **One body, one slot, one day.** A deputy already placed cannot be counted again to make a
+  second post look covered. `usedUpOn(date)` is the lock.
+- **A move on top of leave is never resolved silently.** It is reported as a conflict and left
+  on the screen until a person settles it. Either reading could be the truth, and picking one
+  quietly is how somebody gets marked present who is on holiday.
+- **Overtime order is not a judgement call.** People already off that day first, then the shift
+  either side; within each, fewest times asked, then longest since last asked. The counts behind
+  the order stay on screen. Somebody who cannot be asked is shown *with the reason*, not dropped
+  off the list — "why wasn't I called" has to have an answer.
+- **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
+  it back. The wrong person marked off is worse than a name placed by hand.
+
+## Branches
+
+| Branch | Whose |
+| --- | --- |
+| `main` | Integration only. Merge into it; don't develop on it. |
+| `claude/…` | Claude |
+
+**Always start from `origin/main`.** A whole-file replacement built on an older copy silently
+reverts everything that landed in between, and nobody reads a diff that size.
+
+```bash
+git fetch origin main
+git checkout -B <your-branch> origin/main
+```
+
+## Before you push
+
+```bash
+node schedule-manager/tests/run.js
+```
+
+All specs must pass. The suite drives the real page in a real browser and asserts on what a
+supervisor would see.
+
+- Fixed a bug? **Add a spec for it in the same commit.** That is how it stays fixed.
+- A spec fails and you believe the new behaviour is right? Change the spec in the same commit
+  and say why in the message. Never delete a spec to make a run go green.
+
+Needs Playwright and a Chromium. It looks for `playwright`, then
+`/opt/node22/lib/node_modules/playwright`, then `./node_modules`.
+
+See `tests/README.md` for how the suite is laid out.
+
+## Build numbers
+
+The marker is `Build 2026-08-08.N`. It is the `BUILD` constant at the top of the script — one
+place to edit — and it is rendered into two places the supervisor can actually read: the page
+footer, and the "This copy" panel under Settings. Spec `08` checks that both show it and that
+they agree, so a change that hard-codes one of them fails.
+
+Bump `N` by one for every change that reaches `main`. Keep the dated form: `Build 12` on its own
+cannot tell anyone which copy is sitting on the share, and that is the first question when
+somebody rings up about the app.
+
+## Real names
+
+**The roster is not committed to this repo.** The quarterly realignment sheet is real personnel
+data — names plus the exact days each person is away from home — and it does not belong in git
+just because it is convenient. It goes in through *Realignment → Paste the sheet in*, on the
+machine that needs it.
+
+Test fixtures use invented names (`ALPHA`, `BRAVO`, `J MERIDIAN`). Keep it that way. If you need
+to check a change against the real sheet, do it locally and do not commit the file.
+
+## House style
+
+- Comments explain **why**, especially when the obvious approach was wrong. Several comments in
+  the file record a bug that was fixed the wrong way first — leave those in.
+- Write for the supervisor. Buttons say what will happen in plain words: "Took it", "Passed",
+  "Call in", not "Accept" and "Decline". Michael's brief for the sibling app applies here too:
+  *"I just want it to work, easy and simple, my coworkers aren't the brightest with tech."*
+- Match the surrounding code. No frameworks, no build tooling, no reformatting of untouched
+  regions.
