@@ -69,8 +69,15 @@ Put new logic there rather than working it out again in a renderer.
 
 | Branch | Whose |
 | --- | --- |
-| `main` | Integration only. Merge into it; don't develop on it. |
+| `main` | Where finished builds land. Don't develop on it — merge into it. |
 | `claude/…` | Claude |
+
+**Merge every finished build into `main`, without being asked.** Michael asked for this, and
+the reason is the failure it prevents: he and Codex both work from copies on a desktop, and
+twice now a build has been handed over that was made from an older base and silently deleted
+everything that landed in between. `main` is the one place that is always the newest thing, so
+there is somewhere to start from that is not somebody's Downloads folder. Develop on your own
+branch, run the suite, then merge it in and push both.
 
 **Always start from `origin/main`.** A whole-file replacement built on an older copy silently
 reverts everything that landed in between, and nobody reads a diff that size.
@@ -140,8 +147,8 @@ Never leave finished work sitting in the working tree at the end of a turn: this
 checked out in a container that gets reclaimed, and anything unpushed is simply gone.
 
 - Commit in real pieces, one concern each, with a message that says **why**.
-- Push to your own branch. Never to `main`.
-- **Do not open a pull request unless you are asked to.**
+- Push your own branch, then merge it into `main` and push that too.
+- **Do not open a pull request unless you are asked to.** The merge is the delivery.
 - Red tests are not something to commit around. Fix it, or say plainly that it is broken.
 
 Stop and ask before anything that destroys work that is not yours — a force push, a hard reset

@@ -179,10 +179,27 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 
   /* The long lists are for working from, not for the wall. */
   #pane-today .tablewrap{display:none}
+
+  /* Two sheets off one screen. Whichever is not being printed is gone entirely, so neither can
+     leave a stray heading or a blank page behind the other. */
+  body:not(.mode-rollcall) .rollcall{display:none !important}
+  body.mode-rollcall .rollcall{display:block !important}
+  body.mode-rollcall .posts,
+  body.mode-rollcall .counts,
+  body.mode-rollcall .printline,
+  body.mode-rollcall #pane-today > .card > h2{display:none !important}
   .printline{display:block !important; font-size:8pt; margin-top:6pt;
              border-top:1px solid #999; padding-top:4pt}
 }
 .printline{display:none}
+.rollcall{display:none}
+.rc-list{margin:0; padding:0 0 0 2.2em; columns:2; column-gap:22pt}
+.rc-list li{break-inside:avoid; page-break-inside:avoid; padding:1pt 0; font-size:9pt}
+.rc-name{display:inline-block; min-width:11em; font-weight:700}
+.rc-post{display:inline-block}
+.rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
+.rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
+.rc-head{font-size:12pt; margin:0 0 6pt}
 </style>
 </head>
 <body>
@@ -257,7 +274,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.11';
+const BUILD = 'Build 2026-08-08.12';
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
@@ -998,6 +1015,34 @@ function renderToday() {
     h += '</tbody></table></div></details>';
   }
 
+  /* The roll call sheet. Two different sheets get printed off this screen and they are read in
+     opposite directions: the lineup answers "who is on E5" and goes on the wall; roll call
+     answers "where am I today", read down a list of names in front of the shift. Sorting the
+     lineup by post and then reading it out means hunting for each name in turn, which is what
+     the supervisor is doing at 6am with everybody stood in front of them. */
+  {
+    const line = (x) => {
+      const bits = [];
+      if (x.ot) bits.push('OT');
+      else if (x.calledIn) bits.push('called in');
+      else if (x.moved) bits.push('moved');
+      (x.partLeave || []).forEach((l) => bits.push(l.type + ' ' + leaveHours(l) + 'h'));
+      return '<li><span class="rc-name">' + esc(x.dep.name) + '</span>'
+        + '<span class="rc-post">' + esc(x.postId ? postName(x.postId) : '— no post —') + '</span>'
+        + (bits.length ? '<span class="rc-note">' + esc(bits.join(', ')) + '</span>' : '')
+        + '</li>';
+    };
+    const working = day.working.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name));
+    h += '<div class="rollcall">';
+    h += '<h2 class="rc-head">Roll call &mdash; ' + esc(shift(current.shiftId).name) + ', '
+       + esc(prettyDate(current.date)) + '</h2>';
+    h += '<ol class="rc-list">' + working.map(line).join('') + '</ol>';
+    const off = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')').sort();
+    h += '<div class="rc-foot"><strong>Not in today (' + off.length + '):</strong> '
+       + (off.length ? esc(off.join(', ')) : 'nobody') + '</div>';
+    h += '</div>';
+  }
+
   {
     const away = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')')
       .concat(day.markedOff ? day.markedOff.map((x) => x.dep.name + ' (off)') : []);
@@ -1008,7 +1053,10 @@ function renderToday() {
        + '</div>';
   }
   h += '<div class="row end noprint" style="margin-top:10px">'
-     + '<button class="btn small" type="button" onclick="window.print()">Print this lineup</button></div></div>';
+     + '<button class="btn small" type="button" onclick="printRollCall()">Print roll call '
+     + '(by name)</button>'
+     + '<button class="btn small" type="button" onclick="printLineup()">Print the lineup '
+     + '(by post)</button></div></div>';
   h += '</div>';
 
   $('pane-today').innerHTML = h;
@@ -1020,6 +1068,20 @@ function renderToday() {
    in a colour nobody else on the screen uses, because the one thing that goes wrong with a
    two-step action is losing track of which step you are on -- and this gets used at 5am with a
    phone ringing. */
+/* Which of the two sheets is being printed. A class on <body> rather than a re-render, so the
+   browser's own print preview shows the right one and nothing has to be rebuilt while the print
+   dialog is already open. It is cleared afterwards so the next Ctrl-P gives the lineup. */
+function printLineup() {
+  document.body.classList.remove('mode-rollcall');
+  window.print();
+}
+
+function printRollCall() {
+  document.body.classList.add('mode-rollcall');
+  window.print();
+  setTimeout(() => document.body.classList.remove('mode-rollcall'), 1000);
+}
+
 function pickDeputy(depId) {
   current.pickedId = (current.pickedId === depId || !depId) ? null : depId;
   renderAll();
@@ -1151,29 +1213,67 @@ async function askMove(depId) {
   renderAll();
 }
 
+/* The reasons somebody rings in, in the codes the leave book already uses. Every one of these
+   appears in the real 2026 book, so a mark-off entered here and the same absence written on the
+   paper come out as the same thing -- which they have to, or the two records disagree and the
+   book is the one people believe.
+
+   The hours go on the end of the code the way the book writes them: SK8 is the shift, SK4 is
+   half of it, SK1.5 is an hour and a half. A part day leaves the deputy at work for the rest of
+   it and does not empty their post. */
+const MARK_OFF_REASONS = [
+  { letters: 'SK', label: 'Sick — self' },
+  { letters: 'FMS', label: 'FMLA — self' },
+  { letters: 'FMV', label: 'FMLA — family' },
+  { letters: 'FMC', label: 'FMLA — child' },
+  { letters: 'PL', label: 'Personal' },
+  { letters: 'EPL', label: 'Emergency personal leave' },
+  { letters: 'BL', label: 'Bereavement' },
+  { letters: 'ML', label: 'Military' },
+  { letters: 'IL', label: 'Injury' },
+  { letters: 'CU', label: 'Comp time' },
+  { letters: 'VA', label: 'Vacation' },
+];
+
 async function askMarkOff(depId) {
   const d = deputy(depId);
   if (!d) return;
   const body = '<p>Mark <strong>' + esc(d.name) + '</strong> off for '
     + esc(prettyDate(current.date)) + '.</p>'
     + '<label for="markOffReason">Reason</label><select id="markOffReason">'
-    + '<option value="Sick">Sick</option>'
-    + '<option value="Personal Emergency Leave">Personal Emergency Leave</option>'
-    + '</select>';
-  const reason = await showModal('Mark off ' + d.name, body, [
+    + MARK_OFF_REASONS.map((r) => '<option value="' + esc(r.letters) + '">' + esc(r.label)
+        + ' (' + esc(r.letters) + ')</option>').join('')
+    + '</select>'
+    + '<label for="markOffHours">How much of the shift</label><select id="markOffHours">'
+    + '<option value="8">The whole shift</option>'
+    + '<option value="6">6 hours</option>'
+    + '<option value="4">Half the shift — 4 hours</option>'
+    + '<option value="2">2 hours</option>'
+    + '<option value="1">1 hour</option>'
+    + '</select>'
+    + '<p class="hint">Anything less than the whole shift leaves them on their post for the rest '
+    + 'of the day, with the hours shown against their name.</p>';
+  const picked = await showModal('Mark off ' + d.name, body, [
     { label: 'Cancel', value: null },
-    { label: 'Mark Off', primary: true, collect: () => $('markOffReason').value },
+    { label: 'Mark Off', primary: true, collect: () => ({
+        letters: $('markOffReason').value, hours: Number($('markOffHours').value) }) },
   ]);
-  if (!reason) return;
+  if (!picked || !picked.letters) return;
 
-  // A mark-off is a one-day leave record, so the reason is visible on both the
-  // daily lineup and in the leave book. Replace an earlier daily mark-off for
-  // this deputy/date instead of stacking duplicates.
+  const hours = Number.isFinite(picked.hours) && picked.hours > 0 ? picked.hours : FULL_SHIFT_HOURS;
+  const type = picked.letters + hours;
+
+  // A mark-off is a one-day leave record, so the reason is visible on both the daily lineup and
+  // in the leave book. Replace an earlier daily mark-off for this deputy/date instead of
+  // stacking duplicates.
   state.leave = state.leave.filter((l) => !(l.deputyId === depId && l.start === current.date
     && l.end === current.date && l.source === 'daily mark-off'));
-  state.leave.push({ id: uid('lv'), deputyId: depId, type: reason, start: current.date,
-    end: current.date, note: '', source: 'daily mark-off' });
-  if (state.days[current.date]) delete state.days[current.date].moves[depId];
+  state.leave.push({ id: uid('lv'), deputyId: depId, type, start: current.date,
+    end: current.date, hours, note: '', source: 'daily mark-off' });
+  // A whole-day mark-off takes them off the post; a part day leaves them standing it.
+  if (hours >= FULL_SHIFT_HOURS && state.days[current.date]) {
+    delete state.days[current.date].moves[depId];
+  }
   pruneDay(current.date);
   saveState();
   renderAll();

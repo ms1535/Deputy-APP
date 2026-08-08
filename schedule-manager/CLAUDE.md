@@ -13,7 +13,7 @@ The short version:
 - Branch from `origin/main`, never from an older copy of the file.
 - `node schedule-manager/tests/run.js` must pass before you push. Fix a bug, add a spec.
 - Bump the dated build marker in all three places.
-- **Fetch at the start; commit and push when the work is done. Every time, without being
-  asked** — see *Committing and pushing* in AGENTS.md. Never push to `main`, and never open a
-  pull request unless asked.
+- **Fetch at the start; commit, push, and merge into `main` when the work is done. Every time,
+  without being asked** — see *Committing and pushing* in AGENTS.md. `main` has to be the newest
+  build so nobody starts from a stale copy on a desktop. Never open a pull request unless asked.
 - **Never commit the real roster.** Test fixtures use invented names.
