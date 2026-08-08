@@ -479,6 +479,34 @@
      before it. It opened behind the box that opened it. Still under the modal at 1200, because
      a prompt is always the thing being answered. */
   .cs-overlay.stacked { z-index: 1150; }
+
+  /* The app is a dark screen; this is a sheet of paper. Nothing carries over.
+     #printSheet is a direct child of body so everything else can be hidden in one rule. */
+  #printSheet { display: none; }
+  @media print {
+    @page { margin: 14mm; }
+    body > *:not(#printSheet) { display: none !important; }
+    body { background: #fff !important; color: #000 !important; }
+    #printSheet { display: block !important; background: #fff; color: #000;
+      font-family: Georgia, 'Times New Roman', serif; font-size: 11pt; line-height: 1.35; }
+    #printSheet h1 { font-size: 15pt; margin: 0 0 2px; letter-spacing: 0.01em; }
+    #printSheet .ps-sub { font-size: 9.5pt; color: #333; margin-bottom: 14px; }
+    #printSheet h2 { font-size: 12pt; margin: 16px 0 4px; border-bottom: 1.5px solid #000;
+      padding-bottom: 2px; }
+    #printSheet table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
+    #printSheet th { text-align: left; font-size: 9pt; text-transform: uppercase;
+      letter-spacing: 0.04em; border-bottom: 1px solid #000; padding: 3px 6px 3px 0; }
+    #printSheet td { padding: 5px 6px 5px 0; border-bottom: 1px solid #bbb;
+      vertical-align: top; font-size: 10.5pt; }
+    /* A row that has been out for days should be obvious across a room, and colour is not
+       available on the unit's printer. */
+    #printSheet tr.old td { font-weight: 700; }
+    #printSheet .ps-none { font-style: italic; color: #333; padding: 6px 0; }
+    #printSheet .ps-foot { margin-top: 18px; padding-top: 6px; border-top: 1px solid #000;
+      font-size: 9pt; color: #333; }
+    #printSheet .ps-write { border-bottom: 1px solid #999; display: inline-block;
+      min-width: 150px; }
+  }
   /* A blank app in front of an unread folder is not housekeeping. The bar carries its ordinary
      amber inline, so this has to out-rank it -- and a class that changes nothing on screen is
      worse than no class, because the spec passes on it. */
@@ -574,6 +602,12 @@
 <!-- The overdue strobe. Sits over everything and is never interactive; hidden until the
      body carries .flash-bg. -->
 <div id="strobeLayer" aria-hidden="true"></div>
+
+<!-- Paper, for the deputies who don't use the app. A dead phone and an open work order are
+     the two things a relief gets asked about at the door, and both live only inside this
+     screen. This is the one page you can pin to the board or drop in the logbook. Empty on
+     screen, filled in the moment PRINT is pressed. -->
+<div id="printSheet" aria-hidden="true"></div>
 
 <div class="loading-overlay" id="loadingOverlay">
   <div class="loading-overlay-text">Loading saved data…</div>
@@ -985,6 +1019,7 @@
       <div class="list-container" id="viapathList"></div>
       <button class="quick-btn" style="margin-top:6px;" onclick="handleViapathClick()">☎️ Report a Phone or Video Screen Down</button>
       <button class="quick-btn" id="viapathChaseAllBtn" style="margin-top:6px; display:none;" onclick="viapathChaseAll()">📧 One Follow-up Email Covering All Of Them</button>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printOpenRepairs()">🖨️ Print What's Out (Phones + Work Orders)</button>
     </div>
   </div>
 
@@ -997,6 +1032,7 @@
       <div class="log-empty" style="margin-bottom:4px; font-size:10px;">County work orders raised from this post, and how long they have been open. A cell taken out of service also shows in the Cell Tracker; this is the work order itself, including the ones that are not about a cell at all.</div>
       <div class="list-container" id="archibusList"></div>
       <button class="quick-btn" style="margin-top:6px;" onclick="handleArchibusClick()">🔧 Log an Archibus Work Order</button>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printOpenRepairs()">🖨️ Print What's Out (Phones + Work Orders)</button>
     </div>
   </div>
 
@@ -1080,7 +1116,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.165 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.166 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1341,7 +1377,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.165</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.166</div>
 
 </div>
 
@@ -4294,6 +4330,73 @@
         await updateOfflineCellStatus(idx, 'EMPTY');
       }
     }
+  };
+
+  // The two lists a relief gets asked about at the door, on one sheet of paper. Built only when
+  // the button is pressed -- nothing about it lives on the screen.
+  window.printOpenRepairs = function() {
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    const now = new Date();
+    const esc = escapeHTML;
+
+    // On paper "none" has to be said out loud. On screen an empty section is simply absent and
+    // that reads fine, but a printed sheet with no phone section could equally mean nothing is
+    // out or that the sheet is torn -- and somebody has to be able to trust it at a glance.
+    const table = (head, rows, none) => rows.length
+      ? `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>`
+        + `<tbody>${rows.join('')}</tbody></table>`
+      : `<div class="ps-none">${esc(none)}</div>`;
+
+    const vpRows = viapathIssues.slice()
+      .sort((a, b) => a.atMs - b.atMs)
+      .map(v => {
+        const old = (Date.now() - v.atMs) >= VIAPATH_OLD_HRS * 3600000;
+        return `<tr class="${old ? 'old' : ''}">`
+          + `<td>${esc(v.cell ? 'Cell ' + v.cell : (v.place || 'Unit'))}</td>`
+          + `<td>${esc(viapathItemLabel(v.item))}</td>`
+          + `<td>${esc(v.fault || '--')}</td>`
+          + `<td>${esc(new Date(v.atMs).toLocaleDateString())}</td>`
+          + `<td>${esc(viapathOutFor(v.atMs))}</td>`
+          + `<td>${esc(v.ticket || '')}</td></tr>`;
+      });
+
+    const abRows = archibusJobs.slice()
+      .sort((a, b) => a.atMs - b.atMs)
+      .map(j => {
+        const old = (Date.now() - j.atMs) >= ARCHIBUS_OLD_HRS * 3600000;
+        return `<tr class="${old ? 'old' : ''}">`
+          + `<td>${esc(j.cell ? 'Cell ' + j.cell : (j.place || 'Unit'))}</td>`
+          + `<td>${esc(j.what || '--')}</td>`
+          + `<td>${esc(j.wo)}</td>`
+          + `<td>${esc(new Date(j.atMs).toLocaleDateString())}</td>`
+          + `<td>${esc(viapathOutFor(j.atMs))}</td>`
+          + `<td>${esc(j.note || '')}</td></tr>`;
+      });
+
+    document.getElementById('printSheet').innerHTML =
+      `<h1>${esc(unit)} — Out of Service</h1>`
+      + `<div class="ps-sub">Printed ${esc(now.toLocaleString())}`
+      + `${(officerInput.value || '').trim() ? ' by ' + esc(officerInput.value.trim()) : ''}`
+      + ` · ${vpRows.length + abRows.length} item${vpRows.length + abRows.length === 1 ? '' : 's'} open</div>`
+
+      + `<h2>Inmate phones &amp; video visit screens — Viapath</h2>`
+      + table(['Where', 'Item', 'Fault', 'Reported', 'Out for', 'Their ticket #'], vpRows,
+              'None reported out.')
+
+      + `<h2>Maintenance — Archibus work orders</h2>`
+      + table(['Where', 'What', 'WO #', 'Raised', 'Open for', 'Notes'], abRows,
+              'No work orders open from this post.')
+
+      + `<div class="ps-foot">Taken from the Post Monitor at the time printed above — it is a `
+      + `snapshot, not the record. Anything fixed or newly broken after this needs putting into `
+      + `the app so the next shift sees it. Checked by <span class="ps-write"></span> `
+      + `on <span class="ps-write"></span></div>`;
+
+    log.push({ type: 'event', time: now,
+      text: `OUT OF SERVICE SHEET PRINTED: ${viapathIssues.length} phone/screen, `
+          + `${archibusJobs.length} work order${archibusJobs.length === 1 ? '' : 's'}` });
+    renderLog(); saveState();
+    window.print();
   };
 
   function renderArchibus() {
