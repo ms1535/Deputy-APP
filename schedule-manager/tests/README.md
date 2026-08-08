@@ -1,0 +1,83 @@
+# Regression suite
+
+```bash
+node tests/run.js              # everything
+node tests/run.js overtime     # only specs whose filename matches
+APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
+```
+
+Exit code is non-zero if anything fails. 9 specs, about half a minute.
+
+Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
+`/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
+`npm i -D playwright && npx playwright install chromium`.
+
+## What's here
+
+There is nothing to unit test — the app is one HTML file with no modules and no build step. So
+every spec drives the real page in a real browser and asserts on what a supervisor would
+actually see. Each spec gets a fresh browser context, so nothing leaks between them.
+
+| Spec | Guards |
+| --- | --- |
+| `01-days-off-rotation` | The layer under everything: an `M/T` deputy is off Monday and Tuesday and back on Wednesday with nobody putting them back. The headcount that gets held against the paper. Somebody with no group set still shows up rather than vanishing. |
+| `02-standing-fill` | A normal day requires **zero data entry** — everybody working is already in their own post. Looking at a day records nothing against it. |
+| `03-move-is-one-day` | A move fills the post it is to and opens a gap at the post it is from, with the reason on both. Next day it is gone. One body holds one slot. |
+| `04-leave-and-conflicts` | Leave takes people out and names itself as the reason on the post. Inclusive day counting. A move on top of leave is reported, never resolved silently. |
+| `05-overtime-order` | The order — days off first, then fewest asked, then longest since asked. The used-up lock. Certifications block *with the reason shown*. Being asked moves you down next time. |
+| `06-realignment-paste` | The real sheet's shape: leading blank header cell, X for an open spot, two supervisors in one cell. A realignment keeps standing posts and certifications. Rubbish is refused, not half-read. |
+| `07-leave-import` | Dates in all three forms a leave book holds them. Durations counted, not trusted. The same import twice does not double the book. An ambiguous surname is reported, never guessed. |
+| `08-offline-and-boot` | No external requests in the file or from the running page. Every panel opens without throwing. The dated build marker agrees with itself. A fresh copy says what to do next. |
+| `09-state-and-restore` | A saved state that parses but makes no sense is cleaned up rather than rendered as blank rows. A restore that runs out of room is rolled back whole. |
+
+## Why these
+
+Each one covers something that would be silent if it broke. The daily lineup looks plausible
+whether or not the rotation is right; a supervisor cannot tell by looking that a post is short
+because a name is in the wrong column. That is what the suite is for.
+
+## Adding to it
+
+Drop a `NN-name.spec.js` in `specs/`. A spec exports `name` and `run(base, t)`:
+
+```js
+const { withApp, seed, dayOf } = require('../lib');
+
+exports.name = 'what a supervisor relies on';
+exports.run = async (base, t) => {
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5' }],
+    }),
+  }, async (page, pageErrors) => {
+    const day = await dayOf(page, '2026-08-12');
+    t.soft(day.working[0].post === 'E5', 'they stand in their own post with nobody placing them');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+};
+```
+
+`t.soft(cond, label, detail)` records a failure and carries on, so one spec reports everything
+wrong at once. `t.ok` stops the spec there. `t.eq(actual, expected, label)` for exact values.
+
+`seed(desc)` builds a whole state from a plain description — posts, deputies, days-off groups,
+leave, moves and the overtime log — so a spec says *what the roster is* rather than how the app
+stores it. `dayOf(page, date)` returns the app's own view of a day, which is what every screen
+renders from.
+
+`withApp(base, opts, fn)` opens the app and hands you the page plus a live array of page errors.
+`opts.init` is a script string run before any app code. `opts.context` goes to `newContext`.
+
+Write assertions about **what the supervisor sees** — the gap, the reason on the post, the order
+of the overtime list. Not about how the code is arranged; that has to stay free to change.
+
+## Dates used in specs
+
+2026-08-10 is a Monday, through 2026-08-16 Sunday. Most specs use 2026-08-12, a Wednesday, when
+the `T/W` and `W/R` groups are off.
+
+## Real names
+
+Fixtures use invented names (`ALPHA`, `BRAVO`, `J MERIDIAN`). The real roster is not committed —
+see AGENTS.md.

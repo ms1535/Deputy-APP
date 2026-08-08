@@ -1,0 +1,100 @@
+'use strict';
+// The rule the whole file exists under: it runs with the network unplugged.
+//
+// One jail computer, a locked-down browser, no CDN and no build step. A single external
+// <script>, <link>, webfont URL or fetch turns the app into a blank page on the machine it is
+// meant to run on -- and it will look fine on the machine it was written on, which is what
+// makes it worth a spec rather than a code review.
+//
+// Also here: every panel opens without throwing, and the dated build marker is present and
+// agrees with itself. "Build 116" on its own cannot tell anyone which copy is on the share,
+// and that is the first question when somebody rings up about it.
+
+const fs = require('fs');
+const path = require('path');
+const { withApp, seed, ROOT } = require('../lib');
+
+exports.name = 'no external requests, every panel opens, the build marker agrees with itself';
+
+exports.run = async (base, t) => {
+  const appFile = process.env.APP_FILE || 'schedule_manager.html';
+  const src = fs.readFileSync(path.join(ROOT, appFile), 'utf8');
+
+  // ---- read the file itself --------------------------------------------------------------
+  const externalSrc = /<(?:script|img|iframe)[^>]+src\s*=\s*["']?(?:https?:)?\/\//i.exec(src);
+  t.soft(!externalSrc, 'no element loads from another host', externalSrc && externalSrc[0]);
+
+  const externalLink = /<link[^>]+href\s*=\s*["']?(?:https?:)?\/\//i.exec(src);
+  t.soft(!externalLink, 'no stylesheet or font is linked from another host', externalLink && externalLink[0]);
+
+  const fetches = /\b(?:fetch\s*\(|XMLHttpRequest|new\s+WebSocket|navigator\.sendBeacon)/.exec(src);
+  // fetch() over a blob: URL is how the unzip reads its own bytes back; that never leaves the page.
+  const networkish = fetches && !/new Response\(/.test(src);
+  t.soft(!networkish, 'nothing calls out over the network', fetches && fetches[0]);
+
+  const urlImport = /@import\s+url\(\s*["']?https?:/i.exec(src);
+  t.soft(!urlImport, 'no stylesheet imports from a URL', urlImport && urlImport[0]);
+
+  // ---- and watch the page while it runs --------------------------------------------------
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }, { name: 'Booking', min: 2 }],
+      deputies: [
+        { name: 'ALPHA', group: 'M/T', post: 'E5' },
+        { name: 'BRAVO', group: 'T/W', post: 'Booking' },
+      ],
+      leave: [{ name: 'BRAVO', type: 'Vacation', start: '2026-08-12', end: '2026-08-12' }],
+    }),
+  }, async (page, pageErrors) => {
+    const offsite = [];
+    page.on('request', (r) => {
+      const u = r.url();
+      if (!u.startsWith(base) && !u.startsWith('data:') && !u.startsWith('blob:')) offsite.push(u);
+    });
+
+    // Open every panel. A panel that throws takes the app down for a supervisor mid-shift.
+    for (const tab of ['today', 'ot', 'alignment', 'roster', 'posts', 'leave', 'settings']) {
+      await page.evaluate((x) => showTab(x), tab);
+      await page.waitForTimeout(120);
+      const filled = await page.evaluate((x) =>
+        document.getElementById('pane-' + x).innerHTML.length, tab);
+      t.soft(filled > 200, `the ${tab} panel renders something`, 'length ' + filled);
+      t.soft(pageErrors.length === 0, `the ${tab} panel opens without throwing`, pageErrors[0]);
+    }
+
+    t.soft(offsite.length === 0, 'the running page asks for nothing off this machine',
+      offsite.slice(0, 3).join(', '));
+
+    // ---- the build marker ------------------------------------------------------------------
+    const marks = await page.evaluate(() => {
+      showTab('settings');
+      return {
+        footer: (document.getElementById('buildFooter') || {}).textContent || '',
+        settings: (document.getElementById('buildSettings') || {}).textContent || '',
+      };
+    });
+    const dated = /^Build \d{4}-\d{2}-\d{2}\.\d+$/;
+    t.soft(dated.test(marks.footer.trim()), 'the footer carries a dated build marker', marks.footer);
+    t.soft(marks.footer.trim() === marks.settings.trim(),
+      'the marker in Settings is the same one', marks.footer + ' vs ' + marks.settings);
+  });
+
+  // ---- it starts from nothing at all -----------------------------------------------------
+  // First run on a fresh machine: no saved state, and it must not land on an empty screen with
+  // no way forward.
+  await withApp(base, {}, async (page, pageErrors) => {
+    const first = await page.evaluate(() => ({
+      posts: state.posts.length,
+      groups: state.groups.length,
+      deputies: state.deputies.length,
+      body: document.getElementById('pane-today').textContent,
+    }));
+    t.soft(first.groups === 7, 'the seven days-off groups are there on a fresh copy',
+      'got ' + first.groups);
+    t.soft(first.posts > 0, 'and some posts to edit rather than an empty screen');
+    t.soft(first.deputies === 0, 'but no invented names');
+    t.soft(/nobody on the roster/i.test(first.body),
+      'the empty roster says what to do next', first.body.slice(0, 120));
+    t.soft(pageErrors.length === 0, 'a fresh copy starts without throwing', pageErrors[0]);
+  });
+};
