@@ -25,6 +25,10 @@ const SHIFT_IS_OVER = () => {
   document.getElementById('postInput').value = 'E5';
   log.push({ type: 'event', time: new Date(), text: 'SOMETHING HAPPENED THIS SHIFT' });
   deadline = Date.now() + 600000;
+  // The snapshot is built from stored state, and the guard deciding whether there is anything
+  // worth snapshotting now reads the same thing. A running app persists continuously; a test
+  // that only pushes to the in-memory log has, correctly, nothing to back up.
+  saveState();
   startTicker();
 };
 
@@ -50,6 +54,10 @@ exports.run = async (base, t) => {
         handoffDirHandle = null;
         autoBackupEnabled = true;
         currentRoster = [{ id: '1', cell: '1A', name: 'ALPHA, ANDREW', tags: [] }];
+        // The snapshot is built from stored state, and the guard that decides whether there is
+        // anything worth snapshotting now reads the same thing -- so a roster that only exists
+        // in a variable is, correctly, nothing to back up.
+        localStorage.setItem('jail_universal_roster', JSON.stringify(currentRoster));
         const end = new Date(Date.now() - 60000);
         document.getElementById('shiftEndInput').value =
           String(end.getHours()).padStart(2, '0') + ':' + String(end.getMinutes()).padStart(2, '0');
