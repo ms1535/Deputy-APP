@@ -186,8 +186,12 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
   body.mode-rollcall .rollcall{display:block !important}
   body.mode-rollcall .posts,
   body.mode-rollcall .counts,
-  body.mode-rollcall .printline,
-  body.mode-rollcall #pane-today > .card > h2{display:none !important}
+  body.mode-rollcall .printline{display:none !important}
+  /* Every heading on the screen belongs to a block that roll call does not print, so they leak
+     through as orphans above the names -- "Posts", "Working today (53)". Only roll call's own
+     heading survives. */
+  body.mode-rollcall #pane-today h2:not(.rc-head),
+  body.mode-rollcall #pane-today h3{display:none !important}
   .printline{display:block !important; font-size:8pt; margin-top:6pt;
              border-top:1px solid #999; padding-top:4pt}
 }
@@ -274,7 +278,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.12';
+const BUILD = 'Build 2026-08-08.13';
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
