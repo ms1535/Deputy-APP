@@ -109,6 +109,18 @@ exports.run = async (base, t) => {
     t.soft(duty.supervisors === 6, 'and the supervisors are counted on their own line',
       'got ' + duty.supervisors);
 
+    // A sergeant runs the shift rather than standing a post, so having no post is normal for
+    // them. Counting them as unplaced put six names in a warning every single day, and a
+    // warning that is always there is one nobody reads.
+    // (The deputies genuinely have no standing post yet -- the sheet does not carry posts, and
+    // setting them is the next step. They belong in the warning. The sergeants do not.)
+    const unplaced = await page.evaluate(() =>
+      buildDay('2026-08-12', state.shifts[0].id).unassigned.map((x) => x.dep.name));
+    t.soft(!unplaced.some((n) => /^(SGT|LT)\./.test(n)),
+      'supervisors do not show up as people with no post', unplaced.join(','));
+    t.soft(unplaced.length > 0,
+      'while deputies who have not been given a standing post still do', unplaced.join(','));
+
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 

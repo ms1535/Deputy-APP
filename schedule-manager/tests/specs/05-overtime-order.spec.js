@@ -111,6 +111,24 @@ exports.run = async (base, t) => {
       'and is shown the reason rather than dropped off the list', (no || {}).blocked);
   });
 
+  // ---- ranks do not share a rotation ------------------------------------------------------
+  // A post is a deputy post. A sergeant sitting above a deputy on its call list is the exact
+  // "why him and not me" the ordering exists to answer, so supervisors are not on it at all.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [
+        { name: 'DEPUTY', group: 'T/W' },
+        { name: 'SGT. STRAND', group: 'T/W', supervisor: true },
+      ],
+    }),
+  }, async (page) => {
+    const list = await candidates(page, WED, 'E5');
+    t.soft(list.some((c) => c.name === 'DEPUTY'), 'the deputy is on the call list');
+    t.soft(!list.some((c) => c.name === 'SGT. STRAND'),
+      'the supervisor is not, at any position', list.map((c) => c.name).join(','));
+  });
+
   // ---- somebody on leave is never offered ------------------------------------------------
   await withApp(base, {
     init: seed({

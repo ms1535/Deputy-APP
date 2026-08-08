@@ -184,7 +184,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.1';
+const BUILD = 'Build 2026-08-08.2';
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
@@ -490,7 +490,10 @@ function buildDay(dateStr, shiftId) {
   return {
     date: dateStr, shiftId, people, byPost,
     gaps: byPost.filter((b) => b.gap > 0),
-    unassigned: people.filter((x) => x.status === 'working' && !x.postId),
+    // Supervisors run the shift rather than standing a post, so having no post is the normal
+    // state for them. Counting them here turned the warning into something to be ignored,
+    // which is the fastest way to make a real one invisible.
+    unassigned: people.filter((x) => x.status === 'working' && !x.postId && !x.dep.supervisor),
     working: people.filter((x) => x.status === 'working'),
     offDuty: people.filter((x) => x.status === 'rdo'),
     onLeave: people.filter((x) => x.status === 'leave'),
@@ -693,10 +696,12 @@ function renderToday() {
     h += '<td>' + esc(x.dep.name) + '</td>';
     h += '<td>' + esc(groupName(x.dep.groupId)) + '</td>';
     h += '<td>' + esc(x.dep.standingPostId ? postName(x.dep.standingPostId) : '—') + '</td>';
-    h += '<td>' + esc(x.postId ? postName(x.postId) : 'no post') + '</td>';
+    h += '<td>' + esc(x.postId ? postName(x.postId)
+                    : (x.dep.supervisor ? 'runs the shift' : 'no post')) + '</td>';
     h += '<td>' + (x.ot ? '<span class="tag ot">overtime</span>'
                 : x.calledIn ? '<span class="tag ot">called in</span>'
                 : x.moved ? '<span class="tag moved">moved</span>'
+                : x.dep.supervisor ? '<span class="tag ot">supervisor</span>'
                 : '<span class="tag standing">standing</span>') + '</td>';
     h += '<td class="noprint"><div class="row">'
        + '<button class="btn small" type="button" onclick="askMove(\'' + x.dep.id + '\')">Move</button>'
@@ -835,7 +840,11 @@ function otCandidates(dateStr, shiftId, postId) {
   const used = usedUpOn(dateStr);
 
   return state.deputies
-    .filter((d) => d.active)
+    // Posts are deputy posts, and one rotation per rank is the point: a sergeant appearing
+    // above a deputy on a deputy post's call list is exactly the "why him and not me" this
+    // ordering exists to answer. If the office does hold sergeants over onto posts, drop the
+    // supervisor test here -- but do it deliberately, not by leaving it out.
+    .filter((d) => d.active && !d.supervisor)
     .map((d) => {
       const rdo = isRegularDayOff(d, dateStr);
       const sameShift = d.shiftId === shiftId;

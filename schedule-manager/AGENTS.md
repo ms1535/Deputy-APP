@@ -96,14 +96,14 @@ See `tests/README.md` for how the suite is laid out.
 
 ## Build numbers
 
-The marker is `Build 2026-08-08.N`, and it appears in **two** places that must agree:
-
-- `schedule_manager.html` — page footer
-- `schedule_manager.html` — the "This copy" panel under Settings
+The marker is `Build 2026-08-08.N`. It is the `BUILD` constant at the top of the script — one
+place to edit — and it is rendered into two places the supervisor can actually read: the page
+footer, and the "This copy" panel under Settings. Spec `08` checks that both show it and that
+they agree, so a change that hard-codes one of them fails.
 
 Bump `N` by one for every change that reaches `main`. Keep the dated form: `Build 12` on its own
 cannot tell anyone which copy is sitting on the share, and that is the first question when
-somebody rings up about the app. Spec `08` fails if the two disagree.
+somebody rings up about the app.
 
 ## Real names
 
