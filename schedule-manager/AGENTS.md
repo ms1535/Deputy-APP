@@ -54,10 +54,14 @@ Put new logic there rather than working it out again in a renderer.
 - **A move on top of leave is never resolved silently.** It is reported as a conflict and left
   on the screen until a person settles it. Either reading could be the truth, and picking one
   quietly is how somebody gets marked present who is on holiday.
-- **Overtime order is not a judgement call.** People already off that day first, then the shift
-  either side; within each, fewest times asked, then longest since last asked. The counts behind
-  the order stay on screen. Somebody who cannot be asked is shown *with the reason*, not dropped
-  off the list — "why wasn't I called" has to have an answer.
+- **Overtime is never offered on a deputy's own days off.** The candidates are the companies
+  either side, who can hold over or come in early, plus anybody in the overtime pool. An earlier
+  build offered days-off deputies first; that was reversed deliberately in `.8`. If the contract
+  says otherwise, change it — but change spec `05` in the same commit and say why.
+- **Overtime order is not a judgement call.** Fewest times asked, then longest since last asked,
+  then alphabetical. The counts behind the order stay on screen. Somebody who cannot be asked is
+  shown *with the reason*, not dropped off the list — "why wasn't I called" has to have an
+  answer, and it has to be one you can put in front of the person asking.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
@@ -94,12 +98,65 @@ Needs Playwright and a Chromium. It looks for `playwright`, then
 
 See `tests/README.md` for how the suite is laid out.
 
+## If work arrives as a file rather than a branch
+
+Someone working from a copy on their desktop will hand you a whole `schedule_manager.html`. A
+diff of a 130KB single-file app is not something anybody reads, so don't pretend to. Run this
+first:
+
+```bash
+node tests/intake.js path/to/their_schedule_manager.html
+```
+
+It reports the build on each side and, more importantly, **what the incoming file would
+remove** — every function and element id that exists here and not there. Each of those is
+either a deliberate removal or a silent revert, and they have to be told apart one at a time.
+
+Then run the suite against the file itself:
+
+```bash
+cp their_file.html ./candidate.html
+APP_FILE=candidate.html node tests/run.js
+```
+
+**Take the parts that are good. Don't take the file.**
+
+This has already happened once. Build `.8` arrived built on a base from before the leave-book
+work. It added things worth keeping — the real JAK post list, the certified / Master Control
+flags, the overtime pool, the shift buttons — and silently took out the month rollover, the
+hours in the leave codes, the whole mark-off section, the name classification and the header
+build marker. Nothing about the file said which parts were which; the intake report and the
+suite did. The rollover alone had the head-of-page week dated 31 days late, onto days that
+then read as fully staffed.
+
+## Committing and pushing — do it without being asked
+
+**This is standing authorisation. Michael does not want to ask for it every time, and should
+not have to.**
+
+Fetch and branch at the start of a session. When a piece of work is finished — tests green,
+build marker bumped — commit it and push it to your own branch, without waiting to be told.
+Never leave finished work sitting in the working tree at the end of a turn: this repo is
+checked out in a container that gets reclaimed, and anything unpushed is simply gone.
+
+- Commit in real pieces, one concern each, with a message that says **why**.
+- Push to your own branch. Never to `main`.
+- **Do not open a pull request unless you are asked to.**
+- Red tests are not something to commit around. Fix it, or say plainly that it is broken.
+
+Stop and ask before anything that destroys work that is not yours — a force push, a hard reset
+over somebody else's commits, deleting a branch.
+
 ## Build numbers
 
 The marker is `Build 2026-08-08.N`. It is the `BUILD` constant at the top of the script — one
-place to edit — and it is rendered into two places the supervisor can actually read: the page
-footer, and the "This copy" panel under Settings. Spec `08` checks that both show it and that
-they agree, so a change that hard-codes one of them fails.
+place to edit — and it is rendered into three places the supervisor can actually read: the
+header, the page footer, and the "This copy" panel under Settings. Spec `08` checks all three
+show it and that they agree, so a change that hard-codes one of them fails.
+
+The header one is not decoration. A supervisor reported a button missing that had shipped days
+earlier; they were running an old copy off their desktop, and an old copy looks exactly like a
+broken new one. The version has to be readable without scrolling anywhere or opening anything.
 
 Bump `N` by one for every change that reaches `main`. Keep the dated form: `Build 12` on its own
 cannot tell anyone which copy is sitting on the share, and that is the first question when
