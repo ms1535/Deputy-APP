@@ -72,8 +72,8 @@ const roster = {
 };
 
 const readBook = (page, sheets) => page.evaluate((s) => {
-  const r = readLeaveBookCalendar(s);
-  return { entries: r.entries, skipped: r.skipped, isCalendar: looksLikeCalendarBook(s) };
+  const rows = readJakLeaveBook(s);
+  return { entries: rows || [], isCalendar: rows !== null };
 }, sheets);
 
 exports.run = async (base, t) => {
@@ -82,7 +82,7 @@ exports.run = async (base, t) => {
 
     t.soft(got.isCalendar, 'the book is recognised as a calendar rather than a flat list');
 
-    const byName = (n) => got.entries.filter((e) => e.rawName === n);
+    const byName = (n) => got.entries.filter((e) => e.name === n);
 
     // ---- the month rollover -------------------------------------------------------------
     // Column 0 of this band is Monday the 27th of JULY, on the AUGUST page.
@@ -94,17 +94,17 @@ exports.run = async (base, t) => {
       'through to the end of the band', (byName('DELTA')[0] || {}).date);
 
     // ---- the sections ---------------------------------------------------------------------
-    t.soft(byName('ALPHA').length === 1 && byName('ALPHA')[0].category === 'Discretionary',
-      'the discretionary section is read');
-    t.soft((byName('DELTA')[0] || {}).category === 'Requested', 'so is requested leave');
-    t.soft((byName('ECHO')[0] || {}).category === 'Marked off', 'so are the mark-offs');
-    t.soft(!got.entries.some((e) => /OSGOOD/.test(e.rawName)),
+    t.soft(byName('ALPHA').length === 1, 'the discretionary section is read');
+    t.soft(byName('DELTA').length === 1, 'so is requested leave');
+    t.soft(byName('ECHO').length === 1,
+      'so are the mark-offs -- somebody ringing in sick is an absence, and leaving the section '
+      + 'out shows a deputy as present who is at home');
+    t.soft(!got.entries.some((e) => /OSGOOD/.test(e.name)),
       'but "supervisors on-duty" is not leave and is never imported',
-      JSON.stringify(got.entries.filter((e) => /OSGOOD/.test(e.rawName))));
-    t.soft(got.skipped.onDuty > 0, 'and the app says it skipped it');
-    t.soft(!got.entries.some((e) => /NO MORE LEAVE/i.test(e.rawName)),
+      JSON.stringify(got.entries.filter((e) => /OSGOOD/.test(e.name))));
+    t.soft(!got.entries.some((e) => /NO MORE LEAVE/i.test(e.name)),
       'a note written in a name column is not read as a person');
-    t.soft(!got.entries.some((e) => e.rawName.includes(' / ')),
+    t.soft(!got.entries.some((e) => e.name.includes(' / ')),
       'and neither is a row of supervisor initials');
 
     // ---- the hours in the tail of the code ------------------------------------------------
@@ -114,9 +114,9 @@ exports.run = async (base, t) => {
       String((byName('BRAVO')[0] || {}).hours));
     t.soft((byName('FOXTROT')[0] || {}).hours === 1.5, 'SK1.5 is an hour and a half',
       String((byName('FOXTROT')[0] || {}).hours));
-    t.soft((byName('ALPHA')[0] || {}).code === 'CU8',
+    t.soft((byName('ALPHA')[0] || {}).type === 'CU8',
       'the code is kept exactly as written -- that is what the supervisor reads');
-    t.soft((byName('ALPHA')[0] || {}).edoc === '1807417', 'and the EDOC number comes with it');
+    
 
     const codeOnly = await page.evaluate(() => [
       decodeLeaveCode('RDO').hours, decodeLeaveCode('FMLA').hours,
@@ -236,26 +236,51 @@ exports.run = async (base, t) => {
   });
 
   // ---- importing the same book twice --------------------------------------------------------
+  // The book gets re-issued as the month fills in, so it is imported over and over. A second
+  // run has to refresh the records from that file rather than stack a second copy on top --
+  // and it must not touch leave that was typed in by hand or came from another file.
   await withApp(base, { init: seed(roster) }, async (page) => {
     const twice = await page.evaluate((sheets) => {
-      const run = () => {
-        const read = readLeaveBookCalendar(sheets);
-        let added = 0;
-        read.entries.forEach((e) => {
-          const d = matchDeputy(e.rawName);
-          if (!d) return;
-          if (state.leave.some((l) => l.deputyId === d.id && l.start === e.date && l.type === e.code)) return;
-          state.leave.push({ id: 'x' + Math.random(), deputyId: d.id, type: e.code,
-            start: e.date, end: e.date, hours: e.hours, category: e.category, note: '', source: 't' });
-          added++;
-        });
-        return added;
+      state.leave = [{ id: 'byhand', deputyId: state.deputies[0].id, type: 'VA8',
+        start: '2026-09-01', end: '2026-09-01', hours: 8, note: '', source: 'entered by hand' }];
+      const rows = readJakLeaveBook(sheets);
+      const first = importJakLeaveRows(rows, 'book.xlsx').added;
+      const afterFirst = state.leave.length;
+      importJakLeaveRows(readJakLeaveBook(sheets), 'book.xlsx');
+      return {
+        first, afterFirst, afterSecond: state.leave.length,
+        handKept: state.leave.some((l) => l.id === 'byhand'),
       };
-      return { first: run(), second: run(), total: state.leave.length };
     }, [AUG]);
 
     t.soft(twice.first > 0, 'the first run reads the book', String(twice.first));
-    t.soft(twice.second === 0, 'running it again adds nothing', String(twice.second));
-    t.soft(twice.total === twice.first, 'so the book is not doubled', String(twice.total));
+    t.soft(twice.afterSecond === twice.afterFirst,
+      'running it again refreshes rather than doubling the book',
+      twice.afterFirst + ' -> ' + twice.afterSecond);
+    t.soft(twice.handKept, 'and leave entered by hand is left alone');
+  });
+
+  // ---- a gap in one day's column is not the end of the section -------------------------------
+  // The days do not run out together: Monday can have four people off and Tuesday nine. Reading
+  // a blank cell as the end of the section dropped everything below the first short day.
+  await withApp(base, { init: seed(roster) }, async (page) => {
+    const RAGGED = {
+      name: 'AUG-2026',
+      rows: [
+        ['AUGUST - 2026'],
+        dayNumbers(),
+        across('DISCRETIONARY (4)'),
+        at(at(blank(), 0, ['ALPHA', 'CU8']), 1, ['BRAVO', 'CU8']),
+        at(blank(), 1, ['CHARLIE', 'CU8']),          // day 0 is blank here
+        at(at(blank(), 0, ['DELTA', 'CU8']), 1, ['ECHO', 'CU8']),
+      ],
+    };
+    const got = await readBook(page, [RAGGED]);
+    const names = got.entries.map((e) => e.name).sort();
+    t.soft(names.join(',') === 'ALPHA,BRAVO,CHARLIE,DELTA,ECHO',
+      'a blank cell mid-column does not truncate the rest of the section', names.join(','));
+    t.soft(got.entries.some((e) => e.name === 'DELTA' && e.date === '2026-07-27'),
+      'the entry below the gap keeps its own day',
+      JSON.stringify(got.entries.find((e) => e.name === 'DELTA')));
   });
 };

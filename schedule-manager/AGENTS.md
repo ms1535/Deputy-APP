@@ -54,10 +54,14 @@ Put new logic there rather than working it out again in a renderer.
 - **A move on top of leave is never resolved silently.** It is reported as a conflict and left
   on the screen until a person settles it. Either reading could be the truth, and picking one
   quietly is how somebody gets marked present who is on holiday.
-- **Overtime order is not a judgement call.** People already off that day first, then the shift
-  either side; within each, fewest times asked, then longest since last asked. The counts behind
-  the order stay on screen. Somebody who cannot be asked is shown *with the reason*, not dropped
-  off the list — "why wasn't I called" has to have an answer.
+- **Overtime is never offered on a deputy's own days off.** The candidates are the companies
+  either side, who can hold over or come in early, plus anybody in the overtime pool. An earlier
+  build offered days-off deputies first; that was reversed deliberately in `.8`. If the contract
+  says otherwise, change it — but change spec `05` in the same commit and say why.
+- **Overtime order is not a judgement call.** Fewest times asked, then longest since last asked,
+  then alphabetical. The counts behind the order stay on screen. Somebody who cannot be asked is
+  shown *with the reason*, not dropped off the list — "why wasn't I called" has to have an
+  answer, and it has to be one you can put in front of the person asking.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
@@ -93,6 +97,37 @@ Needs Playwright and a Chromium. It looks for `playwright`, then
 `/opt/node22/lib/node_modules/playwright`, then `./node_modules`.
 
 See `tests/README.md` for how the suite is laid out.
+
+## If work arrives as a file rather than a branch
+
+Someone working from a copy on their desktop will hand you a whole `schedule_manager.html`. A
+diff of a 130KB single-file app is not something anybody reads, so don't pretend to. Run this
+first:
+
+```bash
+node tests/intake.js path/to/their_schedule_manager.html
+```
+
+It reports the build on each side and, more importantly, **what the incoming file would
+remove** — every function and element id that exists here and not there. Each of those is
+either a deliberate removal or a silent revert, and they have to be told apart one at a time.
+
+Then run the suite against the file itself:
+
+```bash
+cp their_file.html ./candidate.html
+APP_FILE=candidate.html node tests/run.js
+```
+
+**Take the parts that are good. Don't take the file.**
+
+This has already happened once. Build `.8` arrived built on a base from before the leave-book
+work. It added things worth keeping — the real JAK post list, the certified / Master Control
+flags, the overtime pool, the shift buttons — and silently took out the month rollover, the
+hours in the leave codes, the whole mark-off section, the name classification and the header
+build marker. Nothing about the file said which parts were which; the intake report and the
+suite did. The rollover alone had the head-of-page week dated 31 days late, onto days that
+then read as fully staffed.
 
 ## Committing and pushing — do it without being asked
 

@@ -124,12 +124,16 @@ function seed(desc) {
       groupId: x.group ? ('grp_' + x.group.replace('/', '')) : '',
       slot: x.slot || i + 1, supervisor: !!x.supervisor,
       standingPostId: x.post ? postId(x.post) : '',
-      certs: x.certs || [], active: x.active !== false, note: '',
+      certs: x.certs || [], certified: !!x.certified,
+      masterControlTrained: !!x.masterControlTrained,
+      overtimeOnly: !!x.overtimeOnly, company: x.company || '',
+      active: x.active !== false, note: '',
     }));
     const depId = (n) => (deputies.find((y) => y.name === n) || {}).id || '';
     const leave = (d.leave || []).map((l, i) => ({
       id: 'lv_' + i, deputyId: depId(l.name), type: l.type || 'Vacation',
-      start: l.start, end: l.end || l.start, note: '', source: 'test',
+      start: l.start, end: l.end || l.start,
+      hours: l.hours === undefined ? 8 : l.hours, note: '', source: 'test',
     }));
     const days = {};
     Object.keys(d.days || {}).forEach((date) => {
@@ -149,7 +153,11 @@ function seed(desc) {
       result: o.result || 'accepted', at: o.at || (o.date + 'T12:00:00.000Z'),
     }));
     localStorage.setItem('sm_state', JSON.stringify({
-      build: 'seed', quarter: d.quarter || '', shifts, groups,
+      // The catalog versions mark the one-time migrations as already done. Without them a
+      // seeded roster gets the whole default post list bolted on, and every spec that counts
+      // gaps counts the defaults too.
+      build: 'seed', quarter: d.quarter || '', postCatalogVersion: 1, shiftCatalogVersion: 1,
+      shifts, groups,
       certs: d.certs || ['Hospital Watch', 'Transport', 'Booking', 'Master Control', 'FTO', 'CIT'],
       posts, deputies, leave, days, otLog,
     }));
