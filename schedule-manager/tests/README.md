@@ -6,7 +6,7 @@ node tests/run.js overtime     # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 9 specs, about half a minute.
+Exit code is non-zero if anything fails. 11 specs, about fifteen seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -29,6 +29,8 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `07-leave-import` | Dates in all three forms a leave book holds them. Durations counted, not trusted. The same import twice does not double the book. An ambiguous surname is reported, never guessed. |
 | `08-offline-and-boot` | No external requests in the file or from the running page. Every panel opens without throwing. The dated build marker agrees with itself. A fresh copy says what to do next. |
 | `09-state-and-restore` | A saved state that parses but makes no sense is cleaned up rather than rendered as blank rows. A restore that runs out of room is rolled back whole. |
+| `10-sheet-from-file` | The quarterly sheet loads out of the `.rtf`/`.docx` it lives in, without being pasted. The "Deputies On Duty" footer is not read as a row of deputies. A surname beginning with a rank is still a deputy. |
+| `11-leave-book-calendar` | The leave book as a wall calendar: the month rollover (an August page opens in July), the hours in the tail of the code, and "supervisors on-duty" never being imported as leave. A part day does not empty a post. |
 
 ## Why these
 
