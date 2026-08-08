@@ -66,17 +66,26 @@ exports.run = async (base, t) => {
       offsite.slice(0, 3).join(', '));
 
     // ---- the build marker ------------------------------------------------------------------
+    // Three places, because "which copy is this" is the first question when something looks
+    // wrong, and an old copy on the share looks exactly like a broken new one. The header one
+    // exists because a supervisor was once looking at a version that simply did not have the
+    // button they had been told to press.
     const marks = await page.evaluate(() => {
       showTab('settings');
       return {
+        header: (document.getElementById('buildHeader') || {}).textContent || '',
         footer: (document.getElementById('buildFooter') || {}).textContent || '',
         settings: (document.getElementById('buildSettings') || {}).textContent || '',
       };
     });
     const dated = /^Build \d{4}-\d{2}-\d{2}\.\d+$/;
     t.soft(dated.test(marks.footer.trim()), 'the footer carries a dated build marker', marks.footer);
+    t.soft(dated.test(marks.header.trim()),
+      'the header carries it too, without scrolling anywhere', marks.header);
     t.soft(marks.footer.trim() === marks.settings.trim(),
       'the marker in Settings is the same one', marks.footer + ' vs ' + marks.settings);
+    t.soft(marks.header.trim() === marks.footer.trim(),
+      'and so is the one in the header', marks.header + ' vs ' + marks.footer);
   });
 
   // ---- it starts from nothing at all -----------------------------------------------------

@@ -30,6 +30,7 @@ input,select,textarea{font:inherit; color:inherit}
 header.app{background:var(--ink); color:#fff; padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center}
 header.app .title{font-weight:700; font-size:1.05rem; letter-spacing:.2px}
 header.app .spacer{flex:1}
+header.app .buildtag{font-size:.76rem; opacity:.65; letter-spacing:.3px; white-space:nowrap}
 header.app label{font-size:.82rem; opacity:.85; display:block}
 header.app input,header.app select{background:#2b3037; color:#fff; border:1px solid #454b53; border-radius:6px; padding:7px 9px; min-height:38px}
 nav.tabs{display:flex; flex-wrap:wrap; gap:2px; background:var(--band); padding:0 8px; border-bottom:1px solid var(--line)}
@@ -130,6 +131,11 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
   <div><label for="theDate">Day</label><input type="date" id="theDate"></div>
   <div><label for="theShift">Shift</label><select id="theShift"></select></div>
   <div class="spacer"></div>
+  <!-- The build sits in the header as well as the footer because the first question when
+       something looks wrong is "which copy is this", and a supervisor should not have to
+       scroll to the bottom of the page to answer it. An old copy on the share looks exactly
+       like a broken new one. -->
+  <span id="buildHeader" class="buildtag" title="Which copy of the app this is"></span>
   <button class="btn small" id="btnToday" type="button">Jump to today</button>
 </header>
 
@@ -184,7 +190,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.3';
+const BUILD = 'Build 2026-08-08.4';
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
@@ -2239,6 +2245,7 @@ async function onRestoreFile(ev) {
 function boot() {
   loadState();
   $('buildFooter').textContent = BUILD;
+  $('buildHeader').textContent = BUILD;
   current.date = todayStr();
   current.shiftId = state.shifts[0].id;
 

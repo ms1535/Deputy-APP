@@ -97,9 +97,13 @@ See `tests/README.md` for how the suite is laid out.
 ## Build numbers
 
 The marker is `Build 2026-08-08.N`. It is the `BUILD` constant at the top of the script — one
-place to edit — and it is rendered into two places the supervisor can actually read: the page
-footer, and the "This copy" panel under Settings. Spec `08` checks that both show it and that
-they agree, so a change that hard-codes one of them fails.
+place to edit — and it is rendered into three places the supervisor can actually read: the
+header, the page footer, and the "This copy" panel under Settings. Spec `08` checks all three
+show it and that they agree, so a change that hard-codes one of them fails.
+
+The header one is not decoration. A supervisor reported a button missing that had shipped days
+earlier; they were running an old copy off their desktop, and an old copy looks exactly like a
+broken new one. The version has to be readable without scrolling anywhere or opening anything.
 
 Bump `N` by one for every change that reaches `main`. Keep the dated form: `Build 12` on its own
 cannot tell anyone which copy is sitting on the share, and that is the first question when
