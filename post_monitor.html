@@ -1130,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.169 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.170 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1391,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.169</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.170</div>
 
 </div>
 
@@ -1859,6 +1859,7 @@
 
   document.body.addEventListener('click', () => {
     initAudio();
+    askNotifyPermission();
     // Unlock the fallback on the same gesture: a muted play-then-pause is what an <audio>
     // element needs before it is allowed to make a noise on its own later.
     const el = ensureFallbackAudio();
@@ -1912,6 +1913,46 @@
     emitTone(type);
   }
 
+  // A second clock, in a worker, whose only job is to notice that the first one has stopped.
+  //
+  // A browser throttles timers in a background window -- down to about once a minute once it has
+  // been there a while. A worker's timer is not throttled the same way, and the message it posts
+  // is delivered to the page as an event rather than as a timer, so it arrives when a setInterval
+  // would not. This does not replace the ticker: it watches it, and drives a tick by hand if one
+  // is overdue. If the worker cannot be created at all the app is exactly where it was.
+  //
+  // It has to be an inline worker built from a Blob. A plain new Worker('worker.js') cannot load
+  // a sibling file from a file:// page -- and this app is opened by double-clicking it off a
+  // share, so there is no server to serve one. Verified on the browser this actually runs in
+  // before being written: a Blob worker starts and posts from file://.
+  let tickWatchdog = null;
+  let lastTickMs = 0;
+  function startTickWatchdog() {
+    if (tickWatchdog) return;
+    try {
+      const src = 'setInterval(function(){ self.postMessage(1); }, 1000);';
+      const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      tickWatchdog = new Worker(url);
+      URL.revokeObjectURL(url);
+      tickWatchdog.onmessage = () => {
+        // Only when the page's own clock has actually missed a beat, and only while there is a
+        // clock to miss it. Without the tickHandle check an app sitting at "pending shift start"
+        // -- where lastTickMs is still 0 -- would look like a ticker that stopped years ago and
+        // get driven once a second for nothing.
+        if (!tickHandle) return;
+        // Five seconds, not two. Throttling drops the ticker to roughly once a minute, so five
+        // is still far inside what it is meant to catch -- and a tighter figure fires on an
+        // ordinary pause, which showed up as an intermittent failure across the suite before
+        // this was widened. A watchdog that goes off when nothing is wrong is a watchdog whose
+        // effects get mistaken for bugs elsewhere.
+        if (Date.now() - lastTickMs > 5000) { try { tick(); } catch (e) { /* keep watching */ } }
+      };
+    } catch (e) {
+      // Nothing to do about it, and nothing lost: this is a second clock, not the only one.
+      tickWatchdog = null;
+    }
+  }
+
   // When the alarm is allowed to sound, and for how long.
   //
   // It used to be `remainingSeconds % 5 === 0 && remainingSeconds >= -30`, which had two faults
@@ -1938,7 +1979,46 @@
     lastToneMs = now;
     playTone(kind);
   }
-  function resetAlarmCadence() { lastToneMs = 0; lastToneKind = ''; }
+  function resetAlarmCadence() {
+    lastToneMs = 0; lastToneKind = '';
+    if (overdueNote) { try { overdueNote.close(); } catch (e) {} overdueNote = null; }
+    notedOverdueAt = 0;
+  }
+
+  // The one channel that leaves the browser. A Windows notification is drawn by the OS, so it
+  // arrives on top of whatever the deputy is actually looking at -- which is the whole problem
+  // being solved here. No network involved: the page hands a string to the OS.
+  //
+  // Asked for on the same first click that unlocks the sound, never on load: a permission box
+  // that appears before anybody has touched anything gets dismissed on reflex, and it is then
+  // denied for good.
+  let overdueNote = null, notedOverdueAt = 0;
+  const NOTE_REPEAT_MS = 5 * 60000;
+  function askNotifyPermission() {
+    try {
+      if (typeof Notification === 'undefined') return;
+      if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    } catch (e) { /* not available; the other channels stand */ }
+  }
+  function notifyOverdue(mins) {
+    try {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const now = Date.now();
+      // One when it falls due, then every five minutes it stays that way. A notification per
+      // five-second beep would bury the desktop and teach the deputy to turn them off.
+      if (now - notedOverdueAt < NOTE_REPEAT_MS) return;
+      notedOverdueAt = now;
+      if (overdueNote) { try { overdueNote.close(); } catch (e) {} }
+      const unit = (postInput.value || '').trim();
+      overdueNote = new Notification((unit ? unit + ' — ' : '') + 'Round overdue', {
+        body: mins >= 1 ? `The security check has been due ${mins} minute${mins === 1 ? '' : 's'}.`
+                        : 'The security check is due now.',
+        tag: 'post-monitor-overdue',       // replaces its predecessor rather than stacking
+        requireInteraction: true,
+      });
+      overdueNote.onclick = () => { try { window.focus(); overdueNote.close(); } catch (e) {} };
+    } catch (e) { /* never let a notification stop a shift */ }
+  }
 
   // Kept out of tick's hot path: writing document.title every second is a repaint of the
   // taskbar, so it only moves when the state does.
@@ -12125,10 +12205,12 @@
     if (tickHandle) clearInterval(tickHandle);
     tick();
     tickHandle = setInterval(tick, 1000);
+    startTickWatchdog();
   }
 
   function tick() {
     const now = Date.now();
+    lastTickMs = now;
     maybeAutoBackup().catch(() => {});
     renderPostStrip();
 
@@ -12212,6 +12294,7 @@
           document.body.classList.remove('flash-bg');
         }
         maybeAlarm('overdue', remainingSeconds);
+        notifyOverdue(Math.floor(-remainingSeconds / 60));
       } else if (state === 'warn') {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
@@ -12978,6 +13061,9 @@
 
     masterBtn.disabled = false;
 
+    // Up from the start, not only once a shift begins: it is the thing that notices the ticker
+    // has been throttled away, and it cannot notice that if it is started by the ticker.
+    startTickWatchdog();
     initResponsiveLayout();
 
     setTimeout(() => {

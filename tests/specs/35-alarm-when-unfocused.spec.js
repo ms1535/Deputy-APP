@@ -207,6 +207,131 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
 
+  // ---- A second clock, watching the first ----------------------------------------------------
+  // A browser throttles timers in a background window. A worker's timer is not throttled the
+  // same way, and its message arrives as an event rather than as a timer -- so it gets through
+  // when a setInterval would not. It does not replace the ticker; it notices when the ticker has
+  // stopped and drives one by hand.
+  //
+  // It has to be built from a Blob: a plain new Worker('worker.js') cannot load a sibling file
+  // from a file:// page, and this app is opened by double-clicking it off a share. That the Blob
+  // route works from file:// was measured on this browser before the code was written, and this
+  // check keeps it measured.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const w = await page.evaluate(() => ({
+        exists: !!tickWatchdog,
+        isWorker: typeof Worker !== 'undefined' && tickWatchdog instanceof Worker,
+      }));
+      t.soft(w.exists && w.isWorker,
+        'the watchdog is a real worker, started with the ticker', JSON.stringify(w));
+
+      // It only steps in when the page's own clock has actually missed a beat. On a foreground
+      // window it must cost nothing but a comparison.
+      // An app with no shift on it has no ticker to watch, and must not be driven anyway.
+      const idle = await page.evaluate(() => {
+        let ticks = 0;
+        const real = window.tick;
+        tickHandle = null;
+        lastTickMs = 0;                          // never ticked in its life
+        window.tick = () => { ticks++; };
+        tickWatchdog.onmessage({ data: 1 });
+        window.tick = real;
+        return ticks;
+      });
+      t.eq(idle, 0, 'an app with no timer running is not driven by the watchdog');
+
+      const quiet = await page.evaluate(async () => {
+        let ticks = 0;
+        const real = window.tick;
+        tickHandle = setInterval(() => {}, 60000);
+        lastTickMs = Date.now();                 // the ticker is keeping up
+        window.tick = () => { ticks++; };
+        tickWatchdog.onmessage({ data: 1 });
+        window.tick = real;
+        return ticks;
+      });
+      t.eq(quiet, 0, 'a ticker that is keeping up is left alone');
+
+      const stepped = await page.evaluate(async () => {
+        let ticks = 0;
+        const real = window.tick;
+        lastTickMs = Date.now() - 60000;         // a minute -- throttled away
+        window.tick = () => { ticks++; };
+        tickWatchdog.onmessage({ data: 1 });
+        window.tick = real;
+        return ticks;
+      });
+      t.eq(stepped, 1, 'a ticker that has stopped gets driven by hand');
+
+      // And a browser that will not give us a worker leaves the app exactly where it was.
+      const survives = await page.evaluate(() => {
+        const RealWorker = window.Worker;
+        window.Worker = function () { throw new Error('blocked'); };
+        tickWatchdog = null;
+        let threw = false;
+        try { startTickWatchdog(); } catch (e) { threw = true; }
+        window.Worker = RealWorker;
+        return { threw, watchdog: tickWatchdog };
+      });
+      t.soft(!survives.threw && survives.watchdog === null,
+        'a browser that refuses one is handled, not crashed into',
+        JSON.stringify(survives));
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // ---- The channel that leaves the browser ----------------------------------------------------
+  // A Windows notification is drawn by the OS, so it lands on top of whatever the deputy is
+  // actually looking at -- which is the entire problem. Offline: the page hands a string to the
+  // OS, no network anywhere in it.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const out = await page.evaluate(() => {
+        const made = [];
+        window.Notification = function (title, opts) {
+          made.push({ title, body: opts.body, tag: opts.tag, sticky: opts.requireInteraction });
+        };
+        window.Notification.permission = 'granted';
+        document.getElementById('postInput').value = 'E5';
+        resetAlarmCadence();
+        notifyOverdue(0);
+        notifyOverdue(1);          // a second later -- must not stack
+        return made;
+      });
+      t.eq(out.length, 1, `one notification, not one per beep -- got ${out.length}`);
+      t.soft(/E5/.test(out[0].title) && /overdue/i.test(out[0].title),
+        'it names the unit and what is wrong, since it appears away from the app', out[0].title);
+      t.soft(/due now/.test(out[0].body), 'and how late it is', out[0].body);
+      t.soft(out[0].sticky,
+        'it stays up rather than fading after a few seconds -- the deputy is not at the desk');
+      t.soft(!!out[0].tag,
+        'and it is tagged, so a later one replaces it instead of piling up', out[0].tag);
+
+      // Never without permission, and never a permission box on load.
+      const denied = await page.evaluate(() => {
+        const made = [];
+        window.Notification = function () { made.push(1); };
+        window.Notification.permission = 'denied';
+        resetAlarmCadence();
+        notifyOverdue(5);
+        return made.length;
+      });
+      t.eq(denied, 0, 'nothing is sent when the deputy has said no');
+
+      const missing = await page.evaluate(() => {
+        const real = window.Notification;
+        delete window.Notification;
+        let threw = false;
+        try { notifyOverdue(5); } catch (e) { threw = true; }
+        window.Notification = real;
+        return threw;
+      });
+      t.soft(!missing, 'a browser without notifications is not an error, just one less channel');
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
   // ---- The title, which reaches the taskbar -------------------------------------------------
   // The channel that works when the app is behind another window, the volume is down, or the
   // machine is muted at the mixer.
