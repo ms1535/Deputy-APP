@@ -115,7 +115,7 @@ function seed(desc) {
       const min = {};
       shifts.forEach((s) => { min[s.id] = spec.min === undefined ? 1 : spec.min; });
       return { id: 'po_' + spec.name.replace(/\W/g, ''), name: spec.name, area: '',
-               certs: spec.certs || [], min };
+               certs: spec.certs || [], highStress: !!spec.highStress, min };
     });
     const postId = (n) => (posts.find((p) => p.name === n) || {}).id || '';
     const deputies = (d.deputies || []).map((x, i) => ({
