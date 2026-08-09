@@ -96,14 +96,17 @@ exports.run = async (base, t) => {
       posts: state.posts.length,
       groups: state.groups.length,
       deputies: state.deputies.length,
-      body: document.getElementById('pane-today').textContent,
+      page: document.body.textContent.replace(/\s+/g, ' '),
     }));
     t.soft(first.groups === 7, 'the seven days-off groups are there on a fresh copy',
       'got ' + first.groups);
     t.soft(first.posts > 0, 'and some posts to edit rather than an empty screen');
     t.soft(first.deputies === 0, 'but no invented names');
-    t.soft(/nobody on the roster/i.test(first.body),
-      'the empty roster says what to do next', first.body.slice(0, 120));
+    // The guidance moved out of the daily pane into a banner across the top, which is better --
+    // it is the first thing on the screen rather than buried under a wall of empty posts. What
+    // matters is that a fresh copy says what to do, wherever it says it.
+    t.soft(/roster/i.test(first.page) && /(load|quarterly|next step)/i.test(first.page),
+      'a fresh copy says the roster has to be loaded first', first.page.slice(0, 160));
     t.soft(pageErrors.length === 0, 'a fresh copy starts without throwing', pageErrors[0]);
   });
 };

@@ -25,13 +25,17 @@ const roster = {
   ],
 };
 
-const markOff = async (page, name, letters, hours) => {
+// A call-off runs until it runs out, so the dialog takes a last day as well -- prefilled a few
+// days out, because most of them last 3-5 and re-entering it every morning is the job this app
+// exists to remove. `end` here is the last day off; leave it out for a single day.
+const markOff = async (page, name, letters, hours, end) => {
   await page.evaluate((n) => {
     askMarkOff(state.deputies.find((d) => d.name === n).id);
   }, name);
   await page.waitForSelector('#markOffReason', { timeout: 4000 });
   await page.selectOption('#markOffReason', letters);
   await page.selectOption('#markOffHours', String(hours));
+  await page.fill('#markOffEnd', end || WED);
   await page.evaluate(() => {
     const bs = document.querySelectorAll('#modalActions button');
     bs[bs.length - 1].click();
@@ -77,6 +81,7 @@ exports.run = async (base, t) => {
       const rec = state.leave.find((l) => l.start === d);
       return {
         type: rec && rec.type, hours: rec && rec.hours, source: rec && rec.source,
+        end: rec && rec.end,
         working: day.working.map((x) => x.dep.name),
         onLeave: day.onLeave.map((x) => x.dep.name),
         gap: day.byPost.find((b) => b.post.name === 'JK-B1').gap,
@@ -85,6 +90,7 @@ exports.run = async (base, t) => {
     }, WED);
 
     t.softEq(out.type, 'SK8', 'the code is the one the leave book uses, hours and all');
+    t.softEq(out.end, WED, 'and a call-off given one day covers one day');
     t.softEq(out.hours, 8, 'a whole shift');
     t.soft(!out.working.includes('ALPHA'), 'they are off the working list', out.working.join(','));
     t.soft(out.onLeave.includes('ALPHA'), 'and in the leave list');
@@ -116,6 +122,28 @@ exports.run = async (base, t) => {
     t.soft(out.working, 'they are still at work for the rest of the day');
     t.soft(out.part.join(',') === 'FMV4/4', 'with the hours carried on them', out.part.join(','));
     t.soft(out.gap === 0, 'so their post is not short', String(out.gap));
+  });
+
+  // ---- a call-off that runs several days --------------------------------------------------
+  // Most do. Entering it once and having it hold until they are back is the point.
+  await withApp(base, { init: seed(roster) }, async (page) => {
+    await page.evaluate((d) => { current.date = d; showTab('today'); }, WED);
+    await page.waitForTimeout(150);
+    await markOff(page, 'ALPHA', 'SK', 8, '2026-08-14');
+
+    const out = await page.evaluate(() => {
+      const sh = state.shifts[0].id;
+      const rec = state.leave[0] || {};
+      const off = (d) => !buildDay(d, sh).working.some((x) => x.dep.name === 'ALPHA');
+      return { start: rec.start, end: rec.end,
+               wed: off('2026-08-12'), thu: off('2026-08-13'), fri: off('2026-08-14'),
+               sat: off('2026-08-15') };
+    });
+    t.softEq(out.end, '2026-08-14', 'the last day off is kept');
+    t.soft(out.wed && out.thu && out.fri, 'and they are out for every day of it',
+      JSON.stringify(out));
+    t.soft(!out.sat, 'but back the day after -- a call-off does not run on for ever',
+      JSON.stringify(out));
   });
 
   // ---- marking off twice replaces, rather than stacking ---------------------------------------
