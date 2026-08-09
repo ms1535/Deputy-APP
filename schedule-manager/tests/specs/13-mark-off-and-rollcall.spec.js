@@ -65,6 +65,12 @@ exports.run = async (base, t) => {
     t.soft(labels.some((l) => /Emergency personal leave/i.test(l)),
       'and emergency personal leave', labels.join(' | '));
     t.soft(!!(await page.$('#markOffHours')), 'and how much of the shift they are away for');
+    // Eight or four, near enough always; anything smaller is an appointment. Offering six and
+    // one alongside them only makes the common choice take longer to find.
+    const hours = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('#markOffHours option')).map((o) => o.value));
+    t.soft(hours.join(',') === '8,4,2', 'a whole shift, half a shift, or an appointment',
+      hours.join(','));
     await page.evaluate(() => closeModal(null));
 
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);

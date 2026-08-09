@@ -11,8 +11,9 @@
 //   * Counting days served instead of days since a let-up. A break is a break, whether it is
 //     their days off, leave, or a day on a quieter post. Miss that and every long-serving
 //     deputy is permanently flagged, and a permanent warning is one nobody reads.
-//   * Missing overtime. Coming in on a rest day to stand the same hard post is the day that
-//     matters most, and reading only the standing roster lets the run hide behind the OT log.
+//   * Treating a day off as anything other than a break. Nobody may be called in on their own
+//     day off here, so a day off is always a day off -- there is no "but they came in on
+//     overtime" case to handle, and a run can never reach across one.
 
 const { withApp, seed } = require('../lib');
 
@@ -98,10 +99,12 @@ exports.run = async (base, t) => {
     t.soft(after.length === 1, 'two hours off is not a break in the run', JSON.stringify(after));
   });
 
-  // ---- overtime on a rest day counts ---------------------------------------------------------
+  // ---- a day off always breaks the run -------------------------------------------------------
+  // Nobody may be called in on their own day off to work any shift. So even with overtime
+  // recorded against those days -- which should not happen, and would be a mistake if it did --
+  // the rest days still break the run rather than carrying it across.
   await withApp(base, {
     init: seed(roster({
-      // Saturday and Sunday are ALPHA's days off, but they came in on both for the same post.
       otLog: [
         { name: 'ALPHA', post: 'Hospital Watch', date: day(15), result: 'accepted' },
         { name: 'ALPHA', post: 'Hospital Watch', date: day(16), result: 'accepted' },
@@ -109,10 +112,8 @@ exports.run = async (base, t) => {
     })),
   }, async (page) => {
     const mon = await burnoutOn(page, day(17));
-    t.soft(mon.length === 1,
-      'a rest day worked on overtime is still a day on the post, so the run carries through it',
-      JSON.stringify(mon));
-    t.soft((mon[0] || {}).days >= 4, 'and the count includes it', JSON.stringify(mon));
+    t.soft(mon.length === 0,
+      'a day off is a day off, and the run starts again on the Monday', JSON.stringify(mon));
   });
 
   // ---- a post nobody has marked is never flagged --------------------------------------------
