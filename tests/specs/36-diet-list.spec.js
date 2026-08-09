@@ -241,6 +241,10 @@ exports.run = async (base, t) => {
 
       // Same booking: it carries on.
       const same = await page.evaluate(async () => {
+        // No booking number to hand, so it falls back to asking -- which is what this block is
+        // about. dietSameStay now offers to take one, and a spec that leaves appPrompt unstubbed
+        // waits on a real modal for ever.
+        appPrompt = async () => '';
         appConfirm = async () => true;
         await dietSameStay('0100004');
         return { status: diets.find(d => d.so === '0100004').status,
@@ -307,6 +311,140 @@ exports.run = async (base, t) => {
     t.soft(!/DELTA, DAVID/.test(out.text), 'by name', out.text);
     t.soft(/CHECK BOOKING/.test(out.text),
       'and one waiting on a booking check says so on the paper too', out.text);
+  });
+
+  // ---- The booking number decides it -------------------------------------------------------------
+  // "Booking #20260803009 -- so it maps out that on 2026, of the month 08, on the day of 03, he
+  //  was the 09th person that day to be booked."
+  //
+  // Which means a booking number carries its own date, and two of them can be compared without
+  // asking anybody anything: a later date is a later stay, and a later stay is a diet that does
+  // not carry over. Optional throughout -- a deputy who cannot get to the jail system still just
+  // answers the question -- but once one is on file the app does the comparison itself instead of
+  // relying on somebody remembering what the old number was.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const read = await page.evaluate(() => ({
+        real: parseBookingNumber('20260803009'),
+        spaced: parseBookingNumber('Booking #2026 0803 009'),
+        short: parseBookingNumber('202608030'),
+        nonsense: parseBookingNumber('hello'),
+        badMonth: parseBookingNumber('20261303009'),
+        badDay: parseBookingNumber('20260231009'),
+      }));
+      t.soft(read.real && read.real.y === 2026 && read.real.m === 8 && read.real.d === 3,
+        'a booking number reads out as the day it was taken', JSON.stringify(read.real));
+      t.eq(read.real.seq, 9, 'and which booking that day');
+      t.soft(/9th that day/.test(read.real.label),
+        'said in words, so it can be checked against the screen it came from', read.real.label);
+      t.soft(!!read.spaced, 'pasted with the word Booking and some spaces still reads');
+      t.soft(!read.short && !read.nonsense, 'and something that is not one does not');
+      t.soft(!read.badMonth, 'a thirteenth month is not a booking number');
+      t.soft(!read.badDay, 'nor the 31st of February', JSON.stringify(read.badDay));
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // Two numbers on file: the app answers its own question.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(async () => {
+      const d = diets.find(x => x.so === '0100004');
+      d.status = 'recheck';
+      d.booking = '20260803009';                    // approved on this stay
+      saveDiets();
+      window.__said = [];
+      appPrompt = async () => '20260915004';        // and he is back on a later one
+      appConfirm = async () => true;
+      // Two things get said here -- the comparison, then what happened -- so keep both.
+      appAlert = async (m) => { window.__said.push(m); };
+      await dietSameStay('0100004');
+      return { said: window.__said.join('\n---\n'), left: diets.map(x => x.so),
+               events: log.filter(e => e.type === 'event').map(e => e.text) };
+    });
+    t.soft(/different booking/i.test(out.said),
+      'a later booking number is recognised without anybody being asked to judge it', out.said);
+    t.soft(/20260803009/.test(out.said) && /20260915004/.test(out.said),
+      'with both numbers shown, so the deputy can check them', out.said);
+    t.soft(/does not carry over/.test(out.said), 'and what follows from it', out.said);
+    t.soft(out.left.indexOf('0100004') === -1, 'the diet comes off', JSON.stringify(out.left));
+    t.soft(/DIET NOT CARRIED OVER/.test(out.events.join('|')) &&
+           /20260915004/.test(out.events.join('|')),
+      'and the log carries both numbers, since this is the answer to "why did he stop getting a tray"',
+      out.events.slice(-1)[0]);
+  });
+
+  // The same number twice is the same stay, and nobody is asked anything.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(async () => {
+      const d = diets.find(x => x.so === '0100004');
+      d.status = 'recheck'; d.booking = '20260803009';
+      saveDiets();
+      let asked = 0;
+      appPrompt = async () => '20260803009';
+      appConfirm = async () => { asked++; return true; };
+      appAlert = async () => {};
+      await dietSameStay('0100004');
+      return { asked, status: diets.find(x => x.so === '0100004').status,
+               events: log.filter(e => e.type === 'event').map(e => e.text) };
+    });
+    t.eq(out.status, 'on', 'the same booking number carries the diet straight on');
+    t.eq(out.asked, 0, 'without asking the deputy to decide something the numbers already settle');
+    t.soft(/booking 20260803009/.test(out.events.join('|')),
+      'and the number is on the log', out.events.slice(-1)[0]);
+  });
+
+  // Nothing on file: it takes one now, so the next time it can answer for itself.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(async () => {
+      const d = diets.find(x => x.so === '0100004');
+      d.status = 'recheck';
+      saveDiets();
+      appPrompt = async () => '20260803009';
+      appConfirm = async () => true;
+      appAlert = async () => {};
+      await dietSameStay('0100004');
+      return diets.find(x => x.so === '0100004');
+    });
+    t.eq(out.booking, '20260803009', 'a number given now goes on file for next time');
+    t.eq(out.status, 'on', 'and the diet carries on');
+  });
+
+  // And a deputy who cannot get to it still just answers the question.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(async () => {
+      const d = diets.find(x => x.so === '0100004');
+      d.status = 'recheck';
+      saveDiets();
+      const seen = [];
+      appPrompt = async () => '';                    // no booking number to hand
+      appConfirm = async (m) => { seen.push(m); return true; };
+      appAlert = async () => {};
+      await dietSameStay('0100004');
+      return { seen, status: diets.find(x => x.so === '0100004').status };
+    });
+    t.soft(out.seen.some(m => /same booking as when this/.test(m)),
+      'with no number either side, it falls back to asking', JSON.stringify(out.seen));
+    t.eq(out.status, 'on', 'and their answer still settles it');
+  });
+
+  // Something typed in that is not a booking number is not filed as one.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await page.evaluate(async () => {
+      let n = 0;
+      appPrompt = async () => (++n === 1 ? '12345' : '20260803009');
+      appConfirm = async () => true;                 // yes, try again
+      return await askBookingNumber('give me one', '');
+    });
+    t.soft(out && out.digits === '20260803009',
+      'a bad one is refused and the deputy gets another go', JSON.stringify(out));
   });
 
   // ---- Refusing to do the wrong thing --------------------------------------------------------------

@@ -1130,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.168 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.169 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1391,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.168</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.169</div>
 
 </div>
 
@@ -1857,7 +1857,21 @@
     } catch(e) { console.error("Audio Initialization Blocked", e); }
   }
 
-  document.body.addEventListener('click', initAudio, { once: true });
+  document.body.addEventListener('click', () => {
+    initAudio();
+    // Unlock the fallback on the same gesture: a muted play-then-pause is what an <audio>
+    // element needs before it is allowed to make a noise on its own later.
+    const el = ensureFallbackAudio();
+    if (!el) return;
+    const was = el.volume;
+    try {
+      el.volume = 0;
+      const p = el.play();
+      const done = () => { el.pause(); el.currentTime = 0; el.volume = was; };
+      if (p && p.then) p.then(done).catch(() => { el.volume = was; });
+      else done();
+    } catch (e) { el.volume = was; }
+  }, { once: true });
 
   let alarmVolume = 1.0;
   const alarmVolumeInput = document.getElementById('alarmVolumeInput');
@@ -1898,6 +1912,34 @@
     emitTone(type);
   }
 
+  // When the alarm is allowed to sound, and for how long.
+  //
+  // It used to be `remainingSeconds % 5 === 0 && remainingSeconds >= -30`, which had two faults
+  // and both of them are the same fault: it was written as though somebody were watching.
+  //
+  // The cutoff meant the audible alarm STOPPED thirty seconds after the round fell due. An
+  // alarm exists to fetch a deputy who is not at the desk; giving up after half a minute is
+  // giving up exactly when it is needed. It now sounds until somebody gets up, which is what
+  // ends it -- pressing the button is the acknowledgement.
+  //
+  // And the modulo only fired on exact seconds. A tick skipped for any reason -- a slow render,
+  // a background window, the machine busy -- takes that second with it and there is no tone for
+  // another five, or with drift, none at all. Timed from the last one that actually sounded
+  // instead, so a missed tick delays a beep rather than cancelling it.
+  const OVERDUE_TONE_MS = 5000;
+  const WARNING_TONE_MS = 60000;
+  let lastToneMs = 0, lastToneKind = '';
+  function maybeAlarm(kind, remainingSeconds) {
+    const now = Date.now();
+    const gap = kind === 'overdue' ? OVERDUE_TONE_MS : WARNING_TONE_MS;
+    // Crossing from warning into overdue sounds at once rather than waiting out the gap.
+    if (kind !== lastToneKind) { lastToneKind = kind; lastToneMs = 0; }
+    if (now - lastToneMs < gap) return;
+    lastToneMs = now;
+    playTone(kind);
+  }
+  function resetAlarmCadence() { lastToneMs = 0; lastToneKind = ''; }
+
   // Kept out of tick's hot path: writing document.title every second is a repaint of the
   // taskbar, so it only moves when the state does.
   const BASE_TITLE = document.title;
@@ -1910,8 +1952,58 @@
                    : BASE_TITLE;
   }
 
+  // A second way to make a noise, because the first one has a history of going quiet.
+  //
+  // WebAudio is the better instrument -- it shapes the tone -- but its context is a thing the
+  // browser is entitled to suspend, and a round alert that depends on one mechanism is a round
+  // alert with a single point of failure. An <audio> element unlocked by the same first click
+  // is a different path to the speaker: no context to suspend, and it keeps playing with the
+  // window in the background. The WAV is generated here rather than pasted in as a base64 blob,
+  // which keeps it to a few lines and out of the file's size.
+  function makeBeepWav(freq, ms, vol) {
+    const rate = 8000, n = Math.floor(rate * ms / 1000);
+    const buf = new ArrayBuffer(44 + n * 2), view = new DataView(buf);
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    str(36, 'data'); view.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      // Faded at both ends: a square wave cut off dead sounds like a fault in the speaker.
+      const fade = Math.min(1, i / 80, (n - i) / 80);
+      const sq = Math.sin(2 * Math.PI * freq * i / rate) >= 0 ? 1 : -1;
+      view.setInt16(44 + i * 2, sq * fade * vol * 32767 * 0.6, true);
+    }
+    let bin = '';
+    new Uint8Array(buf).forEach(b => { bin += String.fromCharCode(b); });
+    return 'data:audio/wav;base64,' + btoa(bin);
+  }
+
+  let fallbackAudio = null;
+  function ensureFallbackAudio() {
+    if (fallbackAudio) return fallbackAudio;
+    try {
+      fallbackAudio = new Audio(makeBeepWav(920, 450, 1));
+      fallbackAudio.preload = 'auto';
+    } catch (e) { fallbackAudio = null; }
+    return fallbackAudio;
+  }
+  function playFallbackTone() {
+    const el = ensureFallbackAudio();
+    if (!el || alarmVolume <= 0) return;
+    try {
+      el.volume = Math.max(0, Math.min(1, alarmVolume));
+      el.currentTime = 0;
+      const p = el.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* nothing else to try */ }
+  }
+
   function emitTone(type) {
-    if (!audioCtx || audioCtx.state !== 'running' || alarmVolume <= 0) return;
+    if (alarmVolume <= 0) return;
+    // The context can go from running to suspended between the check and here.
+    if (!audioCtx || audioCtx.state !== 'running') { playFallbackTone(); return; }
     try {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -1937,7 +2029,10 @@
         osc.start(now);
         osc.stop(now + 0.5);
       }
-    } catch(e) { console.error("Audio API Execution Error", e); }
+    } catch(e) {
+      console.error("Audio API Execution Error", e);
+      playFallbackTone();
+    }
   }
 
   // ==========================================
@@ -4419,32 +4514,97 @@
     if (changed) { saveDiets(); renderDiets(); renderLog(); saveState(); }
   }
 
+  // Booking #20260803009 -- the year, the month, the day, and which number booking that person
+  // was that day. So a booking number carries its own date and two of them can be compared
+  // without asking anybody anything: a later date is a later stay, which is a diet that does
+  // not carry over. Optional throughout -- the deputy can always just answer the question -- but
+  // once one is on file the app can do the comparison instead of relying on somebody remembering
+  // what the old one was.
+  function parseBookingNumber(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length !== 11) return null;
+    const y = +digits.slice(0, 4), m = +digits.slice(4, 6), d = +digits.slice(6, 8);
+    const seq = +digits.slice(8);
+    if (m < 1 || m > 12 || d < 1 || d > 31 || y < 1900 || y > 2200) return null;
+    const date = new Date(y, m - 1, d);
+    if (date.getMonth() !== m - 1 || date.getDate() !== d) return null;   // 31st of February
+    return { digits, y, m, d, seq, date,
+             label: date.toLocaleDateString() + (seq ? ` (${seq}${seq === 1 ? 'st' : seq === 2 ? 'nd' : seq === 3 ? 'rd' : 'th'} that day)` : '') };
+  }
+  const sameBooking = (a, b) => !!a && !!b && a.digits === b.digits;
+
+  async function askBookingNumber(message, current) {
+    for (;;) {
+      const typed = await appPrompt(message, current || '', 'Booking Number');
+      if (typed === null) return null;                       // backed out
+      if (!String(typed).trim()) return '';                  // skipped on purpose
+      const parsed = parseBookingNumber(typed);
+      if (parsed) return parsed;
+      if (!await appConfirm(
+          `"${String(typed).trim()}" is not a booking number.\n\n`
+          + `They are eleven digits -- the year, the month, the day and which booking that day, `
+          + `like 20260803009 for the ninth booked on 3 August 2026.`,
+          'Booking Number', false, 'Try again', 'Leave it blank')) return '';
+    }
+  }
+
   window.dietSameStay = async function(so) {
     const d = diets.find(x => String(x.so) === String(so));
     if (!d) return;
-    if (!await appConfirm(
-        `Is ${d.name} on the same booking as when this ${d.diet} diet was approved?\n\n`
-        + `Check the booking number in the jail system. If they have been released and arrested `
-        + `since, the diet does not carry over -- it has to be approved again.`,
-        'Same Stay?', false, 'Yes, same booking', "No, they've been re-arrested")) {
-      return window.dietNewBooking(so);
+    const known = d.booking ? parseBookingNumber(d.booking) : null;
+
+    // With a booking number already on file the app can answer its own question, so it asks for
+    // the current one rather than asking the deputy to remember what the old one was.
+    const now = await askBookingNumber(
+      known
+        ? `${d.name}'s ${d.diet} diet was approved under booking ${known.digits} — ${known.label}.\n\n`
+          + `What is the booking number now? Leave it blank if you cannot get to it.`
+        : `Booking number for ${d.name}, if you have it.\n\n`
+          + `It goes on file so the next time this comes up the app can tell you itself whether `
+          + `it is the same stay. Leave it blank to just answer the question.`,
+      '');
+    if (now === null) return;                                // backed out entirely
+
+    if (known && now && !sameBooking(known, now)) {
+      await appAlert(`That is a different booking.\n\n`
+        + `Approved under ${known.digits} — ${known.label}.\n`
+        + `Now on ${now.digits} — ${now.label}.\n\n`
+        + `So this is a later stay, and the ${d.diet} diet does not carry over.`);
+      return window.dietNewBooking(so, now);
     }
+
+    if (!known && !now) {
+      // Nothing to compare with either -- fall back to asking the person.
+      if (!await appConfirm(
+          `Is ${d.name} on the same booking as when this ${d.diet} diet was approved?\n\n`
+          + `Check the booking number in the jail system. If they have been released and arrested `
+          + `since, the diet does not carry over -- it has to be approved again.`,
+          'Same Stay?', false, 'Yes, same booking', "No, they've been re-arrested")) {
+        return window.dietNewBooking(so);
+      }
+    }
+
     d.status = 'on';
     delete d.backOnMs;
+    if (now) d.booking = now.digits;
     saveDiets(); renderDiets();
     log.push({ type: 'event', time: new Date(),
-      text: `DIET CONFIRMED: ${d.name} -- ${d.diet}, same booking, still current` });
+      text: `DIET CONFIRMED: ${d.name} -- ${d.diet}, same booking, still current`
+          + (now ? ` (booking ${now.digits}, ${now.label})` : '') });
     renderLog(); saveState();
   };
 
-  window.dietNewBooking = async function(so) {
+  window.dietNewBooking = async function(so, newBooking) {
     const d = diets.find(x => String(x.so) === String(so));
     if (!d) return;
     diets = diets.filter(x => String(x.so) !== String(so) || x.diet !== d.diet);
     saveDiets(); renderDiets();
+    const was = d.booking ? parseBookingNumber(d.booking) : null;
     log.push({ type: 'event', time: new Date(),
-      text: `DIET NOT CARRIED OVER: ${d.name} -- ${d.diet} was approved on an earlier booking. `
-          + `It needs approving again before it is served.` });
+      text: `DIET NOT CARRIED OVER: ${d.name} -- ${d.diet} was approved on an earlier booking`
+          + (was ? ` (${was.digits}, ${was.label})` : '')
+          + (newBooking ? `, now on ${newBooking.digits} (${newBooking.label})` : '')
+          + `. It needs approving again before it is served.` });
     renderLog(); saveState();
     await appAlert(`${d.name}'s ${d.diet} diet has come off the list.\n\n`
       + `It was approved on an earlier booking, so it does not carry over. If they still need it, `
@@ -12051,11 +12211,11 @@
           clockPanel.classList.add('overdue-glow');
           document.body.classList.remove('flash-bg');
         }
-        if (remainingSeconds % 5 === 0 && remainingSeconds >= -30) playTone('overdue');
+        maybeAlarm('overdue', remainingSeconds);
       } else if (state === 'warn') {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
-        if (remainingSeconds % 60 === 0 || remainingSeconds === 30) playTone('warning'); 
+        maybeAlarm('warning', remainingSeconds);
       } else {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
@@ -12088,6 +12248,7 @@
   // round is stamped instead of after.
   async function toggleRound(opts) {
     initAudio();
+    resetAlarmCadence();     // getting up is what ends the alarm
     // The inventory is done at the desk before the first round, so offer it there rather than
     // relying on anyone remembering. Once per shift, and declining doesn't ask again.
     // Answered first: the old code fired this and carried straight on, so by the time anyone

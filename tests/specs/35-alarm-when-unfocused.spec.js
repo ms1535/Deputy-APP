@@ -104,6 +104,109 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'and nothing reaches the console', pageErrors[0]);
   });
 
+  // ---- It has to keep sounding, and not only on exact seconds -------------------------------
+  // Reported after testing: "checked the app about the time it was supposed to alert and it was
+  // flashing red with no alert." Flashing red means tick() was running and had reached the
+  // overdue state, so the clock was fine -- only the sound was missing. Two reasons beyond the
+  // suspended context, and both were written as though somebody were watching the screen:
+  //
+  //   if (remainingSeconds % 5 === 0 && remainingSeconds >= -30) playTone('overdue');
+  //
+  // The cutoff stopped the audible alarm thirty seconds after the round fell due. An alarm is
+  // for fetching somebody who is NOT at the desk; giving up after half a minute gives up exactly
+  // when it is needed. And the modulo only fired on exact seconds, so a tick skipped for any
+  // reason took its beep with it.
+  await withApp(base, { init: `(${FAKE_AUDIO.toString()})();` }, async (page, pageErrors) => {
+    await useFake(page);
+
+    const late = await page.evaluate(() => {
+      resetAlarmCadence();
+      const at = (secs) => { window.__audio.tones = 0; maybeAlarm('overdue', secs); return window.__audio.tones; };
+      return {
+        justDue: at(0),
+        // Long past the old thirty-second cliff. Every one of these used to be silent.
+        m2: (resetAlarmCadence(), at(-120)),
+        m10: (resetAlarmCadence(), at(-600)),
+        m30: (resetAlarmCadence(), at(-1800)),
+      };
+    });
+    t.eq(late.justDue, 1, 'the alarm sounds when the round falls due');
+    t.eq(late.m2, 1, 'and two minutes late');
+    t.eq(late.m10, 1, 'and ten minutes late');
+    t.eq(late.m30, 1, 'and half an hour late -- it does not give up on a deputy who is not back');
+
+    // Not on the second, on the clock. A skipped tick delays a beep; it does not cancel it.
+    const odd = await page.evaluate(() => {
+      resetAlarmCadence();
+      window.__audio.tones = 0;
+      // Seconds that are not multiples of five -- the old gate would never have fired on these.
+      [-7, -13, -21, -34].forEach(s => maybeAlarm('overdue', s));
+      return window.__audio.tones;
+    });
+    t.eq(odd, 1, 'a second that is not a multiple of five still sounds');
+
+    // But not once a second. It repeats at a cadence, and nothing about ticking faster changes it.
+    const cadence = await page.evaluate(async () => {
+      resetAlarmCadence();
+      window.__audio.tones = 0;
+      for (let i = 0; i < 40; i++) maybeAlarm('overdue', -i);   // forty ticks, no time passing
+      return window.__audio.tones;
+    });
+    t.eq(cadence, 1, `forty ticks inside one gap sound once, not forty -- got ${cadence}`);
+
+    // Crossing from "due soon" into "overdue" is news and sounds at once rather than waiting
+    // out the remains of the warning gap.
+    const crossed = await page.evaluate(() => {
+      resetAlarmCadence();
+      maybeAlarm('warning', 40);
+      window.__audio.tones = 0;
+      maybeAlarm('overdue', 0);
+      return window.__audio.tones;
+    });
+    t.eq(crossed, 1, 'going overdue sounds immediately, not after the warning cadence runs out');
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // ---- A second way to the speaker -------------------------------------------------------------
+  // WebAudio is a context the browser may suspend. One mechanism for the one alert this app
+  // exists to give is a single point of failure, so there is an <audio> element behind it.
+  await withApp(base, { init: `(${FAKE_AUDIO.toString()})();` }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      let played = 0;
+      const el = ensureFallbackAudio();
+      el.play = () => { played++; return Promise.resolve(); };
+      alarmVolume = 1;
+      // A context that cannot be brought back at all -- the state the browser leaves it in when
+      // it refuses to resume without a gesture.
+      audioCtx = { state: 'running', currentTime: 0,
+                   createOscillator() { throw new Error('context is gone'); },
+                   createGain() { return {}; }, destination: {} };
+      playTone('overdue');
+      await new Promise(r => setTimeout(r, 20));
+      return { played, src: (el.src || '').slice(0, 22) };
+    });
+    t.eq(out.played, 1, 'a WebAudio failure falls through to the second path rather than going quiet');
+    t.soft(/^data:audio\/wav;base64/.test(out.src),
+      'and that path is a sound built into the page, not a file it has to fetch', out.src);
+
+    // Muted is still muted, on either path.
+    const muted = await page.evaluate(async () => {
+      let played = 0;
+      const el = ensureFallbackAudio();
+      el.play = () => { played++; return Promise.resolve(); };
+      alarmVolume = 0;
+      audioCtx = null;
+      playTone('overdue');
+      await new Promise(r => setTimeout(r, 20));
+      alarmVolume = 1;
+      return played;
+    });
+    t.eq(muted, 0, 'the volume slider turns both of them off');
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
   // ---- The title, which reaches the taskbar -------------------------------------------------
   // The channel that works when the app is behind another window, the volume is down, or the
   // machine is muted at the mixer.
