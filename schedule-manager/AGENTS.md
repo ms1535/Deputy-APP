@@ -196,6 +196,23 @@ machine that needs it.
 Test fixtures use invented names (`ALPHA`, `BRAVO`, `J MERIDIAN`). Keep it that way. If you need
 to check a change against the real sheet, do it locally and do not commit the file.
 
+## Dialogs are for questions
+
+A dialog stops everything until somebody dismisses it, so it has to be worth stopping for.
+
+- **"You cannot do that" is not a question.** A refusal — the post is full, they are not trained
+  for it, they are off today — goes through `notice(msg)`, which says it on screen and takes
+  itself away. `alertBox` is only for something that genuinely has to be read and acknowledged:
+  a file that would not import, a save that failed.
+- **Do not offer a control that can only refuse.** Work out at render time whether the thing can
+  succeed, and if it cannot, say why in place instead of putting a button there.
+
+This is not a style preference. The daily board used to put an **Assign** button on every short
+post and answer the press with a box saying "Nobody available" — and on a normal day nobody is
+free, because everybody working is already in their own post. So that was every short post on the
+board, and working down the gaps, which is the entire job, meant dismissing a dialog at each one.
+Spec `17` keeps it that way: pressing every post on the board has to open nothing.
+
 ## House style
 
 - Comments explain **why**, especially when the obvious approach was wrong. Several comments in

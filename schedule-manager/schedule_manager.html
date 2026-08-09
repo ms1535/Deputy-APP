@@ -165,6 +165,18 @@ details{margin:.5em 0} summary{cursor:pointer; font-weight:600; padding:6px 0}
 #modalBody label{display:block; margin:.6em 0 .2em; font-weight:600; font-size:.9rem}
 #modalBody input,#modalBody select,#modalBody textarea{width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:7px; min-height:40px}
 
+/* "You cannot do that" is not a question, so it does not get a dialog. A dialog has to be
+   dismissed before anything else can happen, and on the daily screen a supervisor hits several
+   of these in a row -- each one another box in the way of the work. This says the same thing
+   without stopping them, and takes itself away. */
+#notice{position:fixed; left:50%; bottom:20px; transform:translate(-50%,14px); z-index:70;
+  max-width:min(560px,92vw); padding:11px 16px; border-radius:9px;
+  border:1px solid var(--warn); background:var(--warn-soft); color:var(--warn);
+  box-shadow:0 6px 22px rgba(15,18,22,.20); font-weight:600; text-align:center;
+  opacity:0; pointer-events:none; transition:opacity .13s ease, transform .13s ease}
+#notice.show{opacity:1; transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){ #notice{transition:none} }
+
 footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); font-size:.82rem}
 
 /* Printing the lineup.
@@ -176,7 +188,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    than no post card, because it reads as an empty post. */
 @page{ size: letter landscape; margin: 0.24in; }
 @media print{
-  header.app,nav.tabs,.noprint,footer.app,.shiftbar,.tray,.banner,.hint,details{display:none !important}
+  header.app,nav.tabs,.noprint,footer.app,.shiftbar,.tray,.banner,.hint,details,#notice{display:none !important}
   .printonly{display:table-cell !important}
   html,body{background:#fff}
   body{font-size:7pt; line-height:1.08; -webkit-print-color-adjust:exact; print-color-adjust:exact}
@@ -278,6 +290,8 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 
 <footer class="app">Shift Schedule Manager &mdash; <span id="buildFooter"></span></footer>
 
+<div id="notice" role="status" aria-live="polite"></div>
+
 <div id="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div id="modalBox" tabindex="-1">
     <h2 id="modalTitle"></h2>
@@ -307,7 +321,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.26';
+const BUILD = 'Build 2026-08-08.27';
 const SUPERVISOR_SPOTS = [
   { id: 'ef', name: 'E-F' },
   { id: 'gc', name: 'G-C' },
@@ -1156,6 +1170,24 @@ function modalKeydown(e) {
   else if (!e.shiftKey && here === last) { e.preventDefault(); first.focus(); }
 }
 
+/* Says "no" without stopping the work. Use this wherever the app is only refusing something --
+   the post is full, they are not trained for it, they are off today. Those carry no question
+   and no choice, so a dialog is the wrong shape for them: it has to be dismissed, and on the
+   daily screen they come several in a row. Use alertBox only when the supervisor genuinely has
+   to read and acknowledge something -- a file that would not import, a save that failed. */
+let noticeTimer = null;
+function notice(msg) {
+  const el = $('notice');
+  if (!el) return;
+  // Retext rather than reuse, so two in a row are not read as one that never went away.
+  el.classList.remove('show');
+  el.textContent = msg;
+  // Next frame, otherwise the browser coalesces the two class changes and nothing animates.
+  requestAnimationFrame(() => el.classList.add('show'));
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => el.classList.remove('show'), 5000);
+}
+
 const alertBox = (title, msg) =>
   showModal(title, '<p>' + esc(msg) + '</p>', [{ label: 'OK', primary: true, value: true }]);
 
@@ -1411,19 +1443,33 @@ function renderToday() {
   h += '<div class="card"><h2>Posts</h2><div class="posts">';
   const openPosts = day.byPost.filter((b) => b.required > 0);
   const inactivePosts = day.byPost.filter((b) => b.required === 0);
+  // Who is actually free to be put somewhere. Worked out once for the whole board rather than
+  // per post, because it is the same list every time and it decides which posts get an Assign
+  // button at all.
+  const freeToday = day.working.filter((x) => !x.postId && !x.trainee);
   openPosts.forEach((b) => {
     // Red means completely empty, amber means somebody is there but the minimum is not met,
     // and green means the post has reached (or exceeded) its minimum.
     const cls = b.filled === 0 ? ' empty' : (b.gap > 0 ? ' partial' : ' filled');
     const full = b.filled >= b.required;
+    // A short post with nobody free to fill it must not offer an Assign button. It used to,
+    // and pressing it did nothing but open a box saying "Nobody available" -- on a normal day
+    // that is every short post on the board, so working down the gaps meant dismissing a dialog
+    // at every one of them. The post says what is wrong with it instead, and stays quiet.
+    const canTake = !full && freeToday.some((x) => canWorkPost(x.dep, b.post));
     h += '<div class="post' + cls + '" data-post="' + esc(b.post.id) + '">';
-    h += '<header class="' + (full ? '' : 'assignable ') + 'noprint" role="button" tabindex="0" title="'
-       + (full ? 'Post is at its staffing limit' : 'Assign a deputy to ' + esc(b.post.name)) + '" '
-       + (full ? '' : 'onclick="askAssignPost(\'' + b.post.id + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();askAssignPost(\'' + b.post.id + '\')}"')
+    h += '<header class="' + (canTake ? 'assignable ' : '') + 'noprint"'
+       + (canTake ? ' role="button" tabindex="0"' : '') + ' title="'
+       + (full ? 'Post is at its staffing limit'
+               : (canTake ? 'Assign a deputy to ' + esc(b.post.name)
+                          : 'Nobody working today is free for this post')) + '" '
+       + (canTake ? 'onclick="askAssignPost(\'' + b.post.id + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();askAssignPost(\'' + b.post.id + '\')}"' : '')
        + '><span class="name">' + esc(b.post.name) + '</span>'
        + (b.gap > 0 ? '<span class="tag gap">short ' + b.gap + '</span>'
                     : '<span class="tag ok">' + b.filled + '/' + b.required + '</span>')
-       + (full ? '<span class="tag ok">full</span>' : '<span class="btn small">Assign</span>') + '</header>'
+       + (full ? '<span class="tag ok">full</span>'
+               : (canTake ? '<span class="btn small">Assign</span>'
+                          : '<span class="tag">nobody free</span>')) + '</header>'
        + '<header class="printonly" style="display:none"><span class="name">' + esc(b.post.name) + '</span>'
        + (b.gap > 0 ? '<span class="tag gap">short ' + b.gap + '</span>'
                     : '<span class="tag ok">' + b.filled + '/' + b.required + '</span>')
@@ -1657,40 +1703,34 @@ async function setTodayPost(depId, postId) {
   const d = deputy(depId);
   if (!d) return;
   if (d.supervisor) {
-    await alertBox('Supervisor coverage only',
-      d.name + ' can only be placed in the Supervisor Coverage area, not on a deputy post.');
+    notice(d.name + ' goes in Supervisor Coverage, not on a deputy post.');
     renderAll();
     return;
   }
   if (d.trainerId || (dayRecord(current.date, false).trainerOverrides || {})[depId]) {
-    await alertBox('Trainee follows trainer',
-      d.name + ' is attached to a trainer. Change their trainer instead of assigning a separate post.');
+    notice(d.name + ' follows their trainer \u2014 change the trainer instead.');
     renderAll();
     return;
   }
   if (postId && !postIsOpen(post(postId), current.date, current.shiftId)) {
-    await alertBox('Post is inactive',
-      postName(postId) + ' has a minimum of 0 for this shift. Raise its minimum before assigning someone there.');
+    notice(postName(postId) + ' is closed today \u2014 raise its minimum first.');
     renderAll();
     return;
   }
   if (postId && !canWorkPost(d, post(postId))) {
-    await alertBox('Training required',
-      d.name + ' does not have the qualification required for ' + postName(postId) + '.');
+    notice(d.name + ' is not qualified for ' + postName(postId) + '.');
     renderAll();
     return;
   }
   if (postId && !postHasRoom(postId, depId)) {
-    await alertBox('Post is already full',
-      postName(postId) + ' already has its minimum staffing. Move someone out first or raise the minimum for today.');
+    notice(postName(postId) + ' is already full \u2014 move someone out or raise the minimum.');
     renderAll();
     return;
   }
   if (postId) {
     const blocked = deputyBlockedElsewhere(depId, current.date, current.shiftId);
     if (blocked) {
-      await alertBox('Already on another shift',
-        d.name + ' is already working ' + blocked + ' today. Move them off that shift first.');
+      notice(d.name + ' is already working ' + blocked + ' today.');
       renderAll();
       return;
     }
@@ -1712,8 +1752,7 @@ async function setTodayPostByName(depId, value) {
   if (!wanted) { await setTodayPost(depId, ''); return; }
   const p = state.posts.find((x) => x.name.toLowerCase() === wanted.toLowerCase());
   if (!p) {
-    await alertBox('Choose a post from the list',
-      'Keep typing to narrow the choices, then select the post name that appears.');
+    notice('Pick a post from the list \u2014 keep typing to narrow it down.');
     renderAll();
     return;
   }
@@ -1723,24 +1762,21 @@ async function setTodayPostByName(depId, value) {
 async function askAssignPost(postId) {
   const p = post(postId);
   if (!postIsOpen(p, current.date, current.shiftId)) {
-    await alertBox('Post is inactive',
-      postName(postId) + ' has a minimum of 0 for this shift. Raise its minimum on the Posts tab before assigning deputies to it.');
+    notice(postName(postId) + ' is closed today \u2014 raise its minimum on the Posts tab.');
     return;
   }
   if (!p) return;
   const day = buildDay(current.date, current.shiftId);
   const block = day.byPost.find((x) => x.post.id === postId);
   if (block && block.filled >= block.required) {
-    await alertBox('Post is already full',
-      p.name + ' already has its minimum staffing. Move someone out first or raise the minimum for today.');
+    notice(p.name + ' is already full \u2014 move someone out or raise the minimum.');
     return;
   }
   const choices = day.working
     .filter((x) => !x.postId && !x.trainee && canWorkPost(x.dep, p))
     .sort((a, b) => a.dep.name.localeCompare(b.dep.name));
   if (!choices.length) {
-    await alertBox('Nobody available',
-      'Every qualified deputy working this shift already has a post, or no qualified deputy is available. Use the post field beside a deputy if you need to move someone from another post.');
+    notice('Nobody is free for ' + p.name + ' \u2014 use Move beside a deputy to bring someone across.');
     return;
   }
   const listId = 'assignPostDeputies';
@@ -1759,8 +1795,7 @@ async function askAssignPost(postId) {
   const name = String(value || '').trim();
   const match = choices.find((x) => x.dep.name.toLowerCase() === name.toLowerCase());
   if (!match) {
-    await alertBox('Choose a deputy from the list',
-      'Start typing the name, then select the matching deputy who is working today.');
+    notice('Pick a deputy from the list \u2014 start typing the name.');
     return;
   }
   await setTodayPost(match.dep.id, postId);
@@ -1770,14 +1805,12 @@ async function askMove(depId) {
   const d = deputy(depId);
   if (!d) return;
   if (d.supervisor) {
-    await alertBox('Supervisor coverage only',
-      d.name + ' can only be placed in the Supervisor Coverage area, not on a deputy post.');
+    notice(d.name + ' goes in Supervisor Coverage, not on a deputy post.');
     return;
   }
   const rdo = isRegularDayOff(d, current.date);
   if (rdo) {
-    await alertBox('Regular day off',
-      d.name + ' cannot be called in or assigned overtime on a regular day off.');
+    notice(d.name + ' is on a regular day off \u2014 nobody is called in on one.');
     return;
   }
   const lv = leaveOn(depId, current.date);
@@ -1808,13 +1841,11 @@ async function askMove(depId) {
   if (v === null) return;
 
   if (v !== '' && v !== 'OFF' && !canWorkPost(d, post(v))) {
-    await alertBox('Training required',
-      d.name + ' does not have the qualification required for ' + postName(v) + '.');
+    notice(d.name + ' is not qualified for ' + postName(v) + '.');
     return;
   }
   if (v !== '' && v !== 'OFF' && !postHasRoom(v, depId)) {
-    await alertBox('Post is already full',
-      postName(v) + ' already has its minimum staffing. Move someone out first or raise the minimum for today.');
+    notice(postName(v) + ' is already full \u2014 move someone out or raise the minimum.');
     return;
   }
 
@@ -1993,8 +2024,7 @@ async function setDailyMin(postId, value) {
   const p = post(postId);
   const block = buildDay(current.date, current.shiftId).byPost.find((x) => x.post.id === postId);
   if (block && n < block.filled) {
-    await alertBox('Minimum is below current staffing',
-      postName(postId) + ' currently has ' + block.filled + ' assigned. Move someone out before lowering it to ' + n + '.');
+    notice(postName(postId) + ' has ' + block.filled + ' assigned \u2014 move someone out before lowering it to ' + n + '.');
     renderAll();
     return;
   }
@@ -2185,15 +2215,13 @@ function logOT(depId, postId, result) {
     .some((c) => c.dep.id === depId && !c.blocked);
   if (!offered || isRegularDayOff(d, current.date) || isOwnShiftForOT(d, current.shiftId)
       || !canWorkPost(d, p) || (result === 'accepted' && !postHasRoom(postId, depId))) {
-    alertBox('Overtime not allowed',
-      'This deputy is not eligible for this overtime assignment.');
+    notice('That deputy is not eligible for this overtime.');
     return;
   }
   if (result === 'accepted') {
     const blocked = deputyBlockedElsewhere(depId, current.date, current.shiftId);
     if (blocked) {
-      alertBox('Already on another shift',
-        d.name + ' is already working ' + blocked + ' today.');
+      notice(d.name + ' is already working ' + blocked + ' today.');
       return;
     }
   }
@@ -2928,8 +2956,7 @@ async function addTrainee() {
   const trainers = state.deputies.filter((d) => d.active && !d.overtimeOnly
     && !d.supervisor && !d.trainerId).sort((a, b) => a.name.localeCompare(b.name));
   if (!trainers.length) {
-    await alertBox('Add the trainer first',
-      'A trainee needs a normal trainer who is already in the regular roster.');
+    notice('Add the trainer to the regular roster first.');
     return;
   }
   const body = '<label for="trName">Trainee name</label><input id="trName" placeholder="LAST, FIRST">'
@@ -2986,9 +3013,8 @@ async function editCertified(id, checked) {
   const d = deputy(id);
   if (!d) return;
   if (!checked && d.standingPostId && requiresCertified(post(d.standingPostId))) {
-    await alertBox('Outside assignment still active',
-      'Move ' + d.name + ' out of ' + postName(d.standingPostId)
-      + ' before removing their certified status.');
+    notice('Move ' + d.name + ' out of ' + postName(d.standingPostId)
+      + ' before taking their certified status away.');
     renderAll();
     return;
   }
@@ -3001,9 +3027,8 @@ async function editMasterControlTraining(id, checked) {
   const d = deputy(id);
   if (!d) return;
   if (!checked && d.standingPostId && requiresMasterControlTraining(post(d.standingPostId))) {
-    await alertBox('Master Control assignment still active',
-      'Move ' + d.name + ' out of ' + postName(d.standingPostId)
-      + ' before removing their Master Control training status.');
+    notice('Move ' + d.name + ' out of ' + postName(d.standingPostId)
+      + ' before taking their Master Control training away.');
     renderAll();
     return;
   }
@@ -3073,28 +3098,24 @@ async function editStandingPost(id, postId) {
   const d = deputy(id);
   if (!d) return;
   if (d.supervisor) {
-    await alertBox('Supervisor coverage only',
-      d.name + ' cannot have a standing deputy post. Use Supervisor Coverage on the daily screen.');
+    notice(d.name + ' has no standing deputy post \u2014 use Supervisor Coverage on the daily screen.');
     renderAll();
     return;
   }
   if (postId && !canWorkPost(d, post(postId))) {
-    await alertBox('Training required',
-      d.name + ' does not have the qualification required for ' + postName(postId) + '.');
+    notice(d.name + ' is not qualified for ' + postName(postId) + '.');
     renderAll();
     return;
   }
   if (postId && d.trainerId) {
-    await alertBox('Trainee follows trainer',
-      d.name + ' is attached to ' + deputyName(d.trainerId) + ' and does not need a separate standing post.');
+    notice(d.name + ' is with ' + deputyName(d.trainerId) + ' and needs no standing post of their own.');
     renderAll();
     return;
   }
   const p = post(postId);
   if (postId && p && !standingPostHasRoom(postId, d.id, d.shiftId)
       && d.standingPostId !== postId) {
-    await alertBox('Standing post is full',
-      p.name + ' already has its minimum number of standing assignments for ' + shift(d.shiftId).name + '.');
+    notice(p.name + ' already has its standing assignments for ' + shift(d.shiftId).name + '.');
     renderAll();
     return;
   }
@@ -3226,9 +3247,8 @@ async function editPostMin(id, shiftId, value) {
   const standing = state.deputies.filter((d) => d.active && !d.overtimeOnly && !d.trainerId
     && d.shiftId === shiftId && d.standingPostId === id).length;
   if (n < standing) {
-    await alertBox('Minimum is below standing staffing',
-      p.name + ' has ' + standing + ' standing assignments on ' + shift(shiftId).name
-      + '. Move someone first, then lower the minimum.');
+    notice(p.name + ' has ' + standing + ' standing assignments on ' + shift(shiftId).name
+      + ' \u2014 move someone first.');
     renderAll();
     return;
   }
@@ -3379,7 +3399,7 @@ function filterLeaveBook(value) {
 }
 
 async function addLeave() {
-  if (!state.deputies.length) { await alertBox('No roster yet', 'Get the roster in first.'); return; }
+  if (!state.deputies.length) { notice('Get the roster in first.'); return; }
   const body = '<label for="lvDep">Who</label><select id="lvDep">'
       + optionList(state.deputies.slice().sort((a, b) => a.name.localeCompare(b.name)), '', null) + '</select>'
     + '<label for="lvType">Type</label><input id="lvType" value="Vacation" list="lvTypes">'

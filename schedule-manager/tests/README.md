@@ -6,7 +6,7 @@ node tests/run.js overtime     # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 16 specs, about twenty-five seconds.
+Exit code is non-zero if anything fails. 17 specs, about thirty-five seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -34,6 +34,7 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `14-burnout` | A run of days on a post marked high-stress is flagged on the fourth. A break resets it — days off, leave, or a day on a quieter post. A part day is not a break. A day off always breaks it — nobody may be called in on one. Nothing guesses which posts are hard. |
 | `13-mark-off-and-rollcall` | Marking somebody off writes the leave book's own code with the hours on it (SK8, FMV4), runs to the last day given, a part day leaves them on their post, and correcting one replaces it. Roll call prints by name on one page; neither printed sheet leaks into the other. |
 | `12-place-and-print` | Press a name in the tray, press the post — the picked name is a different colour, only qualified posts offer to take them, and the placement is a one-day move. The lineup prints on a single sheet with the controls dropped and who is away kept. |
+| `17-no-popup-storm` | Pressing every post on the board opens nothing. A short post only offers **Assign** when somebody working is actually free for it; otherwise it says "nobody free" on the post. A refusal appears as a notice that clears itself, never a dialog — and it still refuses. Removing a post is still a question, so it still asks. |
 | `16-dialog-keyboard-and-ids` | A dialog can be answered without a mouse — Escape backs out, Tab stays inside it, Enter in a field saves, and focus goes back to the button they were on. An id that is not the shape this app writes is never loaded, because ids go into inline handlers. A backup from a newer build is refused rather than read and stripped. |
 | `11-leave-book-calendar` | The leave book as a wall calendar: the month rollover (an August page opens in July), the hours in the tail of the code, mark-offs being absences, and "supervisors on-duty" never being imported as leave. A part day does not empty a post. A blank cell mid-column does not truncate the section. |
 
