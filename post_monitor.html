@@ -1130,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.170 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.171 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1391,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.170</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.171</div>
 
 </div>
 
@@ -4545,6 +4545,78 @@
 
   const dietExpired = (d) => !!d.exp && new Date(d.exp).getTime() < Date.now();
 
+  // "It can exclude the HS snack, that isn't something we need to remember."
+  //
+  // A bedtime snack is handed out with everything else and needs no thought at the slot, so
+  // carrying it dilutes the list that does. Three of the four E5 rows in the real report were
+  // this and nothing else -- keeping them would have meant a panel where the one allergy is
+  // outnumbered three to one by things nobody has to act on.
+  //
+  // Matched exactly, and that matters: "1800 ADA/HS Snacks" is a diabetic diet and "Regular Diet
+  // & HS Snacks" is a standing order, and both contain the words. Only a row that is the snack
+  // and nothing else is dropped.
+  const DIET_NOT_TRACKED = ['HS Snacks'];
+  const dietWorthTracking = (d) =>
+    !DIET_NOT_TRACKED.some(x => x.toUpperCase() === String(d.diet || '').trim().toUpperCase());
+
+  // What the man's row on the roster should say. One line, because that is the space there is,
+  // and a man can be on two diets at once -- Bland and Lactose Intolerance is a real pairing in
+  // the county's own file.
+  function dietsFor(so) {
+    return diets.filter(d => String(d.so) === String(so) && (d.status || 'on') !== 'off');
+  }
+  function dietSummaryFor(so) {
+    const mine = dietsFor(so);
+    if (!mine.length) return null;
+    const label = mine.map(d => d.diet + (d.note ? ' (' + d.note + ')' : '')).join(' + ');
+    // The soonest end date is the one that matters -- it is the first thing that will change.
+    const dates = mine.map(d => d.exp).filter(Boolean)
+      .sort((a, b) => new Date(a) - new Date(b));
+    const checking = mine.some(d => d.status === 'recheck');
+    const stale = mine.every(dietExpired) && dates.length;
+    return {
+      type: label + (checking ? ' -- CHECK BOOKING' : ''),
+      exp: dates[0] ? (stale ? 'EXPIRED ' + dates[0] : dates[0]) : 'no end date',
+    };
+  }
+
+  // Puts the diets onto the men, so the roster row a deputy is already looking at carries it --
+  // rather than the diet living in a panel nobody opens at tray pass.
+  //
+  // Only touches entries this list put there. A diet typed in by hand is somebody's own work and
+  // is not for an importer to overwrite or to quietly clear.
+  function applyDietsToRoster() {
+    let changed = false;
+    currentRoster.forEach(r => {
+      const id = String(r.id || '').trim();
+      const summary = (id && id !== 'N/A') ? dietSummaryFor(id) : null;
+      if (summary) {
+        if (r.dietType !== summary.type || r.dietExp !== summary.exp) {
+          r.dietType = summary.type;
+          r.dietExp = summary.exp;
+          r.dietFromList = true;
+          changed = true;
+        }
+        if (!(r.tags || []).includes('DIET')) {
+          r.tags = (r.tags || []).concat('DIET');
+          changed = true;
+        }
+      } else if (r.dietFromList) {
+        // It came from the list and the list no longer has it -- released, re-arrested, or the
+        // diet ended. Anything typed in by hand is left exactly as it is.
+        r.dietType = ''; r.dietExp = ''; r.dietFromList = false;
+        r.tags = (r.tags || []).filter(x => x !== 'DIET');
+        changed = true;
+      }
+    });
+    if (changed) {
+      currentRoster.forEach(rememberInmateTags);   // so it survives a re-import of the roster
+      saveRosterData();
+      renderRoster();
+    }
+    return changed;
+  }
+
   // A diet belongs to the man, not the cell. It follows him while he is on the unit -- including
   // when he moves cells -- and stops when it expires or he leaves.
   //
@@ -4592,6 +4664,7 @@
       }
     });
     if (changed) { saveDiets(); renderDiets(); renderLog(); saveState(); }
+    applyDietsToRoster();
   }
 
   // Booking #20260803009 -- the year, the month, the day, and which number booking that person
@@ -4667,7 +4740,7 @@
     d.status = 'on';
     delete d.backOnMs;
     if (now) d.booking = now.digits;
-    saveDiets(); renderDiets();
+    saveDiets(); renderDiets(); applyDietsToRoster();
     log.push({ type: 'event', time: new Date(),
       text: `DIET CONFIRMED: ${d.name} -- ${d.diet}, same booking, still current`
           + (now ? ` (booking ${now.digits}, ${now.label})` : '') });
@@ -4679,6 +4752,7 @@
     if (!d) return;
     diets = diets.filter(x => String(x.so) !== String(so) || x.diet !== d.diet);
     saveDiets(); renderDiets();
+    applyDietsToRoster();      // and off his row, not just off the panel
     const was = d.booking ? parseBookingNumber(d.booking) : null;
     log.push({ type: 'event', time: new Date(),
       text: `DIET NOT CARRIED OVER: ${d.name} -- ${d.diet} was approved on an earlier booking`
@@ -4714,30 +4788,46 @@
           text += ' ' + c.items.map(it => it.str).join(' ');
         }
         const all = parseDietText(text.replace(/\s+/g, ' '));
-        const mine = all.filter(r => r.unit === unit);
+        const forUnit = all.filter(r => r.unit === unit);
+        const mine = forUnit.filter(dietWorthTracking);
+        const skipped = forUnit.length - mine.length;
         if (!all.length) {
           await appAlert("Nothing in that PDF looked like a diet list -- no rows with an SO number "
             + "and a cell code. Check it is the Special Diet report and not something else.");
           return;
         }
-        if (!mine.length) {
+        if (!forUnit.length) {
           await appAlert(`That list has ${all.length} diets on it, but none for ${unit}.\n\n`
             + `Nothing has been changed. Check the housing post is right -- the codes in the file `
             + `look like ${escapeHTML(all[0].unit)}.`);
           return;
         }
+        if (!mine.length) {
+          await appAlert(`The only diets on that list for ${unit} are bedtime snacks, which the `
+            + `app does not carry.\n\nNothing has been changed.`);
+          return;
+        }
         diets = mine;
         saveDiets();
         renderDiets();
+        const tagged = applyDietsToRoster();
         storageSet('jail_diets_imported', new Date().toISOString());
         log.push({ type: 'event', time: new Date(),
           text: `DIET LIST IMPORTED: ${mine.length} for ${unit} (${all.length} in the file)` });
         renderLog(); saveState();
         const expired = mine.filter(dietExpired).length;
+        const onRoster = mine.filter(d => currentRoster.some(r => String(r.id) === String(d.so))).length;
         await appAlert(`${mine.length} diet${mine.length === 1 ? '' : 's'} for ${unit}, out of `
-          + `${all.length} in the file.` + (expired ? `\n\n${expired} ${expired === 1 ? 'has' : 'have'} `
-          + `already expired -- they are on the list marked EXPIRED, not dropped, because an `
-          + `expired diet is usually one nobody has renewed yet.` : ''));
+          + `${all.length} in the file.`
+          + (skipped ? `\n\n${skipped} bedtime snack${skipped === 1 ? '' : 's'} left out -- `
+              + `nothing to remember at the slot.` : '')
+          + (onRoster ? `\n\n${onRoster} matched to ${onRoster === 1 ? 'a man' : 'men'} on the roster `
+              + `and ${onRoster === 1 ? 'is' : 'are'} now on their row${onRoster === 1 ? '' : 's'}.` : '')
+          + (mine.length > onRoster ? `\n\n${mine.length - onRoster} could not be matched to anybody `
+              + `on the roster -- they are on the diet list, but check the roster is current.` : '')
+          + (expired ? `\n\n${expired} ${expired === 1 ? 'has' : 'have'} `
+              + `already expired -- they are on the list marked EXPIRED, not dropped, because an `
+              + `expired diet is usually one nobody has renewed yet.` : ''));
       } catch (e) {
         await appAlert("Couldn't read that PDF: " + (e && e.message ? e.message : e));
       }
@@ -4752,6 +4842,7 @@
     diets = [];
     saveDiets();
     renderDiets();
+    applyDietsToRoster();
     log.push({ type: 'event', time: new Date(), text: 'DIET LIST CLEARED' });
     renderLog(); saveState();
   };

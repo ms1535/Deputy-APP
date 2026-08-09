@@ -313,6 +313,138 @@ exports.run = async (base, t) => {
       'and one waiting on a booking check says so on the paper too', out.text);
   });
 
+  // ---- Onto the man's row, and the snack left out ------------------------------------------------
+  // "Once it reads the diet list, apply the diet to the inmate in the current housing unit. It
+  //  can exclude the HS snack, that isn't something we need to remember."
+  //
+  // A diet in a panel is a diet nobody sees at tray pass. It belongs on the roster row the
+  // deputy is already looking at.
+  //
+  // And the bedtime snack is handed out with everything else and needs no thought at the slot,
+  // so carrying it dilutes the list that does. Three of the four E5 rows in the real county file
+  // were exactly that -- keeping them meant the one allergy was outnumbered three to one by
+  // things nobody has to act on.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      // Across the whole file rather than one unit: the rule does not care which post a row is
+      // on, and this fixture's E5 rows happen not to include a plain snack.
+      const kept = await page.evaluate((text) => {
+        const all = parseDietText(text);
+        return { before: all.map(r => r.diet), after: all.filter(dietWorthTracking).map(r => r.diet) };
+      }, SAMPLE);
+      t.soft(kept.before.indexOf('HS Snacks') !== -1, 'the report has snack rows in it',
+        JSON.stringify(kept.before));
+      t.soft(kept.after.indexOf('HS Snacks') === -1, 'and they are left out',
+        JSON.stringify(kept.after));
+
+      // Exactly, not by substring. Both of these contain the words and neither is a snack.
+      const near = await page.evaluate(() => [
+        dietWorthTracking({ diet: '1800 ADA/HS Snacks' }),
+        dietWorthTracking({ diet: 'Regular Diet & HS Snacks' }),
+        dietWorthTracking({ diet: 'hs snacks' }),
+        dietWorthTracking({ diet: 'Bland' }),
+      ]);
+      t.soft(near[0], 'a diabetic diet is not dropped for having the words in it');
+      t.soft(near[1], 'nor a standing order that includes them');
+      t.soft(!near[2], 'and the match ignores case');
+      t.soft(near[3], 'everything else is kept');
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const out = await page.evaluate((text) => {
+        document.getElementById('postInput').value = 'E5';
+        currentRoster = [
+          { id: '0100003', cell: '7D', name: 'CHARLIE, CARL D', tags: [], dietType: '', dietExp: '' },
+          { id: '0100004', cell: '10A', name: 'DELTA, DAVID', tags: [], dietType: '', dietExp: '' },
+          { id: '0100099', cell: '1A', name: 'ZULU, ZAC', tags: [], dietType: '', dietExp: '' },
+        ];
+        diets = parseDietText(text).filter(r => r.unit === 'E5').filter(dietWorthTracking);
+        saveDiets();
+        applyDietsToRoster();
+        return currentRoster.map(r => ({ name: r.name, tags: r.tags, type: r.dietType, exp: r.dietExp }));
+      }, SAMPLE);
+
+      const carl = out.find(r => /CHARLIE/.test(r.name));
+      t.soft(carl.tags.indexOf('DIET') !== -1, 'a man with a diet gets the tag the roster reads',
+        JSON.stringify(carl));
+      t.eq(carl.type, 'Low Salt', 'and his diet on his row');
+      t.eq(carl.exp, '4/13/2027', 'with the end date');
+
+      const david = out.find(r => /DELTA/.test(r.name));
+      t.soft(/Bland \(Egg allergy\)/.test(david.type),
+        'the note rides with it -- an allergy is the reason any of this exists', david.type);
+
+      const zac = out.find(r => /ZULU/.test(r.name));
+      t.soft(zac.tags.indexOf('DIET') === -1 && !zac.type,
+        'and a man with no diet is left alone', JSON.stringify(zac));
+
+      // The line the roster actually draws.
+      const row = await page.evaluate(() => {
+        renderRoster();
+        return document.getElementById('rosterList').textContent.replace(/\s+/g, ' ');
+      });
+      t.soft(/DIET: Low Salt/.test(row), 'and it reaches the roster row on screen', row);
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // Two diets at once is a real pairing in the county's own file.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await page.evaluate(() => {
+      document.getElementById('postInput').value = 'E5';
+      currentRoster = [{ id: '5', cell: '4A', name: 'CURRY, EDDY', tags: [], dietType: '', dietExp: '' }];
+      diets = [
+        { so: '5', name: 'CURRY, EDDY', cell: '4A', unit: 'E5', diet: 'Bland', note: 'Egg allergy', exp: '7/31/2027' },
+        { so: '5', name: 'CURRY, EDDY', cell: '4A', unit: 'E5', diet: 'Lactose Intolerance', note: '', exp: '3/1/2027' },
+      ];
+      applyDietsToRoster();
+      return currentRoster[0];
+    });
+    t.soft(/Bland \(Egg allergy\) \+ Lactose Intolerance/.test(out.dietType),
+      'both diets are on the one row he has', out.dietType);
+    t.eq(out.dietExp, '3/1/2027', 'dated by whichever ends first -- that is what changes next');
+  });
+
+  // Taken off the list, taken off the man. And a diet somebody typed in by hand is not the
+  // importer's to clear.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await page.evaluate(() => {
+      document.getElementById('postInput').value = 'E5';
+      currentRoster = [
+        { id: '5', cell: '4A', name: 'FROM, LIST', tags: [], dietType: '', dietExp: '' },
+        { id: '6', cell: '4B', name: 'BY, HAND', tags: ['DIET'], dietType: 'Typed in by a deputy', dietExp: '1/1/2030' },
+      ];
+      diets = [{ so: '5', name: 'FROM, LIST', cell: '4A', unit: 'E5', diet: 'Bland', note: '', exp: '7/31/2027' }];
+      applyDietsToRoster();
+      const tagged = currentRoster[0].dietType;
+      diets = [];                       // list cleared, or he was re-arrested
+      applyDietsToRoster();
+      return { tagged, after: currentRoster[0], byHand: currentRoster[1] };
+    });
+    t.eq(out.tagged, 'Bland', 'it went on from the list');
+    t.soft(!out.after.dietType && out.after.tags.indexOf('DIET') === -1,
+      'and comes off when the list no longer has it', JSON.stringify(out.after));
+    t.eq(out.byHand.dietType, 'Typed in by a deputy',
+      'but a diet somebody typed in is left exactly where it is');
+    t.soft(out.byHand.tags.indexOf('DIET') !== -1, 'tag and all');
+  });
+
+  // Somebody waiting on a booking check says so on his row, not just in the panel.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await page.evaluate(() => {
+      currentRoster = [{ id: '5', cell: '4A', name: 'BACK, AGAIN', tags: [], dietType: '', dietExp: '' }];
+      diets = [{ so: '5', name: 'BACK, AGAIN', cell: '4A', unit: 'E5', diet: 'Bland', note: '',
+                 exp: '7/31/2027', status: 'recheck' }];
+      applyDietsToRoster();
+      return currentRoster[0].dietType;
+    });
+    t.soft(/CHECK BOOKING/.test(out),
+      'the row a deputy is looking at says it has not been settled yet', out);
+  });
+
   // ---- The booking number decides it -------------------------------------------------------------
   // "Booking #20260803009 -- so it maps out that on 2026, of the month 08, on the day of 03, he
   //  was the 09th person that day to be booked."
