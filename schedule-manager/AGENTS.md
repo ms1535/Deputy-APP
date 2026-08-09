@@ -54,10 +54,16 @@ Put new logic there rather than working it out again in a renderer.
 - **A move on top of leave is never resolved silently.** It is reported as a conflict and left
   on the screen until a person settles it. Either reading could be the truth, and picking one
   quietly is how somebody gets marked present who is on holiday.
-- **Overtime is never offered on a deputy's own days off.** The candidates are the companies
-  either side, who can hold over or come in early, plus anybody in the overtime pool. An earlier
-  build offered days-off deputies first; that was reversed deliberately in `.8`. If the contract
-  says otherwise, change it — but change spec `05` in the same commit and say why.
+- **Nobody may be called in on their own day off to work any shift.** Confirmed by the office,
+  not inferred. So overtime is offered only to the companies either side — who can hold over or
+  come in early — plus anybody in the overtime pool. It also means a day off is *always* a day
+  off: no screen may show somebody working one, and nothing should carry a run of days across
+  one on the reasoning that they might have come in. Code that handles a case the rules forbid
+  is worse than no code, because it reads as though the case is real.
+- **A part day is four hours, or occasionally two for an appointment.** Eight or four covers
+  nearly everything. The importer reads whatever the leave book writes, including the odd
+  `SK1.5`, but the mark-off dialog offers 8, 4 and 2 — a longer list only makes the common
+  choice take longer to find.
 - **Overtime order is not a judgement call.** Fewest times asked, then longest since last asked,
   then alphabetical. The counts behind the order stay on screen. Somebody who cannot be asked is
   shown *with the reason*, not dropped off the list — "why wasn't I called" has to have an
@@ -78,6 +84,17 @@ twice now a build has been handed over that was made from an older base and sile
 everything that landed in between. `main` is the one place that is always the newest thing, so
 there is somewhere to start from that is not somebody's Downloads folder. Develop on your own
 branch, run the suite, then merge it in and push both.
+
+There is a hook that enforces this. Turn it on once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It refuses an ordinary commit made while `main` is checked out, and lets merge commits through
+— merging into `main` is what `main` is for. It exists because saying it was not enough: the
+rule was broken by accident three times in one week, and each recovery was a `reset --hard`
+that came one reflog lookup away from throwing the work out.
 
 **Always start from `origin/main`.** A whole-file replacement built on an older copy silently
 reverts everything that landed in between, and nobody reads a diff that size.

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Refuse a commit made directly on main.
+#
+# AGENTS.md says to develop on your own branch and merge into main. Saying it was not enough:
+# it has been done by accident three times, and the recovery each time was a reset that came
+# within one reflog lookup of throwing the work away. This is the same rule, enforced by the
+# thing that actually runs rather than by whoever remembers.
+#
+# Merges are allowed through, because merging into main is exactly what main is for.
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+if [ "$branch" = "main" ] && [ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]; then
+  echo "refusing to commit directly on main." >&2
+  echo "" >&2
+  echo "Develop on your own branch, then merge into main:" >&2
+  echo "  git stash && git checkout <your-branch> && git stash pop" >&2
+  echo "" >&2
+  echo "Merge commits into main are allowed; this only blocks ordinary ones." >&2
+  exit 1
+fi

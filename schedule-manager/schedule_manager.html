@@ -307,7 +307,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.22';
+const BUILD = 'Build 2026-08-08.23';
 const SUPERVISOR_SPOTS = [
   { id: 'ef', name: 'E-F' },
   { id: 'gc', name: 'G-C' },
@@ -779,13 +779,15 @@ function postWorkedOn(dep, dateStr) {
   else if (isRegularDayOff(dep, dateStr)) worked = null;
   else worked = post(dep.standingPostId);
 
-  // Overtime counts. A high-stress post is no easier for being an extra shift -- if anything
-  // that is the day that matters, and leaving it out lets the streak hide behind the OT log.
-  if (!worked) {
-    const ot = state.otLog.find((o) => o.date === dateStr && o.deputyId === dep.id
-      && o.result === 'accepted');
-    if (ot) worked = post(ot.postId);
-  }
+  /* There is deliberately no "but they came in on overtime" fallback here. Nobody may be called
+     in on their own day off to work any shift -- that is the office rule, and it is why the
+     overtime list only ever offers the companies either side. A day off is therefore always a
+     day off, and always breaks the run.
+
+     An earlier version read the overtime log as well, on the reasoning that a rest day worked is
+     the day that matters most. It is, in a jail where that is allowed. Here it cannot happen,
+     and code that handles a case the rules forbid is worse than no code: it reads as though the
+     case is real. */
   return worked;
 }
 
@@ -1739,12 +1741,12 @@ async function askMarkOff(depId) {
     + MARK_OFF_REASONS.map((r) => '<option value="' + esc(r.letters) + '">' + esc(r.label)
         + ' (' + esc(r.letters) + ')</option>').join('')
     + '</select>'
+    // Eight or four, near enough always. Anything smaller is an appointment, and offering six
+    // and one alongside them only makes the common choice take longer to find.
     + '<label for="markOffHours">How much of the shift</label><select id="markOffHours">'
-    + '<option value="8">The whole shift</option>'
-    + '<option value="6">6 hours</option>'
+    + '<option value="8">The whole shift — 8 hours</option>'
     + '<option value="4">Half the shift — 4 hours</option>'
-    + '<option value="2">2 hours</option>'
-    + '<option value="1">1 hour</option>'
+    + '<option value="2">2 hours — appointment</option>'
     + '</select>'
     + '<label for="markOffEnd">Expected last day off</label>'
     + '<input type="date" id="markOffEnd" value="' + defaultEnd + '" min="' + current.date + '">'
