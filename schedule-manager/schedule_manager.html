@@ -11,9 +11,9 @@
   --ink:#16191d; --ink-soft:#4a5158; --line:#d3d8de; --line-soft:#e7eaee;
   --paper:#ffffff; --panel:#f6f7f9; --band:#eceff3;
   --accent:#1d4ed8; --accent-soft:#e8eefc;
-  --gap:#b42318; --gap-soft:#fdeceb;
-  --ok:#15803d; --ok-soft:#e9f6ee;
-  --warn:#a15c07; --warn-soft:#fdf3e3;
+  --gap:#991b1b; --gap-soft:#fee2e2;
+  --ok:#166534; --ok-soft:#dcfce7;
+  --warn:#92400e; --warn-soft:#fef3c7;
   --move:#6b21a8; --move-soft:#f4ebfb;
 }
 *{box-sizing:border-box}
@@ -30,8 +30,20 @@ input,select,textarea{font:inherit; color:inherit}
 header.app{background:var(--ink); color:#fff; padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center}
 header.app .title{font-weight:700; font-size:1.05rem; letter-spacing:.2px}
 header.app .spacer{flex:1}
+header.app .buildtag{font-size:.76rem; opacity:.65; letter-spacing:.3px; white-space:nowrap}
 header.app label{font-size:.82rem; opacity:.85; display:block}
 header.app input,header.app select{background:#2b3037; color:#fff; border:1px solid #454b53; border-radius:6px; padding:7px 9px; min-height:38px}
+.shiftbar{background:var(--paper);border-bottom:1px solid var(--line);padding:10px 14px;position:sticky;top:0;z-index:30;box-shadow:0 2px 7px rgba(15,18,22,.08)}
+.shiftbar-inner{max-width:1540px;margin:0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.shiftbar-label{font-weight:800;margin-right:2px}
+.shift-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.shift-choice{background:var(--paper);border:2px solid var(--line);border-radius:9px;padding:8px 15px;min-height:42px;font-weight:750;color:var(--ink)}
+.shift-choice:hover{background:var(--band)}
+.shift-choice[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 0 3px var(--accent-soft)}
+.assigned-row{background:#edf8f0}
+.assigned-row td:first-child{color:#176b3a;font-weight:800}
+.active-shift-note{margin-left:auto;font-size:.9rem;color:var(--ink-soft)}
+.active-shift-note strong{color:var(--accent);font-size:1rem}
 nav.tabs{display:flex; flex-wrap:wrap; gap:2px; background:var(--band); padding:0 8px; border-bottom:1px solid var(--line)}
 nav.tabs button{background:none; border:0; border-bottom:3px solid transparent; padding:12px 14px; color:var(--ink-soft); font-weight:600; min-height:46px}
 nav.tabs button[aria-selected="true"]{color:var(--accent); border-bottom-color:var(--accent); background:var(--paper)}
@@ -71,25 +83,64 @@ td input,td select{width:100%; padding:6px 7px; border:1px solid var(--line); bo
 .tag.rdo{background:#e6e9ee; color:#3f4650}
 .certs{font-size:.78rem; color:var(--ink-soft)}
 
-.posts{display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:12px}
-.post{border:1px solid var(--line); border-radius:10px; background:var(--paper); overflow:hidden}
-.post > header{padding:9px 11px; background:var(--band); display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+/* The tray of deputies waiting for a post, and the one that is picked up. The picked colour is
+   used for nothing else on the screen. */
+.tray{border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:12px 0 0; background:#fbfcfd}
+.picklist{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.pick{background:var(--paper); border:1px solid var(--line); border-radius:999px; padding:6px 12px;
+      font-size:.88rem; font-weight:600; color:var(--ink); min-height:34px}
+.pick:hover{background:var(--band)}
+.pick.picked{background:var(--accent); border-color:var(--accent); color:#fff}
+.post li.dropline{padding:8px 11px; background:var(--accent-soft)}
+.posts{display:grid; grid-template-columns:repeat(auto-fill,minmax(175px,1fr)); gap:6px}
+.post{border:2px solid var(--line); border-radius:9px; background:var(--paper); overflow:hidden;box-shadow:0 1px 3px rgba(15,18,22,.06)}
+.post > header{padding:5px 7px; background:var(--band); display:flex; align-items:center; gap:4px; flex-wrap:wrap}
+.post > header.assignable{cursor:pointer}
+.post > header.assignable:hover,.post > header.assignable:focus{filter:brightness(.97);outline:2px solid var(--accent);outline-offset:-2px}
 .post > header .name{font-weight:700; flex:1}
-.post.short{border-color:#e9b8b4}
-.post.short > header{background:var(--gap-soft)}
-.post.filled > header{background:var(--ok-soft)}
-.post ul{list-style:none; margin:0; padding:6px 0; min-height:34px}
-.post li{padding:6px 11px; display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+.post.empty{border-color:#dc2626;background:#fff7f7}
+.post.empty > header{background:#fecaca;color:#7f1d1d}
+.post.partial{border-color:#f59e0b;background:#fffdf5}
+.post.partial > header{background:#fde68a;color:#78350f}
+.post.filled{border-color:#22c55e;background:#f7fff9}
+.post.filled > header{background:#bbf7d0;color:#14532d}
+.post ul{list-style:none; margin:0; padding:1px 0; min-height:22px}
+.post li{padding:2px 7px; display:flex; gap:4px; align-items:center; flex-wrap:wrap;font-size:.88rem}
+.post li.trainee-line{padding-left:22px;background:#eff6ff;color:#1e3a8a;font-size:.86rem}
 .post li + li{border-top:1px solid var(--line-soft)}
 .post li .who{flex:1; min-width:120px}
-.post .why{font-size:.8rem; color:var(--ink-soft); padding:2px 11px 8px}
-.post footer{padding:7px 11px; border-top:1px solid var(--line-soft); background:#fbfcfd}
+.post .why{font-size:.72rem; color:var(--ink-soft); padding:1px 7px 4px}
+.post footer{padding:3px 7px; border-top:1px solid var(--line-soft); background:#fbfcfd}
+.supervisor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:10px}
+.supervisor-spot{border:2px solid #dc2626;border-radius:9px;background:#fff7f7;padding:9px}
+.supervisor-spot.covered{border-color:#22c55e;background:#f0fdf4}
+.supervisor-spot strong{display:block;margin-bottom:5px}
+.supervisor-spot select{width:100%;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--paper)}
+.today-workspace{display:grid;grid-template-columns:minmax(340px,.9fr) minmax(560px,1.35fr);gap:14px;align-items:start}
+.today-workspace>.card{margin:0}
+@media (min-width:1500px){main{max-width:1540px}.today-workspace{grid-template-columns:minmax(460px,.85fr) minmax(760px,1.4fr)}}
+@media (max-width:1050px){.today-workspace{grid-template-columns:1fr}.today-workspace>.card{margin-bottom:0}}
 
 .banner{border-radius:8px; padding:10px 12px; margin:0 0 12px; border:1px solid}
 .banner.gap{background:var(--gap-soft); border-color:#e9b8b4; color:#7a1a12}
 .banner.warn{background:var(--warn-soft); border-color:#e8cf9e; color:#6b3d05}
 .banner.ok{background:var(--ok-soft); border-color:#b6ddc4; color:#155e32}
 .banner ul{margin:.4em 0 0; padding-left:1.2em}
+#globalBanners{max-width:1180px;margin:0 auto;padding:12px 16px 0}
+#globalBanners:empty{display:none}
+@media (min-width:1500px){#globalBanners{max-width:1540px}}
+#saveFailBanner{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.next-step-banner{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+
+nav.tabs .tab-spacer{flex:1}
+nav.tabs .btn-setup-toggle{margin:6px 8px 6px 0;background:var(--paper);border:1px solid var(--line);
+  border-radius:8px;padding:8px 16px;font-weight:700;color:var(--ink-soft);min-height:46px}
+nav.tabs .btn-setup-toggle[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+body.daily-mode nav.tabs .tab-setup{display:none}
+.header-shift-hidden{display:none !important}
+
+.shift-choice{min-height:48px;padding:10px 18px;font-size:1rem}
+.pick{min-height:40px;padding:8px 14px;font-size:.95rem}
 
 .counts{display:flex; flex-wrap:wrap; gap:10px; margin:0 0 12px}
 .count{border:1px solid var(--line); border-radius:9px; padding:8px 14px; background:var(--paper); min-width:104px}
@@ -116,11 +167,68 @@ details{margin:.5em 0} summary{cursor:pointer; font-weight:600; padding:6px 0}
 
 footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); font-size:.82rem}
 
+/* Printing the lineup.
+
+   It goes up by the desk, so it has to be ONE sheet -- a schedule that runs onto a second page
+   gets the second page thrown away, and the posts at the bottom of the alphabet are the ones
+   that vanish. Everything that exists to be pressed is dropped, the type comes down, and the
+   posts go four across. A post is never split across a column break: half a post card is worse
+   than no post card, because it reads as an empty post. */
+@page{ size: letter landscape; margin: 0.24in; }
 @media print{
-  header.app,nav.tabs,.noprint,footer.app{display:none !important}
-  body{background:#fff} main{max-width:none; padding:0} .card{border:0; padding:0}
-  .posts{grid-template-columns:repeat(2,1fr)}
+  header.app,nav.tabs,.noprint,footer.app,.shiftbar,.tray,.banner,.hint,details{display:none !important}
+  .printonly{display:table-cell !important}
+  html,body{background:#fff}
+  body{font-size:7pt; line-height:1.08; -webkit-print-color-adjust:exact; print-color-adjust:exact}
+  main{max-width:none; padding:0}
+  .card{border:0; padding:0; margin:0 0 3pt}
+  h2{font-size:10pt; margin:0 0 2pt}
+  h3{display:none}
+
+  .counts{display:none !important}
+
+  .today-workspace{display:block !important}
+  .supervisor-grid{grid-template-columns:repeat(5,1fr);gap:2pt;margin-top:2pt}
+  .supervisor-spot{padding:2pt;border-radius:3pt;break-inside:avoid}
+  .supervisor-spot strong{font-size:7pt;margin:0;display:inline}
+  .supervisor-spot strong:after{content:': '}
+  .supervisor-spot .printonly{display:inline !important;font-size:7pt}
+  .posts{grid-template-columns:repeat(6,1fr); gap:2pt}
+  .post{break-inside:avoid; page-break-inside:avoid; border-radius:4pt}
+  .post > header{padding:1pt 3pt; gap:2pt}
+  .post > header .name{font-size:7pt}
+  .post ul{padding:0; min-height:0}
+  .post li{padding:0 3pt; font-size:6.5pt; line-height:1.05; gap:2pt}
+  .post li + li{border-top:0}
+  .post .why, .post footer{display:none}
+  .tag{padding:0 2pt; font-size:5.5pt}
+
+  /* The long lists are for working from, not for the wall. */
+  #pane-today .tablewrap{display:none}
+
+  /* Two sheets off one screen. Whichever is not being printed is gone entirely, so neither can
+     leave a stray heading or a blank page behind the other. Every heading on the daily screen
+     belongs to a block roll call does not print, so they would otherwise come through as
+     orphans stacked above the names. */
+  body:not(.mode-rollcall) .rollcall{display:none !important}
+  body.mode-rollcall .rollcall{display:block !important}
+  body.mode-rollcall .posts,
+  body.mode-rollcall .counts,
+  body.mode-rollcall .printline{display:none !important}
+  body.mode-rollcall #pane-today h2:not(.rc-head),
+  body.mode-rollcall #pane-today h3{display:none !important}
+  .printline{display:block !important; font-size:6.5pt; margin-top:2pt;
+             border-top:1px solid #999; padding-top:2pt}
 }
+.printline{display:none}
+.rollcall{display:none}
+.rc-list{margin:0; padding:0 0 0 2.2em; columns:2; column-gap:22pt}
+.rc-list li{break-inside:avoid; page-break-inside:avoid; padding:1pt 0; font-size:9pt}
+.rc-name{display:inline-block; min-width:11em; font-weight:700}
+.rc-post{display:inline-block}
+.rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
+.rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
+.rc-head{font-size:12pt; margin:0 0 6pt}
 </style>
 </head>
 <body>
@@ -128,20 +236,35 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <header class="app">
   <div class="title">Shift Schedule Manager</div>
   <div><label for="theDate">Day</label><input type="date" id="theDate"></div>
-  <div><label for="theShift">Shift</label><select id="theShift"></select></div>
+  <div class="header-shift-hidden"><label for="theShift">Shift</label><select id="theShift"></select></div>
   <div class="spacer"></div>
+  <!-- The build sits in the header as well as the footer: "which copy is this" is the first
+       question when something looks wrong, and an old copy looks exactly like a broken new one. -->
+  <span id="buildHeader" class="buildtag" title="Which copy of the app this is"></span>
   <button class="btn small" id="btnToday" type="button">Jump to today</button>
 </header>
+
+<div class="shiftbar noprint" aria-label="Choose the shift being scheduled">
+  <div class="shiftbar-inner">
+    <span class="shiftbar-label">Schedule shift:</span>
+    <div class="shift-buttons" id="shiftButtons"></div>
+    <span class="active-shift-note" id="activeShiftNote"></span>
+  </div>
+</div>
 
 <nav class="tabs" id="tabs" role="tablist">
   <button role="tab" id="tab-today"     aria-selected="true"  type="button">Today</button>
   <button role="tab" id="tab-ot"        aria-selected="false" type="button">Overtime</button>
-  <button role="tab" id="tab-alignment" aria-selected="false" type="button">Realignment</button>
-  <button role="tab" id="tab-roster"    aria-selected="false" type="button">Roster</button>
-  <button role="tab" id="tab-posts"     aria-selected="false" type="button">Posts</button>
-  <button role="tab" id="tab-leave"     aria-selected="false" type="button">Leave book</button>
-  <button role="tab" id="tab-settings"  aria-selected="false" type="button">Settings</button>
+  <span class="tab-spacer" aria-hidden="true"></span>
+  <button type="button" id="btnSetupToggle" class="btn-setup-toggle noprint" aria-pressed="false">Setup</button>
+  <button role="tab" id="tab-alignment" class="tab-setup" aria-selected="false" type="button">Realignment</button>
+  <button role="tab" id="tab-roster"    class="tab-setup" aria-selected="false" type="button">Roster</button>
+  <button role="tab" id="tab-posts"     class="tab-setup" aria-selected="false" type="button">Posts</button>
+  <button role="tab" id="tab-leave"     class="tab-setup" aria-selected="false" type="button">Leave book</button>
+  <button role="tab" id="tab-settings"  class="tab-setup" aria-selected="false" type="button">Settings</button>
 </nav>
+
+<div id="globalBanners" class="noprint"></div>
 
 <main>
   <section class="tab" id="pane-today"></section>
@@ -155,8 +278,8 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 
 <footer class="app">Shift Schedule Manager &mdash; <span id="buildFooter"></span></footer>
 
-<div id="modalOverlay" role="dialog" aria-modal="true">
-  <div id="modalBox">
+<div id="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div id="modalBox" tabindex="-1">
     <h2 id="modalTitle"></h2>
     <div id="modalBody"></div>
     <div id="modalActions"></div>
@@ -184,7 +307,14 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.3';
+const BUILD = 'Build 2026-08-08.26';
+const SUPERVISOR_SPOTS = [
+  { id: 'ef', name: 'E-F' },
+  { id: 'gc', name: 'G-C' },
+  { id: 'b', name: 'B' },
+  { id: 'reception', name: 'Reception' },
+  { id: 'admin', name: 'Admin' },
+];
 
 // ===== 1. STATE AND PERSISTENCE ======================================================
 
@@ -192,6 +322,21 @@ const STORAGE_KEY = 'sm_state';
 let state = null;
 
 const uid = (p) => p + '_' + Math.random().toString(36).slice(2, 9);
+
+/* Ids get written straight into inline onclick attributes -- deleteDeputy('dep_x9k2j') and a
+   hundred more like it. Every id the app makes itself is safe, but a state file is a plain
+   text file a person can edit, and one restored from a hand-edited backup could carry an id
+   holding a quote. Rather than chase every handler, ids are pinned to the shape the app
+   actually generates at the one place untrusted state comes in. Anything else is not an id
+   this app wrote, and a record carrying one is dropped. */
+const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+
+/* What shape of state file this build writes. It goes up only when a saved file stops being
+   readable by an older build. It is not a migration chain: validate() already normalises and
+   repairs whatever it is handed, which covers a corrupt file as well as an old one. What it
+   cannot do is see the future, and copies of this app of varying ages sit on desktops here --
+   so a backup from a newer build is refused rather than quietly stripped back. */
+const SCHEMA_VERSION = 1;
 
 // Weekday letters as the realignment sheet writes them. R is Thursday; S is both Saturday
 // and Sunday, which is why a group is read as a pair and not as two independent letters.
@@ -207,12 +352,62 @@ function defaultGroups() {
   }));
 }
 
+// The JAK's regular posts. Stable ids let a saved schedule receive a newly added default
+// without getting a second copy every time the file is opened.
+function defaultPosts(shifts) {
+  const min = (n) => Object.fromEntries(shifts.map((sh) => [sh.id, n]));
+  const P = (id, name, area, minimum, certifiedOnly) => ({
+    id, name, area, certifiedOnly: !!certifiedOnly, certs: [], min: min(minimum), order: {},
+    highStress: false,
+  });
+  const housing = [
+    'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
+    'E1', 'E3', 'E4', 'E5',
+    'F1', 'F2', 'F3', 'F4', 'F5', 'F6',
+    'C2', 'C3', 'C4', 'C5', 'C6',
+    'G2', 'G3', 'G4', 'G5', 'G6',
+  ].map((unit) => P('po_jk_' + unit.toLowerCase(), 'JK-' + unit, 'JAK Housing', 1, false));
+  return housing.concat([
+    P('po_kitchen', 'Kitchen', 'JAK', 1, false),
+    P('po_rover_bc', 'Rovers B-C', 'JAK', 1, false),
+    P('po_rover_ef', 'Rovers E-F', 'JAK', 1, false),
+    P('po_rover_fg', 'Rovers F-G', 'JAK', 1, false),
+    P('po_medical_escort', 'Medical Escort', 'Outside run', 0, true),
+    P('po_master_control', 'Master Control', 'JAK', 1, false),
+    P('po_ctx', 'CTX', 'JAK', 1, false),
+    P('po_reception', 'Reception', 'JAK', 1, false),
+    P('po_reception_control', 'Reception Control', 'JAK', 1, false),
+    P('po_hospital_watch', 'Hospital Watch', 'Off-site', 0, true),
+    P('po_transport', 'Transport', 'Off-site', 0, true),
+  ]);
+}
+
+function addMissingDefaultPosts(s) {
+  const key = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const aliases = { e4housing: 'JK-E4', e5housing: 'JK-E5' };
+  s.posts.forEach((p) => { if (aliases[key(p.name)]) p.name = aliases[key(p.name)]; });
+  const existing = new Set(s.posts.map((p) => key(p.name)));
+  defaultPosts(s.shifts).forEach((p) => {
+    if (!existing.has(key(p.name))) {
+      s.posts.push(p);
+      existing.add(key(p.name));
+    }
+  });
+}
+
 function blankState() {
   return {
     build: BUILD,
+    schemaVersion: SCHEMA_VERSION,
     quarter: '',
-    shifts: [{ id: 'sh_1', name: 'Day shift', order: 1 }],
+    shifts: [
+      { id: 'sh_aco', name: 'A-Co', order: 1 },
+      { id: 'sh_bco', name: 'B-Co', order: 2 },
+      { id: 'sh_cco', name: 'C-Co', order: 3 },
+    ],
+    shiftCatalogVersion: 1,
     groups: defaultGroups(),
+    postCatalogVersion: 1,
     certs: ['Hospital Watch', 'Transport', 'Booking', 'Master Control', 'FTO', 'CIT'],
     posts: [],
     deputies: [],
@@ -230,11 +425,25 @@ function validate(raw) {
   const s = Object.assign(blankState(), raw);
   const arr = (v) => (Array.isArray(v) ? v : []);
 
-  s.shifts = arr(s.shifts).filter((x) => x && x.id && x.name);
+  s.shifts = arr(s.shifts).filter((x) => x && isId(x.id) && x.name);
   if (!s.shifts.length) s.shifts = blankState().shifts;
   s.shifts.forEach((sh, i) => { if (typeof sh.order !== 'number') sh.order = i + 1; });
 
-  s.groups = arr(s.groups).filter((g) => g && g.id && g.name).map((g, i) => ({
+  // Older copies began with one generic Day shift. Upgrade that shift to A-Co and add
+  // B-Co/C-Co once, preserving every deputy and every per-shift post minimum already saved.
+  if (Number(raw.shiftCatalogVersion || 0) < 1) {
+    const oldPrimary = s.shifts.slice().sort((a, b) => a.order - b.order)[0];
+    if (oldPrimary && (/^day\s*shift$/i.test(oldPrimary.name) || s.shifts.length === 1)) {
+      oldPrimary.name = 'A-Co';
+      oldPrimary.order = 1;
+    }
+    const have = new Set(s.shifts.map((x) => x.name.toLowerCase().replace(/[^abc]/g, '')));
+    if (!have.has('b')) s.shifts.push({ id: 'sh_bco', name: 'B-Co', order: 2 });
+    if (!have.has('c')) s.shifts.push({ id: 'sh_cco', name: 'C-Co', order: 3 });
+  }
+  s.shiftCatalogVersion = 1;
+
+  s.groups = arr(s.groups).filter((g) => g && isId(g.id) && g.name).map((g, i) => ({
     id: g.id, name: g.name,
     off: arr(g.off).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
     slots: Number.isFinite(Number(g.slots)) ? Number(g.slots) : 16,
@@ -243,30 +452,66 @@ function validate(raw) {
   if (!s.groups.length) s.groups = defaultGroups();
 
   s.certs = arr(s.certs).filter((c) => typeof c === 'string');
-  s.posts = arr(s.posts).filter((p) => p && p.id && p.name).map((p) => ({
+  s.posts = arr(s.posts).filter((p) => p && isId(p.id) && p.name).map((p) => ({
     id: p.id, name: p.name, area: p.area || '',
+    certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
+      : arr(p.certs).some((c) => /hospital|transport|outside/i.test(c)),
+    // Which posts wear people down. Nothing guesses this: a post is high-stress because the
+    // office says it is, so it defaults to false and stays false until somebody ticks it.
+    highStress: !!p.highStress,
     certs: arr(p.certs), min: (p.min && typeof p.min === 'object') ? p.min : {},
+    order: (p.order && typeof p.order === 'object') ? p.order : {},
   }));
+  if (Number(raw.postCatalogVersion || 0) < 1) addMissingDefaultPosts(s);
+  s.postCatalogVersion = 1;
 
   const postIds = new Set(s.posts.map((p) => p.id));
   const shiftIds = new Set(s.shifts.map((x) => x.id));
   const groupIds = new Set(s.groups.map((g) => g.id));
-  s.deputies = arr(s.deputies).filter((d) => d && d.id && d.name).map((d) => ({
+  s.deputies = arr(s.deputies).filter((d) => d && isId(d.id) && d.name).map((d) => ({
     id: d.id, name: d.name, badge: d.badge || '', rank: d.rank || 'Deputy',
     shiftId: shiftIds.has(d.shiftId) ? d.shiftId : s.shifts[0].id,
     groupId: groupIds.has(d.groupId) ? d.groupId : '',
     slot: Number(d.slot) || 0,
     supervisor: !!d.supervisor,
-    standingPostId: postIds.has(d.standingPostId) ? d.standingPostId : '',
+    standingPostId: !d.supervisor && postIds.has(d.standingPostId) ? d.standingPostId : '',
+    // Weekday -> post, for the days somebody regularly covers a post that is not their own.
+    // A post since deleted drops out rather than leaving a blank slot behind.
+    standingByDay: d.supervisor ? {} : Object.fromEntries(Object.entries(
+      (d.standingByDay && typeof d.standingByDay === 'object') ? d.standingByDay : {})
+      .filter(([wd, pid]) => /^[0-6]$/.test(String(wd)) && postIds.has(pid))),
+    // Older backups stored individual certification names. Treat any outside-run
+    // certification as the new single certified flag so the upgrade is lossless.
+    certified: typeof d.certified === 'boolean' ? d.certified
+      : arr(d.certs).some((c) => /hospital|transport|outside/i.test(c)),
+    // Master Control is its own qualification. Older backups may still have it in
+    // the former certifications list, so carry that training forward once.
+    masterControlTrained: typeof d.masterControlTrained === 'boolean' ? d.masterControlTrained
+      : arr(d.certs).some((c) => /master\s*control/i.test(c)),
+    overtimeOnly: !!d.overtimeOnly,
+    trainerId: d.trainerId || '',
+    company: d.company || '',
     certs: arr(d.certs), active: d.active !== false, note: d.note || '',
   }));
 
   const depIds = new Set(s.deputies.map((d) => d.id));
-  s.leave = arr(s.leave).filter((l) => l && depIds.has(l.deputyId) && isDate(l.start)).map((l) => ({
-    id: l.id || uid('lv'), deputyId: l.deputyId, type: l.type || 'Leave',
-    start: l.start, end: isDate(l.end) && l.end >= l.start ? l.end : l.start,
-    note: l.note || '', source: l.source || 'manual',
-  }));
+  s.deputies.forEach((d) => {
+    const trainer = s.deputies.find((x) => x.id === d.trainerId);
+    if (d.supervisor || !trainer || trainer.supervisor || d.trainerId === d.id) d.trainerId = '';
+    // Trainees live in their own roster section and follow the company of their normal trainer.
+    // This keeps them on the right daily screen without asking for duplicate shift setup.
+    else d.shiftId = trainer.shiftId;
+  });
+  s.leave = arr(s.leave).filter((l) => l && depIds.has(l.deputyId) && isDate(l.start)).map((l) => {
+    // A record written before hours were kept has to read as "away", not "away for zero hours".
+    const h = Number(l.hours);
+    return {
+      id: isId(l.id) ? l.id : uid('lv'), deputyId: l.deputyId, type: l.type || 'Leave',
+      start: l.start, end: isDate(l.end) && l.end >= l.start ? l.end : l.start,
+      hours: (Number.isFinite(h) && h > 0) ? h : FULL_SHIFT_HOURS,
+      note: l.note || '', source: l.source || 'manual',
+    };
+  });
 
   const days = {};
   Object.keys(s.days || {}).forEach((k) => {
@@ -275,7 +520,8 @@ function validate(raw) {
     const moves = {};
     Object.keys(d.moves || {}).forEach((depId) => {
       const v = d.moves[depId];
-      if (!depIds.has(depId)) return;
+      const person = s.deputies.find((x) => x.id === depId);
+      if (!person || person.supervisor) return;
       if (v === 'OFF' || postIds.has(v)) moves[depId] = v;
     });
     const mo = {};
@@ -283,27 +529,58 @@ function validate(raw) {
       const n = Number(d.minOverrides[pid]);
       if (postIds.has(pid) && Number.isFinite(n) && n >= 0) mo[pid] = n;
     });
-    if (Object.keys(moves).length || Object.keys(mo).length || d.note) {
-      days[k] = { moves, minOverrides: mo, note: d.note || '' };
+    const trainerOverrides = {};
+    Object.keys(d.trainerOverrides || {}).forEach((traineeId) => {
+      const trainerId = d.trainerOverrides[traineeId];
+      if (depIds.has(traineeId) && depIds.has(trainerId) && traineeId !== trainerId) {
+        trainerOverrides[traineeId] = trainerId;
+      }
+    });
+    const supervisorAssignments = {};
+    Object.keys(d.supervisorAssignments || {}).forEach((spotId) => {
+      const depId = d.supervisorAssignments[spotId];
+      const sup = s.deputies.find((x) => x.id === depId);
+      if (SUPERVISOR_SPOTS.some((x) => x.id === spotId) && sup && sup.supervisor) {
+        supervisorAssignments[spotId] = depId;
+      }
+    });
+    if (Object.keys(moves).length || Object.keys(mo).length || Object.keys(trainerOverrides).length
+        || Object.keys(supervisorAssignments).length || d.note) {
+      days[k] = { moves, minOverrides: mo, trainerOverrides, supervisorAssignments,
+        note: d.note || '' };
     }
   });
   s.days = days;
-  s.otLog = arr(s.otLog).filter((o) => o && depIds.has(o.deputyId) && isDate(o.date));
+  s.otLog = arr(s.otLog).filter((o) => o && depIds.has(o.deputyId) && isDate(o.date))
+    .map((o) => Object.assign({}, o, { id: isId(o.id) ? o.id : uid('ot') }));
   s.build = BUILD;
+  s.schemaVersion = SCHEMA_VERSION;
   return s;
 }
+
+// A saved file from a build newer than this one. validate() would read it and quietly drop
+// whatever it does not recognise, which on a restore means handing back a schedule with
+// something missing and no sign of what. Older copies of this app do sit on desktops here.
+const isFromNewerBuild = (raw) =>
+  !!raw && typeof raw === 'object' && Number(raw.schemaVersion || 0) > SCHEMA_VERSION;
 
 function loadState() {
   let raw = null;
   try { raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) { raw = null; }
+  // Saved by a newer build, so this copy of the app is the old one. It still opens -- refusing
+  // to start would leave a supervisor with no lineup at all -- but it says so, because the next
+  // thing they change writes the stripped-back version over the good one.
+  savedByNewerBuild = isFromNewerBuild(raw) ? (raw.build || 'a later build') : '';
   state = validate(raw) || seedState();
 }
 
 function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    saveFailed = false;
   } catch (e) {
-    // Silently not saving is how a shift's worth of moves disappears at handoff.
+    saveFailed = true;
+    renderGlobalBanners();
     alertBox('The schedule could not be saved',
       'The browser refused to store it (' + (e && e.name ? e.name : 'unknown error') + '). '
       + 'Use Settings → Save a backup file to keep this day before you close the page.');
@@ -314,18 +591,7 @@ function saveState() {
 // the roster comes in from the realignment sheet.
 function seedState() {
   const s = blankState();
-  const all = (n) => ({ sh_1: n });
-  const P = (name, area, certs, min) => ({ id: uid('po'), name, area, certs: certs || [], min: min || {} });
-  s.posts = [
-    P('E5 Housing', 'JAK', [], all(1)),
-    P('E4 Housing', 'JAK', [], all(1)),
-    P('D3 Housing', 'JAK', [], all(1)),
-    P('Booking', 'JAK', ['Booking'], all(2)),
-    P('Master Control', 'JAK', ['Master Control'], all(1)),
-    P('Hospital Watch', 'Off-site', ['Hospital Watch'], all(0)),
-    P('Transport', 'Off-site', ['Transport'], all(2)),
-    P('Rover', 'JAK', [], all(1)),
-  ];
+  s.posts = defaultPosts(s.shifts);
   return s;
 }
 
@@ -333,7 +599,18 @@ function seedState() {
 // Everything is a plain 'YYYY-MM-DD' string. Date objects carry a timezone and a time of
 // day, and both of those have already turned "the 14th" into "the 13th at 7pm" once.
 
-const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+/* A date has to be a day that exists, not just four-two-two digits. The shape test alone let
+   2026-99-47 and 2026-02-30 through, and they arrive from real places: a leave book with a
+   typo in it, a hand-edited backup, a spreadsheet cell holding a number that is not a date.
+   Once stored, an impossible date sorts and compares like a real one and silently never
+   matches a day, so somebody is on leave that never starts. */
+const isDate = (s) => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
 const pad2 = (n) => String(n).padStart(2, '0');
 
 function todayStr() {
@@ -379,8 +656,8 @@ const groupName = (id) => (group(id) ? group(id).name : '—');
 
 function dayRecord(dateStr, create) {
   if (!state.days[dateStr]) {
-    if (!create) return { moves: {}, minOverrides: {}, note: '' };
-    state.days[dateStr] = { moves: {}, minOverrides: {}, note: '' };
+    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, supervisorAssignments: {}, note: '' };
+    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, supervisorAssignments: {}, note: '' };
   }
   return state.days[dateStr];
 }
@@ -391,7 +668,9 @@ function dayRecord(dateStr, create) {
 function pruneDay(dateStr) {
   const rec = state.days[dateStr];
   if (!rec) return;
-  if (!Object.keys(rec.moves).length && !Object.keys(rec.minOverrides).length && !rec.note) {
+  if (!Object.keys(rec.moves).length && !Object.keys(rec.minOverrides).length
+      && !Object.keys(rec.trainerOverrides || {}).length
+      && !Object.keys(rec.supervisorAssignments || {}).length && !rec.note) {
     delete state.days[dateStr];
   }
 }
@@ -399,12 +678,137 @@ function pruneDay(dateStr) {
 const leaveOn = (depId, dateStr) =>
   state.leave.filter((l) => l.deputyId === depId && inRange(dateStr, l));
 
+// The leave book puts the hours in the tail of the code, and the distinction has to survive: a
+// deputy on CU4 is at work for half the day and their post is not empty. Treating every code as
+// a whole day invents gaps and sends the supervisor chasing overtime nobody needs.
+const FULL_SHIFT_HOURS = 8;
+const leaveHours = (l) => {
+  const h = Number(l && l.hours);
+  return (Number.isFinite(h) && h > 0) ? h : FULL_SHIFT_HOURS;
+};
+const fullDayLeave = (list) => list.filter((l) => leaveHours(l) >= FULL_SHIFT_HOURS);
+const partDayLeave = (list) => list.filter((l) => leaveHours(l) < FULL_SHIFT_HOURS);
+
+// The next day this deputy is actually standing a post: not away, and not on their days off.
+// Reading the return date off the end of one record says "back tomorrow" for a run that ends on
+// a Friday when they are off Saturday and Sunday.
+function backOnAfter(depId, dateStr) {
+  const d = deputy(depId);
+  let day = dateStr;
+  for (let i = 0; i < 400; i++) {
+    day = addDays(day, 1);
+    if (fullDayLeave(leaveOn(depId, day)).length) continue;
+    if (d && isRegularDayOff(d, day)) continue;
+    return day;
+  }
+  return null;
+}
+
+/* Where a deputy stands on a given weekday.
+
+   A post is not always held by one person all week. The regular holder works five days and is
+   off two, and somebody else covers those two -- the same somebody, every week. That is a
+   standing arrangement, not a daily move: writing it in as a move every Monday and Tuesday is
+   the data entry this app exists to remove, and a move that has to be remembered is one that
+   eventually is not.
+
+   So a deputy can have a post for particular weekdays on top of their ordinary standing post.
+   The day-specific one wins when it applies. Nothing else about it changes: it is still only
+   where they stand before anybody moves them, and a move for the day still beats it. */
+function standingPostOnWeekday(dep, wd) {
+  if (!dep) return '';
+  const byDay = dep.standingByDay || {};
+  const k = String(wd);
+  return (byDay[k] && post(byDay[k])) ? byDay[k] : (dep.standingPostId || '');
+}
+
+function standingPostFor(dep, dateStr) {
+  return standingPostOnWeekday(dep, weekdayOf(dateStr));
+}
+
+// Is this weekday one of their days off, asked without a date? The weekly view needs it a
+// column at a time rather than a day at a time.
+function offOnWeekday(dep, wd) {
+  const g = dep && group(dep.groupId);
+  return !!(g && g.off.includes(wd));
+}
+
 // Is this one of the deputy's two regular days off? No group means no rotation on file,
 // and somebody with no rotation is treated as working rather than quietly vanishing.
 function isRegularDayOff(dep, dateStr) {
   const g = group(dep.groupId);
   if (!g) return false;
   return g.off.includes(weekdayOf(dateStr));
+}
+
+// A single certified checkbox controls every assignment that leaves the facility.
+// Area is the durable rule; the name checks also cover imported/older post lists whose
+// area was left blank.
+function requiresCertified(p) {
+  return !!p && (p.certifiedOnly || /off[- ]?site|outside/i.test(p.area || '')
+    || /hospital\s*watch|transport|outside\s*run/i.test(p.name || ''));
+}
+
+function requiresMasterControlTraining(p) {
+  return !!p && /master\s*control/i.test(p.name || '');
+}
+
+function canWorkPost(d, p) {
+  return !!d && !d.supervisor && !!p && (!requiresCertified(p) || d.certified)
+    && (!requiresMasterControlTraining(p) || d.masterControlTrained);
+}
+
+function postRequirement(p) {
+  const needs = [];
+  if (requiresCertified(p)) needs.push('certified');
+  if (requiresMasterControlTraining(p)) needs.push('Master Control trained');
+  return needs.length ? ' (' + needs.join(', ') + ' only)' : '';
+}
+
+// A zero minimum means the post is not operating on this shift. Keep it in Settings and in
+// saved data so it can be reopened later, but keep it out of the working assignment surface.
+function basePostMinimum(p, shiftId) {
+  return Number(p && p.min && p.min[shiftId]) || 0;
+}
+
+function effectivePostMinimum(p, dateStr, shiftId) {
+  const rec = dayRecord(dateStr, false);
+  return rec.minOverrides && p.id in rec.minOverrides
+    ? Number(rec.minOverrides[p.id]) || 0 : basePostMinimum(p, shiftId);
+}
+
+function postIsOpen(p, dateStr, shiftId) {
+  return effectivePostMinimum(p, dateStr, shiftId) > 0;
+}
+
+function postOrder(p, shiftId) {
+  const n = Number(p && p.order && p.order[shiftId]);
+  return Number.isFinite(n) && n > 0 ? n : state.posts.indexOf(p) + 1;
+}
+
+function orderedPosts(shiftId) {
+  return state.posts.slice().sort((a, b) => postOrder(a, shiftId) - postOrder(b, shiftId)
+    || a.name.localeCompare(b.name));
+}
+
+function postHasRoom(postId, depId) {
+  if (!postId) return true;
+  return dayPostHasRoom(buildDay(current.date, current.shiftId), postId, depId);
+}
+
+function dayPostHasRoom(day, postId, depId) {
+  const b = day.byPost.find((x) => x.post.id === postId);
+  if (!b) return false;
+  const alreadyThere = b.assigned.some((x) => x.dep.id === depId && !x.trainee);
+  return alreadyThere || b.filled < b.required;
+}
+
+function standingPostHasRoom(postId, depId, shiftId) {
+  const p = post(postId);
+  if (!p || basePostMinimum(p, shiftId) < 1) return false;
+  const assigned = state.deputies.filter((x) => x.active && !x.overtimeOnly && !x.trainerId
+    && x.shiftId === shiftId && x.id !== depId && x.standingPostId === postId).length;
+  return assigned < basePostMinimum(p, shiftId);
 }
 
 // ===== 4. THE DAY ====================================================================
@@ -422,39 +826,99 @@ function isRegularDayOff(dep, dateStr) {
    name somewhere on purpose. A move on top of leave is the one combination that is never
    guessed at: it is reported as a conflict and left on the screen until a person settles it. */
 
+/* Consecutive days on a post that wears people down.
+
+   Nothing here decides anything -- it puts a line on the screen so the supervisor notices
+   before the deputy does. The count is worked out from the schedule that is already there
+   rather than from a tally somebody has to keep, because a tally that has to be maintained by
+   hand is one that stops being true in about a fortnight.
+
+   A break is a break: a day off, leave, or a day on a quieter post all reset it. That is the
+   point of counting -- what matters is time since the last let-up, not days served. */
+const BURNOUT_AFTER_DAYS = 3;
+const BURNOUT_LOOKBACK_DAYS = 14;
+
+// What this deputy actually worked on a given day. Same precedence as buildDay, so the two can
+// never disagree about where somebody was.
+function postWorkedOn(dep, dateStr) {
+  if (!dep) return null;
+  const rec = dayRecord(dateStr, false);
+  const move = rec.moves[dep.id];
+
+  let worked = null;
+  if (move === 'OFF') worked = null;
+  else if (fullDayLeave(leaveOn(dep.id, dateStr)).length) worked = null;
+  else if (move) worked = post(move);
+  else if (isRegularDayOff(dep, dateStr)) worked = null;
+  else worked = post(dep.standingPostId);
+
+  /* There is deliberately no "but they came in on overtime" fallback here. Nobody may be called
+     in on their own day off to work any shift -- that is the office rule, and it is why the
+     overtime list only ever offers the companies either side. A day off is therefore always a
+     day off, and always breaks the run.
+
+     An earlier version read the overtime log as well, on the reasoning that a rest day worked is
+     the day that matters most. It is, in a jail where that is allowed. Here it cannot happen,
+     and code that handles a case the rules forbid is worse than no code: it reads as though the
+     case is real. */
+  return worked;
+}
+
+// How many days in a row before this one they were on a high-stress post.
+function highStressRunBefore(dep, dateStr) {
+  let count = 0;
+  let day = dateStr;
+  for (let i = 0; i < BURNOUT_LOOKBACK_DAYS; i++) {
+    day = addDays(day, -1);
+    const p = postWorkedOn(dep, day);
+    if (!p || !p.highStress) break;
+    count++;
+  }
+  return count;
+}
+
 function buildDay(dateStr, shiftId) {
   const rec = dayRecord(dateStr, false);
-  const roster = state.deputies.filter((d) => d.active && d.shiftId === shiftId);
+  const roster = state.deputies.filter((d) => d.active && !d.overtimeOnly && d.shiftId === shiftId);
 
   const people = [];
   const conflicts = [];
 
   roster.forEach((d) => {
-    const move = rec.moves[d.id];
-    const lv = leaveOn(d.id, dateStr);
+    // Supervisors use the separate coverage board below. Legacy post moves are ignored so a
+    // supervisor can never occupy or count toward a deputy post.
+    const move = d.supervisor ? null : rec.moves[d.id];
+    const all = leaveOn(d.id, dateStr);
+    const gone = fullDayLeave(all);
+    const part = partDayLeave(all);
     const rdo = isRegularDayOff(d, dateStr);
 
     if (move === 'OFF') {
       people.push({ dep: d, status: 'off', postId: null, moved: false, leave: null, rdo });
       return;
     }
-    if (lv.length) {
+    if (gone.length) {
       if (move) {
-        conflicts.push(d.name + ' is in the leave book (' + lv[0].type + ') but is also placed at '
+        conflicts.push(d.name + ' is in the leave book (' + gone[0].type + ') but is also placed at '
           + postName(move) + ' today.');
       }
-      people.push({ dep: d, status: 'leave', postId: null, moved: false, leave: lv[0], rdo });
+      people.push({ dep: d, status: 'leave', postId: null, moved: false, leave: gone[0], rdo });
       return;
     }
     if (move) {
-      people.push({ dep: d, status: 'working', postId: move, moved: true, leave: null, rdo, calledIn: rdo });
+      people.push({ dep: d, status: 'working', postId: move, moved: true, leave: null, rdo,
+                    calledIn: rdo, partLeave: part });
       return;
     }
     if (rdo) {
       people.push({ dep: d, status: 'rdo', postId: null, moved: false, leave: null, rdo: true });
       return;
     }
-    people.push({ dep: d, status: 'working', postId: d.standingPostId || null, moved: false, leave: null, rdo: false });
+    const stands = standingPostFor(d, dateStr);
+    const standing = !d.supervisor && stands && postIsOpen(post(stands), dateStr, shiftId)
+      ? stands : null;
+    people.push({ dep: d, status: 'working', postId: standing, moved: false,
+                  leave: null, rdo: false, partLeave: part });
   });
 
   // Overtime that has been accepted for this date and shift puts a body on a post too.
@@ -462,14 +926,35 @@ function buildDay(dateStr, shiftId) {
     .filter((o) => o.date === dateStr && o.shiftId === shiftId && o.result === 'accepted')
     .forEach((o) => {
       const d = deputy(o.deputyId);
-      if (!d) return;
+      if (!d || isRegularDayOff(d, dateStr)) return;
+      if (!postIsOpen(post(o.postId), dateStr, shiftId)) return;
+      if (!canWorkPost(d, post(o.postId))) return;
       people.push({ dep: d, status: 'working', postId: o.postId, moved: false, leave: null, ot: true });
     });
 
-  const byPost = state.posts.map((p) => {
-    const assigned = people.filter((x) => x.status === 'working' && x.postId === p.id);
-    const required = (rec.minOverrides && p.id in rec.minOverrides)
-      ? rec.minOverrides[p.id] : (Number(p.min[shiftId]) || 0);
+  // A trainee follows their trainer's actual placement. They are shown on the same post but do
+  // not count as an additional staffing body. A one-day override changes only today's pairing.
+  const trainerOverrides = rec.trainerOverrides || {};
+  people.forEach((x) => {
+    if (x.status !== 'working' || x.ot) return;
+    const trainerId = trainerOverrides[x.dep.id] || x.dep.trainerId;
+    if (!trainerId) return;
+    const trainer = people.find((y) => y.dep.id === trainerId && y.status === 'working' && !y.trainee);
+    x.trainee = true;
+    x.trainerId = trainerId;
+    x.postId = trainer && trainer.postId ? trainer.postId : null;
+    x.moved = !!trainerOverrides[x.dep.id];
+  });
+
+  const byPost = orderedPosts(shiftId).map((p) => {
+    const assigned = people.filter((x) => x.status === 'working' && x.postId === p.id)
+      .sort((a, b) => {
+        const ai = people.findIndex((x) => x.dep.id === (a.trainee ? a.trainerId : a.dep.id));
+        const bi = people.findIndex((x) => x.dep.id === (b.trainee ? b.trainerId : b.dep.id));
+        return ai - bi || Number(a.trainee) - Number(b.trainee) || a.dep.name.localeCompare(b.dep.name);
+      });
+    const staffingAssigned = assigned.filter((x) => !x.trainee);
+    const required = effectivePostMinimum(p, dateStr, shiftId);
 
     // Why is the post short? The people whose standing post this is, who are not on it.
     const away = roster
@@ -479,26 +964,49 @@ function buildDay(dateStr, shiftId) {
       .map((x) => {
         if (x.status === 'off') return x.dep.name + ' marked off';
         if (x.status === 'leave') return x.dep.name + ' on ' + x.leave.type;
-        if (x.status === 'rdo') return x.dep.name + ' on days off';
+        if (x.status === 'rdo') return x.dep.name + ' — standing assignment saved; regular days off today';
         return x.dep.name + ' moved to ' + postName(x.postId);
       });
 
-    return { post: p, assigned, required, filled: assigned.length,
-             gap: Math.max(0, required - assigned.length), away };
+    return { post: p, assigned, required, filled: staffingAssigned.length,
+             gap: Math.max(0, required - staffingAssigned.length), away };
+  });
+
+  const workingSupervisorIds = new Set(people
+    .filter((x) => x.status === 'working' && x.dep.supervisor)
+    .map((x) => x.dep.id));
+  const supervisorAssignments = rec.supervisorAssignments || {};
+  const supervisorCoverage = SUPERVISOR_SPOTS.map((spot) => {
+    const depId = supervisorAssignments[spot.id] || '';
+    return { spot, depId: workingSupervisorIds.has(depId) ? depId : '' };
   });
 
   return {
     date: dateStr, shiftId, people, byPost,
-    gaps: byPost.filter((b) => b.gap > 0),
+    gaps: byPost.filter((b) => b.required > 0 && b.gap > 0),
     // Supervisors run the shift rather than standing a post, so having no post is the normal
     // state for them. Counting them here turned the warning into something to be ignored,
     // which is the fastest way to make a real one invisible.
-    unassigned: people.filter((x) => x.status === 'working' && !x.postId && !x.dep.supervisor),
+    unassigned: people.filter((x) => x.status === 'working' && !x.postId && !x.dep.supervisor && !x.trainee),
     working: people.filter((x) => x.status === 'working'),
     offDuty: people.filter((x) => x.status === 'rdo'),
     onLeave: people.filter((x) => x.status === 'leave'),
     markedOff: people.filter((x) => x.status === 'off'),
+    supervisorsWorking: people.filter((x) => x.status === 'working' && x.dep.supervisor),
+    supervisorCoverage,
     conflicts,
+    // Only worked out for the handful of people standing a high-stress post today, so the
+    // fortnight of lookback costs nothing on a normal day.
+    burnout: people
+      .filter((x) => x.status === 'working' && !x.trainee && x.postId)
+      .map((x) => {
+        const p = post(x.postId);
+        if (!p || !p.highStress) return null;
+        const run = highStressRunBefore(x.dep, dateStr);
+        return run >= BURNOUT_AFTER_DAYS ? { dep: x.dep, post: p, days: run + 1 } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.days - a.days || a.dep.name.localeCompare(b.dep.name)),
   };
 }
 
@@ -508,12 +1016,19 @@ function usedUpOn(dateStr) {
   const used = new Map();
   state.shifts.forEach((sh) => {
     buildDay(dateStr, sh.id).people.forEach((x) => {
-      if (x.status === 'working' && x.postId) {
+      if (x.status === 'working' && x.postId && !x.trainee) {
         used.set(x.dep.id, { shiftId: sh.id, postId: x.postId, ot: !!x.ot });
       }
     });
   });
   return used;
+}
+
+function deputyBlockedElsewhere(depId, dateStr, exceptShiftId) {
+  const hit = usedUpOn(dateStr).get(depId);
+  if (!hit || hit.shiftId === exceptShiftId) return null;
+  const sh = shift(hit.shiftId);
+  return (sh ? sh.name : 'another shift') + ' at ' + postName(hit.postId);
 }
 
 // How many deputies the rotation alone puts in the building on each weekday. This is the
@@ -540,8 +1055,13 @@ function onDutyByWeekday() {
 // ===== 5. SMALL DOM HELPERS ==========================================================
 
 const $ = (id) => document.getElementById(id);
+// Also escapes the apostrophe. Most of this file builds inline onclick handlers with
+// single-quoted arguments, so an unescaped ' in interpolated text closes the string and the
+// rest of it is read as code. Nothing user-typed reaches those handlers today -- they take ids,
+// not names -- but the cost of covering it is one more replace.
 const esc = (s) => String(s == null ? '' : s)
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 function optionList(items, selected, blankLabel) {
   let html = blankLabel ? '<option value="">' + esc(blankLabel) + '</option>' : '';
@@ -553,14 +1073,36 @@ function optionList(items, selected, blankLabel) {
 }
 
 let modalResolve = null;
+// Whatever had focus when the dialog opened, so it can be given back on close. Without this a
+// supervisor working from the keyboard is dropped at the top of the page after every dialog and
+// has to tab back down to the row they were on.
+let modalReturnFocus = null;
+
+const MODAL_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), '
+  + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const modalIsOpen = () => $('modalOverlay').classList.contains('open');
+
+function modalFocusable() {
+  return Array.from($('modalOverlay').querySelectorAll(MODAL_FOCUSABLE))
+    .filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
 
 function closeModal(value) {
   $('modalOverlay').classList.remove('open');
   const r = modalResolve; modalResolve = null;
+  const back = modalReturnFocus; modalReturnFocus = null;
+  // Only if it is still on the page -- a dialog that deletes a row leaves its button detached,
+  // and focusing a detached node silently throws focus to <body> anyway.
+  if (back && document.contains(back)) { try { back.focus(); } catch (e) { /* gone */ } }
   if (r) r(value);
 }
 
 function showModal(title, bodyHtml, buttons) {
+  // Reopening from inside a dialog must not overwrite the element to hand focus back to.
+  if (!modalIsOpen()) {
+    modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
   const acts = $('modalActions');
@@ -570,13 +1112,48 @@ function showModal(title, bodyHtml, buttons) {
     el.type = 'button';
     el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
     el.textContent = b.label;
+    if (b.primary) el.setAttribute('data-modal-primary', '1');
     el.addEventListener('click', () => {
       closeModal(b.value !== undefined ? b.value : (b.collect ? b.collect() : true));
     });
     acts.appendChild(el);
   });
   $('modalOverlay').classList.add('open');
+  // The first field if the dialog asks for something, otherwise the button that gets pressed
+  // most -- so Enter straight away does the expected thing on a plain confirm.
+  const field = $('modalBody').querySelector(MODAL_FOCUSABLE);
+  const primary = acts.querySelector('[data-modal-primary]');
+  const first = field || primary || acts.querySelector('button') || $('modalBox');
+  if (first) { try { first.focus(); } catch (e) { /* not focusable */ } }
+  if (field && typeof field.select === 'function' && field.tagName === 'INPUT') {
+    try { field.select(); } catch (e) { /* not a text input */ }
+  }
   return new Promise((res) => { modalResolve = res; });
+}
+
+// Escape cancels, Tab stays inside the dialog, Enter in a field presses the primary button.
+// Cancelling resolves with null, the same value an overlay click gives, so every caller that
+// already handles "they backed out" handles this too.
+function modalKeydown(e) {
+  if (!modalIsOpen()) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeModal(null); return; }
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const el = e.target;
+    if (el && el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'radio') {
+      const primary = $('modalActions').querySelector('[data-modal-primary]');
+      if (primary) { e.preventDefault(); primary.click(); }
+    }
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const items = modalFocusable();
+  if (!items.length) { e.preventDefault(); return; }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const here = document.activeElement;
+  if (!$('modalOverlay').contains(here)) { e.preventDefault(); first.focus(); return; }
+  if (e.shiftKey && here === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && here === last) { e.preventDefault(); first.focus(); }
 }
 
 const alertBox = (title, msg) =>
@@ -591,9 +1168,124 @@ const confirmBox = (title, msg, okLabel) =>
 // ===== 6. TABS =======================================================================
 
 const TABS = ['today', 'ot', 'alignment', 'roster', 'posts', 'leave', 'settings'];
+const SETUP_TABS = ['alignment', 'roster', 'posts', 'leave', 'settings'];
+const SETUP_MODE_KEY = 'sm_setup_open';
+let setupOpen = false;
+let saveFailed = false;
+let savedByNewerBuild = '';
 let current = { date: todayStr(), shiftId: null, tab: 'today' };
 
+function hasRegularRoster() {
+  return state.deputies.some((d) => d.active && !d.overtimeOnly && !d.trainerId);
+}
+
+function applySetupMode() {
+  document.body.classList.toggle('daily-mode', !setupOpen);
+  const btn = $('btnSetupToggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(setupOpen));
+    btn.textContent = setupOpen ? '← Daily' : 'Setup';
+  }
+}
+
+function toggleSetupMode() {
+  setupOpen = !setupOpen;
+  try { localStorage.setItem(SETUP_MODE_KEY, setupOpen ? '1' : '0'); } catch (e) {}
+  if (!setupOpen && SETUP_TABS.includes(current.tab)) current.tab = 'today';
+  applySetupMode();
+  renderAll();
+}
+
+function goNextStep(tab) {
+  if (SETUP_TABS.includes(tab)) {
+    setupOpen = true;
+    try { localStorage.setItem(SETUP_MODE_KEY, '1'); } catch (e) {}
+    applySetupMode();
+  }
+  showTab(tab);
+}
+
+function setupNextStep() {
+  const regular = state.deputies.filter((d) => d.active && !d.overtimeOnly && !d.trainerId);
+  if (!regular.length) {
+    return { msg: 'The roster has to be loaded before the daily screen can work.',
+      action: 'Load the quarterly sheet', tab: 'alignment' };
+  }
+  const noStanding = regular.filter((d) => !d.supervisor && !d.standingPostId);
+  if (noStanding.length) {
+    return { msg: noStanding.length + ' ' + (noStanding.length === 1 ? 'person has' : 'people have')
+      + ' no standing post yet.',
+      action: 'Assign standing posts', tab: 'roster' };
+  }
+  if (current.tab === 'today') {
+    const day = buildDay(current.date, current.shiftId);
+    const shortCount = day.gaps.reduce((n, g) => n + g.gap, 0);
+    if (shortCount > 0) {
+      return { msg: shortCount + ' ' + (shortCount === 1 ? 'position is' : 'positions are') + ' short today.',
+        action: 'Fill gaps with overtime', tab: 'ot' };
+    }
+  }
+  return null;
+}
+
+function renderGlobalBanners() {
+  const box = $('globalBanners');
+  if (!box) return;
+  let h = '';
+  if (saveFailed) {
+    h += '<div id="saveFailBanner" class="banner gap" role="alert"><span><strong>This did not save.</strong> '
+       + 'Your changes may be lost if you close the page.</span>'
+       + '<button class="btn small primary" type="button" onclick="saveBackup()">Save a backup now</button></div>';
+  }
+  if (savedByNewerBuild) {
+    h += '<div id="oldCopyBanner" class="banner gap" role="alert"><span><strong>This copy of the app '
+       + 'is out of date.</strong> The schedule on this computer was last saved by '
+       + esc(savedByNewerBuild) + ' and this is ' + esc(BUILD) + '. Get the newer file before you '
+       + 'change anything here.</span></div>';
+  }
+  if (!setupOpen) {
+    const step = setupNextStep();
+    if (step) {
+      h += '<div class="banner warn next-step-banner" role="status"><span><strong>Next step:</strong> '
+         + esc(step.msg) + '</span>'
+         + '<button class="btn small primary" type="button" onclick="goNextStep(\'' + step.tab + '\')">'
+         + esc(step.action) + ' →</button></div>';
+    }
+  }
+  box.innerHTML = h;
+}
+
+async function printLineup() {
+  const day = buildDay(current.date, current.shiftId);
+  const openPosts = day.byPost.filter((b) => b.required > 0);
+  const postCount = openPosts.length;
+  const lineCount = openPosts.reduce((n, b) => n + b.assigned.length + 1, 0);
+  if (postCount > 40 || lineCount > 85) {
+    const ok = await confirmBox('Might not fit one sheet',
+      'This lineup has ' + postCount + ' posts. The wall copy is meant to fit one page — '
+      + 'a second page usually gets thrown away. Print anyway?',
+      'Print anyway');
+    if (!ok) return;
+  }
+  document.body.classList.remove('mode-rollcall');
+  window.print();
+}
+
+/* Which of the two sheets is being printed. A class on <body> rather than a re-render, so the
+   browser's own print preview shows the right one and nothing is rebuilt while the print dialog
+   is already open. Cleared afterwards, so the next Ctrl-P gives the lineup. */
+function printRollCall() {
+  document.body.classList.add('mode-rollcall');
+  window.print();
+  setTimeout(() => document.body.classList.remove('mode-rollcall'), 1000);
+}
+
 function showTab(name) {
+  if (SETUP_TABS.includes(name) && !setupOpen) {
+    setupOpen = true;
+    try { localStorage.setItem(SETUP_MODE_KEY, '1'); } catch (e) {}
+    applySetupMode();
+  }
   current.tab = name;
   TABS.forEach((t) => {
     $('pane-' + t).hidden = (t !== name);
@@ -606,21 +1298,39 @@ function renderAll() {
   if (!current.shiftId || !shift(current.shiftId)) current.shiftId = state.shifts[0].id;
   $('theDate').value = current.date;
   $('theShift').innerHTML = optionList(state.shifts, current.shiftId, null);
-  $('theShift').parentNode.style.display = state.shifts.length > 1 ? '' : 'none';
+  applySetupMode();
+  renderGlobalBanners();
+  renderShiftButtons();
   ({ today: renderToday, ot: renderOT, alignment: renderAlignment, roster: renderRoster,
      posts: renderPosts, leave: renderLeave, settings: renderSettings }[current.tab] || renderToday)();
+}
+
+function renderShiftButtons() {
+  const selected = shift(current.shiftId);
+  $('shiftButtons').innerHTML = state.shifts.slice().sort((a, b) => a.order - b.order).map((sh) =>
+    '<button class="shift-choice" type="button" data-shift-id="' + esc(sh.id)
+    + '" aria-pressed="' + String(sh.id === current.shiftId) + '">' + esc(sh.name) + '</button>'
+  ).join('');
+  $('activeShiftNote').innerHTML = 'Currently viewing: <strong>'
+    + esc(selected ? selected.name : '') + '</strong>';
+}
+
+function selectScheduleShift(shiftId) {
+  if (!shift(shiftId)) return;
+  current.shiftId = shiftId;
+  renderAll();
 }
 
 // ===== 7. TODAY ======================================================================
 
 function renderToday() {
   const day = buildDay(current.date, current.shiftId);
+  const picked = current.pickedId ? deputy(current.pickedId) : null;
   let h = '';
 
   h += '<div class="card">';
-  h += '<h2>' + esc(prettyDate(current.date)) + '</h2>';
-  h += '<p class="hint">Everyone is already where the realignment puts them. Only change the '
-     + 'people who are not where they normally are &mdash; a change here applies to this day only.</p>';
+  h += '<h2>' + esc(shift(current.shiftId).name) + ' &mdash; ' + esc(prettyDate(current.date)) + '</h2>';
+  h += '<p class="hint">Everyone is already at their standing post. Only change people who are not where they normally are.</p>';
 
   const shortCount = day.gaps.reduce((n, g) => n + g.gap, 0);
   h += '<div class="counts">'
@@ -630,53 +1340,116 @@ function renderToday() {
      + '<div class="count' + (shortCount ? ' bad' : '') + '"><b>' + shortCount + '</b><span>short</span></div>'
      + '</div>';
 
-  if (!state.deputies.length) {
-    h += '<div class="banner warn">There is nobody on the roster yet. Paste the quarterly sheet '
-       + 'in under <strong>Realignment</strong> and everyone lands in their days-off group at once.</div>';
-  }
-
   if (day.conflicts.length) {
     h += '<div class="banner warn"><strong>Needs a decision:</strong><ul>'
        + day.conflicts.map((c) => '<li>' + esc(c) + '</li>').join('') + '</ul></div>';
   }
 
-  if (shortCount > 0) {
-    h += '<div class="banner gap"><strong>Short ' + shortCount + ' '
-       + (shortCount === 1 ? 'position' : 'positions') + ':</strong><ul>'
-       + day.gaps.map((g) => '<li>' + esc(g.post.name) + ' &mdash; ' + g.filled + ' of ' + g.required
-         + (g.away.length ? ' (' + esc(g.away.join('; ')) + ')' : '') + '</li>').join('')
-       + '</ul><div style="margin-top:8px" class="noprint">'
-       + '<button class="btn small" type="button" onclick="showTab(\'ot\')">Work the overtime list</button>'
-       + '</div></div>';
-  } else if (state.deputies.length) {
-    h += '<div class="banner ok">Every post is at its minimum.</div>';
+  // Not a gap and not an error -- nothing is wrong with the schedule. It is a nudge to rotate
+  // somebody before the run gets any longer, which is a decision only the supervisor can make.
+  if (day.burnout.length) {
+    h += '<div class="banner warn"><strong>Worth a rotation:</strong><ul>'
+       + day.burnout.map((b) => '<li>' + esc(b.dep.name) + ' is on day ' + b.days
+           + ' in a row on ' + esc(b.post.name) + '</li>').join('')
+       + '</ul></div>';
   }
 
+  /* Everybody in the building with nowhere to be. This is the working surface, not a warning:
+     the realignment sheet carries no posts, so on the first day of a quarter this is the whole
+     shift and the supervisor has to place them. Pick a name, then press the post -- two taps,
+     no dialog, and the picked name stays lit so it is obvious who is in hand. */
   if (day.unassigned.length) {
-    h += '<div class="banner warn"><strong>In the building with no post:</strong> '
-       + esc(day.unassigned.map((x) => x.dep.name).join(', '))
-       + '. Give them a standing post on the Roster, or place them below.</div>';
+    h += '<div class="tray noprint"><div class="row" style="justify-content:space-between">'
+       + '<strong>To place (' + day.unassigned.length + ')</strong>'
+       + (picked
+          ? '<span class="hint" style="margin:0">Now press the post that ' + esc(picked.name)
+            + ' is working &mdash; <button class="btn small" type="button" '
+            + 'onclick="pickDeputy(\'\')">never mind</button></span>'
+          : '<span class="hint" style="margin:0">Press a name, then press their post.</span>')
+       + '</div><div class="picklist">';
+    day.unassigned.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
+      const on = current.pickedId === x.dep.id;
+      h += '<button type="button" class="pick' + (on ? ' picked' : '') + '" onclick="pickDeputy(\''
+        + x.dep.id + '\')">' + esc(x.dep.name) + '</button>';
+    });
+    h += '</div></div>';
   }
   h += '</div>';
 
+  // Supervisor coverage is intentionally separate from deputy posts. A supervisor may cover
+  // several areas on a short day, but can never fill a deputy post or its minimum.
+  const workingSupervisors = day.supervisorsWorking.slice()
+    .sort((a, b) => a.dep.name.localeCompare(b.dep.name));
+  h += '<div class="card"><h2>Supervisor Coverage</h2>'
+     + '<p class="hint">Only supervisors working today appear here. The same supervisor may cover several areas.</p>';
+  if (!workingSupervisors.length) {
+    h += '<div class="banner warn">No supervisors are working this shift today.</div>';
+  } else {
+    h += '<div class="picklist noprint">' + workingSupervisors.map((x) => '<span class="pick" style="cursor:default">'
+      + esc(x.dep.name) + ' <button class="btn small danger" type="button" onclick="askMarkOff(\''
+      + x.dep.id + '\')">Mark Off</button></span>').join('') + '</div>';
+  }
+  h += '<div class="supervisor-grid">';
+  day.supervisorCoverage.forEach((coverage) => {
+    const covered = !!coverage.depId;
+    h += '<div class="supervisor-spot' + (covered ? ' covered' : '') + '">'
+       + '<strong>' + esc(coverage.spot.name) + '</strong>'
+       + '<select class="noprint" onchange="setSupervisorCoverage(\'' + coverage.spot.id
+       + '\',this.value)" aria-label="Supervisor covering ' + esc(coverage.spot.name) + '">'
+       + '<option value="">not covered</option>'
+       + workingSupervisors.map((x) => '<option value="' + esc(x.dep.id) + '"'
+         + (x.dep.id === coverage.depId ? ' selected' : '') + '>' + esc(x.dep.name) + '</option>').join('')
+       + '</select><span class="printonly" style="display:none">'
+       + esc(covered ? deputyName(coverage.depId) : 'not covered') + '</span></div>';
+  });
+  h += '</div></div>';
+
+  // On a wide/full-screen display, posts sit beside the deputy list so a supervisor can
+  // see the destination and make the selection without moving up and down the page.
+  h += '<div class="today-workspace">';
   // ---- post cards ----
   h += '<div class="card"><h2>Posts</h2><div class="posts">';
-  day.byPost.forEach((b) => {
-    const cls = b.gap > 0 ? ' short' : (b.required > 0 ? ' filled' : '');
+  const openPosts = day.byPost.filter((b) => b.required > 0);
+  const inactivePosts = day.byPost.filter((b) => b.required === 0);
+  openPosts.forEach((b) => {
+    // Red means completely empty, amber means somebody is there but the minimum is not met,
+    // and green means the post has reached (or exceeded) its minimum.
+    const cls = b.filled === 0 ? ' empty' : (b.gap > 0 ? ' partial' : ' filled');
+    const full = b.filled >= b.required;
     h += '<div class="post' + cls + '" data-post="' + esc(b.post.id) + '">';
-    h += '<header><span class="name">' + esc(b.post.name) + '</span>'
+    h += '<header class="' + (full ? '' : 'assignable ') + 'noprint" role="button" tabindex="0" title="'
+       + (full ? 'Post is at its staffing limit' : 'Assign a deputy to ' + esc(b.post.name)) + '" '
+       + (full ? '' : 'onclick="askAssignPost(\'' + b.post.id + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();askAssignPost(\'' + b.post.id + '\')}"')
+       + '><span class="name">' + esc(b.post.name) + '</span>'
+       + (b.gap > 0 ? '<span class="tag gap">short ' + b.gap + '</span>'
+                    : '<span class="tag ok">' + b.filled + '/' + b.required + '</span>')
+       + (full ? '<span class="tag ok">full</span>' : '<span class="btn small">Assign</span>') + '</header>'
+       + '<header class="printonly" style="display:none"><span class="name">' + esc(b.post.name) + '</span>'
        + (b.gap > 0 ? '<span class="tag gap">short ' + b.gap + '</span>'
                     : '<span class="tag ok">' + b.filled + '/' + b.required + '</span>')
        + '</header><ul>';
     if (!b.assigned.length) h += '<li><span class="who" style="color:var(--ink-soft)">nobody</span></li>';
     b.assigned.forEach((x) => {
-      h += '<li><span class="who">' + esc(x.dep.name) + '</span>';
-      if (x.ot) h += '<span class="tag ot">overtime</span>';
+      h += '<li' + (x.trainee ? ' class="trainee-line"' : '') + '><span class="who">'
+        + (x.trainee ? '&#8627; ' : '') + esc(x.dep.name) + '</span>';
+      if (x.trainee) h += '<span class="tag ot">trainee with ' + esc(deputyName(x.trainerId)) + '</span>';
+      else if (x.ot) h += '<span class="tag ot">overtime</span>';
       else if (x.calledIn) h += '<span class="tag ot">called in</span>';
       else if (x.moved) h += '<span class="tag moved">moved here</span>';
       else h += '<span class="tag standing">standing</span>';
-      h += '<button class="btn small noprint" type="button" onclick="askMove(\'' + x.dep.id + '\')">Move</button></li>';
+      // A part day is not an absence, but the post is only covered for part of the shift.
+      (x.partLeave || []).forEach((l) => {
+        h += '<span class="tag leave">' + esc(l.type) + ' &mdash; ' + leaveHours(l) + 'h</span>';
+      });
+      h += '<button class="btn small noprint" type="button" onclick="'
+        + (x.trainee ? 'askAttachTrainee' : 'askMove') + '(\'' + x.dep.id + '\')">'
+        + (x.trainee ? 'Change trainer' : 'Move') + '</button></li>';
     });
+    // With a deputy picked up from the tray, every post they can work offers to take them.
+    if (picked && !full && canWorkPost(picked, b.post)) {
+      h += '<li class="dropline"><button class="btn small primary" type="button" onclick="placePicked(\''
+        + b.post.id + '\')">Put ' + esc(picked.name) + ' here</button></li>';
+    }
     h += '</ul>';
     if (b.away.length) h += '<div class="why">Normally here: ' + esc(b.away.join('; ')) + '</div>';
     h += '<footer class="row noprint"><span style="font-size:.85rem;color:var(--ink-soft)">Need today</span>'
@@ -684,27 +1457,64 @@ function renderToday() {
        + 'onchange="setDailyMin(\'' + b.post.id + '\', this.value)" aria-label="Minimum for '
        + esc(b.post.name) + '"></footer></div>';
   });
-  h += '</div></div>';
+  if (!openPosts.length) {
+    h += '<p class="hint">No posts are open for this shift. Set a post minimum above 0 on the Posts tab to reopen it.</p>';
+  }
+  h += '</div>';
+  // Keep shortages with the post scheduling surface so the deputy list remains beside it.
+  if (shortCount > 0) {
+    h += '<div class="banner gap noprint" style="margin-top:12px"><strong>Short ' + shortCount + ' '
+       + (shortCount === 1 ? 'position' : 'positions') + ':</strong><ul>'
+       + day.gaps.map((g) => '<li>' + esc(g.post.name) + ' &mdash; ' + g.filled + ' of ' + g.required
+         + (g.away.length ? ' (' + esc(g.away.join('; ')) + ')' : '') + '</li>').join('')
+       + '</ul><div style="margin-top:8px">'
+       + '<button class="btn small" type="button" onclick="showTab(\'ot\')">Work the overtime list</button>'
+       + '</div></div>';
+  } else if (state.deputies.length) {
+    h += '<div class="banner ok noprint" style="margin-top:12px">Every post is at its minimum.</div>';
+  }
+  h += '</div>';
 
   // ---- who is working ----
-  h += '<div class="card"><h2>Working today (' + day.working.length + ')</h2>';
+  const deputiesWorking = day.working.filter((x) => !x.dep.supervisor);
+  h += '<div class="card"><h2>Deputies working today (' + deputiesWorking.length + ')</h2>';
   h += '<div class="tablewrap"><table id="dayTable"><thead><tr><th>Name</th><th>Days off</th>'
      + '<th>Standing post</th><th>Today</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!day.working.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nobody.</td></tr>';
-  day.working.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
-    h += '<tr data-dep="' + esc(x.dep.id) + '">';
-    h += '<td>' + esc(x.dep.name) + '</td>';
+  if (!deputiesWorking.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nobody.</td></tr>';
+  deputiesWorking.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
+    h += '<tr class="' + (x.postId ? 'assigned-row' : '') + '" data-dep="' + esc(x.dep.id) + '">';
+    h += '<td>' + esc(x.dep.name) + (x.postId ? ' <span class="tag ok">assigned</span>' : '') + '</td>';
     h += '<td>' + esc(groupName(x.dep.groupId)) + '</td>';
     h += '<td>' + esc(x.dep.standingPostId ? postName(x.dep.standingPostId) : '—') + '</td>';
-    h += '<td>' + esc(x.postId ? postName(x.postId)
+    const availablePosts = orderedPosts(current.shiftId).filter((p) =>
+      (postIsOpen(p, current.date, current.shiftId) && canWorkPost(x.dep, p)
+        && dayPostHasRoom(day, p.id, x.dep.id)) || x.postId === p.id);
+    const postListId = 'postChoices_' + x.dep.id.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (x.trainee) {
+      h += '<td class="noprint"><span class="tag ot">with ' + esc(deputyName(x.trainerId)) + '</span> '
+        + esc(x.postId ? postName(x.postId) : 'trainer not placed') + '</td>';
+    } else {
+      h += '<td class="noprint"><input list="' + postListId + '" value="'
+         + esc(x.postId ? postName(x.postId) : '') + '" placeholder="Type to find a post" '
+         + 'aria-label="Post today for ' + esc(x.dep.name) + '" '
+         + 'onchange="setTodayPostByName(\'' + x.dep.id + '\',this.value)">'
+         + '<datalist id="' + postListId + '">'
+         + availablePosts.map((p) => '<option value="' + esc(p.name) + '">' + esc(postRequirement(p)) + '</option>').join('')
+         + '</datalist></td>';
+    }
+    h += '<td class="printonly" style="display:none">' + esc(x.postId ? postName(x.postId)
                     : (x.dep.supervisor ? 'runs the shift' : 'no post')) + '</td>';
-    h += '<td>' + (x.ot ? '<span class="tag ot">overtime</span>'
+    h += '<td>' + (x.trainee ? '<span class="tag ot">trainee</span>'
+                : x.ot ? '<span class="tag ot">overtime</span>'
                 : x.calledIn ? '<span class="tag ot">called in</span>'
                 : x.moved ? '<span class="tag moved">moved</span>'
                 : x.dep.supervisor ? '<span class="tag ot">supervisor</span>'
                 : '<span class="tag standing">standing</span>') + '</td>';
     h += '<td class="noprint"><div class="row">'
-       + '<button class="btn small" type="button" onclick="askMove(\'' + x.dep.id + '\')">Move</button>'
+       + '<button class="btn small danger" type="button" onclick="askMarkOff(\'' + x.dep.id + '\')">Mark Off</button>'
+       + '<button class="btn small" type="button" onclick="'
+       + (x.trainee ? 'askAttachTrainee' : 'askMove') + '(\'' + x.dep.id + '\')">'
+       + (x.trainee ? 'Change trainer' : 'Move') + '</button>'
        + (dayRecord(current.date, false).moves[x.dep.id]
           ? '<button class="btn small" type="button" onclick="clearMove(\'' + x.dep.id + '\')">Undo</button>' : '')
        + '</div></td></tr>';
@@ -718,54 +1528,277 @@ function renderToday() {
        + '<th>Back on</th><th>Their post</th><th class="noprint"></th></tr></thead><tbody>';
     day.onLeave.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
       h += '<tr><td>' + esc(x.dep.name) + '</td><td><span class="tag leave">' + esc(x.leave.type) + '</span></td>'
-         + '<td>' + esc(addDays(x.leave.end, 1)) + '</td>'
+         + '<td>' + (backOnAfter(x.dep.id, current.date)
+             ? esc(prettyDate(backOnAfter(x.dep.id, current.date)).replace(/,\s*\d{4}$/, '')) : '—') + '</td>'
          + '<td>' + esc(x.dep.standingPostId ? postName(x.dep.standingPostId) : '—') + '</td>'
-         + '<td class="noprint"><button class="btn small" type="button" onclick="askMove(\''
+         + '<td class="noprint">'
+         + (x.leave.source === 'daily mark-off'
+           ? '<button class="btn small danger" type="button" onclick="undoDailyMarkOff(\''
+             + x.leave.id + '\')">' + (x.leave.start === current.date ? 'Undo mark off' : 'Back early') + '</button> '
+           : '')
+         + '<button class="btn small" type="button" onclick="askMove(\''
          + x.dep.id + '\')">Place anyway</button></td></tr>';
     });
     h += '</tbody></table></div>';
   }
 
   if (day.offDuty.length) {
-    h += '<details class="noprint"><summary>On their days off today (' + day.offDuty.length
-       + ') &mdash; these are the people to call for overtime</summary>';
+    h += '<details class="noprint"><summary>On their regular days off today (' + day.offDuty.length
+       + ') &mdash; not eligible for overtime</summary>';
     h += '<div class="tablewrap"><table id="rdoToday"><thead><tr><th>Name</th><th>Days off</th>'
-       + '<th></th></tr></thead><tbody>';
+       + '</tr></thead><tbody>';
     day.offDuty.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
-      h += '<tr><td>' + esc(x.dep.name) + '</td><td>' + esc(groupName(x.dep.groupId)) + '</td>'
-         + '<td><button class="btn small" type="button" onclick="askMove(\'' + x.dep.id
-         + '\')">Call in</button></td></tr>';
+      h += '<tr><td>' + esc(x.dep.name) + '</td><td>' + esc(groupName(x.dep.groupId)) + '</td></tr>';
     });
     h += '</tbody></table></div></details>';
   }
 
+  /* The roll call sheet. Two sheets come off this screen and they are read in opposite
+     directions: the lineup answers "who is on JK-E5" and goes on the wall; roll call answers
+     "where am I today", read down a list of names in front of the shift. Printing the lineup and
+     reading it out means hunting for each name in turn, which is what is happening at 6am with
+     everybody stood there. */
+  {
+    const line = (x) => {
+      const bits = [];
+      if (x.ot) bits.push('OT');
+      else if (x.calledIn) bits.push('called in');
+      else if (x.moved) bits.push('moved');
+      (x.partLeave || []).forEach((l) => bits.push(l.type + ' ' + leaveHours(l) + 'h'));
+      return '<li><span class="rc-name">' + esc(x.dep.name) + '</span>'
+        + '<span class="rc-post">' + esc(x.postId ? postName(x.postId) : '— no post —') + '</span>'
+        + (bits.length ? '<span class="rc-note">' + esc(bits.join(', ')) + '</span>' : '')
+        + '</li>';
+    };
+    const working = day.working.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name));
+    h += '<div class="rollcall">';
+    h += '<h2 class="rc-head">Roll call &mdash; ' + esc(shift(current.shiftId).name) + ', '
+       + esc(prettyDate(current.date)) + '</h2>';
+    h += '<ol class="rc-list">' + working.map(line).join('') + '</ol>';
+    const notIn = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')').sort();
+    h += '<div class="rc-foot"><strong>Not in today (' + notIn.length + '):</strong> '
+       + (notIn.length ? esc(notIn.join(', ')) : 'nobody') + '</div>';
+    h += '</div>';
+  }
+
+  {
+    const away = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')')
+      .concat(day.markedOff ? day.markedOff.map((x) => x.dep.name + ' (off)') : []);
+    h += '<div class="printline"><strong>Off today:</strong> '
+       + (away.length ? esc(away.sort().join(', ')) : 'nobody')
+       + '<br><strong>On days off:</strong> '
+       + (day.offDuty.length ? esc(day.offDuty.map((x) => x.dep.name).sort().join(', ')) : 'nobody')
+       + '</div>';
+  }
   h += '<div class="row end noprint" style="margin-top:10px">'
-     + '<button class="btn small" type="button" onclick="window.print()">Print this lineup</button></div></div>';
+     + '<button class="btn small" type="button" onclick="printRollCall()">Print roll call '
+     + '(by name)</button>'
+     + '<button class="btn small" type="button" onclick="printLineup()">Print the lineup '
+     + '(by post)</button></div></div>';
+  h += '</div>';
+
+  // Inactive posts sit below the entire two-column workspace. They no longer become a grid
+  // item between Posts and Working Today, which previously pushed the deputy list downward.
+  if (inactivePosts.length) {
+    h += '<details class="card noprint"><summary><strong>Inactive posts — minimum 0 ('
+       + inactivePosts.length + ')</strong></summary>'
+       + '<p class="hint">These posts are out of the assignment area and will not print. '
+       + 'Press one to put it back.</p>'
+       + '<div class="picklist">'
+       + inactivePosts.map((b) => '<button type="button" class="pick" onclick="reopenPost(\''
+           + b.post.id + '\')" title="Put ' + esc(b.post.name) + ' back on the board">'
+           + esc(b.post.name) + '</button>').join('')
+       + '</div></details>';
+  }
 
   $('pane-today').innerHTML = h;
+}
+
+function setSupervisorCoverage(spotId, depId) {
+  if (!SUPERVISOR_SPOTS.some((x) => x.id === spotId)) return;
+  const d = deputy(depId);
+  const day = buildDay(current.date, current.shiftId);
+  const isWorkingSupervisor = d && d.supervisor
+    && day.supervisorsWorking.some((x) => x.dep.id === d.id);
+  if (depId && !isWorkingSupervisor) {
+    alertBox('Supervisor not available',
+      'Only a supervisor who is working this shift today can cover a supervisor area.');
+    renderAll();
+    return;
+  }
+  const rec = dayRecord(current.date, true);
+  if (!rec.supervisorAssignments) rec.supervisorAssignments = {};
+  if (depId) rec.supervisorAssignments[spotId] = depId;
+  else delete rec.supervisorAssignments[spotId];
+  pruneDay(current.date);
+  saveState();
+  renderAll();
+}
+
+/* Picking a deputy up, and putting them down.
+
+   Two taps and no dialog: press a name in the tray, press the post. The picked name stays lit
+   in a colour nobody else on the screen uses, because the one thing that goes wrong with a
+   two-step action is losing track of which step you are on -- and this gets used at 5am with a
+   phone ringing. */
+function pickDeputy(depId) {
+  current.pickedId = (current.pickedId === depId || !depId) ? null : depId;
+  renderAll();
+}
+
+async function placePicked(postId) {
+  const depId = current.pickedId;
+  if (!depId) return;
+  current.pickedId = null;
+  await setTodayPost(depId, postId);
+}
+
+async function setTodayPost(depId, postId) {
+  const d = deputy(depId);
+  if (!d) return;
+  if (d.supervisor) {
+    await alertBox('Supervisor coverage only',
+      d.name + ' can only be placed in the Supervisor Coverage area, not on a deputy post.');
+    renderAll();
+    return;
+  }
+  if (d.trainerId || (dayRecord(current.date, false).trainerOverrides || {})[depId]) {
+    await alertBox('Trainee follows trainer',
+      d.name + ' is attached to a trainer. Change their trainer instead of assigning a separate post.');
+    renderAll();
+    return;
+  }
+  if (postId && !postIsOpen(post(postId), current.date, current.shiftId)) {
+    await alertBox('Post is inactive',
+      postName(postId) + ' has a minimum of 0 for this shift. Raise its minimum before assigning someone there.');
+    renderAll();
+    return;
+  }
+  if (postId && !canWorkPost(d, post(postId))) {
+    await alertBox('Training required',
+      d.name + ' does not have the qualification required for ' + postName(postId) + '.');
+    renderAll();
+    return;
+  }
+  if (postId && !postHasRoom(postId, depId)) {
+    await alertBox('Post is already full',
+      postName(postId) + ' already has its minimum staffing. Move someone out first or raise the minimum for today.');
+    renderAll();
+    return;
+  }
+  if (postId) {
+    const blocked = deputyBlockedElsewhere(depId, current.date, current.shiftId);
+    if (blocked) {
+      await alertBox('Already on another shift',
+        d.name + ' is already working ' + blocked + ' today. Move them off that shift first.');
+      renderAll();
+      return;
+    }
+  }
+  if (!postId || postId === d.standingPostId) {
+    if (state.days[current.date]) delete state.days[current.date].moves[depId];
+  } else {
+    dayRecord(current.date, true).moves[depId] = postId;
+  }
+  pruneDay(current.date);
+  saveState();
+  renderAll();
+}
+
+async function setTodayPostByName(depId, value) {
+  const d = deputy(depId);
+  if (!d) return;
+  const wanted = String(value || '').trim();
+  if (!wanted) { await setTodayPost(depId, ''); return; }
+  const p = state.posts.find((x) => x.name.toLowerCase() === wanted.toLowerCase());
+  if (!p) {
+    await alertBox('Choose a post from the list',
+      'Keep typing to narrow the choices, then select the post name that appears.');
+    renderAll();
+    return;
+  }
+  await setTodayPost(depId, p.id);
+}
+
+async function askAssignPost(postId) {
+  const p = post(postId);
+  if (!postIsOpen(p, current.date, current.shiftId)) {
+    await alertBox('Post is inactive',
+      postName(postId) + ' has a minimum of 0 for this shift. Raise its minimum on the Posts tab before assigning deputies to it.');
+    return;
+  }
+  if (!p) return;
+  const day = buildDay(current.date, current.shiftId);
+  const block = day.byPost.find((x) => x.post.id === postId);
+  if (block && block.filled >= block.required) {
+    await alertBox('Post is already full',
+      p.name + ' already has its minimum staffing. Move someone out first or raise the minimum for today.');
+    return;
+  }
+  const choices = day.working
+    .filter((x) => !x.postId && !x.trainee && canWorkPost(x.dep, p))
+    .sort((a, b) => a.dep.name.localeCompare(b.dep.name));
+  if (!choices.length) {
+    await alertBox('Nobody available',
+      'Every qualified deputy working this shift already has a post, or no qualified deputy is available. Use the post field beside a deputy if you need to move someone from another post.');
+    return;
+  }
+  const listId = 'assignPostDeputies';
+  let body = '<p class="hint">Start typing a name, then select the deputy to place at <strong>'
+    + esc(p.name) + '</strong> for ' + esc(prettyDate(current.date)) + ' only.</p>'
+    + '<label for="assignPostName">Deputy working today</label>'
+    + '<input id="assignPostName" list="' + listId + '" autocomplete="off" placeholder="Type a deputy name">'
+    + '<datalist id="' + listId + '">'
+    + choices.map((x) => '<option value="' + esc(x.dep.name) + '">Currently: '
+      + esc(x.postId ? postName(x.postId) : 'no post') + '</option>').join('') + '</datalist>';
+  const value = await showModal('Assign someone to ' + p.name, body, [
+    { label: 'Cancel', value: null },
+    { label: 'Assign', primary: true, collect: () => $('assignPostName').value },
+  ]);
+  if (value === null) return;
+  const name = String(value || '').trim();
+  const match = choices.find((x) => x.dep.name.toLowerCase() === name.toLowerCase());
+  if (!match) {
+    await alertBox('Choose a deputy from the list',
+      'Start typing the name, then select the matching deputy who is working today.');
+    return;
+  }
+  await setTodayPost(match.dep.id, postId);
 }
 
 async function askMove(depId) {
   const d = deputy(depId);
   if (!d) return;
+  if (d.supervisor) {
+    await alertBox('Supervisor coverage only',
+      d.name + ' can only be placed in the Supervisor Coverage area, not on a deputy post.');
+    return;
+  }
   const rdo = isRegularDayOff(d, current.date);
+  if (rdo) {
+    await alertBox('Regular day off',
+      d.name + ' cannot be called in or assigned overtime on a regular day off.');
+    return;
+  }
   const lv = leaveOn(depId, current.date);
   const here = dayRecord(current.date, false).moves[depId];
 
   let body = '<p>' + esc(d.name) + ' normally works <strong>'
     + esc(d.standingPostId ? postName(d.standingPostId) : 'no post') + '</strong>'
     + (d.groupId ? ', off ' + esc(groupName(d.groupId)) : '') + '.</p>';
-  if (rdo) body += '<div class="banner warn">Today is one of their regular days off. Placing them '
-    + 'anywhere below is calling them in.</div>';
   if (lv.length) body += '<div class="banner warn">They are in the leave book today ('
     + esc(lv[0].type) + ' until ' + esc(lv[0].end) + ').</div>';
   body += '<p class="hint">This changes ' + esc(prettyDate(current.date))
     + ' only. Tomorrow they are back where the realignment puts them.</p>'
     + '<label for="mvPost">Where are they today?</label><select id="mvPost">'
-    + '<option value="">' + (rdo ? 'Leave them off — it is their day off' : 'Their standing post') + '</option>'
+    + '<option value="">Their standing post</option>'
     + '<option value="OFF"' + (here === 'OFF' ? ' selected' : '') + '>Off today</option>'
-    + state.posts.map((p) => '<option value="' + esc(p.id) + '"'
-        + (here === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('')
+    + orderedPosts(current.shiftId).filter((p) =>
+        (postIsOpen(p, current.date, current.shiftId) && canWorkPost(d, p)
+          && postHasRoom(p.id, depId)) || here === p.id)
+      .map((p) => '<option value="' + esc(p.id) + '"'
+        + (here === p.id ? ' selected' : '') + '>' + esc(p.name)
+        + postRequirement(p) + '</option>').join('')
     + '</select>';
 
   const v = await showModal('Place ' + d.name + ' for one day', body, [
@@ -773,6 +1806,17 @@ async function askMove(depId) {
     { label: 'Save', primary: true, collect: () => $('mvPost').value },
   ]);
   if (v === null) return;
+
+  if (v !== '' && v !== 'OFF' && !canWorkPost(d, post(v))) {
+    await alertBox('Training required',
+      d.name + ' does not have the qualification required for ' + postName(v) + '.');
+    return;
+  }
+  if (v !== '' && v !== 'OFF' && !postHasRoom(v, depId)) {
+    await alertBox('Post is already full',
+      postName(v) + ' already has its minimum staffing. Move someone out first or raise the minimum for today.');
+    return;
+  }
 
   if (v === '') {
     if (state.days[current.date]) delete state.days[current.date].moves[depId];
@@ -784,6 +1828,124 @@ async function askMove(depId) {
   renderAll();
 }
 
+async function askAttachTrainee(depId) {
+  const d = deputy(depId);
+  if (!d) return;
+  const rec = dayRecord(current.date, false);
+  const currentTrainerId = (rec.trainerOverrides || {})[depId] || d.trainerId;
+  const trainers = state.deputies.filter((x) => x.active && !x.overtimeOnly && x.id !== depId
+    && x.shiftId === d.shiftId && !x.trainerId);
+  let body = '<p><strong>' + esc(d.name) + '</strong> normally trains with <strong>'
+    + esc(d.trainerId ? deputyName(d.trainerId) : 'nobody') + '</strong>.</p>'
+    + '<p class="hint">This changes the trainer for ' + esc(prettyDate(current.date))
+    + ' only. The normal pairing returns next shift.</p>'
+    + '<label for="tempTrainer">Trainer today</label><select id="tempTrainer">'
+    + trainers.map((x) => '<option value="' + esc(x.id) + '"'
+      + (x.id === currentTrainerId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('')
+    + '</select>';
+  const trainerId = await showModal('Temporary trainer for ' + d.name, body, [
+    { label: 'Cancel', value: null },
+    { label: 'Use normal trainer', value: '' },
+    { label: 'Save for today', primary: true, collect: () => $('tempTrainer').value },
+  ]);
+  if (trainerId === null) return;
+  const day = dayRecord(current.date, true);
+  if (!day.trainerOverrides) day.trainerOverrides = {};
+  if (!trainerId || trainerId === d.trainerId) delete day.trainerOverrides[depId];
+  else day.trainerOverrides[depId] = trainerId;
+  if (day.moves) delete day.moves[depId];
+  pruneDay(current.date);
+  saveState();
+  renderAll();
+}
+
+/* The reasons somebody rings in, in the codes the leave book already uses. Every one appears in
+   the real 2026 book, so a mark-off entered here and the same absence written on the paper come
+   out as the same thing -- which they have to, because they are two records of one absence and
+   the paper is the one people believe. */
+const MARK_OFF_REASONS = [
+  { letters: 'SK', label: 'Sick — self' },
+  { letters: 'FMS', label: 'FMLA — self' },
+  { letters: 'FMV', label: 'FMLA — family' },
+  { letters: 'FMC', label: 'FMLA — child' },
+  { letters: 'PL', label: 'Personal' },
+  { letters: 'EPL', label: 'Emergency personal leave' },
+  { letters: 'BL', label: 'Bereavement' },
+  { letters: 'ML', label: 'Military' },
+  { letters: 'IL', label: 'Injury' },
+  { letters: 'CU', label: 'Comp time' },
+  { letters: 'VA', label: 'Vacation' },
+];
+
+async function askMarkOff(depId) {
+  const d = deputy(depId);
+  if (!d) return;
+  const defaultEnd = addDays(current.date, 3);
+  const body = '<p>Mark <strong>' + esc(d.name) + '</strong> off beginning '
+    + esc(prettyDate(current.date)) + '.</p>'
+    + '<label for="markOffReason">Reason</label><select id="markOffReason">'
+    + MARK_OFF_REASONS.map((r) => '<option value="' + esc(r.letters) + '">' + esc(r.label)
+        + ' (' + esc(r.letters) + ')</option>').join('')
+    + '</select>'
+    // Eight or four, near enough always. Anything smaller is an appointment, and offering six
+    // and one alongside them only makes the common choice take longer to find.
+    + '<label for="markOffHours">How much of the shift</label><select id="markOffHours">'
+    + '<option value="8">The whole shift — 8 hours</option>'
+    + '<option value="4">Half the shift — 4 hours</option>'
+    + '<option value="2">2 hours — appointment</option>'
+    + '</select>'
+    + '<label for="markOffEnd">Expected last day off</label>'
+    + '<input type="date" id="markOffEnd" value="' + defaultEnd + '" min="' + current.date + '">'
+    + '<p class="hint">Prefilled for four days because most call-offs last 3–5. Change the last '
+    + 'day now, or use <strong>Back early / Undo</strong> later. Anything less than the whole '
+    + 'shift leaves them on their post for the rest of the day.</p>';
+  const choice = await showModal('Mark off ' + d.name, body, [
+    { label: 'Cancel', value: null },
+    { label: 'Mark Off', primary: true, collect: () => ({
+        reason: $('markOffReason').value, end: $('markOffEnd').value,
+        hours: Number($('markOffHours').value) }) },
+  ]);
+  if (!choice || !choice.reason) return;
+  const end = isDate(choice.end) && choice.end >= current.date ? choice.end : current.date;
+  const hours = Number.isFinite(choice.hours) && choice.hours > 0 ? choice.hours : FULL_SHIFT_HOURS;
+  // The code the leave book writes: letters for the reason, hours on the end. SK8 is the whole
+  // shift, FMV4 is four hours of family FMLA.
+  const type = choice.reason + hours;
+
+  // Keep app-entered call-offs as a date range. Remove an overlapping app-entered call-off
+  // first so correcting the range never stacks two absences for the same person.
+  state.leave = state.leave.filter((l) => !(l.deputyId === depId && l.source === 'daily mark-off'
+    && l.start <= end && l.end >= current.date));
+  state.leave.push({ id: uid('lv'), deputyId: depId, type, start: current.date,
+    end, hours, note: '', source: 'daily mark-off' });
+  if (state.days[current.date]) delete state.days[current.date].moves[depId];
+  if (state.days[current.date] && state.days[current.date].supervisorAssignments) {
+    Object.keys(state.days[current.date].supervisorAssignments).forEach((spotId) => {
+      if (state.days[current.date].supervisorAssignments[spotId] === depId) {
+        delete state.days[current.date].supervisorAssignments[spotId];
+      }
+    });
+  }
+  pruneDay(current.date);
+  saveState();
+  renderAll();
+}
+
+async function undoDailyMarkOff(leaveId) {
+  const l = byId(state.leave, leaveId);
+  if (!l || l.source !== 'daily mark-off') return;
+  const d = deputy(l.deputyId);
+  const startsToday = l.start === current.date;
+  const message = startsToday
+    ? 'Remove this mark-off completely? ' + (d ? d.name : 'This deputy') + ' will return to today\'s lineup.'
+    : 'End this mark-off yesterday? ' + (d ? d.name : 'This deputy') + ' will return to the lineup today.';
+  if (!await confirmBox(startsToday ? 'Undo mark off' : 'Back early', message)) return;
+  if (startsToday) state.leave = state.leave.filter((x) => x.id !== leaveId);
+  else l.end = addDays(current.date, -1);
+  saveState();
+  renderAll();
+}
+
 function clearMove(depId) {
   if (state.days[current.date]) delete state.days[current.date].moves[depId];
   pruneDay(current.date);
@@ -791,10 +1953,51 @@ function clearMove(depId) {
   renderAll();
 }
 
-function setDailyMin(postId, value) {
+/* Putting a post back on the board.
+
+   Closing one is two different things wearing the same face: a zero typed on the daily screen
+   is an override for that day, and a zero on the Posts tab is the standing minimum. The daily
+   zero wins, so changing the standing minimum afterwards did nothing -- and because a closed
+   post leaves the board, the box you would type into to undo it goes with it. A one-way door.
+
+   This clears whichever zero is actually holding it shut, and is safe to press twice. */
+async function reopenPost(postId) {
+  const p = post(postId);
+  if (!p) return;
+
+  const rec = state.days[current.date];
+  if (rec && rec.minOverrides && postId in rec.minOverrides) {
+    delete rec.minOverrides[postId];
+    pruneDay(current.date);
+  }
+  // Still shut means the standing minimum is the zero, so that is the one to lift.
+  if (!postIsOpen(p, current.date, current.shiftId)) {
+    p.min[current.shiftId] = 1;
+  }
+  saveState();
+  renderAll();
+}
+
+// Is this post shut for today only, rather than shut on the standing roster? The two need
+// telling apart on the Posts tab, or that screen goes on claiming a post is open when the
+// daily board has it closed.
+function closedForTodayOnly(p) {
+  const rec = state.days[current.date];
+  return !!(rec && rec.minOverrides && p.id in rec.minOverrides
+    && Number(rec.minOverrides[p.id]) === 0 && basePostMinimum(p, current.shiftId) > 0);
+}
+
+async function setDailyMin(postId, value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return;
   const p = post(postId);
+  const block = buildDay(current.date, current.shiftId).byPost.find((x) => x.post.id === postId);
+  if (block && n < block.filled) {
+    await alertBox('Minimum is below current staffing',
+      postName(postId) + ' currently has ' + block.filled + ' assigned. Move someone out before lowering it to ' + n + '.');
+    renderAll();
+    return;
+  }
   // Only store it if it differs from the standing minimum, so a day record does not get written
   // for every post the supervisor merely looked at.
   if (p && Number(p.min[current.shiftId] || 0) === n) {
@@ -808,21 +2011,20 @@ function setDailyMin(postId, value) {
 }
 
 // ===== 8. OVERTIME ===================================================================
-/* Who gets asked is not a judgement call. Two lists, in the order a jail actually fills a
-   hole: the people already off that day (their regular days off), then the shift either
-   side who can hold over or come in early. Both are filtered to whoever holds the
-   certification the post needs, and ordered by who has been asked least. The counts behind
+/* Who gets asked is not a judgement call. Deputies cannot work overtime on either of their
+   regular days off. Eligible deputies come from the shift either side and can hold over or
+   come in early. Certified-only posts are filtered to certified deputies, ordered by who
+   has been asked least. The counts behind
    the order are on the screen, so anybody who thinks they were skipped can be shown why
    they were not. */
 
 function adjacentShiftIds(shiftId) {
-  const sh = shift(shiftId);
-  if (!sh || state.shifts.length < 2) return [];
-  const orders = state.shifts.map((x) => x.order).sort((a, b) => a - b);
-  const lo = orders[0], hi = orders[orders.length - 1];
-  const before = sh.order === lo ? hi : sh.order - 1;
-  const after = sh.order === hi ? lo : sh.order + 1;
-  return state.shifts.filter((x) => x.order === before || x.order === after).map((x) => x.id);
+  const ordered = state.shifts.slice().sort((a, b) => a.order - b.order);
+  const i = ordered.findIndex((x) => x.id === shiftId);
+  if (i < 0 || ordered.length < 2) return [];
+  const ids = [ordered[(i - 1 + ordered.length) % ordered.length].id,
+               ordered[(i + 1) % ordered.length].id];
+  return Array.from(new Set(ids));
 }
 
 function otHistory(depId) {
@@ -834,10 +2036,17 @@ function otHistory(depId) {
   };
 }
 
+function isOwnShiftForOT(d, shiftId) {
+  if (!d) return false;
+  if (!d.overtimeOnly) return d.shiftId === shiftId;
+  const sh = byId(state.shifts, shiftId);
+  const clean = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return !!(sh && d.company && clean(sh.name) === clean(d.company));
+}
+
 function otCandidates(dateStr, shiftId, postId) {
   const p = post(postId);
   const adj = adjacentShiftIds(shiftId);
-  const used = usedUpOn(dateStr);
 
   return state.deputies
     // Posts are deputy posts, and one rotation per rank is the point: a sergeant appearing
@@ -847,30 +2056,27 @@ function otCandidates(dateStr, shiftId, postId) {
     .filter((d) => d.active && !d.supervisor)
     .map((d) => {
       const rdo = isRegularDayOff(d, dateStr);
-      const sameShift = d.shiftId === shiftId;
-      // Either they are off today and could come in, or they are on the shift either side
-      // and could hold over. Anyone else is already working this shift.
-      let source = '';
-      if (rdo && sameShift) source = 'on days off';
-      else if (adj.includes(d.shiftId) && !rdo) source = 'shift either side';
-      if (!source) return null;
+      // Overtime is never permitted on either regular day off. The only candidates are
+      // deputies on the adjacent shift who can hold over or come in early.
+      if (rdo || isOwnShiftForOT(d, shiftId) || (!d.overtimeOnly && !adj.includes(d.shiftId))) return null;
+      const source = d.overtimeOnly ? ((d.company || 'Other shift') + ' overtime pool') : 'shift either side';
 
       const hist = otHistory(d.id);
-      const missing = (p ? p.certs : []).filter((c) => !d.certs.includes(c));
       const onLeave = leaveOn(d.id, dateStr);
-      const spoken = used.get(d.id);
+      const alreadyAccepted = state.otLog.some((o) => o.date === dateStr
+        && o.deputyId === d.id && o.result === 'accepted');
 
       let blocked = '';
       if (onLeave.length) blocked = 'on ' + onLeave[0].type;
-      else if (spoken) blocked = 'already on ' + postName(spoken.postId) + ' today';
-      else if (missing.length) blocked = 'not certified: ' + missing.join(', ');
+      else if (alreadyAccepted) blocked = 'already accepted overtime today';
+      else if (requiresCertified(p) && !d.certified) blocked = 'not certified';
+      else if (requiresMasterControlTraining(p) && !d.masterControlTrained) blocked = 'no Master Control training';
 
       return { dep: d, hist, blocked, source };
     })
     .filter(Boolean)
     .sort((a, b) => {
       if (!a.blocked !== !b.blocked) return a.blocked ? 1 : -1;      // eligible first
-      if (a.source !== b.source) return a.source === 'on days off' ? -1 : 1;
       if (a.hist.offers !== b.hist.offers) return a.hist.offers - b.hist.offers;
       if (a.hist.last !== b.hist.last) return a.hist.last < b.hist.last ? -1 : 1;
       return a.dep.name.localeCompare(b.dep.name);
@@ -882,9 +2088,12 @@ function renderOT() {
   let h = '';
 
   h += '<div class="card"><h2>Overtime for ' + esc(prettyDate(current.date)) + '</h2>';
-  h += '<p class="hint">One list per gap. People on their days off first, then the shift either '
-     + 'side. Within each, fewest times asked first, then longest since last asked. Nobody is '
+  h += '<p class="hint">One list per gap. Deputies on their regular days off and deputies assigned to this shift are excluded. '
+     + 'Eligible deputies come from the shift either side or the saved B-Co/C-Co overtime pool. Fewest times asked comes first, then longest since last asked. Nobody is '
      + 'moved up or down by hand.</p>';
+  h += '<div class="row noprint"><button class="btn primary small" type="button" '
+     + 'onclick="addOvertimeDeputy()">Add B-Co / C-Co deputy</button>'
+     + '<button class="btn small" type="button" onclick="showTab(\'roster\')">Manage overtime pool</button></div>';
   if (!day.gaps.length) h += '<div class="banner ok">Nothing to post &mdash; every post is at its minimum.</div>';
   h += '</div>';
 
@@ -893,7 +2102,7 @@ function renderOT() {
     h += '<div class="card" data-otpost="' + esc(g.post.id) + '">';
     h += '<h2>' + esc(g.post.name) + ' <span class="tag gap">short ' + g.gap + '</span></h2>';
     h += '<p class="hint">' + g.filled + ' of ' + g.required + ' filled'
-       + (g.post.certs.length ? '. Needs: ' + esc(g.post.certs.join(', ')) : '')
+       + (postRequirement(g.post) ? '. Requires ' + postRequirement(g.post).slice(2, -1) : '')
        + (g.away.length ? '. ' + esc(g.away.join('; ')) : '') + '</p>';
     h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Why they are free</th>'
        + '<th>Times asked</th><th>Last asked</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
@@ -906,10 +2115,9 @@ function renderOT() {
       if (!c.blocked) n++;
       h += '<tr' + (c.blocked ? ' style="opacity:.55"' : '') + '>';
       h += '<td>' + (c.blocked ? '—' : n) + '</td>';
-      h += '<td>' + esc(c.dep.name) + (c.dep.certs.length
-        ? '<div class="certs">' + esc(c.dep.certs.join(', ')) + '</div>' : '') + '</td>';
-      h += '<td>' + esc(c.source) + (c.source === 'on days off'
-        ? ' <span class="tag rdo">' + esc(groupName(c.dep.groupId)) + '</span>' : '') + '</td>';
+      h += '<td>' + esc(c.dep.name) + (c.dep.certified
+        ? ' <span class="tag ok">certified</span>' : '') + '</td>';
+      h += '<td>' + esc(c.source) + '</td>';
       h += '<td>' + c.hist.offers + '</td>';
       h += '<td>' + esc(c.hist.last || 'never') + '</td>';
       h += '<td>' + (c.blocked ? '<span class="tag leave">' + esc(c.blocked) + '</span>'
@@ -942,7 +2150,53 @@ function renderOT() {
   $('pane-ot').innerHTML = h;
 }
 
+async function addOvertimeDeputy() {
+  const body = '<label for="otdName">Name</label><input id="otdName" placeholder="Deputy name">'
+    + '<label for="otdCompany">Shift / company</label><select id="otdCompany">'
+    + '<option>B-Co</option><option>C-Co</option><option>Other shift</option></select>'
+    + '<label for="otdGroup">Regular days off</label><select id="otdGroup">'
+    + optionList(state.groups.slice().sort((a, b) => a.order - b.order), '', 'none set') + '</select>'
+    + '<label style="font-weight:400"><input type="checkbox" id="otdCertified" '
+    + 'style="width:auto;min-height:auto;margin-right:8px">Certified for outside runs</label>'
+    + '<label style="font-weight:400"><input type="checkbox" id="otdMC" '
+    + 'style="width:auto;min-height:auto;margin-right:8px">Master Control trained</label>';
+  const v = await showModal('Add an other-shift deputy', body, [
+    { label: 'Cancel', value: null },
+    { label: 'Add', primary: true, collect: () => ({
+      name: $('otdName').value.trim(), company: $('otdCompany').value,
+      groupId: $('otdGroup').value, certified: $('otdCertified').checked,
+      masterControlTrained: $('otdMC').checked }) },
+  ]);
+  if (!v || !v.name) return;
+  state.deputies.push({
+    id: uid('dep'), name: v.name, badge: '', rank: 'Deputy', shiftId: '', groupId: v.groupId,
+    slot: 0, supervisor: false, standingPostId: '', certified: v.certified,
+    masterControlTrained: v.masterControlTrained, trainerId: '', overtimeOnly: true, company: v.company,
+    certs: [], active: true, note: '',
+  });
+  saveState();
+  renderAll();
+}
+
 function logOT(depId, postId, result) {
+  const d = deputy(depId);
+  const p = post(postId);
+  const offered = d && p && otCandidates(current.date, current.shiftId, postId)
+    .some((c) => c.dep.id === depId && !c.blocked);
+  if (!offered || isRegularDayOff(d, current.date) || isOwnShiftForOT(d, current.shiftId)
+      || !canWorkPost(d, p) || (result === 'accepted' && !postHasRoom(postId, depId))) {
+    alertBox('Overtime not allowed',
+      'This deputy is not eligible for this overtime assignment.');
+    return;
+  }
+  if (result === 'accepted') {
+    const blocked = deputyBlockedElsewhere(depId, current.date, current.shiftId);
+    if (blocked) {
+      alertBox('Already on another shift',
+        d.name + ' is already working ' + blocked + ' today.');
+      return;
+    }
+  }
   state.otLog.push({
     id: uid('ot'), date: current.date, shiftId: current.shiftId,
     deputyId: depId, postId, result, at: new Date().toISOString(),
@@ -980,7 +2234,7 @@ function renderAlignment() {
      + 'Load the sheet from a file</label>'
      + '<input type="file" id="alignFile" accept=".rtf,.docx,.xlsx,.xlsm,.csv,.txt" style="display:none">'
      + '<button class="btn" type="button" onclick="pasteAlignment()">Or paste it in</button>'
-     + '<button class="btn" type="button" onclick="window.print()">Print</button></div>';
+     + '<button class="btn" type="button" onclick="printLineup()">Print</button></div>';
   h += '<p class="hint">Reads the quarterly sheet straight out of Word (<code>.rtf</code> or '
      + '<code>.docx</code>), Excel, or a plain text copy. Nothing is uploaded &mdash; the file is '
      + 'read on this computer.</p>';
@@ -1386,7 +2640,9 @@ function applyAlignment(parsed, replace, quarter) {
   const remember = new Map();
   before.forEach((d) => remember.set(normalizeName(d.name), d));
 
-  if (replace) state.deputies = [];
+  // Replacing a quarterly roster replaces regular-shift positions only. Deputies entered in
+  // the separate overtime pool are not part of the realignment sheet and must survive it.
+  if (replace) state.deputies = before.filter((d) => d.overtimeOnly || d.trainerId);
 
   // Make sure a group exists for every column on the sheet.
   parsed.cols.forEach((name, i) => {
@@ -1399,13 +2655,18 @@ function applyAlignment(parsed, replace, quarter) {
   const colGroup = (name) => state.groups.find((g) => g.name.toUpperCase() === name.toUpperCase());
 
   let added = 0, kept = 0, supervisors = 0, vacant = 0;
+  const placed = new Set();
 
   const place = (rawName, colName, slot, isSup) => {
     const g = colGroup(colName);
     if (!g) return;
-    const prior = remember.get(normalizeName(rawName));
+    const normalized = normalizeName(rawName);
+    // A name appearing twice on a pasted sheet is one deputy, not two roster records.
+    if (placed.has(normalized)) return;
+    placed.add(normalized);
+    const prior = remember.get(normalized);
     if (prior) kept++;
-    state.deputies.push({
+    const record = {
       id: prior ? prior.id : uid('dep'),
       name: rawName,
       badge: prior ? prior.badge : '',
@@ -1414,11 +2675,22 @@ function applyAlignment(parsed, replace, quarter) {
       groupId: g.id,
       slot: slot || 0,
       supervisor: !!isSup,
-      standingPostId: prior && post(prior.standingPostId) ? prior.standingPostId : '',
+      standingPostId: !isSup && prior && post(prior.standingPostId) ? prior.standingPostId : '',
+      certified: prior ? !!prior.certified : false,
+      masterControlTrained: prior ? !!prior.masterControlTrained : false,
+      trainerId: !isSup && prior ? (prior.trainerId || '') : '',
       certs: prior ? prior.certs.slice() : [],
       active: true,
       note: prior ? prior.note : '',
-    });
+      overtimeOnly: false,
+      company: '',
+    };
+    // Merge mode updates a matching person in place. Replacement mode also converts a person
+    // from the overtime pool to the regular roster if that name now appears on the sheet.
+    const existing = state.deputies.findIndex((d) =>
+      d.id === record.id || normalizeName(d.name) === normalized);
+    if (existing >= 0) state.deputies[existing] = record;
+    else state.deputies.push(record);
     if (isSup) supervisors++; else added++;
   };
 
@@ -1457,7 +2729,10 @@ function applyAlignment(parsed, replace, quarter) {
 
 function renderRoster() {
   let h = '';
-  h += '<div class="card"><h2>Roster (' + state.deputies.filter((d) => d.active).length + ')</h2>';
+  const trainees = state.deputies.filter((d) => !d.overtimeOnly && d.trainerId);
+  const regular = state.deputies.filter((d) => !d.overtimeOnly && !d.trainerId);
+  const overtimePool = state.deputies.filter((d) => d.overtimeOnly);
+  h += '<div class="card"><h2>Roster (' + regular.filter((d) => d.active).length + ')</h2>';
   h += '<p class="hint">A deputy\'s <strong>standing post</strong> is where they are on every day '
      + 'they work, unless somebody moves them. Getting these right is what makes the daily screen '
      + 'fill itself in.</p>';
@@ -1467,23 +2742,53 @@ function renderRoster() {
      + '<input id="rosterFilter" placeholder="Find a name" style="padding:8px 10px;border:1px solid var(--line);'
      + 'border-radius:7px;min-height:42px" oninput="filterRoster(this.value)"></div>';
 
-  h += '<div class="tablewrap"><table id="rosterTable"><thead><tr><th>Name</th><th>Days off</th>'
-     + '<th>Spot</th><th>Standing post</th><th>Certifications</th><th>On the books</th>'
+  h += '<div class="tablewrap"><table id="rosterTable"><thead><tr><th>Name / Training</th><th>Shift</th><th>Days off</th>'
+     + '<th>Spot</th><th>Standing post</th><th>On the books</th>'
      + '<th class="noprint"></th></tr></thead><tbody>';
-  if (!state.deputies.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">Nobody yet.</td></tr>';
-  state.deputies.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((d) => {
+  if (!regular.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">Nobody yet.</td></tr>';
+  regular.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((d) => {
     h += '<tr data-dep="' + esc(d.id) + '" data-name="' + esc(d.name.toLowerCase()) + '">';
-    h += '<td><input value="' + esc(d.name) + '" onchange="editDep(\'' + d.id + '\',\'name\',this.value)">'
+    h += '<td><div class="row" style="flex-wrap:nowrap"><input value="' + esc(d.name)
+       + '" onchange="editDep(\'' + d.id + '\',\'name\',this.value)">'
+       + '<label class="certs" style="white-space:nowrap"><input type="checkbox"'
+       + (d.certified ? ' checked' : '') + ' onchange="editCertified(\'' + d.id
+       + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Certified</label>'
+       + '<label class="certs" style="white-space:nowrap"><input type="checkbox"'
+       + (d.masterControlTrained ? ' checked' : '') + ' onchange="editMasterControlTraining(\'' + d.id
+       + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Master Control</label></div>'
        + (d.supervisor ? ' <span class="tag ot">supervisor</span>' : '') + '</td>';
+    h += '<td><select onchange="editDep(\'' + d.id + '\',\'shiftId\',this.value)">'
+       + optionList(state.shifts.slice().sort((a, b) => a.order - b.order), d.shiftId, null)
+       + '</select></td>';
     h += '<td><select onchange="editDep(\'' + d.id + '\',\'groupId\',this.value)">'
        + optionList(state.groups.slice().sort((a, b) => a.order - b.order), d.groupId, 'none set')
        + '</select></td>';
     h += '<td><input class="num" type="number" min="0" value="' + (d.slot || 0)
        + '" onchange="editDep(\'' + d.id + '\',\'slot\',Number(this.value))"></td>';
-    h += '<td><select onchange="editDep(\'' + d.id + '\',\'standingPostId\',this.value)">'
-       + optionList(state.posts, d.standingPostId, 'no standing post') + '</select></td>';
-    h += '<td><button class="btn small" type="button" onclick="editCerts(\'' + d.id + '\')">'
-       + esc(d.certs.length ? d.certs.join(', ') : 'none') + '</button></td>';
+    if (d.supervisor) {
+      h += '<td><span class="tag ot">Supervisor coverage only</span></td>';
+    } else {
+      h += '<td><select onchange="editStandingPost(\'' + d.id + '\',this.value)">'
+         + '<option value="">no standing post</option>'
+         + orderedPosts(d.shiftId).filter((p) =>
+           (canWorkPost(d, p) && standingPostHasRoom(p.id, d.id, d.shiftId)) || d.standingPostId === p.id)
+           .map((p) => '<option value="' + esc(p.id) + '"' + (d.standingPostId === p.id ? ' selected' : '')
+             + '>' + esc(p.name) + postRequirement(p) + '</option>').join('')
+         + '</select>';
+      // What they cover on particular weekdays, if anything. Summarised on the button so the
+      // roster shows the whole arrangement without opening anything.
+      const byDay = d.standingByDay || {};
+      const set = Object.keys(byDay).filter((wd) => post(byDay[wd]));
+      const label = set.length
+        ? set.sort((a, b) => ((+a || 7) - (+b || 7)))
+             .map((wd) => WD[+wd].slice(0, 3) + ' ' + postName(byDay[wd])).join(', ')
+        // A deputy with no post of their own and no cover days set is not "the same post every
+        // day" -- they are unplaced, and the button should not read as though they are settled.
+        : (d.standingPostId ? 'same post every day' : 'set the days they cover');
+      h += '<div style="margin-top:4px"><button type="button" class="btn small noprint" '
+         + 'onclick="editStandingByDay(\'' + d.id + '\')" title="Days this deputy regularly '
+         + 'covers a different post">' + esc(label) + '</button></div></td>';
+    }
     h += '<td><input type="checkbox"' + (d.active ? ' checked' : '')
        + ' onchange="editDep(\'' + d.id + '\',\'active\',this.checked)" style="width:auto;min-height:auto"></td>';
     h += '<td class="noprint"><button class="btn small danger" type="button" onclick="removeDeputy(\''
@@ -1491,26 +2796,99 @@ function renderRoster() {
   });
   h += '</tbody></table></div></div>';
 
-  // ---- standing assignment overview ----
-  h += '<div class="card"><h2>Standing assignments</h2>';
-  h += '<p class="hint">What a full day looks like &mdash; before days off, leave or any move. '
-     + 'A post short here is short every day, which is a realignment problem rather than a daily one.</p>';
-  h += '<div class="tablewrap"><table id="standingTable"><thead><tr><th>Post</th><th>Standing</th>'
-     + '<th>Minimum</th></tr></thead><tbody>';
-  state.posts.forEach((p) => {
-    const names = state.deputies.filter((d) => d.active && d.standingPostId === p.id).map((d) => d.name);
-    const min = Number(p.min[state.shifts[0].id] || 0);
-    h += '<tr><td>' + esc(p.name) + '</td>'
-       + '<td>' + (names.length ? esc(names.join(', ')) : '<span style="color:var(--ink-soft)">nobody</span>') + '</td>'
-       + '<td>' + min + (min > names.length ? ' <span class="tag gap">short ' + (min - names.length) + '</span>' : '') + '</td></tr>';
+  h += '<div class="card"><h2>Trainees (' + trainees.filter((d) => d.active).length + ')</h2>';
+  h += '<p class="hint">Add only new trainees here and attach each one to their normal trainer. '
+     + 'They follow that trainer\'s post and do not count as another staffing position. Use '
+     + '<strong>Change trainer</strong> on the daily screen for a one-day temporary change.</p>';
+  h += '<div class="row noprint" style="margin-bottom:10px"><button class="btn primary" type="button" '
+     + 'onclick="addTrainee()">Add a trainee</button></div>';
+  h += '<div class="tablewrap"><table id="traineeTable"><thead><tr><th>Trainee</th><th>Normal trainer</th>'
+     + '<th>Company</th><th>Active</th><th class="noprint"></th></tr></thead><tbody>';
+  if (!trainees.length) h += '<tr><td colspan="5" style="color:var(--ink-soft)">No trainees added.</td></tr>';
+  trainees.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((d) => {
+    const trainerChoices = regular.filter((x) => x.active && !x.supervisor);
+    h += '<tr><td><input value="' + esc(d.name) + '" onchange="editDep(\'' + d.id
+       + '\',\'name\',this.value)"></td>';
+    h += '<td><select onchange="editTrainer(\'' + d.id + '\',this.value)">'
+       + trainerChoices.map((x) => '<option value="' + esc(x.id) + '"'
+         + (d.trainerId === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('')
+       + '</select></td>';
+    h += '<td>' + esc(shift(d.shiftId) ? shift(d.shiftId).name : '—') + '</td>';
+    h += '<td><input type="checkbox"' + (d.active ? ' checked' : '')
+       + ' onchange="editDep(\'' + d.id + '\',\'active\',this.checked)" style="width:auto;min-height:auto"></td>';
+    h += '<td class="noprint"><button class="btn small danger" type="button" onclick="removeDeputy(\''
+       + d.id + '\')">Remove</button></td></tr>';
   });
-  const nopost = state.deputies.filter((d) => d.active && !d.standingPostId && !d.supervisor);
-  if (nopost.length) {
-    h += '<tr><td colspan="3"><span class="tag leave">no standing post</span> '
-       + nopost.length + ': ' + esc(nopost.slice(0, 12).map((d) => d.name).join(', '))
-       + (nopost.length > 12 ? ' and ' + (nopost.length - 12) + ' more' : '') + '</td></tr>';
-  }
   h += '</tbody></table></div></div>';
+
+  h += '<div class="card"><h2>Other shifts / overtime pool (' + overtimePool.filter((d) => d.active).length + ')</h2>';
+  h += '<p class="hint">Keep B-Co and C-Co deputies here. They appear on overtime lists but do not count as members of your regular roster or fill a standing post.</p>';
+  h += '<div class="row noprint" style="margin-bottom:10px"><button class="btn primary" type="button" onclick="addOvertimeDeputy()">Add B-Co / C-Co deputy</button></div>';
+  h += '<div class="tablewrap"><table id="otPoolTable"><thead><tr><th>Name / Training</th><th>Shift</th><th>Days off</th><th>Available</th><th class="noprint"></th></tr></thead><tbody>';
+  if (!overtimePool.length) h += '<tr><td colspan="5" style="color:var(--ink-soft)">Nobody added yet.</td></tr>';
+  overtimePool.slice().sort((a, b) => (a.company || '').localeCompare(b.company || '') || a.name.localeCompare(b.name)).forEach((d) => {
+    h += '<tr><td><div class="row" style="flex-wrap:nowrap"><input value="' + esc(d.name) + '" onchange="editDep(\'' + d.id + '\',\'name\',this.value)">'
+      + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.certified ? ' checked' : '') + ' onchange="editCertified(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Certified</label>'
+      + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.masterControlTrained ? ' checked' : '') + ' onchange="editMasterControlTraining(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Master Control</label></div></td>';
+    h += '<td><select onchange="editDep(\'' + d.id + '\',\'company\',this.value)"><option' + (d.company === 'B-Co' ? ' selected' : '') + '>B-Co</option><option' + (d.company === 'C-Co' ? ' selected' : '') + '>C-Co</option><option' + (d.company === 'Other shift' ? ' selected' : '') + '>Other shift</option></select></td>';
+    h += '<td><select onchange="editDep(\'' + d.id + '\',\'groupId\',this.value)">' + optionList(state.groups.slice().sort((a, b) => a.order - b.order), d.groupId, 'none set') + '</select></td>';
+    h += '<td><input type="checkbox"' + (d.active ? ' checked' : '') + ' onchange="editDep(\'' + d.id + '\',\'active\',this.checked)" style="width:auto;min-height:auto"></td>';
+    h += '<td class="noprint"><button class="btn small danger" type="button" onclick="removeDeputy(\'' + d.id + '\')">Remove</button></td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+
+  /* ---- the week, post by post ----------------------------------------------------------
+     A post is not always held by one person all week. The holder works five days and somebody
+     covers the other two, and a cover deputy often has no post of their own at all -- their
+     whole week is other people's days off, a different post each day.
+
+     A single "who stands this post" column cannot say that. This is the same question asked
+     seven times: for each weekday, who is standing this post before anybody is moved. It is
+     also the view that answers "is my post covered on my days off", which is the thing a
+     deputy actually wants to know. */
+  const WEEK = [1, 2, 3, 4, 5, 6, 0];
+  const onShift = regular.filter((d) => d.active && d.shiftId === current.shiftId
+    && !d.supervisor && !d.trainerId);
+
+  h += '<div class="card"><h2>' + esc(shift(current.shiftId).name) + ' standing assignments</h2>';
+  h += '<p class="hint">Who stands each post on each day of the week, before leave or any move. '
+     + 'A cell short here is short every week, which is a realignment problem rather than a '
+     + 'daily one.</p>';
+  h += '<div class="tablewrap"><table id="standingTable"><thead><tr><th>Post</th>'
+     + WEEK.map((wd) => '<th>' + esc(WD[wd].slice(0, 3)) + '</th>').join('')
+     + '</tr></thead><tbody>';
+
+  orderedPosts(current.shiftId).forEach((p) => {
+    const min = Number(p.min[current.shiftId] || 0);
+    h += '<tr><td>' + esc(p.name) + '</td>';
+    WEEK.forEach((wd) => {
+      const names = onShift
+        .filter((d) => !offOnWeekday(d, wd) && standingPostOnWeekday(d, wd) === p.id)
+        .map((d) => d.name);
+      const short = min > names.length;
+      h += '<td' + (short ? ' style="background:var(--gap-soft)"' : '') + '>'
+        + (names.length ? esc(names.join(', '))
+                        : '<span style="color:var(--ink-soft)">' + (min ? '—' : '') + '</span>')
+        + (short ? ' <span class="tag gap">' + names.length + '/' + min + '</span>' : '')
+        + '</td>';
+    });
+    h += '</tr>';
+  });
+  h += '</tbody></table></div>';
+
+  // Anybody with nowhere to be on a day they work. A cover deputy with every working day set
+  // does not appear here; one with a gap in their week does, on the day of the gap.
+  const loose = [];
+  onShift.forEach((d) => {
+    const days = WEEK.filter((wd) => !offOnWeekday(d, wd) && !standingPostOnWeekday(d, wd));
+    if (days.length) loose.push(d.name + ' (' + days.map((wd) => WD[wd].slice(0, 3)).join(', ') + ')');
+  });
+  if (loose.length) {
+    h += '<p class="hint" style="margin-top:10px"><span class="tag leave">no post</span> '
+       + loose.length + ' with a day to fill: ' + esc(loose.slice(0, 12).join('; '))
+       + (loose.length > 12 ? ' and ' + (loose.length - 12) + ' more' : '') + '</p>';
+  }
+  h += '</div>';
 
   $('pane-roster').innerHTML = h;
 }
@@ -1528,7 +2906,8 @@ async function addDeputy() {
     + '<label for="ndGroup">Days off</label><select id="ndGroup">'
       + optionList(state.groups.slice().sort((a, b) => a.order - b.order), '', 'none set') + '</select>'
     + '<label for="ndPost">Standing post</label><select id="ndPost">'
-      + optionList(state.posts, '', 'no standing post') + '</select>';
+      + optionList(orderedPosts(state.shifts[0].id).filter((p) =>
+        standingPostHasRoom(p.id, '', state.shifts[0].id)), '', 'no standing post') + '</select>';
   const v = await showModal('Add a deputy', body, [
     { label: 'Cancel', value: null },
     { label: 'Add', primary: true, collect: () => ({
@@ -1538,7 +2917,38 @@ async function addDeputy() {
   state.deputies.push({
     id: uid('dep'), name: v.name, badge: '', rank: 'Deputy', shiftId: state.shifts[0].id,
     groupId: v.groupId, slot: 0, supervisor: false, standingPostId: v.standingPostId,
-    certs: [], active: true, note: '',
+    certified: false, masterControlTrained: false, certs: [], active: true, note: '',
+    overtimeOnly: false, company: '', trainerId: '',
+  });
+  saveState();
+  renderAll();
+}
+
+async function addTrainee() {
+  const trainers = state.deputies.filter((d) => d.active && !d.overtimeOnly
+    && !d.supervisor && !d.trainerId).sort((a, b) => a.name.localeCompare(b.name));
+  if (!trainers.length) {
+    await alertBox('Add the trainer first',
+      'A trainee needs a normal trainer who is already in the regular roster.');
+    return;
+  }
+  const body = '<label for="trName">Trainee name</label><input id="trName" placeholder="LAST, FIRST">'
+    + '<label for="trTrainer">Normal trainer</label><select id="trTrainer">'
+    + trainers.map((x) => '<option value="' + esc(x.id) + '">' + esc(x.name)
+      + ' — ' + esc(shift(x.shiftId).name) + '</option>').join('') + '</select>';
+  const v = await showModal('Add a trainee', body, [
+    { label: 'Cancel', value: null },
+    { label: 'Add trainee', primary: true, collect: () => ({
+        name: $('trName').value.trim(), trainerId: $('trTrainer').value }) },
+  ]);
+  if (!v || !v.name || !v.trainerId) return;
+  const trainer = deputy(v.trainerId);
+  if (!trainer) return;
+  state.deputies.push({
+    id: uid('dep'), name: v.name, badge: '', rank: 'Trainee', shiftId: trainer.shiftId,
+    groupId: '', slot: 0, supervisor: false, standingPostId: '', certified: false,
+    masterControlTrained: false, certs: [], active: true, note: '', overtimeOnly: false,
+    company: '', trainerId: trainer.id,
   });
   saveState();
   renderAll();
@@ -1548,8 +2958,147 @@ function editDep(id, field, value) {
   const d = deputy(id);
   if (!d) return;
   d[field] = value;
+  if (field === 'shiftId' && !d.trainerId) {
+    state.deputies.forEach((x) => { if (x.trainerId === d.id) x.shiftId = value; });
+  }
   saveState();
-  if (['groupId', 'standingPostId', 'active', 'slot'].includes(field)) renderAll();
+  if (['shiftId', 'groupId', 'standingPostId', 'active', 'slot'].includes(field)) renderAll();
+}
+
+function editTrainer(id, trainerId) {
+  const d = deputy(id);
+  const trainer = deputy(trainerId);
+  if (!d || !d.trainerId || !trainer || d.supervisor || trainerId === id
+      || trainer.supervisor || trainer.overtimeOnly || trainer.trainerId) return;
+  d.trainerId = trainerId;
+  d.shiftId = trainer.shiftId;
+  if (d.trainerId) d.standingPostId = '';
+  Object.keys(state.days).forEach((date) => {
+    if (state.days[date].moves) delete state.days[date].moves[id];
+    if (state.days[date].trainerOverrides) delete state.days[date].trainerOverrides[id];
+    pruneDay(date);
+  });
+  saveState();
+  renderAll();
+}
+
+async function editCertified(id, checked) {
+  const d = deputy(id);
+  if (!d) return;
+  if (!checked && d.standingPostId && requiresCertified(post(d.standingPostId))) {
+    await alertBox('Outside assignment still active',
+      'Move ' + d.name + ' out of ' + postName(d.standingPostId)
+      + ' before removing their certified status.');
+    renderAll();
+    return;
+  }
+  d.certified = checked;
+  saveState();
+  renderAll();
+}
+
+async function editMasterControlTraining(id, checked) {
+  const d = deputy(id);
+  if (!d) return;
+  if (!checked && d.standingPostId && requiresMasterControlTraining(post(d.standingPostId))) {
+    await alertBox('Master Control assignment still active',
+      'Move ' + d.name + ' out of ' + postName(d.standingPostId)
+      + ' before removing their Master Control training status.');
+    renderAll();
+    return;
+  }
+  d.masterControlTrained = checked;
+  saveState();
+  renderAll();
+}
+
+/* The days somebody regularly covers a post that is not their own.
+
+   Michael's example: he is off Monday and Tuesday and holds E5 the rest of the week, and the
+   same deputy covers E5 on those two days every week. That deputy is set here as E5 on Monday
+   and Tuesday; the rest of their week is wherever their own standing post is.
+
+   Only the days they actually work are offered. Setting a cover day on one of their own days
+   off would be a placement that can never happen, and the day-off rule is not something to let
+   somebody type their way around by accident. */
+async function editStandingByDay(id) {
+  const d = deputy(id);
+  if (!d || d.supervisor) return;
+  const byDay = d.standingByDay || {};
+  const g = group(d.groupId);
+  const off = g ? g.off : [];
+
+  const rows = [1, 2, 3, 4, 5, 6, 0].map((wd) => {
+    if (off.includes(wd)) {
+      return '<label>' + esc(WD[wd]) + '</label>'
+        + '<p class="hint" style="margin:.1em 0 .5em">Their day off.</p>';
+    }
+    return '<label for="sbd' + wd + '">' + esc(WD[wd]) + '</label>'
+      + '<select id="sbd' + wd + '">'
+      + '<option value="">' + esc(d.standingPostId ? postName(d.standingPostId) + ' — their own post'
+                                                   : 'not covering anywhere that day') + '</option>'
+      + orderedPosts(d.shiftId).filter((p) => canWorkPost(d, p))
+          .map((p) => '<option value="' + esc(p.id) + '"'
+            + (byDay[String(wd)] === p.id ? ' selected' : '') + '>' + esc(p.name)
+            + postRequirement(p) + '</option>').join('')
+      + '</select>';
+  }).join('');
+
+  const body = '<p class="hint">'
+    + (d.standingPostId
+       ? 'Leave a day on their own post unless they regularly cover somewhere else that day. '
+       : 'This deputy has no post of their own, so set the post they cover on each day they '
+         + 'work. A day left blank leaves them free to be placed on the daily screen. ')
+    + 'This is a standing arrangement, not a move &mdash; it repeats every week until it is '
+    + 'changed here.</p>' + rows;
+
+  const picked = await showModal('What ' + d.name + ' covers, by day', body, [
+    { label: 'Cancel', value: null },
+    { label: 'Save', primary: true, collect: () => {
+        const out = {};
+        [1, 2, 3, 4, 5, 6, 0].forEach((wd) => {
+          const el = $('sbd' + wd);
+          if (el && el.value) out[String(wd)] = el.value;
+        });
+        return out;
+      } },
+  ]);
+  if (picked === null) return;
+  d.standingByDay = picked;
+  saveState();
+  renderAll();
+}
+
+async function editStandingPost(id, postId) {
+  const d = deputy(id);
+  if (!d) return;
+  if (d.supervisor) {
+    await alertBox('Supervisor coverage only',
+      d.name + ' cannot have a standing deputy post. Use Supervisor Coverage on the daily screen.');
+    renderAll();
+    return;
+  }
+  if (postId && !canWorkPost(d, post(postId))) {
+    await alertBox('Training required',
+      d.name + ' does not have the qualification required for ' + postName(postId) + '.');
+    renderAll();
+    return;
+  }
+  if (postId && d.trainerId) {
+    await alertBox('Trainee follows trainer',
+      d.name + ' is attached to ' + deputyName(d.trainerId) + ' and does not need a separate standing post.');
+    renderAll();
+    return;
+  }
+  const p = post(postId);
+  if (postId && p && !standingPostHasRoom(postId, d.id, d.shiftId)
+      && d.standingPostId !== postId) {
+    await alertBox('Standing post is full',
+      p.name + ' already has its minimum number of standing assignments for ' + shift(d.shiftId).name + '.');
+    renderAll();
+    return;
+  }
+  editDep(id, 'standingPostId', postId);
 }
 
 async function removeDeputy(id) {
@@ -1565,6 +3114,17 @@ async function removeDeputy(id) {
   state.leave = state.leave.filter((l) => l.deputyId !== id);
   state.otLog = state.otLog.filter((o) => o.deputyId !== id);
   Object.keys(state.days).forEach((k) => { delete state.days[k].moves[id]; });
+  state.deputies.forEach((x) => { if (x.trainerId === id) x.trainerId = ''; });
+  Object.keys(state.days).forEach((k) => {
+    const rec = state.days[k];
+    Object.keys(rec.trainerOverrides || {}).forEach((traineeId) => {
+      if (traineeId === id || rec.trainerOverrides[traineeId] === id) delete rec.trainerOverrides[traineeId];
+    });
+    Object.keys(rec.supervisorAssignments || {}).forEach((spotId) => {
+      if (rec.supervisorAssignments[spotId] === id) delete rec.supervisorAssignments[spotId];
+    });
+    pruneDay(k);
+  });
   saveState();
   renderAll();
 }
@@ -1595,22 +3155,38 @@ function renderPosts() {
   h += '<p class="hint">The minimum is how many bodies the post has to have. Anything under it '
      + 'shows as a gap on the daily screen. A one-off change for a single day is made on the '
      + 'daily screen instead and does not touch these numbers.</p>';
+  h += '<div class="banner warn"><strong>Editing ' + esc(shift(current.shiftId).name)
+     + ' minimums and print order only.</strong> Select another company with the shift buttons to edit its requirements.</div>';
   h += '<div class="row noprint" style="margin-bottom:10px">'
      + '<button class="btn primary" type="button" onclick="addPost()">Add a post</button></div>';
   h += '<div class="tablewrap"><table id="postsTable"><thead><tr><th>Post</th><th>Area</th>'
-     + state.shifts.map((s) => '<th>' + esc(state.shifts.length > 1 ? s.name : 'Minimum') + '</th>').join('')
-     + '<th>Needs</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!state.posts.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">No posts yet.</td></tr>';
-  state.posts.forEach((p) => {
+     + '<th>' + esc(shift(current.shiftId).name) + ' minimum</th><th>Print order</th>'
+     + '<th>Certified only</th><th>High stress</th><th class="noprint"></th></tr></thead><tbody>';
+  if (!state.posts.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">No posts yet.</td></tr>';
+  orderedPosts(current.shiftId).forEach((p) => {
     h += '<tr data-post="' + esc(p.id) + '">';
     h += '<td><input value="' + esc(p.name) + '" onchange="editPost(\'' + p.id + '\',\'name\',this.value)"></td>';
     h += '<td><input value="' + esc(p.area) + '" onchange="editPost(\'' + p.id + '\',\'area\',this.value)"></td>';
-    state.shifts.forEach((s) => {
-      h += '<td><input class="num" type="number" min="0" value="' + Number(p.min[s.id] || 0)
-         + '" onchange="editPostMin(\'' + p.id + '\',\'' + s.id + '\',this.value)"></td>';
-    });
-    h += '<td><button class="btn small" type="button" onclick="editPostCerts(\'' + p.id + '\')">'
-       + esc(p.certs.length ? p.certs.join(', ') : 'anyone') + '</button></td>';
+    h += '<td><input class="num" type="number" min="0" value="' + Number(p.min[current.shiftId] || 0)
+       + '" onchange="editPostMin(\'' + p.id + '\',\'' + current.shiftId + '\',this.value)">'
+       // The standing minimum is not what is holding this post shut, so say so here rather than
+       // let this screen go on showing a 1 for a post the daily board has closed.
+       + (closedForTodayOnly(p)
+          ? ' <span class="tag gap">closed today</span>'
+            + ' <button type="button" class="btn small noprint" onclick="reopenPost(\'' + p.id
+            + '\')">Reopen</button>'
+          : '') + '</td>';
+    h += '<td><input class="num" type="number" min="1" value="' + postOrder(p, current.shiftId)
+       + '" onchange="editPostOrder(\'' + p.id + '\',\'' + current.shiftId + '\',this.value)"></td>';
+    h += '<td><input type="checkbox"' + (requiresCertified(p) ? ' checked' : '')
+       + ' onchange="editPostCertified(\'' + p.id + '\',this.checked)"'
+       + ' style="width:auto;min-height:auto"'
+       + ((/off[- ]?site|outside/i.test(p.area || '') || /hospital\s*watch|transport|outside\s*run/i.test(p.name || ''))
+         ? ' disabled title="Required automatically by this post name or area"' : '') + '></td>';
+    h += '<td><input type="checkbox"' + (p.highStress ? ' checked' : '')
+       + ' onchange="editPostHighStress(\'' + p.id + '\',this.checked)"'
+       + ' style="width:auto;min-height:auto"'
+       + ' title="Warn when somebody has been on this post several days running"></td>';
     h += '<td class="noprint"><button class="btn small danger" type="button" onclick="removePost(\''
        + p.id + '\')">Remove</button></td></tr>';
   });
@@ -1629,7 +3205,9 @@ async function addPost() {
   if (!v || !v.name) return;
   const min = {};
   state.shifts.forEach((s) => { min[s.id] = 1; });
-  state.posts.push({ id: uid('po'), name: v.name, area: v.area, certs: [], min });
+  const order = {};
+  state.shifts.forEach((s) => { order[s.id] = state.posts.length + 1; });
+  state.posts.push({ id: uid('po'), name: v.name, area: v.area, certifiedOnly: false, certs: [], min, order });
   saveState();
   renderAll();
 }
@@ -1641,27 +3219,46 @@ function editPost(id, field, value) {
   saveState();
 }
 
-function editPostMin(id, shiftId, value) {
+async function editPostMin(id, shiftId, value) {
   const p = post(id);
   const n = Number(value);
   if (!p || !Number.isFinite(n) || n < 0) return;
+  const standing = state.deputies.filter((d) => d.active && !d.overtimeOnly && !d.trainerId
+    && d.shiftId === shiftId && d.standingPostId === id).length;
+  if (n < standing) {
+    await alertBox('Minimum is below standing staffing',
+      p.name + ' has ' + standing + ' standing assignments on ' + shift(shiftId).name
+      + '. Move someone first, then lower the minimum.');
+    renderAll();
+    return;
+  }
   p.min[shiftId] = n;
   saveState();
+  renderAll();
 }
 
-async function editPostCerts(id) {
+function editPostOrder(id, shiftId, value) {
+  const p = post(id);
+  const n = Number(value);
+  if (!p || !Number.isFinite(n) || n < 1 || !shift(shiftId)) return;
+  if (!p.order) p.order = {};
+  p.order[shiftId] = Math.floor(n);
+  saveState();
+  renderAll();
+}
+
+function editPostHighStress(id, checked) {
   const p = post(id);
   if (!p) return;
-  const body = '<p class="hint">Leave everything unticked if anybody can work ' + esc(p.name) + '.</p>'
-    + state.certs.map((c, i) => '<label style="font-weight:400"><input type="checkbox" id="pk' + i
-      + '" style="width:auto;min-height:auto;margin-right:8px"'
-      + (p.certs.includes(c) ? ' checked' : '') + '>' + esc(c) + '</label>').join('');
-  const v = await showModal('What ' + p.name + ' requires', body, [
-    { label: 'Cancel', value: null },
-    { label: 'Save', primary: true, collect: () => state.certs.filter((c, i) => $('pk' + i).checked) },
-  ]);
-  if (v === null) return;
-  p.certs = v;
+  p.highStress = checked;
+  saveState();
+  renderAll();
+}
+
+function editPostCertified(id, checked) {
+  const p = post(id);
+  if (!p) return;
+  p.certifiedOnly = checked;
   saveState();
   renderAll();
 }
@@ -1716,9 +3313,19 @@ function renderLeave() {
      + 'network. If the book is a Word document, save it as a spreadsheet first, or type the '
      + 'entries in.</p></div>';
 
-  const from = addDays(current.date, -3), to = addDays(current.date, 10);
-  h += '<div class="card"><h2>Out between ' + esc(from) + ' and ' + esc(to) + '</h2>';
-  const window_ = state.leave.filter((l) => l.end >= from && l.start <= to)
+  h += '<div class="card noprint" style="border:2px solid var(--accent)">'
+     + '<h2 style="margin-bottom:6px">Search leave by deputy</h2>'
+     + '<p class="hint" style="margin-top:0">Start typing any part of a deputy\'s name. This searches the entire imported leave book.</p>'
+     + '<label for="leaveNameSearch">Deputy name</label>'
+     + '<input id="leaveNameSearch" type="search" autocomplete="off" '
+     + 'placeholder="Type a name, such as Smith" oninput="filterLeaveBook(this.value)" '
+     + 'style="font-size:1.05rem;padding:12px">'
+     + '<div id="leaveSearchCount" class="hint" aria-live="polite" style="margin-top:8px"></div></div>';
+
+  const today = todayStr(), to = addDays(today, 10);
+  const visibleLeave = state.leave.filter((l) => l.end >= today);
+  h += '<div class="card"><h2>Out between ' + esc(today) + ' and ' + esc(to) + '</h2>';
+  const window_ = visibleLeave.filter((l) => l.start <= to)
     .sort((a, b) => (a.start === b.start
       ? deputyName(a.deputyId).localeCompare(deputyName(b.deputyId)) : (a.start < b.start ? -1 : 1)));
   h += '<div class="tablewrap"><table id="leaveWindow"><thead><tr><th>Name</th><th>Days off</th>'
@@ -1726,7 +3333,7 @@ function renderLeave() {
   if (!window_.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">Nobody.</td></tr>';
   window_.forEach((l) => {
     const d = deputy(l.deputyId);
-    h += '<tr><td>' + esc(deputyName(l.deputyId)) + '</td>'
+    h += '<tr data-deputy-name="' + esc(deputyName(l.deputyId).toLowerCase()) + '"><td>' + esc(deputyName(l.deputyId)) + '</td>'
        + '<td>' + esc(d ? groupName(d.groupId) : '') + '</td>'
        + '<td>' + esc(l.type) + '</td><td>' + esc(l.start) + '</td><td>' + esc(l.end) + '</td>'
        + '<td>' + leaveDays(l) + '</td>'
@@ -1734,12 +3341,14 @@ function renderLeave() {
   });
   h += '</tbody></table></div></div>';
 
-  h += '<div class="card"><h2>Everything in the book (' + state.leave.length + ')</h2>';
+  h += '<div class="card"><h2>Current and upcoming leave (' + visibleLeave.length + ')</h2>';
   h += '<div class="tablewrap"><table id="leaveTable"><thead><tr><th>Name</th><th>Type</th><th>From</th>'
      + '<th>To</th><th>Days</th><th>Where it came from</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!state.leave.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">Empty.</td></tr>';
-  state.leave.slice().sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 300).forEach((l) => {
-    h += '<tr data-leave="' + esc(l.id) + '"><td>' + esc(deputyName(l.deputyId)) + '</td>'
+  if (!visibleLeave.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">No current or upcoming leave.</td></tr>';
+  visibleLeave.slice().sort((a, b) => (a.start > b.start ? 1 : -1)).forEach((l) => {
+    const leaveDeputyName = deputyName(l.deputyId);
+    h += '<tr data-leave="' + esc(l.id) + '" data-deputy-name="'
+       + esc(leaveDeputyName.toLowerCase()) + '"><td>' + esc(leaveDeputyName) + '</td>'
        + '<td>' + esc(l.type) + '</td><td>' + esc(l.start) + '</td><td>' + esc(l.end) + '</td>'
        + '<td>' + leaveDays(l) + '</td><td class="certs">' + esc(l.source) + '</td>'
        + '<td class="noprint"><button class="btn small danger" type="button" onclick="removeLeave(\''
@@ -1750,6 +3359,23 @@ function renderLeave() {
   $('pane-leave').innerHTML = h;
   const f = $('leaveFile');
   if (f) f.addEventListener('change', onLeaveFile);
+}
+
+function filterLeaveBook(value) {
+  const query = String(value || '').trim().toLowerCase();
+  const rows = Array.from(document.querySelectorAll('#leaveTable tbody tr[data-deputy-name]'));
+  const windowRows = Array.from(document.querySelectorAll('#leaveWindow tbody tr[data-deputy-name]'));
+  let shown = 0;
+  rows.forEach((row) => {
+    const matches = !query || row.dataset.deputyName.includes(query);
+    row.hidden = !matches;
+    if (matches) shown += 1;
+  });
+  windowRows.forEach((row) => {
+    row.hidden = !!query && !row.dataset.deputyName.includes(query);
+  });
+  const count = $('leaveSearchCount');
+  if (count) count.textContent = query ? shown + ' matching leave ' + (shown === 1 ? 'entry' : 'entries') : '';
 }
 
 async function addLeave() {
@@ -1915,8 +3541,11 @@ async function readXlsx(buffer) {
         cells[idx] = v;
       });
       for (let k = 0; k < cells.length; k++) if (cells[k] === undefined) cells[k] = '';
-      rows.push(cells);
+      // Preserve Excel's actual row number. Calendar sheets often contain formatted blank
+      // rows, and collapsing one would attach a person's leave to the wrong calendar day.
+      rows[Math.max(0, Number(r.getAttribute('r') || rows.length + 1) - 1)] = cells;
     });
+    for (let n = 0; n < rows.length; n++) if (!rows[n]) rows[n] = [];
     return { name: names[i] || ('Sheet ' + (i + 1)), rows };
   });
 }
@@ -1967,6 +3596,17 @@ async function onLeaveFile(ev) {
     return;
   }
 
+  // The JAK book is a calendar: twelve month tabs, seven five-column day blocks per week.
+  // Detect that layout before offering the ordinary flat-table column mapper.
+  const jakRows = readJakLeaveBook(sheets);
+  if (jakRows) {
+    const result = importJakLeaveRows(jakRows, file.name);
+    saveState();
+    renderAll();
+    await leaveImportReport(result, 'JAK leave book imported');
+    return;
+  }
+
   const sheet = sheets.find((s) => s.rows.length > 1) || sheets[0];
   if (!sheet || sheet.rows.length < 2) {
     await alertBox('Nothing in that file', 'The first sheet has no rows under its headings.');
@@ -2003,23 +3643,277 @@ async function onLeaveFile(ev) {
   saveState();
   renderAll();
 
+  await leaveImportReport(result, 'Leave book imported');
+}
+
+async function leaveImportReport(result, title) {
   let msg = '<p><strong>' + result.added + '</strong> ' + (result.added === 1 ? 'entry' : 'entries') + ' added.</p>';
-  if (result.duplicates) msg += '<p>' + result.duplicates + ' already in the book, left alone.</p>';
-  if (result.unmatched.length) {
-    msg += '<p class="hint">No match on the roster for these names, so they were skipped. Check the '
-      + 'spelling against the Roster:</p><ul>'
-      + result.unmatched.slice(0, 25).map((n) => '<li>' + esc(n) + '</li>').join('')
-      + (result.unmatched.length > 25 ? '<li>… and ' + (result.unmatched.length - 25) + ' more</li>' : '')
-      + '</ul>';
+  if (result.selectedDateMatches) {
+    const dateLabel = prettyDate(current.date);
+    if (result.selectedDateMatches.length) {
+      msg += '<div class="banner good"><strong>Removed from the ' + esc(dateLabel)
+        + ' lineup:</strong><br>' + result.selectedDateMatches.map((x) => esc(x.name)
+          + ' (' + esc(x.type) + ')').join('<br>') + '</div>';
+    } else {
+      msg += '<div class="banner warn"><strong>No imported absences matched the roster for '
+        + esc(dateLabel) + '.</strong></div>';
+    }
+    if (result.selectedDateUnmatched && result.selectedDateUnmatched.length) {
+      msg += '<p><strong>Names in the workbook for that date that could not be matched:</strong> '
+        + result.selectedDateUnmatched.map(esc).join(', ') + '.</p>';
+    }
   }
+  if (result.markOffAudit && result.markOffAudit.length) {
+    msg += '<p><strong>Mark-off check by date:</strong></p><ul>'
+      + result.markOffAudit.map((x) => '<li>' + esc(prettyDate(x.date)) + ': read ' + x.read
+        + ', matched ' + x.matched
+        + (x.unmatched.length ? ' — needs name match: ' + esc(x.unmatched.join(', ')) : '')
+        + '</li>').join('') + '</ul>';
+  }
+  if (result.duplicates) msg += '<p>' + result.duplicates + ' already in the book, left alone.</p>';
+  if (result.partial) {
+    msg += '<p>' + result.partial + ' of them are part of a day (a code ending in something other '
+      + 'than 8). Those deputies are still counted at work, with the hours shown against their '
+      + 'name &mdash; a four-hour comp day does not leave the post empty.</p>';
+  }
+
+  // Three different failures needing three different fixes.
+  const listOut = (map, heading, render) => {
+    if (!map || !map.size) return '';
+    const rows = Array.from(map.entries()).sort((a, b) => b[1].count - a[1].count);
+    const total = rows.reduce((n, r) => n + r[1].count, 0);
+    return '<p class="hint" style="margin-top:1em"><strong>'
+        + heading.replace('%n', rows.length).replace('%e', total) + '</strong></p><ul>'
+      + rows.slice(0, 15).map(([n, v]) => '<li>' + render(n, v) + '</li>').join('')
+      + (rows.length > 15 ? '<li>… and ' + (rows.length - 15) + ' more</li>' : '') + '</ul>';
+  };
+  msg += listOut(result.typos, 'Spelled differently here than on the realignment sheet '
+    + '(%n names, %e entries) — worth checking which document is right:',
+    (n, v) => esc(n) + ' <span class="certs">— did you mean <strong>' + esc(v.extra)
+      + '</strong>? (' + v.count + ')</span>');
+  msg += listOut(result.ambiguous, 'Surname shared by more than one deputy, with no initial '
+    + 'given (%n names, %e entries) — a person has to say which:',
+    (n, v) => esc(n) + ' <span class="certs">— ' + esc(v.extra) + ' (' + v.count + ')</span>');
+  msg += listOut(result.unknown, 'Not on this roster at all (%n names, %e entries) — normally '
+    + 'another shift, since the leave book covers the whole facility:',
+    (n, v) => esc(n) + ' <span class="certs">(' + v.count + ')</span>');
   if (result.badDates) msg += '<p>' + result.badDates + ' rows had a date that could not be read.</p>';
-  await showModal('Leave book imported', msg, [{ label: 'OK', primary: true, value: true }]);
+  await showModal(title, msg, [{ label: 'OK', primary: true, value: true }]);
+}
+
+const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
+  JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+
+/* The sections under each week band. "SUPERVISORS ON-DUTY" is written in the same columns as
+   everything else but is a note of who is supervising, not people who are off. Mark-offs ARE
+   absences: that is somebody ringing in sick, and leaving the section out shows a deputy as
+   present who is at home. */
+// Excel copies of the book have used MARK-OFF, MARKOFF, MARK-OFF'S and MARK-OFFS,
+// with both straight and curly apostrophes. Normalize that punctuation before deciding
+// what kind of section this is so a harmless heading change cannot make absences disappear.
+function leaveSectionKind(raw) {
+  const heading = String(raw || '').trim().toUpperCase()
+    .replace(/[\u2018\u2019`]/g, "'")
+    .replace(/\s+/g, ' ');
+  if (/^DISCRETIONARY\b/.test(heading)) return 'leave';
+  if (/^REQUESTED\s+LEAVE\b/.test(heading)) return 'leave';
+  if (/^SUPERVISOR\s+LEAVE\b/.test(heading)) return 'leave';
+  if (/^SUPERVISORS?\s+ON\b/.test(heading)) return 'on-duty';
+  if (/^MARK\s*-?\s*OFF(?:'?S)?\b/.test(heading)) return 'mark-off';
+  return '';
+}
+const LEAVE_SECTION_HEAD = { test: (value) => ['leave', 'mark-off'].includes(leaveSectionKind(value)) };
+const ANY_SECTION_HEAD = { test: (value) => Boolean(leaveSectionKind(value)) };
+const NOT_A_NAME = /^(NO MORE LEAVE|COMP OR PERSONAL|MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY|NONE\b|N\/A$|X$)/i;
+
+// The hours are the tail of the code: CU8, CU4, SK1.5, VA.5. No number means a whole shift. The
+// code itself is kept exactly as written -- "CU8" is what the supervisor reads and knows.
+function decodeLeaveCode(raw, detail) {
+  const code = String(raw || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const note = String(detail || '').trim();
+  if (!code && /JURY\s+DUTY/i.test(note)) return { code: 'Jury Duty', hours: FULL_SHIFT_HOURS };
+  if (!code) return { code: 'Leave', hours: FULL_SHIFT_HOURS };
+  const m = /^([A-Z][A-Z\-\/]*?)\s*(\d+(?:\.\d+)?|\.\d+)$/.exec(code);
+  const hours = m ? Number(m[2]) : FULL_SHIFT_HOURS;
+  if (/^FM/.test(code)) return { code: 'FMLA (' + code + ')', hours };
+  if (/^BR/.test(code)) return { code: 'Bereavement (' + code + ')', hours };
+  if (/^SK/.test(code)) return { code: 'Sick (' + code + ')', hours };
+  return { code, hours };
+}
+
+function shiftMonth(my, by) {
+  let m = my.month + by, y = my.year;
+  while (m > 12) { m -= 12; y++; }
+  while (m < 1) { m += 12; y--; }
+  return { month: m, year: y };
+}
+
+function readJakLeaveBook(sheets) {
+  const monthSheets = sheets.filter((s) => /^([A-Z]{3})[- ](\d{4})$/i.test(s.name));
+  if (!monthSheets.length || !monthSheets.some((s) => s.rows.some((r) =>
+    r.some((v) => /DISCRETIONARY/i.test(String(v || '')))))) return null;
+
+  const found = [];
+  monthSheets.forEach((sheet) => {
+    const sm = /^([A-Z]{3})[- ](\d{4})$/i.exec(sheet.name);
+    const month = MONTHS[sm[1].toUpperCase()], year = Number(sm[2]);
+    if (!month) return;
+
+    /* Which month each week band belongs to.
+       A page opens on the tail of the month before it -- the August sheet's first band starts on
+       the 27th of July -- and ends on the head of the month after. Taking the sheet's own month
+       for every band files that first week up to 31 days late, onto days that then read as fully
+       staffed, and collides the trailing week with the real start of the month. Neither shows up
+       as an error; the schedule is just quietly wrong. So the bands are walked in order with a
+       cursor that steps a month whenever the day number resets. */
+    const bandMonth = new Map();
+    let cursor = null;
+    sheet.rows.forEach((row, idx) => {
+      const cols = [0, 5, 10, 15, 20, 25, 30].filter((c) => {
+        const n = Number(row[c]);
+        return Number.isInteger(n) && n >= 1 && n <= 31 && String(row[c] || '').trim() !== '';
+      });
+      if (cols.length < 4) return;
+      if (cursor === null) {
+        const first = Number(row[cols[0]]);
+        cursor = first > 15 ? shiftMonth({ month, year }, -1) : { month, year };
+      }
+      const perCol = {};
+      let prev = 0;
+      cols.forEach((c) => {
+        const d = Number(row[c]);
+        if (d < prev) cursor = shiftMonth(cursor, 1);
+        prev = d;
+        perCol[c] = { month: cursor.month, year: cursor.year };
+      });
+      bandMonth.set(idx, perCol);
+    });
+
+    sheet.rows.forEach((row, headerRow) => {
+      for (let base = 0; base < 35; base += 5) {
+        const heading = String(row[base] || '').trim();
+        const sectionKind = leaveSectionKind(heading);
+        if (!LEAVE_SECTION_HEAD.test(heading)) continue;
+
+        let dayRow = headerRow - 1;
+        while (dayRow >= 0 && !bandMonth.has(dayRow)) dayRow--;
+        if (dayRow < 0) continue;
+
+        const day = Number((sheet.rows[dayRow] || [])[base]);
+        if (!Number.isInteger(day) || day < 1 || day > 31) continue;
+        const where = (bandMonth.get(dayRow) || {})[base];
+        if (!where) continue;
+        const date = where.year + '-' + pad2(where.month) + '-' + pad2(day);
+        if (new Date(asUTC(date)).getUTCDate() !== day) continue;
+
+        for (let rr = headerRow + 1; rr < sheet.rows.length; rr++) {
+          const cells = sheet.rows[rr] || [];
+          const name = String(cells[base] || '').trim();
+          // A blank cell is a gap in one day's column, not the end of the section: the days do
+          // not run out together. Stopping here dropped everything below the first short day.
+          if (!name) {
+            if (bandMonth.has(rr) || ANY_SECTION_HEAD.test(String(cells[0] || '').trim())) break;
+            continue;
+          }
+          if (ANY_SECTION_HEAD.test(name) || bandMonth.has(rr)) break;
+          if (NOT_A_NAME.test(name) || name.includes(' / ')) continue;
+          const rawCode = String(cells[base + 1] || '').trim();
+          // Mark-off rows are sometimes entered without a leave code. Preserve a clear absence
+          // reason instead of importing a vague generic "Leave" entry.
+          const detail = String(cells[base + 3] || '').trim();
+          const decoded = decodeLeaveCode(rawCode
+            || (sectionKind === 'mark-off' && !/JURY\s+DUTY/i.test(detail) ? 'Mark Off' : ''), detail);
+          found.push({ name, type: decoded.code, hours: decoded.hours, date, section: sectionKind });
+        }
+      }
+    });
+  });
+  return found;
+}
+
+function importJakLeaveRows(rows, sourceName) {
+  let added = 0, duplicates = 0, partial = 0;
+  const unmatched = [], unseen = new Set(), byPerson = new Map();
+  const ambiguous = new Map(), typos = new Map(), unknown = new Map();
+  const bump = (map, k, extra) => {
+    const cur = map.get(k) || { count: 0, extra };
+    cur.count++;
+    map.set(k, cur);
+  };
+  // A later import of the same workbook refreshes those records. Hand-entered leave and
+  // records from other files remain untouched.
+  state.leave = state.leave.filter((l) => l.source !== sourceName);
+  rows.forEach((r) => {
+    const res = resolveName(r.name);
+    const d = res.deputy;
+    if (!d) {
+      const k = normalizeName(r.name).toUpperCase();
+      if (res.ambiguous) bump(ambiguous, k, res.ambiguous.join(' or '));
+      else if (res.near) bump(typos, k, res.near);
+      else bump(unknown, k, null);
+      if (!unseen.has(k)) { unseen.add(k); unmatched.push(r.name); }
+      return;
+    }
+    // Hours are part of the key: a four-hour comp day next to a run of whole days is a
+    // different thing, and merging it into the run turns half a day into a full absence.
+    const k = d.id + '|' + r.type + '|' + r.hours;
+    if (!byPerson.has(k)) {
+      byPerson.set(k, { deputyId: d.id, type: r.type, hours: r.hours, dates: new Set() });
+    }
+    byPerson.get(k).dates.add(r.date);
+  });
+
+  byPerson.forEach((group) => {
+    const dates = Array.from(group.dates).sort();
+    let start = null, end = null;
+    const commit = () => {
+      if (!start) return;
+      const same = state.leave.some((l) => l.deputyId === group.deputyId && l.start === start
+        && l.end === end && l.type === group.type);
+      if (same) duplicates++;
+      else {
+        state.leave.push({ id: uid('lv'), deputyId: group.deputyId, type: group.type,
+          start, end, hours: group.hours, note: '', source: sourceName });
+        added++;
+        if (Number(group.hours) < FULL_SHIFT_HOURS) partial++;
+      }
+    };
+    dates.forEach((date) => {
+      if (start === null) start = end = date;
+      else if (date === addDays(end, 1)) end = date;
+      else { commit(); start = end = date; }
+    });
+    commit();
+  });
+  const selectedDateMatches = state.leave.filter((l) => l.source === sourceName
+    && inRange(current.date, l)).map((l) => ({
+      name: deputyName(l.deputyId), type: l.type, hours: leaveHours(l)
+    })).sort((a, b) => a.name.localeCompare(b.name));
+  const selectedDateUnmatched = rows.filter((r) => r.date === current.date
+    && !resolveName(r.name).deputy).map((r) => r.name);
+  // Show the current day and the next six days explicitly. This is deliberately based on the
+  // raw calendar rows as well as saved leave, so a name-matching failure cannot masquerade as
+  // an empty Mark-Off section.
+  const markOffAudit = [];
+  for (let i = 0; i < 7; i++) {
+    const date = addDays(current.date, i);
+    const raw = rows.filter((r) => r.section === 'mark-off' && r.date === date);
+    if (!raw.length) continue;
+    const unmatchedNames = raw.filter((r) => !resolveName(r.name).deputy).map((r) => r.name);
+    markOffAudit.push({ date, read: raw.length, matched: raw.length - unmatchedNames.length,
+      unmatched: unmatchedNames });
+  }
+  return { added, duplicates, partial, badDates: 0, unmatched, ambiguous, typos, unknown,
+    selectedDateMatches, selectedDateUnmatched, markOffAudit };
 }
 
 // "Smith, John", "John Smith" and "SMITH" all have to land on the same person, because a
 // leave book and a realignment sheet are typed by different people.
 function normalizeName(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z, -]/g, ' ').replace(/\s+/g, ' ').trim();
+  return String(s || '').toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/^\s*(lt|sgt|deputy|dep|officer)\.?\s+/i, '')
+    .replace(/[^a-z, -]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function nameKey(s) {
@@ -2029,9 +3923,60 @@ function nameKey(s) {
     return { last, first: (first || '').split(' ')[0] || '' };
   }
   const parts = t.split(' ').filter(Boolean);
-  // The realignment sheet writes "J MERIDIAN" -- initial first, surname last.
+  // A cell holding only punctuation or a bracketed note normalizes away to nothing. It is not a
+  // name, and it must not take the whole import down on its way past.
+  if (!parts.length) return { last: '', first: '' };
   if (parts.length === 1) return { last: parts[0], first: '' };
-  return { last: parts[parts.length - 1], first: parts[0] };
+  // The realignment sheet writes "J MERIDIAN", initial first. The leave book also writes
+  // "MERIDIAN J", surname first. A lone letter at either end is the initial, never the name.
+  const head = parts[0], tail = parts[parts.length - 1];
+  if (tail.length === 1 && head.length > 1) return { last: head, first: tail };
+  return { last: tail, first: head };
+}
+
+// Roster exports sometimes carry a badge number, middle initial, or company marker after the
+// deputy's name. The calendar book usually contains only a surname (or initial + surname).
+// This fallback is accepted only when it identifies exactly one roster deputy.
+function nameTokens(s) {
+  return normalizeName(s).replace(/,/g, ' ').split(/\s+/)
+    .filter((x) => /^[a-z-]{2,}$/.test(x));
+}
+
+// Transpositions count as one edit, not two. That separates a suggestion worth showing from a
+// wrong one: the real mis-spellings across these two documents are swaps or slipped letters
+// (ZALIPSKI/ZALIPKSI, OSBURN/OSBORN), while the pairs that are different people need two
+// substitutions (POLLARD/BALLARD, CONLEY/FINLEY).
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const d = [];
+  for (let i = 0; i <= a.length; i++) d[i] = [i];
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[a.length][b.length];
+}
+
+/* Resolving a name, and being honest about which way it failed. One list of "unmatched names"
+   hides the two kinds that are actually fixable. */
+function resolveName(raw) {
+  const d = matchDeputy(raw);
+  if (d) return { deputy: d };
+  const want = nameKey(raw);
+  if (!want.last) return { unknown: true, near: null };
+  const sharing = state.deputies.filter((x) => {
+    const l = nameKey(x.name).last;
+    return l === want.last || l.startsWith(want.last) || want.last.startsWith(l);
+  });
+  if (sharing.length > 1) return { ambiguous: sharing.map((x) => x.name) };
+  const close = state.deputies.filter((x) => editDistance(want.last, nameKey(x.name).last) === 1);
+  return { unknown: true, near: close.length === 1 ? close[0].name : null };
 }
 
 function matchDeputy(raw) {
@@ -2039,7 +3984,13 @@ function matchDeputy(raw) {
   if (!want.last) return null;
   const cands = state.deputies.filter((d) => nameKey(d.name).last === want.last);
   if (cands.length === 1) return cands[0];
-  if (!cands.length) return null;
+  if (!cands.length) {
+    const wantedTokens = new Set(nameTokens(raw));
+    if (!wantedTokens.size) return null;
+    const tokenHits = state.deputies.filter((d) =>
+      nameTokens(d.name).some((token) => wantedTokens.has(token)));
+    return tokenHits.length === 1 ? tokenHits[0] : null;
+  }
   // Two people share a surname: only a matching first name or initial can tell them apart.
   // Anything less is left unmatched rather than guessed -- the wrong person marked off is
   // worse than a name the supervisor has to place by hand.
@@ -2119,14 +4070,6 @@ function renderSettings() {
   h += '<div class="row noprint" style="margin-top:8px">'
      + '<button class="btn" type="button" onclick="addShift()">Add a shift</button></div></div>';
 
-  h += '<div class="card"><h2>Certifications</h2>';
-  h += '<p class="hint">One per line. A post can require any of these, and only people who hold '
-     + 'it get offered the overtime.</p>';
-  h += '<textarea id="certList" rows="7" style="width:100%;padding:8px;border:1px solid var(--line);'
-     + 'border-radius:7px">' + esc(state.certs.join('\n')) + '</textarea>';
-  h += '<div class="row end" style="margin-top:8px"><button class="btn primary" type="button" '
-     + 'onclick="saveCerts()">Save the list</button></div></div>';
-
   h += '<div class="card"><h2>Backups</h2>';
   h += '<p class="hint">The schedule lives in this browser on this computer. It does not follow you '
      + 'to another machine and it does not survive the browser data being cleared. Save a backup '
@@ -2205,7 +4148,15 @@ async function onRestoreFile(ev) {
 
   let incoming;
   try {
-    incoming = validate(JSON.parse(await file.text()));
+    const raw = JSON.parse(await file.text());
+    if (isFromNewerBuild(raw)) {
+      await alertBox('That backup is from a newer version',
+        'It was saved by ' + (raw.build || 'a later build') + ' and this is ' + BUILD + '. '
+        + 'Restoring it here would drop anything that build added. Update this copy of the app '
+        + 'first, then restore.');
+      return;
+    }
+    incoming = validate(raw);
   } catch (e) {
     await alertBox('That backup could not be read', 'It is not a backup file this app wrote.');
     return;
@@ -2239,6 +4190,7 @@ async function onRestoreFile(ev) {
 function boot() {
   loadState();
   $('buildFooter').textContent = BUILD;
+  $('buildHeader').textContent = BUILD;
   current.date = todayStr();
   current.shiftId = state.shifts[0].id;
 
@@ -2246,9 +4198,15 @@ function boot() {
     if (isDate(e.target.value)) { current.date = e.target.value; renderAll(); }
   });
   $('theShift').addEventListener('change', (e) => { current.shiftId = e.target.value; renderAll(); });
+  $('shiftButtons').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-shift-id]');
+    if (button) selectScheduleShift(button.getAttribute('data-shift-id'));
+  });
   $('btnToday').addEventListener('click', () => { current.date = todayStr(); renderAll(); });
   TABS.forEach((t) => $('tab-' + t).addEventListener('click', () => showTab(t)));
   $('modalOverlay').addEventListener('click', (e) => { if (e.target.id === 'modalOverlay') closeModal(null); });
+  // On the document, not the overlay: if focus has escaped for any reason, Escape still gets out.
+  document.addEventListener('keydown', modalKeydown, true);
 
   renderAll();
 }

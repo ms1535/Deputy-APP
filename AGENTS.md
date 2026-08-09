@@ -81,6 +81,33 @@ deputy would see. It exists because the failures it covers have already happened
 
 See `tests/README.md` for how the suite is laid out.
 
+## Committing and pushing — do it without being asked
+
+**This is standing authorisation. Michael does not want to ask for it every time, and should
+not have to.**
+
+At the start of a session, before you touch anything:
+
+```bash
+git fetch origin main
+git checkout -B <your-branch> origin/main
+```
+
+When a piece of work is finished — tests green, build marker bumped — commit it and push it to
+your own branch. Do not wait to be told. Do not leave finished work sitting in the working tree
+at the end of a turn: this repo is checked out in a container that gets reclaimed, and anything
+unpushed is simply gone.
+
+- Commit in real pieces, one concern each, with a message that says **why**, not just what.
+- Push to your own branch (`git push -u origin <your-branch>`). Never to `main`.
+- **Do not open a pull request unless you are asked to.** Pushing is reversible; a PR pings
+  people.
+- If the tests are red, do not commit your way around it. Fix it, or say plainly that it is
+  broken and what you tried.
+
+The one thing to stop and ask about is anything that destroys work that is not yours: a force
+push, a hard reset over commits somebody else made, deleting a branch.
+
 ## Build numbers
 
 The marker is `Build 2026-07-26.N`, and it appears in **three** places that must agree:

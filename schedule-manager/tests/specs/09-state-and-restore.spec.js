@@ -23,6 +23,7 @@ exports.run = async (base, t) => {
   // ---- shapes that parse but are wrong ----------------------------------------------------
   await withApp(base, {
     init: `localStorage.setItem('sm_state', JSON.stringify({
+      postCatalogVersion: 1, shiftCatalogVersion: 1,
       shifts: 'not a list', groups: null, posts: [{ id:'p1', name:'E5', min:{} }, { name:'no id' }],
       deputies: [
         { id:'d1', name:'ALPHA', standingPostId:'p1', groupId:'grp_MT' },

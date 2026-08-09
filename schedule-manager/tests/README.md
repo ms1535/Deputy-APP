@@ -6,7 +6,7 @@ node tests/run.js overtime     # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 9 specs, about half a minute.
+Exit code is non-zero if anything fails. 16 specs, about twenty-five seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -24,11 +24,18 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `02-standing-fill` | A normal day requires **zero data entry** — everybody working is already in their own post. Looking at a day records nothing against it. |
 | `03-move-is-one-day` | A move fills the post it is to and opens a gap at the post it is from, with the reason on both. Next day it is gone. One body holds one slot. |
 | `04-leave-and-conflicts` | Leave takes people out and names itself as the reason on the post. Inclusive day counting. A move on top of leave is reported, never resolved silently. |
-| `05-overtime-order` | The order — days off first, then fewest asked, then longest since asked. The used-up lock. Certifications block *with the reason shown*. Being asked moves you down next time. |
+| `05-overtime-order` | Overtime is never offered on a deputy's own days off — only the companies either side and the overtime pool. Then fewest asked, then longest since asked. The used-up lock. Certified / Master Control block *with the reason shown*. |
 | `06-realignment-paste` | The real sheet's shape: leading blank header cell, X for an open spot, two supervisors in one cell. A realignment keeps standing posts and certifications. Rubbish is refused, not half-read. |
 | `07-leave-import` | Dates in all three forms a leave book holds them. Durations counted, not trusted. The same import twice does not double the book. An ambiguous surname is reported, never guessed. |
 | `08-offline-and-boot` | No external requests in the file or from the running page. Every panel opens without throwing. The dated build marker agrees with itself. A fresh copy says what to do next. |
 | `09-state-and-restore` | A saved state that parses but makes no sense is cleaned up rather than rendered as blank rows. A restore that runs out of room is rolled back whole. |
+| `10-sheet-from-file` | The quarterly sheet loads out of the `.rtf`/`.docx` it lives in, without being pasted. The "Deputies On Duty" footer is not read as a row of deputies. A surname beginning with a rank is still a deputy. |
+| `15-cover-days-and-reopen` | A deputy can hold a post on set weekdays — the arrangement where the regular holder is off M/T and the same person covers those two every week. It repeats, a daily move still beats it, and a cover day pointing at a deleted post is dropped. A post closed by a daily zero can be put back from either screen. |
+| `14-burnout` | A run of days on a post marked high-stress is flagged on the fourth. A break resets it — days off, leave, or a day on a quieter post. A part day is not a break. A day off always breaks it — nobody may be called in on one. Nothing guesses which posts are hard. |
+| `13-mark-off-and-rollcall` | Marking somebody off writes the leave book's own code with the hours on it (SK8, FMV4), runs to the last day given, a part day leaves them on their post, and correcting one replaces it. Roll call prints by name on one page; neither printed sheet leaks into the other. |
+| `12-place-and-print` | Press a name in the tray, press the post — the picked name is a different colour, only qualified posts offer to take them, and the placement is a one-day move. The lineup prints on a single sheet with the controls dropped and who is away kept. |
+| `16-dialog-keyboard-and-ids` | A dialog can be answered without a mouse — Escape backs out, Tab stays inside it, Enter in a field saves, and focus goes back to the button they were on. An id that is not the shape this app writes is never loaded, because ids go into inline handlers. A backup from a newer build is refused rather than read and stripped. |
+| `11-leave-book-calendar` | The leave book as a wall calendar: the month rollover (an August page opens in July), the hours in the tail of the code, mark-offs being absences, and "supervisors on-duty" never being imported as leave. A part day does not empty a post. A blank cell mid-column does not truncate the section. |
 
 ## Why these
 
@@ -76,6 +83,22 @@ of the overtime list. Not about how the code is arranged; that has to stay free 
 
 2026-08-10 is a Monday, through 2026-08-16 Sunday. Most specs use 2026-08-12, a Wednesday, when
 the `T/W` and `W/R` groups are off.
+
+## Checking work that was built somewhere else
+
+```bash
+node tests/intake.js path/to/their_schedule_manager.html
+```
+
+Reports the build on each side and **what the incoming file would remove**. Work on this app
+arrives as a whole file rather than a branch, and a file built from an older base deletes
+everything that landed in between without anybody noticing. Then:
+
+```bash
+cp their_file.html ./candidate.html && APP_FILE=candidate.html node tests/run.js
+```
+
+Build `.8` failed six checks that way, including the head-of-page week being dated 31 days late.
 
 ## Real names
 

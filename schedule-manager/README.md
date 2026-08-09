@@ -27,16 +27,31 @@ everyone snaps back to their standing post unless they are moved again.
 
 ## Getting set up
 
-1. **Realignment → Paste the sheet in.** Copy the grid out of the quarterly realignment
-   document — heading row included — and paste it. Every name lands in its days-off column,
-   `X` is read as an open spot, and the sergeant row is read as supervisors.
+1. **Realignment → Load the sheet from a file.** Point it at the quarterly realignment document
+   — `.rtf` or `.docx` straight out of Word, or `.xlsx`. Every name lands in its days-off
+   column, `X` is read as an open spot, and the sergeant row is read as supervisors. (There is
+   an "Or paste it in" box if you would rather copy the grid.)
 2. **Posts.** Edit the posts and set the minimum each one has to have.
 3. **Roster.** Give each deputy their standing post. This is the step that makes the daily
    screen fill itself in, so it is worth the time.
 4. **Settings → Certifications.** List what people get signed off on, then tick them per deputy
    and per post. A post that requires one only offers overtime to people who hold it.
-5. **Leave book → Import a spreadsheet.** Reads `.xlsx` and `.csv` off the disk. It shows you
-   the columns it found and asks which is which.
+5. **Leave book → Import the leave book.** Point it at the daily leave book workbook. It reads
+   the calendar as it is kept — a sheet per month, a band per week, and the discretionary,
+   requested, supervisor and mark-off sections under each. "Supervisors on-duty" is a note of
+   who is supervising, not leave, so it is never imported.
+
+   The hours come off the end of the code: `CU8` is the whole shift, `CU4` is half of it. A
+   part day leaves the deputy at work for the rest of it and does **not** empty their post —
+   the hours are shown against their name instead.
+
+   Names that cannot be placed are reported in three groups, because each needs something
+   different done about it: **spelled differently** from the realignment sheet (with a
+   suggestion, never applied automatically), **a surname shared with no initial given** (only a
+   person can settle that), and **not on this roster at all** — usually another shift, since
+   the leave book covers the whole facility.
+
+   Somebody's own flat list of leave works too; it will ask which column is which.
 
 Then **Settings → Save a backup file** and put it on the share. The schedule lives in this
 browser on this computer; it does not follow you to another machine and it does not survive the
