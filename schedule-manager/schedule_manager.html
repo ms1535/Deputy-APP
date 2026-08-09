@@ -307,7 +307,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.21';
+const BUILD = 'Build 2026-08-08.22';
 const SUPERVISOR_SPOTS = [
   { id: 'ef', name: 'E-F' },
   { id: 'gc', name: 'G-C' },
@@ -343,6 +343,7 @@ function defaultPosts(shifts) {
   const min = (n) => Object.fromEntries(shifts.map((sh) => [sh.id, n]));
   const P = (id, name, area, minimum, certifiedOnly) => ({
     id, name, area, certifiedOnly: !!certifiedOnly, certs: [], min: min(minimum), order: {},
+    highStress: false,
   });
   const housing = [
     'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
@@ -439,6 +440,9 @@ function validate(raw) {
     id: p.id, name: p.name, area: p.area || '',
     certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       : arr(p.certs).some((c) => /hospital|transport|outside/i.test(c)),
+    // Which posts wear people down. Nothing guesses this: a post is high-stress because the
+    // office says it is, so it defaults to false and stays false until somebody ticks it.
+    highStress: !!p.highStress,
     certs: arr(p.certs), min: (p.min && typeof p.min === 'object') ? p.min : {},
     order: (p.order && typeof p.order === 'object') ? p.order : {},
   }));
@@ -749,6 +753,55 @@ function standingPostHasRoom(postId, depId, shiftId) {
    name somewhere on purpose. A move on top of leave is the one combination that is never
    guessed at: it is reported as a conflict and left on the screen until a person settles it. */
 
+/* Consecutive days on a post that wears people down.
+
+   Nothing here decides anything -- it puts a line on the screen so the supervisor notices
+   before the deputy does. The count is worked out from the schedule that is already there
+   rather than from a tally somebody has to keep, because a tally that has to be maintained by
+   hand is one that stops being true in about a fortnight.
+
+   A break is a break: a day off, leave, or a day on a quieter post all reset it. That is the
+   point of counting -- what matters is time since the last let-up, not days served. */
+const BURNOUT_AFTER_DAYS = 3;
+const BURNOUT_LOOKBACK_DAYS = 14;
+
+// What this deputy actually worked on a given day. Same precedence as buildDay, so the two can
+// never disagree about where somebody was.
+function postWorkedOn(dep, dateStr) {
+  if (!dep) return null;
+  const rec = dayRecord(dateStr, false);
+  const move = rec.moves[dep.id];
+
+  let worked = null;
+  if (move === 'OFF') worked = null;
+  else if (fullDayLeave(leaveOn(dep.id, dateStr)).length) worked = null;
+  else if (move) worked = post(move);
+  else if (isRegularDayOff(dep, dateStr)) worked = null;
+  else worked = post(dep.standingPostId);
+
+  // Overtime counts. A high-stress post is no easier for being an extra shift -- if anything
+  // that is the day that matters, and leaving it out lets the streak hide behind the OT log.
+  if (!worked) {
+    const ot = state.otLog.find((o) => o.date === dateStr && o.deputyId === dep.id
+      && o.result === 'accepted');
+    if (ot) worked = post(ot.postId);
+  }
+  return worked;
+}
+
+// How many days in a row before this one they were on a high-stress post.
+function highStressRunBefore(dep, dateStr) {
+  let count = 0;
+  let day = dateStr;
+  for (let i = 0; i < BURNOUT_LOOKBACK_DAYS; i++) {
+    day = addDays(day, -1);
+    const p = postWorkedOn(dep, day);
+    if (!p || !p.highStress) break;
+    count++;
+  }
+  return count;
+}
+
 function buildDay(dateStr, shiftId) {
   const rec = dayRecord(dateStr, false);
   const roster = state.deputies.filter((d) => d.active && !d.overtimeOnly && d.shiftId === shiftId);
@@ -866,6 +919,18 @@ function buildDay(dateStr, shiftId) {
     supervisorsWorking: people.filter((x) => x.status === 'working' && x.dep.supervisor),
     supervisorCoverage,
     conflicts,
+    // Only worked out for the handful of people standing a high-stress post today, so the
+    // fortnight of lookback costs nothing on a normal day.
+    burnout: people
+      .filter((x) => x.status === 'working' && !x.trainee && x.postId)
+      .map((x) => {
+        const p = post(x.postId);
+        if (!p || !p.highStress) return null;
+        const run = highStressRunBefore(x.dep, dateStr);
+        return run >= BURNOUT_AFTER_DAYS ? { dep: x.dep, post: p, days: run + 1 } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.days - a.days || a.dep.name.localeCompare(b.dep.name)),
   };
 }
 
@@ -1133,6 +1198,15 @@ function renderToday() {
   if (day.conflicts.length) {
     h += '<div class="banner warn"><strong>Needs a decision:</strong><ul>'
        + day.conflicts.map((c) => '<li>' + esc(c) + '</li>').join('') + '</ul></div>';
+  }
+
+  // Not a gap and not an error -- nothing is wrong with the schedule. It is a nudge to rotate
+  // somebody before the run gets any longer, which is a decision only the supervisor can make.
+  if (day.burnout.length) {
+    h += '<div class="banner warn"><strong>Worth a rotation:</strong><ul>'
+       + day.burnout.map((b) => '<li>' + esc(b.dep.name) + ' is on day ' + b.days
+           + ' in a row on ' + esc(b.post.name) + '</li>').join('')
+       + '</ul></div>';
   }
 
   /* Everybody in the building with nowhere to be. This is the working surface, not a warning:
@@ -2804,8 +2878,8 @@ function renderPosts() {
      + '<button class="btn primary" type="button" onclick="addPost()">Add a post</button></div>';
   h += '<div class="tablewrap"><table id="postsTable"><thead><tr><th>Post</th><th>Area</th>'
      + '<th>' + esc(shift(current.shiftId).name) + ' minimum</th><th>Print order</th>'
-     + '<th>Certified only</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!state.posts.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">No posts yet.</td></tr>';
+     + '<th>Certified only</th><th>High stress</th><th class="noprint"></th></tr></thead><tbody>';
+  if (!state.posts.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">No posts yet.</td></tr>';
   orderedPosts(current.shiftId).forEach((p) => {
     h += '<tr data-post="' + esc(p.id) + '">';
     h += '<td><input value="' + esc(p.name) + '" onchange="editPost(\'' + p.id + '\',\'name\',this.value)"></td>';
@@ -2819,6 +2893,10 @@ function renderPosts() {
        + ' style="width:auto;min-height:auto"'
        + ((/off[- ]?site|outside/i.test(p.area || '') || /hospital\s*watch|transport|outside\s*run/i.test(p.name || ''))
          ? ' disabled title="Required automatically by this post name or area"' : '') + '></td>';
+    h += '<td><input type="checkbox"' + (p.highStress ? ' checked' : '')
+       + ' onchange="editPostHighStress(\'' + p.id + '\',this.checked)"'
+       + ' style="width:auto;min-height:auto"'
+       + ' title="Warn when somebody has been on this post several days running"></td>';
     h += '<td class="noprint"><button class="btn small danger" type="button" onclick="removePost(\''
        + p.id + '\')">Remove</button></td></tr>';
   });
@@ -2875,6 +2953,14 @@ function editPostOrder(id, shiftId, value) {
   if (!p || !Number.isFinite(n) || n < 1 || !shift(shiftId)) return;
   if (!p.order) p.order = {};
   p.order[shiftId] = Math.floor(n);
+  saveState();
+  renderAll();
+}
+
+function editPostHighStress(id, checked) {
+  const p = post(id);
+  if (!p) return;
+  p.highStress = checked;
   saveState();
   renderAll();
 }
