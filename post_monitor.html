@@ -1130,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.171 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.172 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1391,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.171</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.172</div>
 
 </div>
 
@@ -4496,6 +4496,20 @@
   function loadDiets() {
     const saved = storageGet('jail_diets');
     if (saved) { try { diets = JSON.parse(saved) || []; } catch (e) { diets = []; } }
+    // Anything stored by a build that did not know about the snack rule is cleaned on the way
+    // in. The filter used to run only at the door, so a list imported before the rule existed
+    // kept its snacks -- and then the next build put them on the roster, which is exactly what
+    // happened. A rule about what the list holds has to be a property of the list, not a step
+    // that ran once.
+    const kept = diets.filter(dietWorthTracking);
+    if (kept.length !== diets.length) {
+      const dropped = diets.length - kept.length;
+      diets = kept;
+      saveDiets();
+      log.push({ type: 'event', time: new Date(),
+        text: `DIET LIST TIDIED: ${dropped} bedtime snack${dropped === 1 ? '' : 's'} dropped from `
+            + `a list imported before they were left out` });
+    }
   }
   function saveDiets() { storageSet('jail_diets', JSON.stringify(diets)); }
 
@@ -4563,7 +4577,11 @@
   // and a man can be on two diets at once -- Bland and Lactose Intolerance is a real pairing in
   // the county's own file.
   function dietsFor(so) {
-    return diets.filter(d => String(d.so) === String(so) && (d.status || 'on') !== 'off');
+    // dietWorthTracking again, deliberately. Whatever route a row took to get into the list, it
+    // is not going onto a man's row if it is a bedtime snack -- one filter at the entrance is
+    // one filter that can be walked around.
+    return diets.filter(d => String(d.so) === String(so)
+      && (d.status || 'on') !== 'off' && dietWorthTracking(d));
   }
   function dietSummaryFor(so) {
     const mine = dietsFor(so);

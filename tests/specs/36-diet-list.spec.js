@@ -445,6 +445,58 @@ exports.run = async (base, t) => {
       'the row a deputy is looking at says it has not been settled yet', out);
   });
 
+  // ---- The rule has to belong to the list, not to the door -----------------------------------
+  // Reported from the post: "it still copied this over -- DIET: HS Snacks (Exp: 2/23/2027)".
+  //
+  // The snack filter ran only inside the importer. A list brought in by a build that predated
+  // the rule kept its snacks in storage, and the build that started writing diets onto roster
+  // rows read that stored list and put them on. One filter at the entrance is one filter that
+  // can be walked around -- by an older file, a restored backup, a handoff from another shift.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const out = await page.evaluate(() => {
+        // Exactly what an older build left behind, including the row from the real report.
+        localStorage.setItem('jail_diets', JSON.stringify([
+          { so: '0148223', name: 'WOODS, BRANDON', cell: '2D', unit: 'E5',
+            diet: 'HS Snacks', note: '', exp: '2/23/2027' },
+          { so: '0437772', name: 'KOUEKASSAZO, YAN', cell: '5A', unit: 'E5',
+            diet: 'Bland', note: 'prepackaged meals', exp: '11/3/2026' },
+        ]));
+        loadDiets();
+        return { kept: diets.map(d => d.diet),
+                 stored: JSON.parse(localStorage.getItem('jail_diets')).map(d => d.diet),
+                 events: log.filter(e => e.type === 'event').map(e => e.text) };
+      });
+      t.soft(out.kept.indexOf('HS Snacks') === -1,
+        'a snack already in storage is dropped when the list is loaded', JSON.stringify(out.kept));
+      t.soft(out.kept.indexOf('Bland') !== -1, 'and the real diet is kept', JSON.stringify(out.kept));
+      t.soft(out.stored.indexOf('HS Snacks') === -1,
+        'and written back cleaned, so it is a one-time tidy rather than a filter on every read',
+        JSON.stringify(out.stored));
+      t.soft(/DIET LIST TIDIED: 1 bedtime snack/.test(out.events.join('|')),
+        'with a line saying it happened -- a list that quietly shrinks is a list nobody trusts',
+        out.events.slice(-1)[0]);
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // And it never reaches a man's row, whatever route it took into the list.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await page.evaluate(() => {
+      currentRoster = [{ id: '0148223', cell: '2D', name: 'WOODS, BRANDON', tags: [], dietType: '', dietExp: '' }];
+      // Put it straight into the live list, past the importer and past the loader -- a restored
+      // backup or a handoff from a shift on an older build does exactly this.
+      diets = [{ so: '0148223', name: 'WOODS, BRANDON', cell: '2D', unit: 'E5',
+                 diet: 'HS Snacks', note: '', exp: '2/23/2027' }];
+      applyDietsToRoster();
+      return currentRoster[0];
+    });
+    t.soft(!out.dietType,
+      'a snack that got past the door still does not reach the roster row', out.dietType);
+    t.soft((out.tags || []).indexOf('DIET') === -1, 'and does not tag him as being on a diet',
+      JSON.stringify(out.tags));
+  });
+
   // ---- The booking number decides it -------------------------------------------------------------
   // "Booking #20260803009 -- so it maps out that on 2026, of the month 08, on the day of 03, he
   //  was the 09th person that day to be booked."
