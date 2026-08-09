@@ -1024,6 +1024,20 @@
   </div>
 
   <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('dietContent', 'dietArrow')">
+      <span>🍽️ Special Diets <span id="dietCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE LOADED ]</span></span>
+      <span id="dietArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="dietContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;" id="dietStamp">No diet list loaded.</div>
+      <div class="list-container" id="dietList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="importDietList()">📄 Import the Jail Diet List (PDF)</button>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printDietList()">🖨️ Print This Unit's Diet Sheet</button>
+      <button class="util-link clear-btn" style="margin-top:8px; display:block;" onclick="clearDietList()">Clear the diet list</button>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('archibusContent', 'archibusArrow')">
       <span>🔧 Maintenance / Archibus <span id="archibusCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE OPEN ]</span></span>
       <span id="archibusArrow">▶</span>
@@ -1116,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.166 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.173 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1377,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.166</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.173</div>
 
 </div>
 
@@ -1843,7 +1857,22 @@
     } catch(e) { console.error("Audio Initialization Blocked", e); }
   }
 
-  document.body.addEventListener('click', initAudio, { once: true });
+  document.body.addEventListener('click', () => {
+    initAudio();
+    askNotifyPermission();
+    // Unlock the fallback on the same gesture: a muted play-then-pause is what an <audio>
+    // element needs before it is allowed to make a noise on its own later.
+    const el = ensureFallbackAudio();
+    if (!el) return;
+    const was = el.volume;
+    try {
+      el.volume = 0;
+      const p = el.play();
+      const done = () => { el.pause(); el.currentTime = 0; el.volume = was; };
+      if (p && p.then) p.then(done).catch(() => { el.volume = was; });
+      else done();
+    } catch (e) { el.volume = was; }
+  }, { once: true });
 
   let alarmVolume = 1.0;
   const alarmVolumeInput = document.getElementById('alarmVolumeInput');
@@ -1861,11 +1890,200 @@
     storageSet('jail_alarm_volume', alarmVolumeInput.value);
   });
 
+  // A round alert that does not sound is the one failure this whole app exists to prevent, and
+  // it had a silent off-switch in it. A browser suspends an AudioContext when its window goes to
+  // the background -- and this returned on a suspended context without ever resuming it, because
+  // initAudio() only ran when audioCtx was null and was bound {once:true} on the first click. So
+  // the first time the deputy put another window on top, the alarm went quiet for the rest of
+  // the shift and nothing on screen said so.
+  //
+  // Now a suspended context is resumed and the tone follows it, rather than being dropped.
   function playTone(type) {
     if (!audioCtx) initAudio();
-    if (!audioCtx || audioCtx.state !== 'running') return;
+    if (!audioCtx) return;
     if (alarmVolume <= 0) return;
+    if (audioCtx.state === 'suspended') {
+      // resume() is a promise; the tone goes out when it lands. If the browser refuses -- which
+      // it can, without a recent gesture -- the visual alarm is still running, and the health
+      // line says the sound is off.
+      audioCtx.resume().then(() => emitTone(type)).catch(() => {});
+      return;
+    }
+    if (audioCtx.state !== 'running') return;
+    emitTone(type);
+  }
 
+  // A second clock, in a worker, whose only job is to notice that the first one has stopped.
+  //
+  // A browser throttles timers in a background window -- down to about once a minute once it has
+  // been there a while. A worker's timer is not throttled the same way, and the message it posts
+  // is delivered to the page as an event rather than as a timer, so it arrives when a setInterval
+  // would not. This does not replace the ticker: it watches it, and drives a tick by hand if one
+  // is overdue. If the worker cannot be created at all the app is exactly where it was.
+  //
+  // It has to be an inline worker built from a Blob. A plain new Worker('worker.js') cannot load
+  // a sibling file from a file:// page -- and this app is opened by double-clicking it off a
+  // share, so there is no server to serve one. Verified on the browser this actually runs in
+  // before being written: a Blob worker starts and posts from file://.
+  let tickWatchdog = null;
+  let lastTickMs = 0;
+  function startTickWatchdog() {
+    if (tickWatchdog) return;
+    try {
+      const src = 'setInterval(function(){ self.postMessage(1); }, 1000);';
+      const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      tickWatchdog = new Worker(url);
+      URL.revokeObjectURL(url);
+      tickWatchdog.onmessage = () => {
+        // Only when the page's own clock has actually missed a beat, and only while there is a
+        // clock to miss it. Without the tickHandle check an app sitting at "pending shift start"
+        // -- where lastTickMs is still 0 -- would look like a ticker that stopped years ago and
+        // get driven once a second for nothing.
+        if (!tickHandle) return;
+        // Five seconds, not two. Throttling drops the ticker to roughly once a minute, so five
+        // is still far inside what it is meant to catch -- and a tighter figure fires on an
+        // ordinary pause, which showed up as an intermittent failure across the suite before
+        // this was widened. A watchdog that goes off when nothing is wrong is a watchdog whose
+        // effects get mistaken for bugs elsewhere.
+        if (Date.now() - lastTickMs > 5000) { try { tick(); } catch (e) { /* keep watching */ } }
+      };
+    } catch (e) {
+      // Nothing to do about it, and nothing lost: this is a second clock, not the only one.
+      tickWatchdog = null;
+    }
+  }
+
+  // When the alarm is allowed to sound, and for how long.
+  //
+  // It used to be `remainingSeconds % 5 === 0 && remainingSeconds >= -30`, which had two faults
+  // and both of them are the same fault: it was written as though somebody were watching.
+  //
+  // The cutoff meant the audible alarm STOPPED thirty seconds after the round fell due. An
+  // alarm exists to fetch a deputy who is not at the desk; giving up after half a minute is
+  // giving up exactly when it is needed. It now sounds until somebody gets up, which is what
+  // ends it -- pressing the button is the acknowledgement.
+  //
+  // And the modulo only fired on exact seconds. A tick skipped for any reason -- a slow render,
+  // a background window, the machine busy -- takes that second with it and there is no tone for
+  // another five, or with drift, none at all. Timed from the last one that actually sounded
+  // instead, so a missed tick delays a beep rather than cancelling it.
+  const OVERDUE_TONE_MS = 5000;
+  const WARNING_TONE_MS = 60000;
+  let lastToneMs = 0, lastToneKind = '';
+  function maybeAlarm(kind, remainingSeconds) {
+    const now = Date.now();
+    const gap = kind === 'overdue' ? OVERDUE_TONE_MS : WARNING_TONE_MS;
+    // Crossing from warning into overdue sounds at once rather than waiting out the gap.
+    if (kind !== lastToneKind) { lastToneKind = kind; lastToneMs = 0; }
+    if (now - lastToneMs < gap) return;
+    lastToneMs = now;
+    playTone(kind);
+  }
+  function resetAlarmCadence() {
+    lastToneMs = 0; lastToneKind = '';
+    if (overdueNote) { try { overdueNote.close(); } catch (e) {} overdueNote = null; }
+    notedOverdueAt = 0;
+  }
+
+  // The one channel that leaves the browser. A Windows notification is drawn by the OS, so it
+  // arrives on top of whatever the deputy is actually looking at -- which is the whole problem
+  // being solved here. No network involved: the page hands a string to the OS.
+  //
+  // Asked for on the same first click that unlocks the sound, never on load: a permission box
+  // that appears before anybody has touched anything gets dismissed on reflex, and it is then
+  // denied for good.
+  let overdueNote = null, notedOverdueAt = 0;
+  const NOTE_REPEAT_MS = 5 * 60000;
+  function askNotifyPermission() {
+    try {
+      if (typeof Notification === 'undefined') return;
+      if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    } catch (e) { /* not available; the other channels stand */ }
+  }
+  function notifyOverdue(mins) {
+    try {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const now = Date.now();
+      // One when it falls due, then every five minutes it stays that way. A notification per
+      // five-second beep would bury the desktop and teach the deputy to turn them off.
+      if (now - notedOverdueAt < NOTE_REPEAT_MS) return;
+      notedOverdueAt = now;
+      if (overdueNote) { try { overdueNote.close(); } catch (e) {} }
+      const unit = (postInput.value || '').trim();
+      overdueNote = new Notification((unit ? unit + ' — ' : '') + 'Round overdue', {
+        body: mins >= 1 ? `The security check has been due ${mins} minute${mins === 1 ? '' : 's'}.`
+                        : 'The security check is due now.',
+        tag: 'post-monitor-overdue',       // replaces its predecessor rather than stacking
+        requireInteraction: true,
+      });
+      overdueNote.onclick = () => { try { window.focus(); overdueNote.close(); } catch (e) {} };
+    } catch (e) { /* never let a notification stop a shift */ }
+  }
+
+  // Kept out of tick's hot path: writing document.title every second is a repaint of the
+  // taskbar, so it only moves when the state does.
+  const BASE_TITLE = document.title;
+  let lastTitleState = null;
+  function setTitleState(s) {
+    if (s === lastTitleState) return;
+    lastTitleState = s;
+    document.title = s === 'OVERDUE' ? '\u25cf ROUND OVERDUE \u2014 ' + BASE_TITLE
+                   : s === 'due soon' ? '\u25cb Round due \u2014 ' + BASE_TITLE
+                   : BASE_TITLE;
+  }
+
+  // A second way to make a noise, because the first one has a history of going quiet.
+  //
+  // WebAudio is the better instrument -- it shapes the tone -- but its context is a thing the
+  // browser is entitled to suspend, and a round alert that depends on one mechanism is a round
+  // alert with a single point of failure. An <audio> element unlocked by the same first click
+  // is a different path to the speaker: no context to suspend, and it keeps playing with the
+  // window in the background. The WAV is generated here rather than pasted in as a base64 blob,
+  // which keeps it to a few lines and out of the file's size.
+  function makeBeepWav(freq, ms, vol) {
+    const rate = 8000, n = Math.floor(rate * ms / 1000);
+    const buf = new ArrayBuffer(44 + n * 2), view = new DataView(buf);
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    str(36, 'data'); view.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      // Faded at both ends: a square wave cut off dead sounds like a fault in the speaker.
+      const fade = Math.min(1, i / 80, (n - i) / 80);
+      const sq = Math.sin(2 * Math.PI * freq * i / rate) >= 0 ? 1 : -1;
+      view.setInt16(44 + i * 2, sq * fade * vol * 32767 * 0.6, true);
+    }
+    let bin = '';
+    new Uint8Array(buf).forEach(b => { bin += String.fromCharCode(b); });
+    return 'data:audio/wav;base64,' + btoa(bin);
+  }
+
+  let fallbackAudio = null;
+  function ensureFallbackAudio() {
+    if (fallbackAudio) return fallbackAudio;
+    try {
+      fallbackAudio = new Audio(makeBeepWav(920, 450, 1));
+      fallbackAudio.preload = 'auto';
+    } catch (e) { fallbackAudio = null; }
+    return fallbackAudio;
+  }
+  function playFallbackTone() {
+    const el = ensureFallbackAudio();
+    if (!el || alarmVolume <= 0) return;
+    try {
+      el.volume = Math.max(0, Math.min(1, alarmVolume));
+      el.currentTime = 0;
+      const p = el.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* nothing else to try */ }
+  }
+
+  function emitTone(type) {
+    if (alarmVolume <= 0) return;
+    // The context can go from running to suspended between the check and here.
+    if (!audioCtx || audioCtx.state !== 'running') { playFallbackTone(); return; }
     try {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -1891,7 +2109,10 @@
         osc.start(now);
         osc.stop(now + 0.5);
       }
-    } catch(e) { console.error("Audio API Execution Error", e); }
+    } catch(e) {
+      console.error("Audio API Execution Error", e);
+      playFallbackTone();
+    }
   }
 
   // ==========================================
@@ -3159,7 +3380,13 @@
       const w = await fh.createWritable();
       await w.write(JSON.stringify({ holder: myInstance(), load: myLoad(), claim,
         name: officerInput.value || 'Unknown',
-        browser: browserLabel(), post: postInput.value || '', at: Date.now() }));
+        browser: browserLabel(), post: postInput.value || '', at: Date.now(),
+        // So the next computer knows whether this is a shift change or a grab. A unit with two
+        // machines -- an East and a West side, both on the same folder -- hands over across
+        // them every shift, and "their shift ended two hours ago" is the difference between a
+        // routine take-over and interrupting somebody mid-round.
+        shiftEnd: (shiftEndInput.value || ''),
+        onRound: !!isOnRound }));
       await w.close();
       return claim;
     } catch (e) { return null; }
@@ -3266,12 +3493,38 @@
     else { postRole = 'viewer'; heldBy = lease; leaseUnwritable = false; updatePostLockUI(); }
   }
 
+  // Is the app holding the post one whose shift is already over? On a unit with two computers
+  // that is the ordinary case at every shift change, and it should not read like an intrusion.
+  function holderShiftOver() {
+    if (!heldBy || !heldBy.shiftEnd || !/^\d{1,2}:\d{2}$/.test(heldBy.shiftEnd)) return null;
+    const [hh, mm] = heldBy.shiftEnd.split(':').map(Number);
+    const end = new Date();
+    end.setHours(hh, mm, 0, 0);
+    // Read on the day of their last heartbeat, which for a live lease is today. A shift end that
+    // has not arrived yet is a shift still running -- an earlier cut of this rolled such a time
+    // back a day to force it into the past, and so called every mid-shift take-over routine.
+    const theirNow = new Date(heldBy.at || Date.now());
+    const ended = new Date(theirNow);
+    ended.setHours(hh, mm, 0, 0);
+    return { at: heldBy.shiftEnd, over: Date.now() >= ended.getTime(), endedMs: ended.getTime() };
+  }
+
   window.takeOverPost = async function() {
     const who = heldBy ? `${heldBy.name && heldBy.name !== 'Unknown' ? heldBy.name : 'the other deputy'} (${heldBy.browser || '?'})` : 'the current holder';
+    const shift = holderShiftOver();
+    // Three different situations wearing the same button, and they should not read alike.
+    const context = heldBy && heldBy.onRound
+      ? `\n\n\u26a0 Their app says they are out on a round right now. If that is true, wait for `
+        + `them to get back -- taking it mid-round leaves the round on their machine.`
+      : shift && shift.over
+      ? `\n\nTheir shift ended at ${shift.at}, so this is the ordinary handover.`
+      : shift && !shift.over
+      ? `\n\n\u26a0 Their shift does not end until ${shift.at}. Check they have really finished.`
+      : '';
     if (!await appConfirm(
       `Take over ${heldBy && heldBy.post ? heldBy.post : 'this post'} from ${who}?\n\n` +
-      `Their app drops to view only, and this one loads whatever they last saved. ` +
-      `Only do this if they've finished with it.`, 'Take Over', true,
+      `Their app drops to view only, and this one loads whatever they last saved.` + context,
+      'Take Over', true,
       'Take over the post', 'Leave it with them')) return;
     if (!await claimPost()) {
       // Loading their shift on top of ours after failing to take the post would be the worst
@@ -3647,6 +3900,7 @@
       if (contentId === 'cellTrackerContent') renderOfflineCells();
       if (contentId === 'viapathContent') renderViapath();
       if (contentId === 'archibusContent') renderArchibus();
+      if (contentId === 'dietContent') renderDiets();
       if (contentId === 'supplyContent') renderSupply();
       if (contentId === 'violationContent') renderViolationPanel();
     }
@@ -4259,6 +4513,494 @@
     }).join('');
     setListHTML(list, html);
   }
+
+  // ==========================================
+  // 5b. SPECIAL DIETS
+  // ==========================================
+  // The jail-wide diet list is a four-page PDF covering every unit in the facility, and the
+  // deputy passing trays on one unit needs the eight lines that are theirs. Reading it off the
+  // paper copy at the slot is how somebody on a peanut allergy gets the wrong tray.
+  //
+  // Each row carries a cell code -- JK-1-2-E5-05-A -- which is facility, floor, UNIT, cell, bed.
+  // So the whole list can be imported and everything that is not this unit dropped on the way in.
+  let diets = [];
+
+  function loadDiets() {
+    const saved = storageGet('jail_diets');
+    if (saved) { try { diets = JSON.parse(saved) || []; } catch (e) { diets = []; } }
+    // Anything stored by a build that did not know about the snack rule is cleaned on the way
+    // in. The filter used to run only at the door, so a list imported before the rule existed
+    // kept its snacks -- and then the next build put them on the roster, which is exactly what
+    // happened. A rule about what the list holds has to be a property of the list, not a step
+    // that ran once.
+    const kept = diets.filter(dietWorthTracking);
+    if (kept.length !== diets.length) {
+      const dropped = diets.length - kept.length;
+      diets = kept;
+      saveDiets();
+      log.push({ type: 'event', time: new Date(),
+        text: `DIET LIST TIDIED: ${dropped} bedtime snack${dropped === 1 ? '' : 's'} dropped from `
+            + `a list imported before they were left out` });
+    }
+  }
+  function saveDiets() { storageSet('jail_diets', JSON.stringify(diets)); }
+
+  // Longest first, so "Regular Diet & HS Snacks" is not read as "HS Snacks" with a stray word
+  // in front of it, and "1800 ADA/HS Snacks" keeps its number.
+  const DIET_TYPES = [
+    'Regular Diet & HS Snacks', 'SW/No Utensils or Bones', '1800 ADA/HS Snacks',
+    'Lactose Intolerance', 'Double Portions', 'Peanut Allergy', 'JUDAISM KOSHER',
+    'Double Tray', 'HS Snacks', 'Low Salt', 'Bland', 'ISLAM',
+  ];
+
+  // JK-1-2-E5-05-A -> { unit:'E5', cell:'05', bed:'A' }
+  function splitDietCell(code) {
+    const parts = String(code || '').split('-');
+    if (parts.length < 6) return null;
+    return { unit: parts[3].toUpperCase(), cell: parts[4], bed: parts[5].toUpperCase() };
+  }
+
+  // The extracted text is one long line per page. Rows start with a seven-digit SO number and
+  // the next SO number is where the row ends, which is the only reliable boundary -- names,
+  // diet types and free-text notes all contain spaces and none of them are quoted.
+  function parseDietText(text) {
+    const rows = [];
+    const re = /(\d{7})\s+(.+?)\s+(?:(\d{1,2}\/\d{1,2}\/\d{4})\s+)?(JK-[A-Z0-9-]+)\s+(.*?)(?=\s\d{7}\s|$)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const where = splitDietCell(m[4]);
+      if (!where) continue;
+      let rest = (m[5] || '').replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+      // Split the diet from the note against the known list; anything unrecognised is kept
+      // whole rather than guessed at, because a wrong split reads as a different diet.
+      let type = '', note = rest;
+      const hit = DIET_TYPES.find(d => rest.toUpperCase().startsWith(d.toUpperCase()));
+      if (hit) { type = rest.slice(0, hit.length); note = rest.slice(hit.length).trim(); }
+      rows.push({
+        so: m[1],
+        name: (m[2] || '').replace(/\s+/g, ' ').trim(),
+        exp: m[3] || '',
+        unit: where.unit,
+        cell: normalizeCellId(where.cell + where.bed),
+        diet: type || rest,
+        note: type ? note : '',
+      });
+    }
+    return rows;
+  }
+
+  const dietExpired = (d) => !!d.exp && new Date(d.exp).getTime() < Date.now();
+
+  // "It can exclude the HS snack, that isn't something we need to remember."
+  //
+  // A bedtime snack is handed out with everything else and needs no thought at the slot, so
+  // carrying it dilutes the list that does. Three of the four E5 rows in the real report were
+  // this and nothing else -- keeping them would have meant a panel where the one allergy is
+  // outnumbered three to one by things nobody has to act on.
+  //
+  // Matched exactly, and that matters: "1800 ADA/HS Snacks" is a diabetic diet and "Regular Diet
+  // & HS Snacks" is a standing order, and both contain the words. Only a row that is the snack
+  // and nothing else is dropped.
+  const DIET_NOT_TRACKED = ['HS Snacks'];
+  const dietWorthTracking = (d) =>
+    !DIET_NOT_TRACKED.some(x => x.toUpperCase() === String(d.diet || '').trim().toUpperCase());
+
+  // What the man's row on the roster should say. One line, because that is the space there is,
+  // and a man can be on two diets at once -- Bland and Lactose Intolerance is a real pairing in
+  // the county's own file.
+  function dietsFor(so) {
+    // dietWorthTracking again, deliberately. Whatever route a row took to get into the list, it
+    // is not going onto a man's row if it is a bedtime snack -- one filter at the entrance is
+    // one filter that can be walked around.
+    return diets.filter(d => String(d.so) === String(so)
+      && (d.status || 'on') !== 'off' && dietWorthTracking(d));
+  }
+  function dietSummaryFor(so) {
+    const mine = dietsFor(so);
+    if (!mine.length) return null;
+    const label = mine.map(d => d.diet + (d.note ? ' (' + d.note + ')' : '')).join(' + ');
+    // The soonest end date is the one that matters -- it is the first thing that will change.
+    const dates = mine.map(d => d.exp).filter(Boolean)
+      .sort((a, b) => new Date(a) - new Date(b));
+    const checking = mine.some(d => d.status === 'recheck');
+    const stale = mine.every(dietExpired) && dates.length;
+    return {
+      type: label + (checking ? ' -- CHECK BOOKING' : ''),
+      exp: dates[0] ? (stale ? 'EXPIRED ' + dates[0] : dates[0]) : 'no end date',
+    };
+  }
+
+  // Puts the diets onto the men, so the roster row a deputy is already looking at carries it --
+  // rather than the diet living in a panel nobody opens at tray pass.
+  //
+  // Only touches entries this list put there. A diet typed in by hand is somebody's own work and
+  // is not for an importer to overwrite or to quietly clear.
+  function applyDietsToRoster() {
+    let changed = false;
+    currentRoster.forEach(r => {
+      const id = String(r.id || '').trim();
+      const summary = (id && id !== 'N/A') ? dietSummaryFor(id) : null;
+      if (summary) {
+        if (r.dietType !== summary.type || r.dietExp !== summary.exp) {
+          r.dietType = summary.type;
+          r.dietExp = summary.exp;
+          r.dietFromList = true;
+          changed = true;
+        }
+        if (!(r.tags || []).includes('DIET')) {
+          r.tags = (r.tags || []).concat('DIET');
+          changed = true;
+        }
+      } else if (r.dietFromList) {
+        // It came from the list and the list no longer has it -- released, re-arrested, or the
+        // diet ended. Anything typed in by hand is left exactly as it is.
+        r.dietType = ''; r.dietExp = ''; r.dietFromList = false;
+        r.tags = (r.tags || []).filter(x => x !== 'DIET');
+        changed = true;
+      }
+    });
+    if (changed) {
+      currentRoster.forEach(rememberInmateTags);   // so it survives a re-import of the roster
+      saveRosterData();
+      renderRoster();
+    }
+    return changed;
+  }
+
+  // A diet belongs to the man, not the cell. It follows him while he is on the unit -- including
+  // when he moves cells -- and stops when it expires or he leaves.
+  //
+  // Coming back is the part that needs care. A diet is approved for a stay, not for a person:
+  // if somebody is released and arrested again the diet has to go through approval afresh, it
+  // does not simply resume. The app cannot tell the two apart -- that is what the booking number
+  // in the jail system is for, and it is not in this file or on this roster. So it does not
+  // guess. Somebody with a diet who left the unit and is back gets flagged for a re-check, and
+  // the deputy answers it against the booking number. Same stay, keep it; new arrest, it is gone
+  // until a fresh one is approved.
+  function syncDiets() {
+    if (!diets.length) return;
+    // Without SO numbers on the roster there is nothing to match on, and marking every diet as
+    // off the unit because a roster was pasted in without them would be worse than doing nothing.
+    const known = new Map();
+    currentRoster.forEach(r => {
+      const id = String(r.id || '').trim();
+      if (id && id !== 'N/A') known.set(id, r);
+    });
+    if (!known.size) return;
+
+    let changed = false;
+    diets.forEach(d => {
+      const on = known.get(String(d.so));
+      const was = d.status || 'on';
+      if (on) {
+        if (was === 'off') {
+          d.status = 'recheck';
+          d.backOnMs = Date.now();
+          changed = true;
+          log.push({ type: 'event', time: new Date(),
+            text: `DIET NEEDS CHECKING: ${d.name} is back on the unit with a ${d.diet} diet on `
+                + `file -- check the booking number, a new arrest needs it approved again` });
+        } else if (was !== 'recheck') {
+          d.status = 'on';
+        }
+        // Follows him round the unit.
+        if (on.cell && on.cell !== d.cell) { d.cell = on.cell; changed = true; }
+      } else if (was !== 'off') {
+        d.status = 'off';
+        d.leftMs = Date.now();
+        changed = true;
+        log.push({ type: 'event', time: new Date(),
+          text: `DIET OFF THE UNIT: ${d.name} (${d.diet}) is no longer on the roster` });
+      }
+    });
+    if (changed) { saveDiets(); renderDiets(); renderLog(); saveState(); }
+    applyDietsToRoster();
+  }
+
+  // Booking #20260803009 -- the year, the month, the day, and which number booking that person
+  // was that day. So a booking number carries its own date and two of them can be compared
+  // without asking anybody anything: a later date is a later stay, which is a diet that does
+  // not carry over. Optional throughout -- the deputy can always just answer the question -- but
+  // once one is on file the app can do the comparison instead of relying on somebody remembering
+  // what the old one was.
+  function parseBookingNumber(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length !== 11) return null;
+    const y = +digits.slice(0, 4), m = +digits.slice(4, 6), d = +digits.slice(6, 8);
+    const seq = +digits.slice(8);
+    if (m < 1 || m > 12 || d < 1 || d > 31 || y < 1900 || y > 2200) return null;
+    const date = new Date(y, m - 1, d);
+    if (date.getMonth() !== m - 1 || date.getDate() !== d) return null;   // 31st of February
+    return { digits, y, m, d, seq, date,
+             label: date.toLocaleDateString() + (seq ? ` (${seq}${seq === 1 ? 'st' : seq === 2 ? 'nd' : seq === 3 ? 'rd' : 'th'} that day)` : '') };
+  }
+  const sameBooking = (a, b) => !!a && !!b && a.digits === b.digits;
+
+  async function askBookingNumber(message, current) {
+    for (;;) {
+      const typed = await appPrompt(message, current || '', 'Booking Number');
+      if (typed === null) return null;                       // backed out
+      if (!String(typed).trim()) return '';                  // skipped on purpose
+      const parsed = parseBookingNumber(typed);
+      if (parsed) return parsed;
+      if (!await appConfirm(
+          `"${String(typed).trim()}" is not a booking number.\n\n`
+          + `They are eleven digits -- the year, the month, the day and which booking that day, `
+          + `like 20260803009 for the ninth booked on 3 August 2026.`,
+          'Booking Number', false, 'Try again', 'Leave it blank')) return '';
+    }
+  }
+
+  window.dietSameStay = async function(so) {
+    const d = diets.find(x => String(x.so) === String(so));
+    if (!d) return;
+    const known = d.booking ? parseBookingNumber(d.booking) : null;
+
+    // With a booking number already on file the app can answer its own question, so it asks for
+    // the current one rather than asking the deputy to remember what the old one was.
+    const now = await askBookingNumber(
+      known
+        ? `${d.name}'s ${d.diet} diet was approved under booking ${known.digits} — ${known.label}.\n\n`
+          + `What is the booking number now? Leave it blank if you cannot get to it.`
+        : `Booking number for ${d.name}, if you have it.\n\n`
+          + `It goes on file so the next time this comes up the app can tell you itself whether `
+          + `it is the same stay. Leave it blank to just answer the question.`,
+      '');
+    if (now === null) return;                                // backed out entirely
+
+    if (known && now && !sameBooking(known, now)) {
+      await appAlert(`That is a different booking.\n\n`
+        + `Approved under ${known.digits} — ${known.label}.\n`
+        + `Now on ${now.digits} — ${now.label}.\n\n`
+        + `So this is a later stay, and the ${d.diet} diet does not carry over.`);
+      return window.dietNewBooking(so, now);
+    }
+
+    if (!known && !now) {
+      // Nothing to compare with either -- fall back to asking the person.
+      if (!await appConfirm(
+          `Is ${d.name} on the same booking as when this ${d.diet} diet was approved?\n\n`
+          + `Check the booking number in the jail system. If they have been released and arrested `
+          + `since, the diet does not carry over -- it has to be approved again.`,
+          'Same Stay?', false, 'Yes, same booking', "No, they've been re-arrested")) {
+        return window.dietNewBooking(so);
+      }
+    }
+
+    d.status = 'on';
+    delete d.backOnMs;
+    if (now) d.booking = now.digits;
+    saveDiets(); renderDiets(); applyDietsToRoster();
+    log.push({ type: 'event', time: new Date(),
+      text: `DIET CONFIRMED: ${d.name} -- ${d.diet}, same booking, still current`
+          + (now ? ` (booking ${now.digits}, ${now.label})` : '') });
+    renderLog(); saveState();
+  };
+
+  window.dietNewBooking = async function(so, newBooking) {
+    const d = diets.find(x => String(x.so) === String(so));
+    if (!d) return;
+    diets = diets.filter(x => String(x.so) !== String(so) || x.diet !== d.diet);
+    saveDiets(); renderDiets();
+    applyDietsToRoster();      // and off his row, not just off the panel
+    const was = d.booking ? parseBookingNumber(d.booking) : null;
+    log.push({ type: 'event', time: new Date(),
+      text: `DIET NOT CARRIED OVER: ${d.name} -- ${d.diet} was approved on an earlier booking`
+          + (was ? ` (${was.digits}, ${was.label})` : '')
+          + (newBooking ? `, now on ${newBooking.digits} (${newBooking.label})` : '')
+          + `. It needs approving again before it is served.` });
+    renderLog(); saveState();
+    await appAlert(`${d.name}'s ${d.diet} diet has come off the list.\n\n`
+      + `It was approved on an earlier booking, so it does not carry over. If they still need it, `
+      + `it has to go through approval again -- and it will come back on the next diet list once `
+      + `it has.`);
+  };
+
+  window.importDietList = async function() {
+    const unit = postName();
+    if (!unit) {
+      await appAlert('Put the housing post in first -- the diet list covers the whole jail, and '
+        + 'the unit is how the app knows which lines are yours.');
+      return;
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'application/pdf,.pdf';
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        ensurePdfJs();
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        let text = '';
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const c = await (await pdf.getPage(i)).getTextContent();
+          text += ' ' + c.items.map(it => it.str).join(' ');
+        }
+        const all = parseDietText(text.replace(/\s+/g, ' '));
+        const forUnit = all.filter(r => r.unit === unit);
+        const mine = forUnit.filter(dietWorthTracking);
+        const skipped = forUnit.length - mine.length;
+        if (!all.length) {
+          await appAlert("Nothing in that PDF looked like a diet list -- no rows with an SO number "
+            + "and a cell code. Check it is the Special Diet report and not something else.");
+          return;
+        }
+        if (!forUnit.length) {
+          await appAlert(`That list has ${all.length} diets on it, but none for ${unit}.\n\n`
+            + `Nothing has been changed. Check the housing post is right -- the codes in the file `
+            + `look like ${escapeHTML(all[0].unit)}.`);
+          return;
+        }
+        if (!mine.length) {
+          await appAlert(`The only diets on that list for ${unit} are bedtime snacks, which the `
+            + `app does not carry.\n\nNothing has been changed.`);
+          return;
+        }
+        diets = mine;
+        saveDiets();
+        renderDiets();
+        const tagged = applyDietsToRoster();
+        storageSet('jail_diets_imported', new Date().toISOString());
+        log.push({ type: 'event', time: new Date(),
+          text: `DIET LIST IMPORTED: ${mine.length} for ${unit} (${all.length} in the file)` });
+        renderLog(); saveState();
+        const expired = mine.filter(dietExpired).length;
+        const onRoster = mine.filter(d => currentRoster.some(r => String(r.id) === String(d.so))).length;
+        await appAlert(`${mine.length} diet${mine.length === 1 ? '' : 's'} for ${unit}, out of `
+          + `${all.length} in the file.`
+          + (skipped ? `\n\n${skipped} bedtime snack${skipped === 1 ? '' : 's'} left out -- `
+              + `nothing to remember at the slot.` : '')
+          + (onRoster ? `\n\n${onRoster} matched to ${onRoster === 1 ? 'a man' : 'men'} on the roster `
+              + `and ${onRoster === 1 ? 'is' : 'are'} now on their row${onRoster === 1 ? '' : 's'}.` : '')
+          + (mine.length > onRoster ? `\n\n${mine.length - onRoster} could not be matched to anybody `
+              + `on the roster -- they are on the diet list, but check the roster is current.` : '')
+          + (expired ? `\n\n${expired} ${expired === 1 ? 'has' : 'have'} `
+              + `already expired -- they are on the list marked EXPIRED, not dropped, because an `
+              + `expired diet is usually one nobody has renewed yet.` : ''));
+      } catch (e) {
+        await appAlert("Couldn't read that PDF: " + (e && e.message ? e.message : e));
+      }
+    };
+    input.click();
+  };
+
+  window.clearDietList = async function() {
+    if (!diets.length) return;
+    if (!await appConfirm(`Clear all ${diets.length} diets off this unit's list?`, 'Clear Diets',
+        true, 'Clear the list', 'Keep it')) return;
+    diets = [];
+    saveDiets();
+    renderDiets();
+    applyDietsToRoster();
+    log.push({ type: 'event', time: new Date(), text: 'DIET LIST CLEARED' });
+    renderLog(); saveState();
+  };
+
+  function dietsByCell() {
+    const map = new Map();
+    diets.forEach(d => {
+      if (!map.has(d.cell)) map.set(d.cell, []);
+      map.get(d.cell).push(d);
+    });
+    return map;
+  }
+
+  function renderDiets() {
+    const list = document.getElementById('dietList');
+    const count = document.getElementById('dietCount');
+    if (!list) return;
+    if (count) {
+      const here = diets.filter(d => (d.status || 'on') !== 'off').length;
+      const asking = diets.filter(d => d.status === 'recheck').length;
+      count.textContent = !diets.length ? '[ NONE LOADED ]'
+        : asking ? `[ ${here} ON UNIT · ${asking} TO CHECK ]` : `[ ${here} ON UNIT ]`;
+      count.style.color = asking ? 'var(--over)' : diets.length ? 'var(--text)' : 'var(--muted)';
+    }
+    const when = storageGet('jail_diets_imported');
+    const stamp = document.getElementById('dietStamp');
+    if (stamp) {
+      stamp.textContent = when
+        ? `Imported ${new Date(when).toLocaleString()} — the list is only as current as the file it came from.`
+        : 'No diet list loaded. Import the jail Special Diet PDF and only this unit\'s lines are kept.';
+    }
+    if (!diets.length) {
+      setListHTML(list, '<div class="log-empty" style="text-align:center;">No diets loaded for this unit.</div>');
+      return;
+    }
+    // Anything wanting an answer first, then the unit, then whoever has left it.
+    const rank = (d) => d.status === 'recheck' ? 0 : d.status === 'off' ? 2 : 1;
+    const sorted = diets.slice().sort((a, b) => (rank(a) - rank(b)) ||
+      String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
+    const html = sorted.map(d => {
+      const gone = dietExpired(d);
+      const st = d.status || 'on';
+      const detail = [d.note, d.exp ? (gone ? 'EXPIRED ' + d.exp : 'to ' + d.exp) : 'no end date']
+        .filter(Boolean).join(' -- ');
+      const lead = st === 'recheck'
+        ? `<div class="sub-text" style="color:var(--over); font-weight:700;">BACK ON THE UNIT — check the booking number before serving it</div>`
+        : st === 'off'
+        ? `<div class="sub-text" style="color:var(--muted);">Off the roster${d.leftMs ? ' since ' + new Date(d.leftMs).toLocaleDateString() : ''} — kept in case they come back on the same booking</div>`
+        : '';
+      const actions = st === 'recheck'
+        ? `<div class="item-actions">
+             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="dietSameStay('${escapeHTML(String(d.so))}')">SAME STAY</button>
+             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="dietNewBooking('${escapeHTML(String(d.so))}')">RE-ARRESTED</button>
+           </div>`
+        : '';
+      return `
+      <div class="item-row"${st === 'off' ? ' style="opacity:0.6;"' : ''}>
+        <div class="item-content">
+          <div class="title-text" style="margin-bottom:4px;">${escapeHTML(d.cell)} &nbsp; ${escapeHTML(d.name)}</div>
+          ${lead}
+          <div class="sub-text" style="color:${gone ? 'var(--over)' : 'var(--warn)'};">${escapeHTML(d.diet)}${detail ? ' -- ' + escapeHTML(detail) : ''}</div>
+        </div>
+        ${actions}
+      </div>`;
+    }).join('');
+    setListHTML(list, html);
+  }
+
+  // The sheet that goes to the slot. Same reasoning as the out-of-service one: paper, black on
+  // white, and it says "none" out loud rather than leaving a gap.
+  window.printDietList = function() {
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    const now = new Date();
+    const esc = escapeHTML;
+    // Only who is on the unit. A diet held for somebody who has left is not a tray anybody is
+    // passing, and printing it at the slot is how the wrong man gets handed one.
+    const sorted = diets.filter(d => (d.status || 'on') !== 'off').sort((a, b) =>
+      String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
+    const rows = sorted.map(d => {
+      const gone = dietExpired(d) || d.status === 'recheck';
+      return `<tr class="${gone ? 'old' : ''}">`
+        + `<td>${esc(d.cell)}</td>`
+        + `<td>${esc(d.name)}</td>`
+        + `<td>${esc(d.so)}</td>`
+        + `<td>${esc(d.diet)}</td>`
+        + `<td>${esc(d.note || '')}</td>`
+        + `<td>${esc(d.status === 'recheck' ? 'CHECK BOOKING'
+                    : dietExpired(d) ? 'EXPIRED ' + d.exp : (d.exp || '--'))}</td></tr>`;
+    });
+    const when = storageGet('jail_diets_imported');
+    document.getElementById('printSheet').innerHTML =
+      `<h1>${esc(unit)} — Special Diets</h1>`
+      + `<div class="ps-sub">Printed ${esc(now.toLocaleString())}`
+      + `${(officerInput.value || '').trim() ? ' by ' + esc(officerInput.value.trim()) : ''}`
+      + ` · ${sorted.length} on the unit`
+      + `${when ? ' · list imported ' + esc(new Date(when).toLocaleDateString()) : ''}</div>`
+      + (rows.length
+          ? `<table><thead><tr>${['Cell', 'Name', 'SO #', 'Diet', 'Notes', 'Expires']
+              .map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+          : `<div class="ps-none">No special diets on this unit.</div>`)
+      + `<div class="ps-foot">Taken from the jail Special Diet report at the date shown above — `
+      + `check against the kitchen's copy before relying on it. Anything in bold has passed its `
+      + `end date and has not been renewed. Checked by <span class="ps-write"></span> `
+      + `on <span class="ps-write"></span></div>`;
+    log.push({ type: 'event', time: now, text: `DIET SHEET PRINTED: ${sorted.length} on the unit` });
+    renderLog(); saveState();
+    window.print();
+  };
 
   // ==========================================
   // 5c. ARCHIBUS WORK ORDERS
@@ -7425,6 +8167,9 @@
   }
 
   window.filterRoster = function() {
+    // The roster is the only place the app learns somebody has arrived or gone, so this is where
+    // a diet finds out it should follow, pause, or ask.
+    syncDiets();
     renderRoster(document.getElementById('rosterSearch').value);
     // The intercom directory names its occupants off the roster, so it goes stale
     // whenever the roster moves -- an import, an add, a delete, a cell change.
@@ -11601,10 +12346,12 @@
     if (tickHandle) clearInterval(tickHandle);
     tick();
     tickHandle = setInterval(tick, 1000);
+    startTickWatchdog();
   }
 
   function tick() {
     const now = Date.now();
+    lastTickMs = now;
     maybeAutoBackup().catch(() => {});
     renderPostStrip();
 
@@ -11640,6 +12387,7 @@
       const elapsedSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       clockDisplay.textContent = fmtClock(elapsedSeconds);
       clockDisplay.className = "clock active-round";
+      setTitleState('');            // out walking it: nothing is owed
       statusLabel.textContent = "ACTIVE FLOOR ROUND";
       masterBtn.textContent = "Complete Round (Sit Down)";
       masterBtn.className = "action-btn touring";
@@ -11655,6 +12403,7 @@
       clockPanel.classList.remove('overdue-glow');
       clockDisplay.textContent = fmtClock(remainingSeconds);
       clockDisplay.className = 'clock held';
+      setTitleState('');            // rounds done, or held over: the relief's round, not ours
       statusLabel.textContent = remainingSeconds <= 0
         ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
         : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
@@ -11685,15 +12434,21 @@
           clockPanel.classList.add('overdue-glow');
           document.body.classList.remove('flash-bg');
         }
-        if (remainingSeconds % 5 === 0 && remainingSeconds >= -30) playTone('overdue');
+        maybeAlarm('overdue', remainingSeconds);
+        notifyOverdue(Math.floor(-remainingSeconds / 60));
       } else if (state === 'warn') {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
-        if (remainingSeconds % 60 === 0 || remainingSeconds === 30) playTone('warning'); 
+        maybeAlarm('warning', remainingSeconds);
       } else {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
       }
+
+      // The window title reaches the Windows taskbar and alt-tab, which is the one place a
+      // deputy can see this app while it is behind something else. Sound can be suspended, muted
+      // at the mixer, or turned down here; the title cannot.
+      setTitleState(state === 'over' ? 'OVERDUE' : state === 'warn' ? 'due soon' : '');
 
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
       masterBtn.textContent = "Start Next Round (Get Up)";
@@ -11708,6 +12463,7 @@
       masterBtn.textContent = "Start First Round";
       masterBtn.className = "action-btn";
       clockSub.textContent = "Pending shift start";
+      setTitleState('');
     }
   }
 
@@ -11716,6 +12472,7 @@
   // round is stamped instead of after.
   async function toggleRound(opts) {
     initAudio();
+    resetAlarmCadence();     // getting up is what ends the alarm
     // The inventory is done at the desk before the first round, so offer it there rather than
     // relying on anyone remembering. Once per shift, and declining doesn't ask again.
     // Answered first: the old code fired this and carried straight on, so by the time anyone
@@ -12384,6 +13141,7 @@
     loadOfflineCells();
     loadViapath();
     loadArchibus();
+    loadDiets();
     loadSupervisors();
     loadKnownInmates();
     loadRosterData();
@@ -12444,6 +13202,9 @@
 
     masterBtn.disabled = false;
 
+    // Up from the start, not only once a shift begins: it is the thing that notices the ticker
+    // has been throttled away, and it cannot notice that if it is started by the ticker.
+    startTickWatchdog();
     initResponsiveLayout();
 
     setTimeout(() => {
@@ -12523,6 +13284,19 @@
   // this listener is separate because the one above only runs with a folder linked.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') acquireWakeLock();
+  });
+
+  // Coming back to the window: put the sound back, and re-run the clock at once. A background
+  // tab's timers are throttled to about once a minute, so without this an overdue round that
+  // fell due while the window was behind something else waits for the next throttled tick.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    tick();
+  });
+  // Same on focus: a window that is visible but behind another one never fires visibilitychange.
+  window.addEventListener('focus', () => {
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   });
 
   let responsiveResizeTimeout = null;

@@ -1,0 +1,403 @@
+'use strict';
+// "Sometimes when the post monitor isn't the active window it misses audible alerts of when a
+//  round is due."
+//
+// It had a silent off-switch in it:
+//
+//   if (!audioCtx) initAudio();
+//   if (!audioCtx || audioCtx.state !== 'running') return;
+//
+// A browser suspends an AudioContext when its window goes to the background. initAudio() is the
+// only thing that resumes one, it only ran when audioCtx was null, and it was bound {once:true}
+// on the first click of the day. So the first time a deputy put another window on top, the
+// context suspended and every alarm after that returned without a sound -- for the rest of the
+// shift, with nothing on screen saying so. A round alert that does not sound is the one failure
+// this whole app exists to prevent.
+//
+// Two answers, because sound has more ways to fail than this one. Resume the context rather than
+// dropping the tone; and put the state in the window title, which reaches the Windows taskbar
+// and alt-tab whether or not the app is on top, cannot be suspended, and does not care what the
+// volume slider or the system mixer are set to.
+
+const { withApp } = require('../lib');
+
+// A stand-in AudioContext that records what was asked of it, so the check is on what the app
+// does about a suspended context rather than on whether a headless browser made a noise.
+const FAKE_AUDIO = () => {
+  window.__audio = { resumes: 0, tones: 0, state: 'running' };
+  const node = () => ({ connect() {}, start() {}, stop() {},
+    frequency: { setValueAtTime() {} }, gain: { setValueAtTime() {}, linearRampToValueAtTime() {} },
+    type: '' });
+  window.__fakeCtx = {
+    get state() { return window.__audio.state; },
+    currentTime: 0,
+    resume() {
+      window.__audio.resumes++;
+      window.__audio.state = 'running';
+      return Promise.resolve();
+    },
+    createOscillator() { window.__audio.tones++; return node(); },
+    createGain() { return node(); },
+    destination: {},
+  };
+};
+
+const useFake = (page) => page.evaluate(() => {
+  audioCtx = window.__fakeCtx;
+  alarmVolume = 1;
+});
+
+exports.name = 'the alarm when the window is not on top';
+
+exports.run = async (base, t) => {
+  // ---- A suspended context is resumed, not skipped ------------------------------------------
+  await withApp(base, { init: `(${FAKE_AUDIO.toString()})();` }, async (page, pageErrors) => {
+    await useFake(page);
+
+    const out = await page.evaluate(async () => {
+      window.__audio.state = 'suspended';        // the window went behind something
+      playTone('overdue');
+      await new Promise((r) => setTimeout(r, 30));   // resume() is a promise
+      return { resumes: window.__audio.resumes, tones: window.__audio.tones,
+               state: window.__audio.state };
+    });
+
+    t.eq(out.resumes, 1, 'a suspended context is resumed rather than silently returned from');
+    t.eq(out.tones, 1, 'and the alarm actually sounds -- this is the whole bug');
+    t.eq(out.state, 'running', 'leaving the context live for the next one');
+
+    // And a running one is not resumed for no reason.
+    const again = await page.evaluate(() => {
+      const before = window.__audio.resumes;
+      playTone('overdue');
+      return { extraResumes: window.__audio.resumes - before, tones: window.__audio.tones };
+    });
+    t.eq(again.extraResumes, 0, 'a context already running is left alone');
+    t.eq(again.tones, 2, 'and still sounds');
+
+    // Muted is muted. Somebody who turned the volume down meant it.
+    const muted = await page.evaluate(async () => {
+      alarmVolume = 0;
+      window.__audio.state = 'suspended';
+      const before = window.__audio.tones;
+      playTone('overdue');
+      await new Promise((r) => setTimeout(r, 30));
+      alarmVolume = 1;
+      return window.__audio.tones - before;
+    });
+    t.eq(muted, 0, 'the volume slider still turns it off, resume or no resume');
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // A browser that refuses to resume must not take the app down with it.
+  await withApp(base, { init: `(${FAKE_AUDIO.toString()})();` }, async (page, pageErrors) => {
+    await useFake(page);
+    const out = await page.evaluate(async () => {
+      window.__fakeCtx.resume = () => Promise.reject(new Error('not allowed'));
+      window.__audio.state = 'suspended';
+      playTone('overdue');
+      await new Promise((r) => setTimeout(r, 30));
+      return 'survived';
+    });
+    t.eq(out, 'survived', 'a refused resume is swallowed, not thrown into the shift');
+    t.soft(pageErrors.length === 0, 'and nothing reaches the console', pageErrors[0]);
+  });
+
+  // ---- It has to keep sounding, and not only on exact seconds -------------------------------
+  // Reported after testing: "checked the app about the time it was supposed to alert and it was
+  // flashing red with no alert." Flashing red means tick() was running and had reached the
+  // overdue state, so the clock was fine -- only the sound was missing. Two reasons beyond the
+  // suspended context, and both were written as though somebody were watching the screen:
+  //
+  //   if (remainingSeconds % 5 === 0 && remainingSeconds >= -30) playTone('overdue');
+  //
+  // The cutoff stopped the audible alarm thirty seconds after the round fell due. An alarm is
+  // for fetching somebody who is NOT at the desk; giving up after half a minute gives up exactly
+  // when it is needed. And the modulo only fired on exact seconds, so a tick skipped for any
+  // reason took its beep with it.
+  await withApp(base, { init: `(${FAKE_AUDIO.toString()})();` }, async (page, pageErrors) => {
+    await useFake(page);
+
+    const late = await page.evaluate(() => {
+      resetAlarmCadence();
+      const at = (secs) => { window.__audio.tones = 0; maybeAlarm('overdue', secs); return window.__audio.tones; };
+      return {
+        justDue: at(0),
+        // Long past the old thirty-second cliff. Every one of these used to be silent.
+        m2: (resetAlarmCadence(), at(-120)),
+        m10: (resetAlarmCadence(), at(-600)),
+        m30: (resetAlarmCadence(), at(-1800)),
+      };
+    });
+    t.eq(late.justDue, 1, 'the alarm sounds when the round falls due');
+    t.eq(late.m2, 1, 'and two minutes late');
+    t.eq(late.m10, 1, 'and ten minutes late');
+    t.eq(late.m30, 1, 'and half an hour late -- it does not give up on a deputy who is not back');
+
+    // Not on the second, on the clock. A skipped tick delays a beep; it does not cancel it.
+    const odd = await page.evaluate(() => {
+      resetAlarmCadence();
+      window.__audio.tones = 0;
+      // Seconds that are not multiples of five -- the old gate would never have fired on these.
+      [-7, -13, -21, -34].forEach(s => maybeAlarm('overdue', s));
+      return window.__audio.tones;
+    });
+    t.eq(odd, 1, 'a second that is not a multiple of five still sounds');
+
+    // But not once a second. It repeats at a cadence, and nothing about ticking faster changes it.
+    const cadence = await page.evaluate(async () => {
+      resetAlarmCadence();
+      window.__audio.tones = 0;
+      for (let i = 0; i < 40; i++) maybeAlarm('overdue', -i);   // forty ticks, no time passing
+      return window.__audio.tones;
+    });
+    t.eq(cadence, 1, `forty ticks inside one gap sound once, not forty -- got ${cadence}`);
+
+    // Crossing from "due soon" into "overdue" is news and sounds at once rather than waiting
+    // out the remains of the warning gap.
+    const crossed = await page.evaluate(() => {
+      resetAlarmCadence();
+      maybeAlarm('warning', 40);
+      window.__audio.tones = 0;
+      maybeAlarm('overdue', 0);
+      return window.__audio.tones;
+    });
+    t.eq(crossed, 1, 'going overdue sounds immediately, not after the warning cadence runs out');
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // ---- A second way to the speaker -------------------------------------------------------------
+  // WebAudio is a context the browser may suspend. One mechanism for the one alert this app
+  // exists to give is a single point of failure, so there is an <audio> element behind it.
+  await withApp(base, { init: `(${FAKE_AUDIO.toString()})();` }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      let played = 0;
+      const el = ensureFallbackAudio();
+      el.play = () => { played++; return Promise.resolve(); };
+      alarmVolume = 1;
+      // A context that cannot be brought back at all -- the state the browser leaves it in when
+      // it refuses to resume without a gesture.
+      audioCtx = { state: 'running', currentTime: 0,
+                   createOscillator() { throw new Error('context is gone'); },
+                   createGain() { return {}; }, destination: {} };
+      playTone('overdue');
+      await new Promise(r => setTimeout(r, 20));
+      return { played, src: (el.src || '').slice(0, 22) };
+    });
+    t.eq(out.played, 1, 'a WebAudio failure falls through to the second path rather than going quiet');
+    t.soft(/^data:audio\/wav;base64/.test(out.src),
+      'and that path is a sound built into the page, not a file it has to fetch', out.src);
+
+    // Muted is still muted, on either path.
+    const muted = await page.evaluate(async () => {
+      let played = 0;
+      const el = ensureFallbackAudio();
+      el.play = () => { played++; return Promise.resolve(); };
+      alarmVolume = 0;
+      audioCtx = null;
+      playTone('overdue');
+      await new Promise(r => setTimeout(r, 20));
+      alarmVolume = 1;
+      return played;
+    });
+    t.eq(muted, 0, 'the volume slider turns both of them off');
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // ---- A second clock, watching the first ----------------------------------------------------
+  // A browser throttles timers in a background window. A worker's timer is not throttled the
+  // same way, and its message arrives as an event rather than as a timer -- so it gets through
+  // when a setInterval would not. It does not replace the ticker; it notices when the ticker has
+  // stopped and drives one by hand.
+  //
+  // It has to be built from a Blob: a plain new Worker('worker.js') cannot load a sibling file
+  // from a file:// page, and this app is opened by double-clicking it off a share. That the Blob
+  // route works from file:// was measured on this browser before the code was written, and this
+  // check keeps it measured.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const w = await page.evaluate(() => ({
+        exists: !!tickWatchdog,
+        isWorker: typeof Worker !== 'undefined' && tickWatchdog instanceof Worker,
+      }));
+      t.soft(w.exists && w.isWorker,
+        'the watchdog is a real worker, started with the ticker', JSON.stringify(w));
+
+      // It only steps in when the page's own clock has actually missed a beat. On a foreground
+      // window it must cost nothing but a comparison.
+      // An app with no shift on it has no ticker to watch, and must not be driven anyway.
+      const idle = await page.evaluate(() => {
+        let ticks = 0;
+        const real = window.tick;
+        tickHandle = null;
+        lastTickMs = 0;                          // never ticked in its life
+        window.tick = () => { ticks++; };
+        tickWatchdog.onmessage({ data: 1 });
+        window.tick = real;
+        return ticks;
+      });
+      t.eq(idle, 0, 'an app with no timer running is not driven by the watchdog');
+
+      const quiet = await page.evaluate(async () => {
+        let ticks = 0;
+        const real = window.tick;
+        tickHandle = setInterval(() => {}, 60000);
+        lastTickMs = Date.now();                 // the ticker is keeping up
+        window.tick = () => { ticks++; };
+        tickWatchdog.onmessage({ data: 1 });
+        window.tick = real;
+        return ticks;
+      });
+      t.eq(quiet, 0, 'a ticker that is keeping up is left alone');
+
+      const stepped = await page.evaluate(async () => {
+        let ticks = 0;
+        const real = window.tick;
+        lastTickMs = Date.now() - 60000;         // a minute -- throttled away
+        window.tick = () => { ticks++; };
+        tickWatchdog.onmessage({ data: 1 });
+        window.tick = real;
+        return ticks;
+      });
+      t.eq(stepped, 1, 'a ticker that has stopped gets driven by hand');
+
+      // And a browser that will not give us a worker leaves the app exactly where it was.
+      const survives = await page.evaluate(() => {
+        const RealWorker = window.Worker;
+        window.Worker = function () { throw new Error('blocked'); };
+        tickWatchdog = null;
+        let threw = false;
+        try { startTickWatchdog(); } catch (e) { threw = true; }
+        window.Worker = RealWorker;
+        return { threw, watchdog: tickWatchdog };
+      });
+      t.soft(!survives.threw && survives.watchdog === null,
+        'a browser that refuses one is handled, not crashed into',
+        JSON.stringify(survives));
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // ---- The channel that leaves the browser ----------------------------------------------------
+  // A Windows notification is drawn by the OS, so it lands on top of whatever the deputy is
+  // actually looking at -- which is the entire problem. Offline: the page hands a string to the
+  // OS, no network anywhere in it.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const out = await page.evaluate(() => {
+        const made = [];
+        window.Notification = function (title, opts) {
+          made.push({ title, body: opts.body, tag: opts.tag, sticky: opts.requireInteraction });
+        };
+        window.Notification.permission = 'granted';
+        document.getElementById('postInput').value = 'E5';
+        resetAlarmCadence();
+        notifyOverdue(0);
+        notifyOverdue(1);          // a second later -- must not stack
+        return made;
+      });
+      t.eq(out.length, 1, `one notification, not one per beep -- got ${out.length}`);
+      t.soft(/E5/.test(out[0].title) && /overdue/i.test(out[0].title),
+        'it names the unit and what is wrong, since it appears away from the app', out[0].title);
+      t.soft(/due now/.test(out[0].body), 'and how late it is', out[0].body);
+      t.soft(out[0].sticky,
+        'it stays up rather than fading after a few seconds -- the deputy is not at the desk');
+      t.soft(!!out[0].tag,
+        'and it is tagged, so a later one replaces it instead of piling up', out[0].tag);
+
+      // Never without permission, and never a permission box on load.
+      const denied = await page.evaluate(() => {
+        const made = [];
+        window.Notification = function () { made.push(1); };
+        window.Notification.permission = 'denied';
+        resetAlarmCadence();
+        notifyOverdue(5);
+        return made.length;
+      });
+      t.eq(denied, 0, 'nothing is sent when the deputy has said no');
+
+      const missing = await page.evaluate(() => {
+        const real = window.Notification;
+        delete window.Notification;
+        let threw = false;
+        try { notifyOverdue(5); } catch (e) { threw = true; }
+        window.Notification = real;
+        return threw;
+      });
+      t.soft(!missing, 'a browser without notifications is not an error, just one less channel');
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // ---- The title, which reaches the taskbar -------------------------------------------------
+  // The channel that works when the app is behind another window, the volume is down, or the
+  // machine is muted at the mixer.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const base0 = await page.title();
+      t.soft(/Corrections Post Monitor/.test(base0), 'the ordinary title names the app', base0);
+
+      const overdue = await page.evaluate(() => {
+        isOnRound = false;
+        lastRoundCompleteTime = new Date(Date.now() - 60 * 60000);
+        deadline = Date.now() - 5 * 60000;          // five minutes late
+        heldOverShiftMs = null;
+        document.getElementById('shiftEndInput').value = '';
+        tick();
+        return document.title;
+      });
+      t.soft(/OVERDUE/.test(overdue),
+        'an overdue round says so in the title, where the taskbar shows it', overdue);
+      t.soft(/Corrections Post Monitor/.test(overdue),
+        'without losing which app it is -- there may be three windows open', overdue);
+
+      const soon = await page.evaluate(() => {
+        deadline = Date.now() + 60000;              // inside the warning window
+        tick();
+        return document.title;
+      });
+      t.soft(/due/i.test(soon) && !/OVERDUE/.test(soon),
+        'a round coming up reads differently from one already late', soon);
+
+      const walking = await page.evaluate(() => {
+        isOnRound = true; roundStartTime = new Date();
+        tick();
+        return document.title;
+      });
+      t.eq(walking, base0, 'and while the round is being walked the title goes quiet again');
+
+      const back = await page.evaluate(() => {
+        isOnRound = false;
+        deadline = Date.now() + 40 * 60000;         // plenty of time
+        tick();
+        return document.title;
+      });
+      t.eq(back, base0, 'as it does with nothing owed');
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // The title is written once per change, not once per second -- it repaints the taskbar.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const writes = await page.evaluate(async () => {
+      isOnRound = false;
+      deadline = Date.now() - 5 * 60000;
+      document.getElementById('shiftEndInput').value = '';
+      tick();                                        // settles on OVERDUE
+      let n = 0;
+      const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
+      Object.defineProperty(document, 'title', {
+        configurable: true,
+        get() { return desc.get.call(document); },
+        set(v) { n++; desc.set.call(document, v); },
+      });
+      for (let i = 0; i < 20; i++) tick();
+      Object.defineProperty(document, 'title', desc);
+      return n;
+    });
+    t.eq(writes, 0, `twenty ticks in the same state write the title ${writes} times, not 20`);
+  });
+};

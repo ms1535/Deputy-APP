@@ -28,7 +28,7 @@
 </style></head><body>
 
 <h1>Corrections Post Monitor — Quick Reference</h1>
-<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-07-26.166</div>
+<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-07-26.173</div>
 
 <section>
 <h2>1. Before your first round</h2>
@@ -295,6 +295,49 @@ Nothing else moves: no Archibus work order, Slating aren't told, and the cell st
 <br><br>
 It then sits in <b>Phone / Video Repairs</b> until it's working again, because Viapath can take days and the next three deputies are the ones who get asked about it. The row shows how long it's been out. <b>TICKET #</b> puts their ticket number on it when they send one back, <b>CHASE</b> opens a follow-up email quoting how long it's been and their own ticket number, and <b>FIXED</b> takes it off. Anything still out is named in the list you get when you press SAVE HANDOFF, so your relief hears it from the app instead of from a man at the door. Report the same one twice and it offers you a follow-up rather than sending Viapath a second email.</div>
 
+<div class="box"><b>The alarm when the app isn't the window you're looking at.</b>
+The round alarm keeps sounding until somebody gets up &mdash; pressing <b>START NEXT ROUND</b> is what stops it. It used to give up thirty seconds after the round fell due, which is exactly when it mattered most.
+<br><br>
+The window title also changes: <b>&#9679; ROUND OVERDUE &mdash; Corrections Post Monitor</b>. That shows in the Windows taskbar and in alt-tab whether or not the app is on top, so there's something to see even with the sound muted at the mixer or turned down here.
+<br><br>
+If you ever open the app and press nothing, the browser won't let it make a noise at all &mdash; that's a browser rule, not a setting. One click anywhere in the app is enough to unlock it for the shift.
+<br><br>
+That same first click also asks whether the app may show <b>Windows notifications</b>. Say <b>Allow</b> and an overdue round pops up in the corner of the screen on top of whatever you're working in, and stays there until you deal with it. It's the only channel that leaves the browser, so it's the one that reaches you when the app is buried behind three other windows. Nothing goes over the network &mdash; the page hands the text straight to Windows.
+<br><br>
+There's also a second clock running behind the app whose only job is to notice if the first one has been slowed down by Windows putting the app to sleep in the background. If that happens it wakes it up. You'll never see it; it's there so the alarm doesn't depend on one mechanism.</div>
+
+<div class="box"><b>The jail diet list.</b>
+In <b>Special Diets</b>, press <b>IMPORT THE JAIL DIET LIST (PDF)</b> and pick the Special Diet report. It covers the whole jail; every row carries a cell code like <i>JK-1-2-E5-05-A</i>, and the app keeps only the rows for your post and drops the rest. Put your housing post in first &mdash; that's how it knows which lines are yours.
+<br><br>
+<b>PRINT THIS UNIT'S DIET SHEET</b> gives you a sheet for the slot: cell, name, SO#, diet, notes, expiry. Expired ones print in bold. It says to check against the kitchen's copy, because the app's list is only as current as the file you fed it.
+<br><br>
+<b>Expired diets stay on the list, marked.</b> An expired diet usually means nobody has renewed it yet, and quietly dropping one is how a man stops getting a tray he still needs.
+<br><br>
+<b>Bedtime snacks are left out.</b> They're handed round with everything else and need no thought at the slot, so carrying them would bury the ones that do matter &mdash; on your last E5 list, three of the four rows were snacks and one was a bland diet with an egg allergy. The import tells you how many it left out. Only a row that is <i>exactly</i> HS Snacks is dropped: <i>1800 ADA/HS Snacks</i> is a diabetic diet and <i>Regular Diet &amp; HS Snacks</i> is a standing order, and both are kept.</div>
+
+<div class="box"><b>The diet lands on the man's roster row.</b>
+Importing matches each diet to the roster by SO number and puts it straight onto that inmate's row &mdash; <i>| DIET: Bland (Egg allergy) (Exp: 11/3/2026)</i> &mdash; so you see it where you're already looking at tray pass, not only in the Special Diets panel. Two diets at once show on the one row, dated by whichever ends first.
+<br><br>
+It tells you how many matched and how many didn't. Any that don't match usually mean the roster needs re-importing.
+<br><br>
+Anything the list put there comes off again when the list no longer has it &mdash; released, re-arrested, or the diet ended. <b>A diet you typed in by hand is never touched</b>; that's your own work and the importer leaves it alone.
+<br><br>
+Somebody waiting on a booking check shows <b>CHECK BOOKING</b> on their roster row too, not just in the panel.</div>
+
+<div class="box"><b>A diet follows the man, not the cell.</b>
+It's matched on SO number, so it moves with him around the unit. When he comes off the roster the diet is <b>paused, not deleted</b> &mdash; he may be back on the same booking, and a diet thrown away can't be put back without a fresh approval.
+<br><br>
+When somebody with a diet on file <b>comes back onto the unit</b>, the row goes red: <i>BACK ON THE UNIT &mdash; check the booking number before serving it.</i> A diet is approved for a stay, not for a person. If he's been released and arrested again it doesn't carry over &mdash; it has to be approved afresh.
+<br><br>
+It asks for the <b>booking number</b> when you answer. A booking number is self-dating &mdash; <i>20260803009</i> is the 9th person booked on 3 August 2026 &mdash; so once one is on file the app compares it itself. Give it a later number and it tells you it's a different booking, shows you both, and takes the diet off. Give it the same one and the diet just carries on without asking you anything. Leave it blank and it simply asks you the question instead; you never have to have the number to hand.
+<br><br>
+Two buttons on that row:
+<br><br>
+<b>SAME STAY</b> &mdash; same booking, the diet carries on.<br>
+<b>RE-ARRESTED</b> &mdash; it comes off the list, and the log says why, so nobody has to work out later why he stopped getting a tray.
+<br><br>
+Anyone waiting on that check prints as <b>CHECK BOOKING</b> on the diet sheet. Anyone off the roster isn't on the sheet at all &mdash; nobody is passing them a tray.</div>
+
 <div class="box"><b>Printing what's out, for people who don't use the app.</b>
 <b>PRINT WHAT'S OUT</b> is on both the Phone / Video Repairs and Maintenance / Archibus sections &mdash; either one prints the same single sheet with both lists on it. Pin it to the board or drop it in the logbook.
 <br><br>
@@ -382,6 +425,19 @@ On the <b>Start of Shift</b> box, next to "Supervisors working today", press <b>
 Every change is written to the shift log, so a handover shows the board changed and who changed it. Changes live on this computer and travel with your handoff and backups.
 <br><br>
 <b>RESET TO THE BUILT-IN LIST</b> puts back the list the app shipped with and undoes every change made here. The shipped list is always underneath, so reset always has something true to go back to.</div>
+
+<div class="box"><b>Two computers on one unit &mdash; East side and West side.</b>
+Both open the same unit folder, so only one of them runs the post at a time. That's deliberate: two apps writing the same handoff file would overwrite each other.
+<br><br>
+Whichever opened first holds it. The other shows a bar saying <i>E5 is being run in Edge by Dep. Smith &mdash; you're viewing only; nothing here is being saved to the folder</i>, and the line under the clock reads <b>view only</b> in red. <b>If you see that, press TAKE OVER.</b> Until you do, nothing you log reaches the folder.
+<br><br>
+Taking over loads whatever they last saved, so your shift starts from their handover rather than from nothing. The question tells you which situation you're in:
+<br><br>
+<i>Their shift ended at 15:00, so this is the ordinary handover.</i> &mdash; the normal shift change.<br>
+<i>&#9888; Their shift does not end until 23:00. Check they have really finished.</i> &mdash; you may be taking it off somebody still working.<br>
+<i>&#9888; Their app says they are out on a round right now.</i> &mdash; wait. Taking it mid-round leaves that round on their machine.
+<br><br>
+If the other computer was just closed rather than handed over, its claim goes stale after five minutes and the next app to open takes the post without asking.</div>
 
 <div class="box"><b>The line under the clock.</b>
 One row answering the questions you'd otherwise open three panels for: your unit, rounds still owed, who's off the floor, who's at rec, anything still to do and how long the oldest has waited, and whether the folder is getting this shift.

@@ -294,6 +294,91 @@ exports.run = async (base, t) => {
     t.soft(!out.stillListed, 'and it is pruned from the register rather than left there forever');
   });
 
+  // ---- Two computers on one unit, which is the real arrangement --------------------------------
+  // "In E5 we have two computers, an East and a West side. The other two shifts use the West
+  //  side computer, we use the East side one."
+  //
+  // Both on the same folder on the county share, so every shift change hands the post from one
+  // machine to the other. That is what the lease is for -- but a take-over reads very differently
+  // depending on what the other app is actually doing, and the same wording for all of it teaches
+  // a deputy to press through it.
+  const HOLDER = (opts) => {
+    window.__leaseFiles['PostMonitor_Post.json'] = JSON.stringify(Object.assign({
+      holder: 'west-side-computer', load: 'L-west', claim: 'theirs',
+      name: 'Dep. Smith #402', browser: 'Edge', post: 'E5', at: Date.now(),
+    }, opts));
+  };
+
+  await withApp(base, { init: `(${LEASE_SHARE.toString()})();` }, async (page, pageErrors) => {
+    await LINK(page);
+
+    // The ordinary case: their shift finished, ours is starting.
+    const routine = await page.evaluate(async (mk) => {
+      const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      eval('(' + mk + ')')({ shiftEnd: hhmm(new Date(Date.now() - 30 * 60000)), onRound: false });
+      await evaluatePost();
+      window.__asked = '';
+      appConfirm = async (m) => { window.__asked = m; return false; };
+      appAlert = async () => {};
+      await takeOverPost();
+      return { role: postRole, asked: window.__asked };
+    }, HOLDER.toString());
+    t.eq(routine.role, 'viewer', 'the second computer opens as a viewer while the first holds it');
+    t.soft(/ordinary handover/.test(routine.asked),
+      'and a take-over after their shift ended reads as the routine it is', routine.asked);
+    t.soft(/Dep\. Smith #402/.test(routine.asked), 'naming who has it', routine.asked);
+
+    // Their shift is not over. Same button, and it should not read the same.
+    const early = await page.evaluate(async (mk) => {
+      const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      eval('(' + mk + ')')({ shiftEnd: hhmm(new Date(Date.now() + 3 * 3600000)), onRound: false });
+      await evaluatePost();
+      window.__asked = '';
+      appConfirm = async (m) => { window.__asked = m; return false; };
+      await takeOverPost();
+      return window.__asked;
+    }, HOLDER.toString());
+    t.soft(/does not end until/.test(early),
+      'taking it off a shift still running says so', early);
+    t.soft(/really finished/.test(early), 'and asks them to check', early);
+    t.soft(!/ordinary handover/.test(early), 'and does not call it routine', early);
+
+    // Out on a round is the one worth stopping for: the round is on their machine.
+    const walking = await page.evaluate(async (mk) => {
+      const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      eval('(' + mk + ')')({ shiftEnd: hhmm(new Date(Date.now() - 30 * 60000)), onRound: true });
+      await evaluatePost();
+      window.__asked = '';
+      appConfirm = async (m) => { window.__asked = m; return false; };
+      await takeOverPost();
+      return window.__asked;
+    }, HOLDER.toString());
+    t.soft(/out on a round right now/.test(walking),
+      'a holder mid-round is called out, even though their shift has ended', walking);
+    t.soft(/leaves the round on their machine/.test(walking),
+      'with what is actually lost by not waiting', walking);
+
+    t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // A lease written by a build that carried no shift end must not invent one.
+  await withApp(base, { init: `(${LEASE_SHARE.toString()})();` }, async (page) => {
+    await LINK(page);
+    const out = await page.evaluate(async () => {
+      window.__leaseFiles['PostMonitor_Post.json'] = JSON.stringify({
+        holder: 'other', load: 'L-other', claim: 'x', name: 'Dep. Smith #402',
+        browser: 'Edge', post: 'E5', at: Date.now() });
+      await evaluatePost();
+      window.__asked = '';
+      appConfirm = async (m) => { window.__asked = m; return false; };
+      await takeOverPost();
+      return { asked: window.__asked, shift: holderShiftOver() };
+    });
+    t.soft(out.shift === null, 'no shift end on the lease means no claim about their shift');
+    t.soft(!/ordinary handover|does not end until/.test(out.asked),
+      'so the question is asked plainly rather than with a guess in it', out.asked);
+  });
+
   // ---- The heartbeat still converges -----------------------------------------------------------
   // The read-back narrows the window; it does not close it, because a file on a share has no
   // compare-and-swap. The heartbeat is what finally settles a split, and it must keep doing so.
