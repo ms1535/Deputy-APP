@@ -1024,6 +1024,20 @@
   </div>
 
   <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('dietContent', 'dietArrow')">
+      <span>🍽️ Special Diets <span id="dietCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE LOADED ]</span></span>
+      <span id="dietArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="dietContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;" id="dietStamp">No diet list loaded.</div>
+      <div class="list-container" id="dietList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="importDietList()">📄 Import the Jail Diet List (PDF)</button>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printDietList()">🖨️ Print This Unit's Diet Sheet</button>
+      <button class="util-link clear-btn" style="margin-top:8px; display:block;" onclick="clearDietList()">Clear the diet list</button>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('archibusContent', 'archibusArrow')">
       <span>🔧 Maintenance / Archibus <span id="archibusCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE OPEN ]</span></span>
       <span id="archibusArrow">▶</span>
@@ -1116,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.166 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.167 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1377,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.166</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.167</div>
 
 </div>
 
@@ -1861,11 +1875,43 @@
     storageSet('jail_alarm_volume', alarmVolumeInput.value);
   });
 
+  // A round alert that does not sound is the one failure this whole app exists to prevent, and
+  // it had a silent off-switch in it. A browser suspends an AudioContext when its window goes to
+  // the background -- and this returned on a suspended context without ever resuming it, because
+  // initAudio() only ran when audioCtx was null and was bound {once:true} on the first click. So
+  // the first time the deputy put another window on top, the alarm went quiet for the rest of
+  // the shift and nothing on screen said so.
+  //
+  // Now a suspended context is resumed and the tone follows it, rather than being dropped.
   function playTone(type) {
     if (!audioCtx) initAudio();
-    if (!audioCtx || audioCtx.state !== 'running') return;
+    if (!audioCtx) return;
     if (alarmVolume <= 0) return;
+    if (audioCtx.state === 'suspended') {
+      // resume() is a promise; the tone goes out when it lands. If the browser refuses -- which
+      // it can, without a recent gesture -- the visual alarm is still running, and the health
+      // line says the sound is off.
+      audioCtx.resume().then(() => emitTone(type)).catch(() => {});
+      return;
+    }
+    if (audioCtx.state !== 'running') return;
+    emitTone(type);
+  }
 
+  // Kept out of tick's hot path: writing document.title every second is a repaint of the
+  // taskbar, so it only moves when the state does.
+  const BASE_TITLE = document.title;
+  let lastTitleState = null;
+  function setTitleState(s) {
+    if (s === lastTitleState) return;
+    lastTitleState = s;
+    document.title = s === 'OVERDUE' ? '\u25cf ROUND OVERDUE \u2014 ' + BASE_TITLE
+                   : s === 'due soon' ? '\u25cb Round due \u2014 ' + BASE_TITLE
+                   : BASE_TITLE;
+  }
+
+  function emitTone(type) {
+    if (!audioCtx || audioCtx.state !== 'running' || alarmVolume <= 0) return;
     try {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -3647,6 +3693,7 @@
       if (contentId === 'cellTrackerContent') renderOfflineCells();
       if (contentId === 'viapathContent') renderViapath();
       if (contentId === 'archibusContent') renderArchibus();
+      if (contentId === 'dietContent') renderDiets();
       if (contentId === 'supplyContent') renderSupply();
       if (contentId === 'violationContent') renderViolationPanel();
     }
@@ -4259,6 +4306,216 @@
     }).join('');
     setListHTML(list, html);
   }
+
+  // ==========================================
+  // 5b. SPECIAL DIETS
+  // ==========================================
+  // The jail-wide diet list is a four-page PDF covering every unit in the facility, and the
+  // deputy passing trays on one unit needs the eight lines that are theirs. Reading it off the
+  // paper copy at the slot is how somebody on a peanut allergy gets the wrong tray.
+  //
+  // Each row carries a cell code -- JK-1-2-E5-05-A -- which is facility, floor, UNIT, cell, bed.
+  // So the whole list can be imported and everything that is not this unit dropped on the way in.
+  let diets = [];
+
+  function loadDiets() {
+    const saved = storageGet('jail_diets');
+    if (saved) { try { diets = JSON.parse(saved) || []; } catch (e) { diets = []; } }
+  }
+  function saveDiets() { storageSet('jail_diets', JSON.stringify(diets)); }
+
+  // Longest first, so "Regular Diet & HS Snacks" is not read as "HS Snacks" with a stray word
+  // in front of it, and "1800 ADA/HS Snacks" keeps its number.
+  const DIET_TYPES = [
+    'Regular Diet & HS Snacks', 'SW/No Utensils or Bones', '1800 ADA/HS Snacks',
+    'Lactose Intolerance', 'Double Portions', 'Peanut Allergy', 'JUDAISM KOSHER',
+    'Double Tray', 'HS Snacks', 'Low Salt', 'Bland', 'ISLAM',
+  ];
+
+  // JK-1-2-E5-05-A -> { unit:'E5', cell:'05', bed:'A' }
+  function splitDietCell(code) {
+    const parts = String(code || '').split('-');
+    if (parts.length < 6) return null;
+    return { unit: parts[3].toUpperCase(), cell: parts[4], bed: parts[5].toUpperCase() };
+  }
+
+  // The extracted text is one long line per page. Rows start with a seven-digit SO number and
+  // the next SO number is where the row ends, which is the only reliable boundary -- names,
+  // diet types and free-text notes all contain spaces and none of them are quoted.
+  function parseDietText(text) {
+    const rows = [];
+    const re = /(\d{7})\s+(.+?)\s+(?:(\d{1,2}\/\d{1,2}\/\d{4})\s+)?(JK-[A-Z0-9-]+)\s+(.*?)(?=\s\d{7}\s|$)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const where = splitDietCell(m[4]);
+      if (!where) continue;
+      let rest = (m[5] || '').replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+      // Split the diet from the note against the known list; anything unrecognised is kept
+      // whole rather than guessed at, because a wrong split reads as a different diet.
+      let type = '', note = rest;
+      const hit = DIET_TYPES.find(d => rest.toUpperCase().startsWith(d.toUpperCase()));
+      if (hit) { type = rest.slice(0, hit.length); note = rest.slice(hit.length).trim(); }
+      rows.push({
+        so: m[1],
+        name: (m[2] || '').replace(/\s+/g, ' ').trim(),
+        exp: m[3] || '',
+        unit: where.unit,
+        cell: normalizeCellId(where.cell + where.bed),
+        diet: type || rest,
+        note: type ? note : '',
+      });
+    }
+    return rows;
+  }
+
+  const dietExpired = (d) => !!d.exp && new Date(d.exp).getTime() < Date.now();
+
+  window.importDietList = async function() {
+    const unit = postName();
+    if (!unit) {
+      await appAlert('Put the housing post in first -- the diet list covers the whole jail, and '
+        + 'the unit is how the app knows which lines are yours.');
+      return;
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'application/pdf,.pdf';
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        ensurePdfJs();
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        let text = '';
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const c = await (await pdf.getPage(i)).getTextContent();
+          text += ' ' + c.items.map(it => it.str).join(' ');
+        }
+        const all = parseDietText(text.replace(/\s+/g, ' '));
+        const mine = all.filter(r => r.unit === unit);
+        if (!all.length) {
+          await appAlert("Nothing in that PDF looked like a diet list -- no rows with an SO number "
+            + "and a cell code. Check it is the Special Diet report and not something else.");
+          return;
+        }
+        if (!mine.length) {
+          await appAlert(`That list has ${all.length} diets on it, but none for ${unit}.\n\n`
+            + `Nothing has been changed. Check the housing post is right -- the codes in the file `
+            + `look like ${escapeHTML(all[0].unit)}.`);
+          return;
+        }
+        diets = mine;
+        saveDiets();
+        renderDiets();
+        storageSet('jail_diets_imported', new Date().toISOString());
+        log.push({ type: 'event', time: new Date(),
+          text: `DIET LIST IMPORTED: ${mine.length} for ${unit} (${all.length} in the file)` });
+        renderLog(); saveState();
+        const expired = mine.filter(dietExpired).length;
+        await appAlert(`${mine.length} diet${mine.length === 1 ? '' : 's'} for ${unit}, out of `
+          + `${all.length} in the file.` + (expired ? `\n\n${expired} ${expired === 1 ? 'has' : 'have'} `
+          + `already expired -- they are on the list marked EXPIRED, not dropped, because an `
+          + `expired diet is usually one nobody has renewed yet.` : ''));
+      } catch (e) {
+        await appAlert("Couldn't read that PDF: " + (e && e.message ? e.message : e));
+      }
+    };
+    input.click();
+  };
+
+  window.clearDietList = async function() {
+    if (!diets.length) return;
+    if (!await appConfirm(`Clear all ${diets.length} diets off this unit's list?`, 'Clear Diets',
+        true, 'Clear the list', 'Keep it')) return;
+    diets = [];
+    saveDiets();
+    renderDiets();
+    log.push({ type: 'event', time: new Date(), text: 'DIET LIST CLEARED' });
+    renderLog(); saveState();
+  };
+
+  function dietsByCell() {
+    const map = new Map();
+    diets.forEach(d => {
+      if (!map.has(d.cell)) map.set(d.cell, []);
+      map.get(d.cell).push(d);
+    });
+    return map;
+  }
+
+  function renderDiets() {
+    const list = document.getElementById('dietList');
+    const count = document.getElementById('dietCount');
+    if (!list) return;
+    if (count) {
+      count.textContent = diets.length ? `[ ${diets.length} ON UNIT ]` : '[ NONE LOADED ]';
+      count.style.color = diets.length ? 'var(--text)' : 'var(--muted)';
+    }
+    const when = storageGet('jail_diets_imported');
+    const stamp = document.getElementById('dietStamp');
+    if (stamp) {
+      stamp.textContent = when
+        ? `Imported ${new Date(when).toLocaleString()} — the list is only as current as the file it came from.`
+        : 'No diet list loaded. Import the jail Special Diet PDF and only this unit\'s lines are kept.';
+    }
+    if (!diets.length) {
+      setListHTML(list, '<div class="log-empty" style="text-align:center;">No diets loaded for this unit.</div>');
+      return;
+    }
+    const sorted = diets.slice().sort((a, b) =>
+      String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
+    const html = sorted.map(d => {
+      const gone = dietExpired(d);
+      const detail = [d.note, d.exp ? (gone ? 'EXPIRED ' + d.exp : 'to ' + d.exp) : 'no end date']
+        .filter(Boolean).join(' -- ');
+      return `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text" style="margin-bottom:4px;">${escapeHTML(d.cell)} &nbsp; ${escapeHTML(d.name)}</div>
+          <div class="sub-text" style="color:${gone ? 'var(--over)' : 'var(--warn)'};">${escapeHTML(d.diet)}${detail ? ' -- ' + escapeHTML(detail) : ''}</div>
+        </div>
+      </div>`;
+    }).join('');
+    setListHTML(list, html);
+  }
+
+  // The sheet that goes to the slot. Same reasoning as the out-of-service one: paper, black on
+  // white, and it says "none" out loud rather than leaving a gap.
+  window.printDietList = function() {
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    const now = new Date();
+    const esc = escapeHTML;
+    const sorted = diets.slice().sort((a, b) =>
+      String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
+    const rows = sorted.map(d => {
+      const gone = dietExpired(d);
+      return `<tr class="${gone ? 'old' : ''}">`
+        + `<td>${esc(d.cell)}</td>`
+        + `<td>${esc(d.name)}</td>`
+        + `<td>${esc(d.so)}</td>`
+        + `<td>${esc(d.diet)}</td>`
+        + `<td>${esc(d.note || '')}</td>`
+        + `<td>${esc(gone ? 'EXPIRED ' + d.exp : (d.exp || '--'))}</td></tr>`;
+    });
+    const when = storageGet('jail_diets_imported');
+    document.getElementById('printSheet').innerHTML =
+      `<h1>${esc(unit)} — Special Diets</h1>`
+      + `<div class="ps-sub">Printed ${esc(now.toLocaleString())}`
+      + `${(officerInput.value || '').trim() ? ' by ' + esc(officerInput.value.trim()) : ''}`
+      + ` · ${sorted.length} on the unit`
+      + `${when ? ' · list imported ' + esc(new Date(when).toLocaleDateString()) : ''}</div>`
+      + (rows.length
+          ? `<table><thead><tr>${['Cell', 'Name', 'SO #', 'Diet', 'Notes', 'Expires']
+              .map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+          : `<div class="ps-none">No special diets on this unit.</div>`)
+      + `<div class="ps-foot">Taken from the jail Special Diet report at the date shown above — `
+      + `check against the kitchen's copy before relying on it. Anything in bold has passed its `
+      + `end date and has not been renewed. Checked by <span class="ps-write"></span> `
+      + `on <span class="ps-write"></span></div>`;
+    log.push({ type: 'event', time: now, text: `DIET SHEET PRINTED: ${sorted.length} on the unit` });
+    renderLog(); saveState();
+    window.print();
+  };
 
   // ==========================================
   // 5c. ARCHIBUS WORK ORDERS
@@ -11640,6 +11897,7 @@
       const elapsedSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       clockDisplay.textContent = fmtClock(elapsedSeconds);
       clockDisplay.className = "clock active-round";
+      setTitleState('');            // out walking it: nothing is owed
       statusLabel.textContent = "ACTIVE FLOOR ROUND";
       masterBtn.textContent = "Complete Round (Sit Down)";
       masterBtn.className = "action-btn touring";
@@ -11655,6 +11913,7 @@
       clockPanel.classList.remove('overdue-glow');
       clockDisplay.textContent = fmtClock(remainingSeconds);
       clockDisplay.className = 'clock held';
+      setTitleState('');            // rounds done, or held over: the relief's round, not ours
       statusLabel.textContent = remainingSeconds <= 0
         ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
         : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
@@ -11695,6 +11954,11 @@
         clockPanel.classList.remove('overdue-glow');
       }
 
+      // The window title reaches the Windows taskbar and alt-tab, which is the one place a
+      // deputy can see this app while it is behind something else. Sound can be suspended, muted
+      // at the mixer, or turned down here; the title cannot.
+      setTitleState(state === 'over' ? 'OVERDUE' : state === 'warn' ? 'due soon' : '');
+
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
       masterBtn.textContent = "Start Next Round (Get Up)";
       masterBtn.className = "action-btn";
@@ -11708,6 +11972,7 @@
       masterBtn.textContent = "Start First Round";
       masterBtn.className = "action-btn";
       clockSub.textContent = "Pending shift start";
+      setTitleState('');
     }
   }
 
@@ -12384,6 +12649,7 @@
     loadOfflineCells();
     loadViapath();
     loadArchibus();
+    loadDiets();
     loadSupervisors();
     loadKnownInmates();
     loadRosterData();
@@ -12523,6 +12789,19 @@
   // this listener is separate because the one above only runs with a folder linked.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') acquireWakeLock();
+  });
+
+  // Coming back to the window: put the sound back, and re-run the clock at once. A background
+  // tab's timers are throttled to about once a minute, so without this an overdue round that
+  // fell due while the window was behind something else waits for the next throttled tick.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    tick();
+  });
+  // Same on focus: a window that is visible but behind another one never fires visibilitychange.
+  window.addEventListener('focus', () => {
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   });
 
   let responsiveResizeTimeout = null;
