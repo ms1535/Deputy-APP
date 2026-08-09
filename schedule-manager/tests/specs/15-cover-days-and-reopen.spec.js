@@ -95,6 +95,101 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- the cover deputy who has no post of their own -----------------------------------------
+  // The commoner shape. A cover deputy does not hold a post and get days off it: their whole
+  // week is other people's days off, a different post each day. Nothing about that should need
+  // a standing post to hang off.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }, { name: 'D3', min: 1 }, { name: 'Booking', min: 1 }],
+      deputies: [
+        { name: 'HOLDER_E5', group: 'M/T', post: 'E5' },     // off Mon, Tue
+        { name: 'HOLDER_D3', group: 'W/R', post: 'D3' },     // off Wed, Thu
+        { name: 'HOLDER_BK', group: 'F/S', post: 'Booking' }, // off Fri, Sat
+        { name: 'COVER', group: 'S/S' },                      // off Sat, Sun. No post at all.
+      ],
+    }),
+  }, async (page) => {
+    await page.evaluate(() => {
+      const id = (n) => state.posts.find((p) => p.name === n).id;
+      const cover = state.deputies.find((d) => d.name === 'COVER');
+      // Monday and Tuesday on E5, Wednesday and Thursday on D3, Friday on Booking.
+      cover.standingByDay = { 1: id('E5'), 2: id('E5'), 3: id('D3'), 4: id('D3'), 5: id('Booking') };
+      saveState();
+    });
+
+    const where = (date) => page.evaluate((d) => {
+      const day = buildDay(d, state.shifts[0].id);
+      const w = day.working.find((x) => x.dep.name === 'COVER');
+      return {
+        cover: w ? (w.postId ? postName(w.postId) : 'no post') : 'not working',
+        gaps: day.gaps.map((g) => g.post.name),
+      };
+    }, date);
+
+    const mon = await where('2026-08-10');
+    t.softEq(mon.cover, 'E5', 'Monday: covering the E5 holder\'s day off');
+    const tue = await where('2026-08-11');
+    t.softEq(tue.cover, 'E5', 'Tuesday: the same');
+    const wed = await where('2026-08-12');
+    t.softEq(wed.cover, 'D3', 'Wednesday: moved on to cover the D3 holder');
+    const thu = await where('2026-08-13');
+    t.softEq(thu.cover, 'D3', 'Thursday: still there');
+    const fri = await where('2026-08-14');
+    t.softEq(fri.cover, 'Booking', 'Friday: on to Booking');
+
+    // The point of the whole arrangement: nothing is ever short.
+    ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14'].forEach(async () => {});
+    const allGaps = [];
+    for (const d of ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14']) {
+      const r = await where(d);
+      allGaps.push(d.slice(8) + ':' + (r.gaps.join('/') || 'none'));
+    }
+    t.soft(allGaps.every((x) => x.endsWith('none')),
+      'and no post is short on any day of the week -- every day off is covered',
+      allGaps.join('  '));
+
+    // They have no post of their own, so the weekend they work nothing is set is a real gap in
+    // their own week rather than a silent fallback to somewhere.
+    const sun = await where('2026-08-16');
+    t.softEq(sun.cover, 'not working', 'and their own days off are still their own');
+  });
+
+  // ---- the week, read post by post -------------------------------------------------------
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [
+        { name: 'HOLDER', group: 'M/T', post: 'E5' },
+        { name: 'COVER', group: 'S/S' },
+      ],
+    }),
+  }, async (page) => {
+    await page.evaluate(() => {
+      const e5 = state.posts.find((p) => p.name === 'E5').id;
+      state.deputies.find((d) => d.name === 'COVER').standingByDay = { 1: e5, 2: e5 };
+      saveState();
+      showTab('roster');
+    });
+    await page.waitForTimeout(250);
+
+    const row = await page.evaluate(() => {
+      const tr = Array.from(document.querySelectorAll('#standingTable tbody tr'))
+        .find((r) => /E5/.test(r.cells[0].textContent));
+      return tr ? Array.from(tr.cells).map((c) => c.textContent.trim()) : null;
+    });
+    t.soft(!!row, 'the weekly grid has a row for the post');
+    // Post, Mon, Tue, Wed, Thu, Fri, Sat, Sun
+    t.soft((row[1] || '').includes('COVER'), 'Monday shows who covers it', row && row.join(' | '));
+    t.soft((row[2] || '').includes('COVER'), 'Tuesday too', row && row.join(' | '));
+    t.soft((row[3] || '').includes('HOLDER'), 'Wednesday shows the regular holder back',
+      row && row.join(' | '));
+    t.soft(!(row[1] || '').includes('HOLDER'),
+      'and the holder is not shown on the days they are off', row && row.join(' | '));
+    t.soft(!/\d\/\d/.test((row[1] || '') + (row[2] || '') + (row[3] || '')),
+      'no day of the week reads as short, because every day is covered', row && row.join(' | '));
+  });
+
   // ---- it survives being saved and loaded --------------------------------------------------
   await withApp(base, {
     init: seed({
