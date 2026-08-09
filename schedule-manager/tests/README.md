@@ -6,7 +6,7 @@ node tests/run.js overtime     # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 14 specs, about twenty seconds.
+Exit code is non-zero if anything fails. 15 specs, about twenty-five seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -30,6 +30,7 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `08-offline-and-boot` | No external requests in the file or from the running page. Every panel opens without throwing. The dated build marker agrees with itself. A fresh copy says what to do next. |
 | `09-state-and-restore` | A saved state that parses but makes no sense is cleaned up rather than rendered as blank rows. A restore that runs out of room is rolled back whole. |
 | `10-sheet-from-file` | The quarterly sheet loads out of the `.rtf`/`.docx` it lives in, without being pasted. The "Deputies On Duty" footer is not read as a row of deputies. A surname beginning with a rank is still a deputy. |
+| `15-cover-days-and-reopen` | A deputy can hold a post on set weekdays — the arrangement where the regular holder is off M/T and the same person covers those two every week. It repeats, a daily move still beats it, and a cover day pointing at a deleted post is dropped. A post closed by a daily zero can be put back from either screen. |
 | `14-burnout` | A run of days on a post marked high-stress is flagged on the fourth. A break resets it — days off, leave, or a day on a quieter post. A part day is not a break. A day off always breaks it — nobody may be called in on one. Nothing guesses which posts are hard. |
 | `13-mark-off-and-rollcall` | Marking somebody off writes the leave book's own code with the hours on it (SK8, FMV4), runs to the last day given, a part day leaves them on their post, and correcting one replaces it. Roll call prints by name on one page; neither printed sheet leaks into the other. |
 | `12-place-and-print` | Press a name in the tray, press the post — the picked name is a different colour, only qualified posts offer to take them, and the placement is a one-day move. The lineup prints on a single sheet with the controls dropped and who is away kept. |

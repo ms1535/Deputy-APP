@@ -307,7 +307,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.23';
+const BUILD = 'Build 2026-08-08.24';
 const SUPERVISOR_SPOTS = [
   { id: 'ef', name: 'E-F' },
   { id: 'gc', name: 'G-C' },
@@ -459,6 +459,11 @@ function validate(raw) {
     slot: Number(d.slot) || 0,
     supervisor: !!d.supervisor,
     standingPostId: !d.supervisor && postIds.has(d.standingPostId) ? d.standingPostId : '',
+    // Weekday -> post, for the days somebody regularly covers a post that is not their own.
+    // A post since deleted drops out rather than leaving a blank slot behind.
+    standingByDay: d.supervisor ? {} : Object.fromEntries(Object.entries(
+      (d.standingByDay && typeof d.standingByDay === 'object') ? d.standingByDay : {})
+      .filter(([wd, pid]) => /^[0-6]$/.test(String(wd)) && postIds.has(pid))),
     // Older backups stored individual certification names. Treat any outside-run
     // certification as the new single certified flag so the upgrade is lossless.
     certified: typeof d.certified === 'boolean' ? d.certified
@@ -660,6 +665,24 @@ function backOnAfter(depId, dateStr) {
   return null;
 }
 
+/* Where a deputy stands on a given weekday.
+
+   A post is not always held by one person all week. The regular holder works five days and is
+   off two, and somebody else covers those two -- the same somebody, every week. That is a
+   standing arrangement, not a daily move: writing it in as a move every Monday and Tuesday is
+   the data entry this app exists to remove, and a move that has to be remembered is one that
+   eventually is not.
+
+   So a deputy can have a post for particular weekdays on top of their ordinary standing post.
+   The day-specific one wins when it applies. Nothing else about it changes: it is still only
+   where they stand before anybody moves them, and a move for the day still beats it. */
+function standingPostFor(dep, dateStr) {
+  if (!dep) return '';
+  const byDay = dep.standingByDay || {};
+  const wd = String(weekdayOf(dateStr));
+  return (byDay[wd] && post(byDay[wd])) ? byDay[wd] : (dep.standingPostId || '');
+}
+
 // Is this one of the deputy's two regular days off? No group means no rotation on file,
 // and somebody with no rotation is treated as working rather than quietly vanishing.
 function isRegularDayOff(dep, dateStr) {
@@ -841,8 +864,9 @@ function buildDay(dateStr, shiftId) {
       people.push({ dep: d, status: 'rdo', postId: null, moved: false, leave: null, rdo: true });
       return;
     }
-    const standing = !d.supervisor && d.standingPostId && postIsOpen(post(d.standingPostId), dateStr, shiftId)
-      ? d.standingPostId : null;
+    const stands = standingPostFor(d, dateStr);
+    const standing = !d.supervisor && stands && postIsOpen(post(stands), dateStr, shiftId)
+      ? stands : null;
     people.push({ dep: d, status: 'working', postId: standing, moved: false,
                   leave: null, rdo: false, partLeave: part });
   });
@@ -1459,9 +1483,12 @@ function renderToday() {
   if (inactivePosts.length) {
     h += '<details class="card noprint"><summary><strong>Inactive posts — minimum 0 ('
        + inactivePosts.length + ')</strong></summary>'
-       + '<p class="hint">These posts are out of the assignment area and will not print. Reopen one by setting its minimum above 0 on the Posts tab.</p>'
+       + '<p class="hint">These posts are out of the assignment area and will not print. '
+       + 'Press one to put it back.</p>'
        + '<div class="picklist">'
-       + inactivePosts.map((b) => '<span class="pick" style="cursor:default">' + esc(b.post.name) + '</span>').join('')
+       + inactivePosts.map((b) => '<button type="button" class="pick" onclick="reopenPost(\''
+           + b.post.id + '\')" title="Put ' + esc(b.post.name) + ' back on the board">'
+           + esc(b.post.name) + '</button>').join('')
        + '</div></details>';
   }
 
@@ -1805,6 +1832,40 @@ function clearMove(depId) {
   pruneDay(current.date);
   saveState();
   renderAll();
+}
+
+/* Putting a post back on the board.
+
+   Closing one is two different things wearing the same face: a zero typed on the daily screen
+   is an override for that day, and a zero on the Posts tab is the standing minimum. The daily
+   zero wins, so changing the standing minimum afterwards did nothing -- and because a closed
+   post leaves the board, the box you would type into to undo it goes with it. A one-way door.
+
+   This clears whichever zero is actually holding it shut, and is safe to press twice. */
+async function reopenPost(postId) {
+  const p = post(postId);
+  if (!p) return;
+
+  const rec = state.days[current.date];
+  if (rec && rec.minOverrides && postId in rec.minOverrides) {
+    delete rec.minOverrides[postId];
+    pruneDay(current.date);
+  }
+  // Still shut means the standing minimum is the zero, so that is the one to lift.
+  if (!postIsOpen(p, current.date, current.shiftId)) {
+    p.min[current.shiftId] = 1;
+  }
+  saveState();
+  renderAll();
+}
+
+// Is this post shut for today only, rather than shut on the standing roster? The two need
+// telling apart on the Posts tab, or that screen goes on claiming a post is open when the
+// daily board has it closed.
+function closedForTodayOnly(p) {
+  const rec = state.days[current.date];
+  return !!(rec && rec.minOverrides && p.id in rec.minOverrides
+    && Number(rec.minOverrides[p.id]) === 0 && basePostMinimum(p, current.shiftId) > 0);
 }
 
 async function setDailyMin(postId, value) {
@@ -2594,7 +2655,18 @@ function renderRoster() {
            (canWorkPost(d, p) && standingPostHasRoom(p.id, d.id, d.shiftId)) || d.standingPostId === p.id)
            .map((p) => '<option value="' + esc(p.id) + '"' + (d.standingPostId === p.id ? ' selected' : '')
              + '>' + esc(p.name) + postRequirement(p) + '</option>').join('')
-         + '</select></td>';
+         + '</select>';
+      // What they cover on particular weekdays, if anything. Summarised on the button so the
+      // roster shows the whole arrangement without opening anything.
+      const byDay = d.standingByDay || {};
+      const set = Object.keys(byDay).filter((wd) => post(byDay[wd]));
+      const label = set.length
+        ? set.sort((a, b) => ((+a || 7) - (+b || 7)))
+             .map((wd) => WD[+wd].slice(0, 3) + ' ' + postName(byDay[wd])).join(', ')
+        : 'same post every day';
+      h += '<div style="margin-top:4px"><button type="button" class="btn small noprint" '
+         + 'onclick="editStandingByDay(\'' + d.id + '\')" title="Days this deputy regularly '
+         + 'covers a different post">' + esc(label) + '</button></div></td>';
     }
     h += '<td><input type="checkbox"' + (d.active ? ' checked' : '')
        + ' onchange="editDep(\'' + d.id + '\',\'active\',this.checked)" style="width:auto;min-height:auto"></td>';
@@ -2788,6 +2860,59 @@ async function editMasterControlTraining(id, checked) {
   renderAll();
 }
 
+/* The days somebody regularly covers a post that is not their own.
+
+   Michael's example: he is off Monday and Tuesday and holds E5 the rest of the week, and the
+   same deputy covers E5 on those two days every week. That deputy is set here as E5 on Monday
+   and Tuesday; the rest of their week is wherever their own standing post is.
+
+   Only the days they actually work are offered. Setting a cover day on one of their own days
+   off would be a placement that can never happen, and the day-off rule is not something to let
+   somebody type their way around by accident. */
+async function editStandingByDay(id) {
+  const d = deputy(id);
+  if (!d || d.supervisor) return;
+  const byDay = d.standingByDay || {};
+  const g = group(d.groupId);
+  const off = g ? g.off : [];
+
+  const rows = [1, 2, 3, 4, 5, 6, 0].map((wd) => {
+    if (off.includes(wd)) {
+      return '<label>' + esc(WD[wd]) + '</label>'
+        + '<p class="hint" style="margin:.1em 0 .5em">Their day off.</p>';
+    }
+    return '<label for="sbd' + wd + '">' + esc(WD[wd]) + '</label>'
+      + '<select id="sbd' + wd + '">'
+      + '<option value="">' + esc(d.standingPostId ? postName(d.standingPostId) + ' — their own post'
+                                                   : 'no post') + '</option>'
+      + orderedPosts(d.shiftId).filter((p) => canWorkPost(d, p))
+          .map((p) => '<option value="' + esc(p.id) + '"'
+            + (byDay[String(wd)] === p.id ? ' selected' : '') + '>' + esc(p.name)
+            + postRequirement(p) + '</option>').join('')
+      + '</select>';
+  }).join('');
+
+  const body = '<p class="hint">Leave a day on their own post unless they regularly cover '
+    + 'somewhere else that day. This is a standing arrangement, not a move &mdash; it repeats '
+    + 'every week until it is changed here.</p>' + rows;
+
+  const picked = await showModal('What ' + d.name + ' covers, by day', body, [
+    { label: 'Cancel', value: null },
+    { label: 'Save', primary: true, collect: () => {
+        const out = {};
+        [1, 2, 3, 4, 5, 6, 0].forEach((wd) => {
+          const el = $('sbd' + wd);
+          if (el && el.value) out[String(wd)] = el.value;
+        });
+        return out;
+      } },
+  ]);
+  if (picked === null) return;
+  d.standingByDay = picked;
+  saveState();
+  renderAll();
+}
+
 async function editStandingPost(id, postId) {
   const d = deputy(id);
   if (!d) return;
@@ -2887,7 +3012,14 @@ function renderPosts() {
     h += '<td><input value="' + esc(p.name) + '" onchange="editPost(\'' + p.id + '\',\'name\',this.value)"></td>';
     h += '<td><input value="' + esc(p.area) + '" onchange="editPost(\'' + p.id + '\',\'area\',this.value)"></td>';
     h += '<td><input class="num" type="number" min="0" value="' + Number(p.min[current.shiftId] || 0)
-       + '" onchange="editPostMin(\'' + p.id + '\',\'' + current.shiftId + '\',this.value)"></td>';
+       + '" onchange="editPostMin(\'' + p.id + '\',\'' + current.shiftId + '\',this.value)">'
+       // The standing minimum is not what is holding this post shut, so say so here rather than
+       // let this screen go on showing a 1 for a post the daily board has closed.
+       + (closedForTodayOnly(p)
+          ? ' <span class="tag gap">closed today</span>'
+            + ' <button type="button" class="btn small noprint" onclick="reopenPost(\'' + p.id
+            + '\')">Reopen</button>'
+          : '') + '</td>';
     h += '<td><input class="num" type="number" min="1" value="' + postOrder(p, current.shiftId)
        + '" onchange="editPostOrder(\'' + p.id + '\',\'' + current.shiftId + '\',this.value)"></td>';
     h += '<td><input type="checkbox"' + (requiresCertified(p) ? ' checked' : '')
