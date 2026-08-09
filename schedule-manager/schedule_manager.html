@@ -307,7 +307,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.24';
+const BUILD = 'Build 2026-08-08.25';
 const SUPERVISOR_SPOTS = [
   { id: 'ef', name: 'E-F' },
   { id: 'gc', name: 'G-C' },
@@ -676,11 +676,22 @@ function backOnAfter(depId, dateStr) {
    So a deputy can have a post for particular weekdays on top of their ordinary standing post.
    The day-specific one wins when it applies. Nothing else about it changes: it is still only
    where they stand before anybody moves them, and a move for the day still beats it. */
-function standingPostFor(dep, dateStr) {
+function standingPostOnWeekday(dep, wd) {
   if (!dep) return '';
   const byDay = dep.standingByDay || {};
-  const wd = String(weekdayOf(dateStr));
-  return (byDay[wd] && post(byDay[wd])) ? byDay[wd] : (dep.standingPostId || '');
+  const k = String(wd);
+  return (byDay[k] && post(byDay[k])) ? byDay[k] : (dep.standingPostId || '');
+}
+
+function standingPostFor(dep, dateStr) {
+  return standingPostOnWeekday(dep, weekdayOf(dateStr));
+}
+
+// Is this weekday one of their days off, asked without a date? The weekly view needs it a
+// column at a time rather than a day at a time.
+function offOnWeekday(dep, wd) {
+  const g = dep && group(dep.groupId);
+  return !!(g && g.off.includes(wd));
 }
 
 // Is this one of the deputy's two regular days off? No group means no rotation on file,
@@ -2663,7 +2674,9 @@ function renderRoster() {
       const label = set.length
         ? set.sort((a, b) => ((+a || 7) - (+b || 7)))
              .map((wd) => WD[+wd].slice(0, 3) + ' ' + postName(byDay[wd])).join(', ')
-        : 'same post every day';
+        // A deputy with no post of their own and no cover days set is not "the same post every
+        // day" -- they are unplaced, and the button should not read as though they are settled.
+        : (d.standingPostId ? 'same post every day' : 'set the days they cover');
       h += '<div style="margin-top:4px"><button type="button" class="btn small noprint" '
          + 'onclick="editStandingByDay(\'' + d.id + '\')" title="Days this deputy regularly '
          + 'covers a different post">' + esc(label) + '</button></div></td>';
@@ -2716,27 +2729,58 @@ function renderRoster() {
   });
   h += '</tbody></table></div></div>';
 
-  // ---- standing assignment overview ----
+  /* ---- the week, post by post ----------------------------------------------------------
+     A post is not always held by one person all week. The holder works five days and somebody
+     covers the other two, and a cover deputy often has no post of their own at all -- their
+     whole week is other people's days off, a different post each day.
+
+     A single "who stands this post" column cannot say that. This is the same question asked
+     seven times: for each weekday, who is standing this post before anybody is moved. It is
+     also the view that answers "is my post covered on my days off", which is the thing a
+     deputy actually wants to know. */
+  const WEEK = [1, 2, 3, 4, 5, 6, 0];
+  const onShift = regular.filter((d) => d.active && d.shiftId === current.shiftId
+    && !d.supervisor && !d.trainerId);
+
   h += '<div class="card"><h2>' + esc(shift(current.shiftId).name) + ' standing assignments</h2>';
-  h += '<p class="hint">What a full day for the selected shift looks like &mdash; before days off, leave or any move. '
-     + 'A post short here is short every day, which is a realignment problem rather than a daily one.</p>';
-  h += '<div class="tablewrap"><table id="standingTable"><thead><tr><th>Post</th><th>Standing</th>'
-     + '<th>Minimum</th></tr></thead><tbody>';
+  h += '<p class="hint">Who stands each post on each day of the week, before leave or any move. '
+     + 'A cell short here is short every week, which is a realignment problem rather than a '
+     + 'daily one.</p>';
+  h += '<div class="tablewrap"><table id="standingTable"><thead><tr><th>Post</th>'
+     + WEEK.map((wd) => '<th>' + esc(WD[wd].slice(0, 3)) + '</th>').join('')
+     + '</tr></thead><tbody>';
+
   orderedPosts(current.shiftId).forEach((p) => {
-    const names = regular.filter((d) => d.active && !d.trainerId && d.shiftId === current.shiftId
-      && d.standingPostId === p.id).map((d) => d.name);
     const min = Number(p.min[current.shiftId] || 0);
-    h += '<tr><td>' + esc(p.name) + '</td>'
-       + '<td>' + (names.length ? esc(names.join(', ')) : '<span style="color:var(--ink-soft)">nobody</span>') + '</td>'
-       + '<td>' + min + (min > names.length ? ' <span class="tag gap">short ' + (min - names.length) + '</span>' : '') + '</td></tr>';
+    h += '<tr><td>' + esc(p.name) + '</td>';
+    WEEK.forEach((wd) => {
+      const names = onShift
+        .filter((d) => !offOnWeekday(d, wd) && standingPostOnWeekday(d, wd) === p.id)
+        .map((d) => d.name);
+      const short = min > names.length;
+      h += '<td' + (short ? ' style="background:var(--gap-soft)"' : '') + '>'
+        + (names.length ? esc(names.join(', '))
+                        : '<span style="color:var(--ink-soft)">' + (min ? '—' : '') + '</span>')
+        + (short ? ' <span class="tag gap">' + names.length + '/' + min + '</span>' : '')
+        + '</td>';
+    });
+    h += '</tr>';
   });
-  const nopost = regular.filter((d) => d.active && d.shiftId === current.shiftId && !d.standingPostId && !d.supervisor);
-  if (nopost.length) {
-    h += '<tr><td colspan="3"><span class="tag leave">no standing post</span> '
-       + nopost.length + ': ' + esc(nopost.slice(0, 12).map((d) => d.name).join(', '))
-       + (nopost.length > 12 ? ' and ' + (nopost.length - 12) + ' more' : '') + '</td></tr>';
+  h += '</tbody></table></div>';
+
+  // Anybody with nowhere to be on a day they work. A cover deputy with every working day set
+  // does not appear here; one with a gap in their week does, on the day of the gap.
+  const loose = [];
+  onShift.forEach((d) => {
+    const days = WEEK.filter((wd) => !offOnWeekday(d, wd) && !standingPostOnWeekday(d, wd));
+    if (days.length) loose.push(d.name + ' (' + days.map((wd) => WD[wd].slice(0, 3)).join(', ') + ')');
+  });
+  if (loose.length) {
+    h += '<p class="hint" style="margin-top:10px"><span class="tag leave">no post</span> '
+       + loose.length + ' with a day to fill: ' + esc(loose.slice(0, 12).join('; '))
+       + (loose.length > 12 ? ' and ' + (loose.length - 12) + ' more' : '') + '</p>';
   }
-  h += '</tbody></table></div></div>';
+  h += '</div>';
 
   $('pane-roster').innerHTML = h;
 }
@@ -2884,7 +2928,7 @@ async function editStandingByDay(id) {
     return '<label for="sbd' + wd + '">' + esc(WD[wd]) + '</label>'
       + '<select id="sbd' + wd + '">'
       + '<option value="">' + esc(d.standingPostId ? postName(d.standingPostId) + ' — their own post'
-                                                   : 'no post') + '</option>'
+                                                   : 'not covering anywhere that day') + '</option>'
       + orderedPosts(d.shiftId).filter((p) => canWorkPost(d, p))
           .map((p) => '<option value="' + esc(p.id) + '"'
             + (byDay[String(wd)] === p.id ? ' selected' : '') + '>' + esc(p.name)
@@ -2892,9 +2936,13 @@ async function editStandingByDay(id) {
       + '</select>';
   }).join('');
 
-  const body = '<p class="hint">Leave a day on their own post unless they regularly cover '
-    + 'somewhere else that day. This is a standing arrangement, not a move &mdash; it repeats '
-    + 'every week until it is changed here.</p>' + rows;
+  const body = '<p class="hint">'
+    + (d.standingPostId
+       ? 'Leave a day on their own post unless they regularly cover somewhere else that day. '
+       : 'This deputy has no post of their own, so set the post they cover on each day they '
+         + 'work. A day left blank leaves them free to be placed on the daily screen. ')
+    + 'This is a standing arrangement, not a move &mdash; it repeats every week until it is '
+    + 'changed here.</p>' + rows;
 
   const picked = await showModal('What ' + d.name + ' covers, by day', body, [
     { label: 'Cancel', value: null },
