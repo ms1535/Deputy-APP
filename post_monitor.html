@@ -1130,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.167 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.168 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1391,7 +1391,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.167</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.168</div>
 
 </div>
 
@@ -4370,6 +4370,88 @@
 
   const dietExpired = (d) => !!d.exp && new Date(d.exp).getTime() < Date.now();
 
+  // A diet belongs to the man, not the cell. It follows him while he is on the unit -- including
+  // when he moves cells -- and stops when it expires or he leaves.
+  //
+  // Coming back is the part that needs care. A diet is approved for a stay, not for a person:
+  // if somebody is released and arrested again the diet has to go through approval afresh, it
+  // does not simply resume. The app cannot tell the two apart -- that is what the booking number
+  // in the jail system is for, and it is not in this file or on this roster. So it does not
+  // guess. Somebody with a diet who left the unit and is back gets flagged for a re-check, and
+  // the deputy answers it against the booking number. Same stay, keep it; new arrest, it is gone
+  // until a fresh one is approved.
+  function syncDiets() {
+    if (!diets.length) return;
+    // Without SO numbers on the roster there is nothing to match on, and marking every diet as
+    // off the unit because a roster was pasted in without them would be worse than doing nothing.
+    const known = new Map();
+    currentRoster.forEach(r => {
+      const id = String(r.id || '').trim();
+      if (id && id !== 'N/A') known.set(id, r);
+    });
+    if (!known.size) return;
+
+    let changed = false;
+    diets.forEach(d => {
+      const on = known.get(String(d.so));
+      const was = d.status || 'on';
+      if (on) {
+        if (was === 'off') {
+          d.status = 'recheck';
+          d.backOnMs = Date.now();
+          changed = true;
+          log.push({ type: 'event', time: new Date(),
+            text: `DIET NEEDS CHECKING: ${d.name} is back on the unit with a ${d.diet} diet on `
+                + `file -- check the booking number, a new arrest needs it approved again` });
+        } else if (was !== 'recheck') {
+          d.status = 'on';
+        }
+        // Follows him round the unit.
+        if (on.cell && on.cell !== d.cell) { d.cell = on.cell; changed = true; }
+      } else if (was !== 'off') {
+        d.status = 'off';
+        d.leftMs = Date.now();
+        changed = true;
+        log.push({ type: 'event', time: new Date(),
+          text: `DIET OFF THE UNIT: ${d.name} (${d.diet}) is no longer on the roster` });
+      }
+    });
+    if (changed) { saveDiets(); renderDiets(); renderLog(); saveState(); }
+  }
+
+  window.dietSameStay = async function(so) {
+    const d = diets.find(x => String(x.so) === String(so));
+    if (!d) return;
+    if (!await appConfirm(
+        `Is ${d.name} on the same booking as when this ${d.diet} diet was approved?\n\n`
+        + `Check the booking number in the jail system. If they have been released and arrested `
+        + `since, the diet does not carry over -- it has to be approved again.`,
+        'Same Stay?', false, 'Yes, same booking', "No, they've been re-arrested")) {
+      return window.dietNewBooking(so);
+    }
+    d.status = 'on';
+    delete d.backOnMs;
+    saveDiets(); renderDiets();
+    log.push({ type: 'event', time: new Date(),
+      text: `DIET CONFIRMED: ${d.name} -- ${d.diet}, same booking, still current` });
+    renderLog(); saveState();
+  };
+
+  window.dietNewBooking = async function(so) {
+    const d = diets.find(x => String(x.so) === String(so));
+    if (!d) return;
+    diets = diets.filter(x => String(x.so) !== String(so) || x.diet !== d.diet);
+    saveDiets(); renderDiets();
+    log.push({ type: 'event', time: new Date(),
+      text: `DIET NOT CARRIED OVER: ${d.name} -- ${d.diet} was approved on an earlier booking. `
+          + `It needs approving again before it is served.` });
+    renderLog(); saveState();
+    await appAlert(`${d.name}'s ${d.diet} diet has come off the list.\n\n`
+      + `It was approved on an earlier booking, so it does not carry over. If they still need it, `
+      + `it has to go through approval again -- and it will come back on the next diet list once `
+      + `it has.`);
+  };
+
   window.importDietList = async function() {
     const unit = postName();
     if (!unit) {
@@ -4448,8 +4530,11 @@
     const count = document.getElementById('dietCount');
     if (!list) return;
     if (count) {
-      count.textContent = diets.length ? `[ ${diets.length} ON UNIT ]` : '[ NONE LOADED ]';
-      count.style.color = diets.length ? 'var(--text)' : 'var(--muted)';
+      const here = diets.filter(d => (d.status || 'on') !== 'off').length;
+      const asking = diets.filter(d => d.status === 'recheck').length;
+      count.textContent = !diets.length ? '[ NONE LOADED ]'
+        : asking ? `[ ${here} ON UNIT · ${asking} TO CHECK ]` : `[ ${here} ON UNIT ]`;
+      count.style.color = asking ? 'var(--over)' : diets.length ? 'var(--text)' : 'var(--muted)';
     }
     const when = storageGet('jail_diets_imported');
     const stamp = document.getElementById('dietStamp');
@@ -4462,18 +4547,34 @@
       setListHTML(list, '<div class="log-empty" style="text-align:center;">No diets loaded for this unit.</div>');
       return;
     }
-    const sorted = diets.slice().sort((a, b) =>
+    // Anything wanting an answer first, then the unit, then whoever has left it.
+    const rank = (d) => d.status === 'recheck' ? 0 : d.status === 'off' ? 2 : 1;
+    const sorted = diets.slice().sort((a, b) => (rank(a) - rank(b)) ||
       String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
     const html = sorted.map(d => {
       const gone = dietExpired(d);
+      const st = d.status || 'on';
       const detail = [d.note, d.exp ? (gone ? 'EXPIRED ' + d.exp : 'to ' + d.exp) : 'no end date']
         .filter(Boolean).join(' -- ');
+      const lead = st === 'recheck'
+        ? `<div class="sub-text" style="color:var(--over); font-weight:700;">BACK ON THE UNIT — check the booking number before serving it</div>`
+        : st === 'off'
+        ? `<div class="sub-text" style="color:var(--muted);">Off the roster${d.leftMs ? ' since ' + new Date(d.leftMs).toLocaleDateString() : ''} — kept in case they come back on the same booking</div>`
+        : '';
+      const actions = st === 'recheck'
+        ? `<div class="item-actions">
+             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="dietSameStay('${escapeHTML(String(d.so))}')">SAME STAY</button>
+             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="dietNewBooking('${escapeHTML(String(d.so))}')">RE-ARRESTED</button>
+           </div>`
+        : '';
       return `
-      <div class="item-row">
+      <div class="item-row"${st === 'off' ? ' style="opacity:0.6;"' : ''}>
         <div class="item-content">
           <div class="title-text" style="margin-bottom:4px;">${escapeHTML(d.cell)} &nbsp; ${escapeHTML(d.name)}</div>
+          ${lead}
           <div class="sub-text" style="color:${gone ? 'var(--over)' : 'var(--warn)'};">${escapeHTML(d.diet)}${detail ? ' -- ' + escapeHTML(detail) : ''}</div>
         </div>
+        ${actions}
       </div>`;
     }).join('');
     setListHTML(list, html);
@@ -4485,17 +4586,20 @@
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
-    const sorted = diets.slice().sort((a, b) =>
+    // Only who is on the unit. A diet held for somebody who has left is not a tray anybody is
+    // passing, and printing it at the slot is how the wrong man gets handed one.
+    const sorted = diets.filter(d => (d.status || 'on') !== 'off').sort((a, b) =>
       String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
     const rows = sorted.map(d => {
-      const gone = dietExpired(d);
+      const gone = dietExpired(d) || d.status === 'recheck';
       return `<tr class="${gone ? 'old' : ''}">`
         + `<td>${esc(d.cell)}</td>`
         + `<td>${esc(d.name)}</td>`
         + `<td>${esc(d.so)}</td>`
         + `<td>${esc(d.diet)}</td>`
         + `<td>${esc(d.note || '')}</td>`
-        + `<td>${esc(gone ? 'EXPIRED ' + d.exp : (d.exp || '--'))}</td></tr>`;
+        + `<td>${esc(d.status === 'recheck' ? 'CHECK BOOKING'
+                    : dietExpired(d) ? 'EXPIRED ' + d.exp : (d.exp || '--'))}</td></tr>`;
     });
     const when = storageGet('jail_diets_imported');
     document.getElementById('printSheet').innerHTML =
@@ -7682,6 +7786,9 @@
   }
 
   window.filterRoster = function() {
+    // The roster is the only place the app learns somebody has arrived or gone, so this is where
+    // a diet finds out it should follow, pause, or ask.
+    syncDiets();
     renderRoster(document.getElementById('rosterSearch').value);
     // The intercom directory names its occupants off the roster, so it goes stale
     // whenever the roster moves -- an import, an add, a delete, a cell change.

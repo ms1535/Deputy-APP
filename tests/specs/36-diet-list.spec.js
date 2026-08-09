@@ -162,6 +162,153 @@ exports.run = async (base, t) => {
       'a unit with no diets says so rather than printing an empty table', out);
   });
 
+  // ---- It follows the man, not the cell --------------------------------------------------------
+  // "Can it be made to follow the inmate until it expires or they get released? You'd be able to
+  //  tell if they were released and arrested again by looking at the booking number -- if they
+  //  are arrested again the diet has to be approved and doesn't just restart."
+  //
+  // A diet is approved for a stay, not for a person. The app cannot tell one stay from the next
+  // -- the booking number is in the jail system and is on neither the diet report nor the roster
+  // -- so it does not guess. It follows him while he is here, pauses when he goes, and asks when
+  // he comes back.
+  const ROSTER = (people) => {
+    currentRoster = people.map((p, i) => ({ id: p.so, cell: p.cell, name: p.name, tags: [] }));
+    filterRoster();
+  };
+
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const rows = await parse(page, SAMPLE);
+      await load(page, rows.filter(r => r.unit === 'E5'));
+
+      // On the unit, in the cell the report gave.
+      const moved = await page.evaluate((mk) => {
+        eval('(' + mk + ')')([
+          { so: '0100003', cell: '7D', name: 'CHARLIE, CARL D' },
+          { so: '0100004', cell: '10A', name: 'DELTA, DAVID' },
+          { so: '0100005', cell: '11B', name: 'ECHO, EDWARD' },
+          { so: '0100006', cell: '12C', name: 'FOXTROT, FRANK' },
+        ]);
+        // Now move one of them to another cell, which happens all the time.
+        currentRoster.find(r => r.id === '0100004').cell = '3B';
+        filterRoster();
+        return diets.map(d => ({ so: d.so, cell: d.cell, status: d.status || 'on' }));
+      }, ROSTER.toString());
+
+      const d4 = moved.find(d => d.so === '0100004');
+      t.eq(d4.cell, '3B', 'a diet follows the man when he changes cell');
+      t.soft(moved.every(d => d.status === 'on'), 'and everybody on the roster is on',
+        JSON.stringify(moved));
+
+      // Released. Not deleted -- he may be back on the same booking, and a diet thrown away is
+      // one nobody can put back without a fresh approval.
+      const off = await page.evaluate((mk) => {
+        eval('(' + mk + ')')([
+          { so: '0100003', cell: '7D', name: 'CHARLIE, CARL D' },
+          { so: '0100005', cell: '11B', name: 'ECHO, EDWARD' },
+          { so: '0100006', cell: '12C', name: 'FOXTROT, FRANK' },
+        ]);
+        return { list: diets.map(d => ({ so: d.so, status: d.status })),
+                 events: log.filter(e => e.type === 'event').map(e => e.text) };
+      }, ROSTER.toString());
+      const goneOne = off.list.find(d => d.so === '0100004');
+      t.eq(goneOne.status, 'off', 'somebody off the roster has their diet paused, not dropped');
+      t.soft(/DIET OFF THE UNIT: DELTA, DAVID/.test(off.events.join('|')),
+        'and it is on the log', off.events.slice(-1)[0]);
+
+      // Back again -- and this is the whole point. The app does not know whether it is the same
+      // booking, so it does not decide.
+      const back = await page.evaluate((mk) => {
+        eval('(' + mk + ')')([
+          { so: '0100003', cell: '7D', name: 'CHARLIE, CARL D' },
+          { so: '0100004', cell: '9A', name: 'DELTA, DAVID' },
+          { so: '0100005', cell: '11B', name: 'ECHO, EDWARD' },
+          { so: '0100006', cell: '12C', name: 'FOXTROT, FRANK' },
+        ]);
+        return { list: diets.map(d => ({ so: d.so, status: d.status })),
+                 events: log.filter(e => e.type === 'event').map(e => e.text),
+                 count: document.getElementById('dietCount').textContent,
+                 panel: document.getElementById('dietList').textContent.replace(/\s+/g, ' ') };
+      }, ROSTER.toString());
+      const asked = back.list.find(d => d.so === '0100004');
+      t.eq(asked.status, 'recheck', 'somebody back on the unit is flagged rather than resumed');
+      t.soft(/check the booking number/.test(back.events.join('|')),
+        'the log says what has to be checked and why', back.events.slice(-1)[0]);
+      t.soft(/a new arrest needs it approved again/.test(back.events.join('|')),
+        'including that a new arrest does not carry the diet over');
+      t.soft(/TO CHECK/.test(back.count), 'the header asks for it', back.count);
+      t.soft(/BACK ON THE UNIT/.test(back.panel), 'and so does the row', back.panel);
+
+      // Same booking: it carries on.
+      const same = await page.evaluate(async () => {
+        appConfirm = async () => true;
+        await dietSameStay('0100004');
+        return { status: diets.find(d => d.so === '0100004').status,
+                 events: log.filter(e => e.type === 'event').map(e => e.text) };
+      });
+      t.eq(same.status, 'on', 'answering "same booking" puts the diet back to current');
+      t.soft(/DIET CONFIRMED: DELTA, DAVID -- Bland, same booking/.test(same.events.join('|')),
+        'and the answer is recorded, not just acted on', same.events.slice(-1)[0]);
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // Re-arrested: the diet comes off, and the app says why rather than just deleting it.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(async () => {
+      window.__said = '';
+      appAlert = async (m) => { window.__said = m; };
+      await dietNewBooking('0100004');
+      return { left: diets.map(d => d.so), said: window.__said,
+               events: log.filter(e => e.type === 'event').map(e => e.text) };
+    });
+    t.soft(out.left.indexOf('0100004') === -1, 'the diet comes off the list',
+      JSON.stringify(out.left));
+    t.eq(out.left.length, 3, 'and only that one');
+    t.soft(/does not carry over/.test(out.said),
+      'the deputy is told it does not carry over rather than watching a row vanish', out.said);
+    t.soft(/has to go through approval again/.test(out.said),
+      'and what has to happen for it to come back', out.said);
+    t.soft(/DIET NOT CARRIED OVER: DELTA, DAVID/.test(out.events.join('|')),
+      'with the same on the log, because somebody will ask why he stopped getting a tray',
+      out.events.slice(-1)[0]);
+  });
+
+  // A roster pasted in without SO numbers must not mark the whole unit as gone.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(() => {
+      currentRoster = [{ id: 'N/A', cell: '7D', name: 'CHARLIE, CARL D', tags: [] }];
+      filterRoster();
+      return diets.map(d => d.status || 'on');
+    });
+    t.soft(out.every(st => st === 'on'),
+      'with nothing to match on, nothing is decided -- a roster without SO numbers is not proof '
+      + 'that everybody left', JSON.stringify(out));
+  });
+
+  // Somebody off the unit is not on the sheet that goes to the slot.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const rows = await parse(page, SAMPLE);
+    await load(page, rows.filter(r => r.unit === 'E5'));
+    const out = await page.evaluate(() => {
+      diets.find(d => d.so === '0100004').status = 'off';
+      diets.find(d => d.so === '0100005').status = 'recheck';
+      window.print = () => {};
+      printDietList();
+      const el = document.getElementById('printSheet');
+      return { text: el.textContent.replace(/\s+/g, ' '),
+               rows: el.querySelectorAll('tbody tr').length };
+    });
+    t.eq(out.rows, 3, 'somebody off the roster is off the sheet -- nobody is passing them a tray');
+    t.soft(!/DELTA, DAVID/.test(out.text), 'by name', out.text);
+    t.soft(/CHECK BOOKING/.test(out.text),
+      'and one waiting on a booking check says so on the paper too', out.text);
+  });
+
   // ---- Refusing to do the wrong thing --------------------------------------------------------------
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     const noPost = await page.evaluate(async () => {
