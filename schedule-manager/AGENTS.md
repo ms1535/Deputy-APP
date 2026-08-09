@@ -85,6 +85,17 @@ everything that landed in between. `main` is the one place that is always the ne
 there is somewhere to start from that is not somebody's Downloads folder. Develop on your own
 branch, run the suite, then merge it in and push both.
 
+There is a hook that enforces this. Turn it on once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It refuses an ordinary commit made while `main` is checked out, and lets merge commits through
+— merging into `main` is what `main` is for. It exists because saying it was not enough: the
+rule was broken by accident three times in one week, and each recovery was a `reset --hard`
+that came one reflog lookup away from throwing the work out.
+
 **Always start from `origin/main`.** A whole-file replacement built on an older copy silently
 reverts everything that landed in between, and nobody reads a diff that size.
 
