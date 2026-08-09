@@ -278,8 +278,8 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 
 <footer class="app">Shift Schedule Manager &mdash; <span id="buildFooter"></span></footer>
 
-<div id="modalOverlay" role="dialog" aria-modal="true">
-  <div id="modalBox">
+<div id="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div id="modalBox" tabindex="-1">
     <h2 id="modalTitle"></h2>
     <div id="modalBody"></div>
     <div id="modalActions"></div>
@@ -307,7 +307,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
    how a roster stops matching the floor.
    ===================================================================================== */
 
-const BUILD = 'Build 2026-08-08.25';
+const BUILD = 'Build 2026-08-08.26';
 const SUPERVISOR_SPOTS = [
   { id: 'ef', name: 'E-F' },
   { id: 'gc', name: 'G-C' },
@@ -322,6 +322,21 @@ const STORAGE_KEY = 'sm_state';
 let state = null;
 
 const uid = (p) => p + '_' + Math.random().toString(36).slice(2, 9);
+
+/* Ids get written straight into inline onclick attributes -- deleteDeputy('dep_x9k2j') and a
+   hundred more like it. Every id the app makes itself is safe, but a state file is a plain
+   text file a person can edit, and one restored from a hand-edited backup could carry an id
+   holding a quote. Rather than chase every handler, ids are pinned to the shape the app
+   actually generates at the one place untrusted state comes in. Anything else is not an id
+   this app wrote, and a record carrying one is dropped. */
+const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+
+/* What shape of state file this build writes. It goes up only when a saved file stops being
+   readable by an older build. It is not a migration chain: validate() already normalises and
+   repairs whatever it is handed, which covers a corrupt file as well as an old one. What it
+   cannot do is see the future, and copies of this app of varying ages sit on desktops here --
+   so a backup from a newer build is refused rather than quietly stripped back. */
+const SCHEMA_VERSION = 1;
 
 // Weekday letters as the realignment sheet writes them. R is Thursday; S is both Saturday
 // and Sunday, which is why a group is read as a pair and not as two independent letters.
@@ -383,6 +398,7 @@ function addMissingDefaultPosts(s) {
 function blankState() {
   return {
     build: BUILD,
+    schemaVersion: SCHEMA_VERSION,
     quarter: '',
     shifts: [
       { id: 'sh_aco', name: 'A-Co', order: 1 },
@@ -409,7 +425,7 @@ function validate(raw) {
   const s = Object.assign(blankState(), raw);
   const arr = (v) => (Array.isArray(v) ? v : []);
 
-  s.shifts = arr(s.shifts).filter((x) => x && x.id && x.name);
+  s.shifts = arr(s.shifts).filter((x) => x && isId(x.id) && x.name);
   if (!s.shifts.length) s.shifts = blankState().shifts;
   s.shifts.forEach((sh, i) => { if (typeof sh.order !== 'number') sh.order = i + 1; });
 
@@ -427,7 +443,7 @@ function validate(raw) {
   }
   s.shiftCatalogVersion = 1;
 
-  s.groups = arr(s.groups).filter((g) => g && g.id && g.name).map((g, i) => ({
+  s.groups = arr(s.groups).filter((g) => g && isId(g.id) && g.name).map((g, i) => ({
     id: g.id, name: g.name,
     off: arr(g.off).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
     slots: Number.isFinite(Number(g.slots)) ? Number(g.slots) : 16,
@@ -436,7 +452,7 @@ function validate(raw) {
   if (!s.groups.length) s.groups = defaultGroups();
 
   s.certs = arr(s.certs).filter((c) => typeof c === 'string');
-  s.posts = arr(s.posts).filter((p) => p && p.id && p.name).map((p) => ({
+  s.posts = arr(s.posts).filter((p) => p && isId(p.id) && p.name).map((p) => ({
     id: p.id, name: p.name, area: p.area || '',
     certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       : arr(p.certs).some((c) => /hospital|transport|outside/i.test(c)),
@@ -452,7 +468,7 @@ function validate(raw) {
   const postIds = new Set(s.posts.map((p) => p.id));
   const shiftIds = new Set(s.shifts.map((x) => x.id));
   const groupIds = new Set(s.groups.map((g) => g.id));
-  s.deputies = arr(s.deputies).filter((d) => d && d.id && d.name).map((d) => ({
+  s.deputies = arr(s.deputies).filter((d) => d && isId(d.id) && d.name).map((d) => ({
     id: d.id, name: d.name, badge: d.badge || '', rank: d.rank || 'Deputy',
     shiftId: shiftIds.has(d.shiftId) ? d.shiftId : s.shifts[0].id,
     groupId: groupIds.has(d.groupId) ? d.groupId : '',
@@ -490,7 +506,7 @@ function validate(raw) {
     // A record written before hours were kept has to read as "away", not "away for zero hours".
     const h = Number(l.hours);
     return {
-      id: l.id || uid('lv'), deputyId: l.deputyId, type: l.type || 'Leave',
+      id: isId(l.id) ? l.id : uid('lv'), deputyId: l.deputyId, type: l.type || 'Leave',
       start: l.start, end: isDate(l.end) && l.end >= l.start ? l.end : l.start,
       hours: (Number.isFinite(h) && h > 0) ? h : FULL_SHIFT_HOURS,
       note: l.note || '', source: l.source || 'manual',
@@ -535,14 +551,26 @@ function validate(raw) {
     }
   });
   s.days = days;
-  s.otLog = arr(s.otLog).filter((o) => o && depIds.has(o.deputyId) && isDate(o.date));
+  s.otLog = arr(s.otLog).filter((o) => o && depIds.has(o.deputyId) && isDate(o.date))
+    .map((o) => Object.assign({}, o, { id: isId(o.id) ? o.id : uid('ot') }));
   s.build = BUILD;
+  s.schemaVersion = SCHEMA_VERSION;
   return s;
 }
+
+// A saved file from a build newer than this one. validate() would read it and quietly drop
+// whatever it does not recognise, which on a restore means handing back a schedule with
+// something missing and no sign of what. Older copies of this app do sit on desktops here.
+const isFromNewerBuild = (raw) =>
+  !!raw && typeof raw === 'object' && Number(raw.schemaVersion || 0) > SCHEMA_VERSION;
 
 function loadState() {
   let raw = null;
   try { raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) { raw = null; }
+  // Saved by a newer build, so this copy of the app is the old one. It still opens -- refusing
+  // to start would leave a supervisor with no lineup at all -- but it says so, because the next
+  // thing they change writes the stripped-back version over the good one.
+  savedByNewerBuild = isFromNewerBuild(raw) ? (raw.build || 'a later build') : '';
   state = validate(raw) || seedState();
 }
 
@@ -571,7 +599,18 @@ function seedState() {
 // Everything is a plain 'YYYY-MM-DD' string. Date objects carry a timezone and a time of
 // day, and both of those have already turned "the 14th" into "the 13th at 7pm" once.
 
-const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+/* A date has to be a day that exists, not just four-two-two digits. The shape test alone let
+   2026-99-47 and 2026-02-30 through, and they arrive from real places: a leave book with a
+   typo in it, a hand-edited backup, a spreadsheet cell holding a number that is not a date.
+   Once stored, an impossible date sorts and compares like a real one and silently never
+   matches a day, so somebody is on leave that never starts. */
+const isDate = (s) => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
 const pad2 = (n) => String(n).padStart(2, '0');
 
 function todayStr() {
@@ -1016,8 +1055,13 @@ function onDutyByWeekday() {
 // ===== 5. SMALL DOM HELPERS ==========================================================
 
 const $ = (id) => document.getElementById(id);
+// Also escapes the apostrophe. Most of this file builds inline onclick handlers with
+// single-quoted arguments, so an unescaped ' in interpolated text closes the string and the
+// rest of it is read as code. Nothing user-typed reaches those handlers today -- they take ids,
+// not names -- but the cost of covering it is one more replace.
 const esc = (s) => String(s == null ? '' : s)
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 function optionList(items, selected, blankLabel) {
   let html = blankLabel ? '<option value="">' + esc(blankLabel) + '</option>' : '';
@@ -1029,14 +1073,36 @@ function optionList(items, selected, blankLabel) {
 }
 
 let modalResolve = null;
+// Whatever had focus when the dialog opened, so it can be given back on close. Without this a
+// supervisor working from the keyboard is dropped at the top of the page after every dialog and
+// has to tab back down to the row they were on.
+let modalReturnFocus = null;
+
+const MODAL_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), '
+  + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const modalIsOpen = () => $('modalOverlay').classList.contains('open');
+
+function modalFocusable() {
+  return Array.from($('modalOverlay').querySelectorAll(MODAL_FOCUSABLE))
+    .filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
 
 function closeModal(value) {
   $('modalOverlay').classList.remove('open');
   const r = modalResolve; modalResolve = null;
+  const back = modalReturnFocus; modalReturnFocus = null;
+  // Only if it is still on the page -- a dialog that deletes a row leaves its button detached,
+  // and focusing a detached node silently throws focus to <body> anyway.
+  if (back && document.contains(back)) { try { back.focus(); } catch (e) { /* gone */ } }
   if (r) r(value);
 }
 
 function showModal(title, bodyHtml, buttons) {
+  // Reopening from inside a dialog must not overwrite the element to hand focus back to.
+  if (!modalIsOpen()) {
+    modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
   const acts = $('modalActions');
@@ -1046,13 +1112,48 @@ function showModal(title, bodyHtml, buttons) {
     el.type = 'button';
     el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
     el.textContent = b.label;
+    if (b.primary) el.setAttribute('data-modal-primary', '1');
     el.addEventListener('click', () => {
       closeModal(b.value !== undefined ? b.value : (b.collect ? b.collect() : true));
     });
     acts.appendChild(el);
   });
   $('modalOverlay').classList.add('open');
+  // The first field if the dialog asks for something, otherwise the button that gets pressed
+  // most -- so Enter straight away does the expected thing on a plain confirm.
+  const field = $('modalBody').querySelector(MODAL_FOCUSABLE);
+  const primary = acts.querySelector('[data-modal-primary]');
+  const first = field || primary || acts.querySelector('button') || $('modalBox');
+  if (first) { try { first.focus(); } catch (e) { /* not focusable */ } }
+  if (field && typeof field.select === 'function' && field.tagName === 'INPUT') {
+    try { field.select(); } catch (e) { /* not a text input */ }
+  }
   return new Promise((res) => { modalResolve = res; });
+}
+
+// Escape cancels, Tab stays inside the dialog, Enter in a field presses the primary button.
+// Cancelling resolves with null, the same value an overlay click gives, so every caller that
+// already handles "they backed out" handles this too.
+function modalKeydown(e) {
+  if (!modalIsOpen()) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeModal(null); return; }
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const el = e.target;
+    if (el && el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'radio') {
+      const primary = $('modalActions').querySelector('[data-modal-primary]');
+      if (primary) { e.preventDefault(); primary.click(); }
+    }
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const items = modalFocusable();
+  if (!items.length) { e.preventDefault(); return; }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const here = document.activeElement;
+  if (!$('modalOverlay').contains(here)) { e.preventDefault(); first.focus(); return; }
+  if (e.shiftKey && here === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && here === last) { e.preventDefault(); first.focus(); }
 }
 
 const alertBox = (title, msg) =>
@@ -1071,6 +1172,7 @@ const SETUP_TABS = ['alignment', 'roster', 'posts', 'leave', 'settings'];
 const SETUP_MODE_KEY = 'sm_setup_open';
 let setupOpen = false;
 let saveFailed = false;
+let savedByNewerBuild = '';
 let current = { date: todayStr(), shiftId: null, tab: 'today' };
 
 function hasRegularRoster() {
@@ -1134,6 +1236,12 @@ function renderGlobalBanners() {
     h += '<div id="saveFailBanner" class="banner gap" role="alert"><span><strong>This did not save.</strong> '
        + 'Your changes may be lost if you close the page.</span>'
        + '<button class="btn small primary" type="button" onclick="saveBackup()">Save a backup now</button></div>';
+  }
+  if (savedByNewerBuild) {
+    h += '<div id="oldCopyBanner" class="banner gap" role="alert"><span><strong>This copy of the app '
+       + 'is out of date.</strong> The schedule on this computer was last saved by '
+       + esc(savedByNewerBuild) + ' and this is ' + esc(BUILD) + '. Get the newer file before you '
+       + 'change anything here.</span></div>';
   }
   if (!setupOpen) {
     const step = setupNextStep();
@@ -3205,7 +3313,7 @@ function renderLeave() {
      + 'network. If the book is a Word document, save it as a spreadsheet first, or type the '
      + 'entries in.</p></div>';
 
-  h += '<div class="card noprint" style="border:2px solid var(--brand)">'
+  h += '<div class="card noprint" style="border:2px solid var(--accent)">'
      + '<h2 style="margin-bottom:6px">Search leave by deputy</h2>'
      + '<p class="hint" style="margin-top:0">Start typing any part of a deputy\'s name. This searches the entire imported leave book.</p>'
      + '<label for="leaveNameSearch">Deputy name</label>'
@@ -4040,7 +4148,15 @@ async function onRestoreFile(ev) {
 
   let incoming;
   try {
-    incoming = validate(JSON.parse(await file.text()));
+    const raw = JSON.parse(await file.text());
+    if (isFromNewerBuild(raw)) {
+      await alertBox('That backup is from a newer version',
+        'It was saved by ' + (raw.build || 'a later build') + ' and this is ' + BUILD + '. '
+        + 'Restoring it here would drop anything that build added. Update this copy of the app '
+        + 'first, then restore.');
+      return;
+    }
+    incoming = validate(raw);
   } catch (e) {
     await alertBox('That backup could not be read', 'It is not a backup file this app wrote.');
     return;
@@ -4089,6 +4205,8 @@ function boot() {
   $('btnToday').addEventListener('click', () => { current.date = todayStr(); renderAll(); });
   TABS.forEach((t) => $('tab-' + t).addEventListener('click', () => showTab(t)));
   $('modalOverlay').addEventListener('click', (e) => { if (e.target.id === 'modalOverlay') closeModal(null); });
+  // On the document, not the overlay: if focus has escaped for any reason, Escape still gets out.
+  document.addEventListener('keydown', modalKeydown, true);
 
   renderAll();
 }
