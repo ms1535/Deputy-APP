@@ -1130,7 +1130,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.173 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.174 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1226,6 +1226,13 @@
           <input type="range" id="alarmVolumeInput" min="0" max="100" value="100" style="flex:1;">
           <span id="alarmVolumeDisplay" style="font-size:11px; color:var(--muted); min-width:32px; text-align:right;">100%</span>
         </div>
+      </div>
+      <div class="setting-row">
+        <label class="vio-cb" style="margin:0;">
+          <input type="checkbox" id="notifyToggle" onchange="toggleOverdueNotifications(this.checked)">
+          Windows alert when a round goes overdue
+        </label>
+        <div class="sub-text" id="notifyHint" style="margin-top:2px;">Pops up over whatever else you're working in, so it reaches you with the app behind another window.</div>
       </div>
     </div>
   </div>
@@ -1391,7 +1398,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.173</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.174</div>
 
 </div>
 
@@ -1858,8 +1865,11 @@
   }
 
   document.body.addEventListener('click', () => {
+    // Sound only. The notification permission used to be asked for here too, which put two
+    // browser permission boxes on the screen at once -- this one on top of the folder's, which
+    // is the one that matters. A permission nobody asked for, arriving on top of one they need
+    // to read, gets both dismissed. It is a switch in Post Settings now.
     initAudio();
-    askNotifyPermission();
     // Unlock the fallback on the same gesture: a muted play-then-pause is what an <audio>
     // element needs before it is allowed to make a noise on its own later.
     const el = ensureFallbackAudio();
@@ -1994,14 +2004,60 @@
   // denied for good.
   let overdueNote = null, notedOverdueAt = 0;
   const NOTE_REPEAT_MS = 5 * 60000;
-  function askNotifyPermission() {
-    try {
-      if (typeof Notification === 'undefined') return;
-      if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
-    } catch (e) { /* not available; the other channels stand */ }
+  // Asked for only when somebody turns the switch on. A permission box that appears because the
+  // app opened is a permission box that gets dismissed on reflex -- and a dismissed one is
+  // denied for good, which is worse than never having asked.
+  window.toggleOverdueNotifications = async function(on) {
+    const hint = document.getElementById('notifyHint');
+    const box = document.getElementById('notifyToggle');
+    if (!on) {
+      storageSet('jail_notify_overdue', 'off');
+      if (hint) hint.textContent = 'Off. The alarm and the flashing clock still work as they always did.';
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      if (box) box.checked = false;
+      if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
+      return;
+    }
+    let state = Notification.permission;
+    if (state === 'default') {
+      try { state = await Notification.requestPermission(); } catch (e) { state = 'denied'; }
+    }
+    if (state !== 'granted') {
+      if (box) box.checked = false;
+      storageSet('jail_notify_overdue', 'off');
+      if (hint) hint.textContent = 'Windows would not allow it. It has to be turned back on in the '
+        + 'browser\'s own site settings before this switch will work.';
+      return;
+    }
+    storageSet('jail_notify_overdue', 'on');
+    if (hint) hint.textContent = 'On. An overdue round will pop up over whatever you are working in.';
+  };
+
+  function notifyEnabled() { return storageGet('jail_notify_overdue') === 'on'; }
+
+  function loadNotifySetting() {
+    const box = document.getElementById('notifyToggle');
+    const hint = document.getElementById('notifyHint');
+    if (!box) return;
+    const on = notifyEnabled();
+    box.checked = on;
+    if (typeof Notification === 'undefined') {
+      box.disabled = true;
+      if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
+    } else if (on && Notification.permission !== 'granted') {
+      // Granted once, revoked since. Say so rather than looking switched on and doing nothing.
+      box.checked = false;
+      storageSet('jail_notify_overdue', 'off');
+      if (hint) hint.textContent = 'Turned off: the browser has withdrawn permission for alerts.';
+    } else if (on) {
+      if (hint) hint.textContent = 'On. An overdue round will pop up over whatever you are working in.';
+    }
   }
   function notifyOverdue(mins) {
     try {
+      if (!notifyEnabled()) return;
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
       const now = Date.now();
       // One when it falls due, then every five minutes it stays that way. A notification per
@@ -13153,6 +13209,7 @@
     loadShiftInfo();
     loadAlertStyle();
     loadAlarmVolume();
+    loadNotifySetting();
     loadAutoBackupPref();
     loadSupply();
     loadViolations();

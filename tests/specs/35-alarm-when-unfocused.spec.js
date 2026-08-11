@@ -293,6 +293,7 @@ exports.run = async (base, t) => {
           made.push({ title, body: opts.body, tag: opts.tag, sticky: opts.requireInteraction });
         };
         window.Notification.permission = 'granted';
+        storageSet('jail_notify_overdue', 'on');    // the deputy turned the switch on
         document.getElementById('postInput').value = 'E5';
         resetAlarmCadence();
         notifyOverdue(0);
@@ -313,6 +314,7 @@ exports.run = async (base, t) => {
         const made = [];
         window.Notification = function () { made.push(1); };
         window.Notification.permission = 'denied';
+        storageSet('jail_notify_overdue', 'on');    // switched on, but the browser says no
         resetAlarmCadence();
         notifyOverdue(5);
         return made.length;
@@ -331,6 +333,96 @@ exports.run = async (base, t) => {
 
       t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
     });
+
+  // ---- Nothing is sprung on the first click ---------------------------------------------------
+  // "You get overwhelmed with popups now when you first open the app."
+  //
+  // The notification permission was asked for on the first click anywhere -- the same click that
+  // asks for the unit folder back. Two browser permission boxes at once, and the one that
+  // matters was underneath. A permission nobody asked for, arriving on top of one they have to
+  // read, gets both dismissed on reflex -- and a dismissed permission is denied for good, which
+  // is worse than never having asked.
+  //
+  // The folder is the one thing the first click is for. Everything else waits to be asked for.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      const out = await page.evaluate(async () => {
+        let asked = 0;
+        window.Notification = function () {};
+        window.Notification.permission = 'default';
+        window.Notification.requestPermission = () => { asked++; return Promise.resolve('granted'); };
+        document.body.click();
+        await new Promise((r) => setTimeout(r, 100));
+        return { asked, enabled: notifyEnabled() };
+      });
+      t.eq(out.asked, 0, 'opening the app and clicking asks for no notification permission');
+      t.soft(!out.enabled, 'and nothing is sent, because nobody has turned it on');
+
+      // Turning the switch on is what asks -- a permission the deputy went looking for.
+      const turned = await page.evaluate(async () => {
+        let asked = 0;
+        window.Notification = function () {};
+        window.Notification.permission = 'default';
+        window.Notification.requestPermission = () => {
+          asked++; window.Notification.permission = 'granted'; return Promise.resolve('granted');
+        };
+        await toggleOverdueNotifications(true);
+        return { asked, enabled: notifyEnabled(),
+                 hint: document.getElementById('notifyHint').textContent,
+                 box: document.getElementById('notifyToggle').checked };
+      });
+      t.eq(turned.asked, 1, 'the switch is what asks for it');
+      t.soft(turned.enabled, 'and it is on afterwards');
+      t.soft(/pop up over whatever you are working in/.test(turned.hint),
+        'with the switch saying what it does', turned.hint);
+
+      // Refused: the switch goes back rather than sitting on and doing nothing.
+      const refused = await page.evaluate(async () => {
+        window.Notification.permission = 'default';
+        window.Notification.requestPermission = () => Promise.resolve('denied');
+        document.getElementById('notifyToggle').checked = true;
+        await toggleOverdueNotifications(true);
+        return { enabled: notifyEnabled(), box: document.getElementById('notifyToggle').checked,
+                 hint: document.getElementById('notifyHint').textContent };
+      });
+      t.soft(!refused.enabled && !refused.box,
+        'a refused permission puts the switch back rather than leaving it on and silent',
+        JSON.stringify(refused));
+      t.soft(/site settings/.test(refused.hint),
+        'and says where it has to be undone, since the browser will not ask twice', refused.hint);
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // Granted once and revoked since: the switch tells the truth on the next open.
+  await withApp(base, { init: `localStorage.setItem('jail_notify_overdue','on');` }, async (page) => {
+    const out = await page.evaluate(() => {
+      window.Notification = function () {};
+      window.Notification.permission = 'denied';
+      loadNotifySetting();
+      return { box: document.getElementById('notifyToggle').checked,
+               hint: document.getElementById('notifyHint').textContent,
+               enabled: notifyEnabled() };
+    });
+    t.soft(!out.box && !out.enabled,
+      'a permission the browser has withdrawn turns the switch off', JSON.stringify(out));
+    t.soft(/withdrawn permission/.test(out.hint),
+      'and says why, rather than looking on and doing nothing', out.hint);
+  });
+
+  // And with the switch off, an overdue round sends nothing however late it gets.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const sent = await page.evaluate(() => {
+      let made = 0;
+      window.Notification = function () { made++; };
+      window.Notification.permission = 'granted';    // permission there, switch off
+      storageSet('jail_notify_overdue', 'off');
+      resetAlarmCadence();
+      notifyOverdue(45);
+      return made;
+    });
+    t.eq(sent, 0, 'permission on its own is not consent -- the switch decides');
+  });
 
   // ---- The title, which reaches the taskbar -------------------------------------------------
   // The channel that works when the app is behind another window, the volume is down, or the
