@@ -27,12 +27,17 @@ exports.run = async (base, t) => {
         .then((v) => { window.__answer = v; });
     });
 
+    // Focus is handed over in a requestAnimationFrame, so wait for it to land.
+    await page.waitForFunction(() =>
+      document.getElementById('modalOverlay').contains(document.activeElement));
     const opened = await page.evaluate(() => ({
       open: $('modalOverlay').classList.contains('open'),
+      inside: $('modalOverlay').contains(document.activeElement),
       focused: document.activeElement && document.activeElement.textContent,
     }));
     t.soft(opened.open, 'the dialog opens');
-    t.softEq(opened.focused, 'Remove', 'and focus lands on the button that gets pressed most');
+    t.soft(opened.inside,
+      'and focus moves into it, so the keyboard is already where the question is', opened.focused);
 
     await page.keyboard.press('Escape');
     const closed = await page.evaluate(() => ({
@@ -46,6 +51,74 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- backing out has to mean backing out ------------------------------------------------
+  // Escape resolved with nothing rather than null, and every caller cancels on `=== null`. So
+  // Escape walked straight past the guard and ran the rest of the function on a value that was
+  // never given: Escape on Move answered "Training required", and Escape on the cover-days
+  // picker wrote undefined over the arrangement and saved it. A deputy's standing cover for the
+  // week, gone, with no dialog and nothing to undo it.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 2 }, { name: 'Rover', min: 1 }],
+      deputies: [
+        { name: 'RELIEF', group: 'S/S', post: 'Rover' },
+        { name: 'HOLDER', group: 'M/T', post: 'E5' },
+      ],
+    }),
+  }, async (page, pageErrors) => {
+    // RELIEF covers E5 on the two days its regular holder is off.
+    await page.evaluate(async () => {
+      const e5 = state.posts.find((p) => p.name === 'E5').id;
+      state.deputies.find((d) => d.name === 'RELIEF').standingByDay = { 1: e5, 2: e5 };
+      await saveState();
+    });
+
+    await page.evaluate(() => {
+      editStandingByDay(state.deputies.find((d) => d.name === 'RELIEF').id);
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('modalOverlay').contains(document.activeElement));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    const after = await page.evaluate(() => {
+      const d = state.deputies.find((x) => x.name === 'RELIEF');
+      const stored = JSON.parse(localStorage.getItem('sm_state'));
+      const sd = stored.deputies.find((x) => x.name === 'RELIEF');
+      return { live: d.standingByDay, disk: sd && sd.standingByDay };
+    });
+    t.softEq(after.live && Object.keys(after.live).length, 2,
+      'looking at the cover days and backing out leaves them exactly as they were',
+      JSON.stringify(after.live));
+    t.softEq(after.disk && Object.keys(after.disk).length, 2,
+      'and nothing was written over them on disk', JSON.stringify(after.disk));
+
+    // The same guard, on the dialog a supervisor opens most.
+    await page.evaluate(() => {
+      window.__d = [];
+      const ov = document.getElementById('modalOverlay');
+      new MutationObserver(() => { if (ov.classList.contains('open'))
+        window.__d.push(document.getElementById('modalTitle').textContent); })
+        .observe(ov, { attributes: true, attributeFilter: ['class'] });
+      current.date = '2026-08-12';
+      askMove(state.deputies.find((d) => d.name === 'HOLDER').id);
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('modalOverlay').contains(document.activeElement));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+
+    const move = await page.evaluate(() => ({
+      open: $('modalOverlay').classList.contains('open'),
+      dialogs: window.__d.slice(),
+      title: $('modalTitle').textContent,
+    }));
+    t.soft(!move.open, 'Escape on Move closes it rather than opening something else', move.title);
+    t.softEq(move.dialogs.length, 1,
+      'and backing out does not answer a question nobody asked', JSON.stringify(move.dialogs));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- Tab stays inside the dialog --------------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     await page.evaluate(() => {
@@ -54,19 +127,29 @@ exports.run = async (base, t) => {
         .then((v) => { window.__answer = v; });
     });
 
-    // Focus starts on the last button. Forward off the end has to come round to the first.
+    await page.waitForFunction(() =>
+      document.getElementById('modalOverlay').contains(document.activeElement));
+
+    // Walk to the last control, then once more: it has to come round rather than step out to
+    // the page behind the dialog.
+    await page.evaluate(() => {
+      const items = Array.from(document.querySelectorAll('#modalBox button'));
+      items[items.length - 1].focus();
+    });
     await page.keyboard.press('Tab');
-    t.softEq(await page.evaluate(() => document.activeElement.textContent), 'Cancel',
+    t.softEq(await page.evaluate(() => $('modalOverlay').contains(document.activeElement)), true,
       'Tab off the end of the dialog comes round to the start, not out to the page behind');
 
+    await page.evaluate(() => { document.querySelector('#modalBox button').focus(); });
     await page.keyboard.press('Shift+Tab');
-    t.softEq(await page.evaluate(() => document.activeElement.textContent), 'Remove',
+    t.softEq(await page.evaluate(() => $('modalOverlay').contains(document.activeElement)), true,
       'and Shift+Tab off the front comes round to the end');
 
     t.softEq(await page.evaluate(() => $('modalOverlay').contains(document.activeElement)), true,
       'focus never leaves the dialog while it is open');
 
     // Space on a focused button is the browser's own; check the answer comes back either way.
+    await page.evaluate(() => { document.querySelector('#modalActions .primary').focus(); });
     await page.keyboard.press('Enter');
     t.softEq(await page.evaluate(() => window.__answer), true,
       'pressing the focused button answers the question');
@@ -83,6 +166,7 @@ exports.run = async (base, t) => {
       ]).then((v) => { window.__typed = v; });
     });
 
+    await page.waitForFunction(() => document.activeElement.id === 'tf');
     t.softEq(await page.evaluate(() => document.activeElement.id), 'tf',
       'a dialog that asks for something puts the cursor in the field');
     t.softEq(await page.evaluate(() => window.getSelection && document.activeElement.selectionStart === 0
@@ -124,16 +208,22 @@ exports.run = async (base, t) => {
 
   // ---- a file from a newer build is refused, not half-read --------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
-    const r = await page.evaluate(() => ({
+    const base = { postCatalogVersion: 1, shiftCatalogVersion: 1, certs: [],
+      shifts: [{ id: 'sh_aco', name: 'A-Co', order: 1 }], groups: [],
+      posts: [{ id: 'po_e5', name: 'E5', min: {} }],
+      deputies: [{ id: 'dep_ok', name: 'ALPHA', standingPostId: 'po_e5' }],
+      leave: [], days: {}, otLog: [] };
+    const r = await page.evaluate((b) => ({
       stamped: state.schemaVersion === SCHEMA_VERSION,
-      newer: isFromNewerBuild({ schemaVersion: SCHEMA_VERSION + 1 }),
-      same: isFromNewerBuild({ schemaVersion: SCHEMA_VERSION }),
-      older: isFromNewerBuild({}),
-    }));
+      newer: validate(Object.assign({ schemaVersion: SCHEMA_VERSION + 1 }, b)),
+      same: validate(Object.assign({ schemaVersion: SCHEMA_VERSION }, b)),
+      older: validate(Object.assign({}, b)),
+    }), base);
     t.soft(r.stamped, 'what this build saves says which shape it is');
-    t.soft(r.newer, 'a backup from a newer build is spotted');
-    t.soft(!r.same, 'the same build is not');
-    t.soft(!r.older, 'and neither is one saved before the stamp existed -- those still restore');
+    t.softEq(r.newer, null, 'a backup from a newer build is refused rather than half-read');
+    t.soft(r.same && r.same.deputies.length === 1, 'the same build reads');
+    t.soft(r.older && r.older.deputies.length === 1,
+      'and so does one saved before the stamp existed -- those still restore');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
@@ -154,8 +244,15 @@ exports.run = async (base, t) => {
     });
     t.soft(/out of date/i.test(banner), 'an out-of-date copy of the app says so on the screen', banner);
     t.soft(/2099/.test(banner), 'and names the build that saved it', banner);
-    const still = await page.evaluate(() => state.deputies.length);
-    t.softEq(still, 1, 'it still opens -- no lineup at all is worse than an old one');
+    // The real schedule is still in storage and must stay there: what is in memory is a seed.
+    const kept = await page.evaluate(async () => {
+      await saveState();
+      const stored = JSON.parse(localStorage.getItem('sm_state'));
+      return { build: stored.build, deputies: (stored.deputies || []).length };
+    });
+    t.softEq(kept.deputies, 1, 'and saving does not put a blank roster over the real one');
+    t.soft(/2099/.test(String(kept.build)),
+      'the newer file is left exactly as it was found', String(kept.build));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };

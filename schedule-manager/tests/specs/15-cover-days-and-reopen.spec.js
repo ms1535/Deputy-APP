@@ -197,11 +197,14 @@ exports.run = async (base, t) => {
       deputies: [{ name: 'RELIEF', group: 'S/S', post: 'Rover' }],
     }),
   }, async (page) => {
-    const kept = await page.evaluate(() => {
+    const kept = await page.evaluate(async () => {
       const relief = state.deputies[0];
       const e5 = state.posts.find((p) => p.name === 'E5');
       relief.standingByDay = { 1: e5.id, 2: 'a post that does not exist' };
-      saveState();
+      // saveState writes through a queue and hands back a promise, so the read below has to
+      // wait for it. Call sites in the app do not await it; this spec is about what lands on
+      // disk, so it does.
+      await saveState();
       const back = validate(JSON.parse(localStorage.getItem('sm_state')));
       const d = back.deputies.find((x) => x.name === 'RELIEF');
       return { keys: Object.keys(d.standingByDay), monday: postName(d.standingByDay['1']) };
