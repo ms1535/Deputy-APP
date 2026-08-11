@@ -98,6 +98,9 @@ exports.run = async (base, t) => {
     // And the press does the work rather than refusing it.
     await page.evaluate(() => { askAssignPost(state.posts.find((p) => p.name === 'Booking').id); });
     await page.waitForFunction(() => document.getElementById('modalOverlay').classList.contains('open'));
+    // The dialog hands focus to its field in a requestAnimationFrame; typing before that lands
+    // goes to the page behind it.
+    await page.waitForFunction(() => document.activeElement.id === 'assignPostName');
     await page.evaluate(() => { document.getElementById('assignPostName').value = 'BRAVO'; });
     await page.keyboard.press('Enter');
     await page.waitForTimeout(150);
