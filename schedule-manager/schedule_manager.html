@@ -166,6 +166,9 @@ details{margin:.5em 0} summary{cursor:pointer; font-weight:600; padding:6px 0}
 #modalOverlay.open{display:flex}
 #modalBox{background:var(--paper); border-radius:12px; max-width:680px; width:100%; max-height:86vh; overflow:auto; padding:18px}
 #modalActions{display:flex; gap:8px; justify-content:flex-end; margin-top:14px; flex-wrap:wrap}
+#modalActions .print-option{flex:1 1 0;white-space:nowrap;background:var(--accent);color:#fff;border-color:var(--accent)}
+#modalActions.print-options{flex-wrap:nowrap}
+#modalActions.print-options .print-cancel{flex:0 0 auto}
 #modalBody label{display:block; margin:.6em 0 .2em; font-weight:600; font-size:.9rem}
 #modalBody input,#modalBody select,#modalBody textarea{width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:7px; min-height:40px}
 
@@ -263,6 +266,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <nav class="tabs" id="tabs" role="tablist">
   <button role="tab" id="tab-today"     aria-selected="true"  type="button">Today</button>
   <button role="tab" id="tab-ot"        aria-selected="false" type="button">Overtime</button>
+  <button type="button" id="btnPrintSchedule" class="noprint" onclick="choosePrint()">Print schedule</button>
   <span class="tab-spacer" aria-hidden="true"></span>
   <button type="button" id="btnSetupToggle" class="btn-setup-toggle noprint" aria-pressed="false">Setup</button>
   <button role="tab" id="tab-alignment" class="tab-setup" aria-selected="false" type="button">Realignment</button>
@@ -305,8 +309,8 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.45';
-const SCHEMA_VERSION = 2;
+const BUILD = 'Build 2026-08-11.09.48';
+const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const isSafeId = (value) => typeof value === 'string' && SAFE_ID_RE.test(value);
@@ -1022,6 +1026,15 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
         trainerOverrides[traineeId] = trainerId;
       }
     });
+    const hospitalWatches = {};
+    Object.keys(d.hospitalWatches || {}).forEach((depId) => {
+      const detail = d.hospitalWatches[depId] || {};
+      if (!depIds.has(depId)) return;
+      const hospital = String(detail.hospital || '').trim().slice(0, 100);
+      const inmateName = String(detail.inmateName || '').trim().slice(0, 100);
+      const soNumber = String(detail.soNumber || '').trim().slice(0, 40);
+      if (hospital && inmateName && soNumber) hospitalWatches[depId] = { hospital, inmateName, soNumber };
+    });
     const supervisorAssignments = {};
     const validSupervisorSpotIds = new Set(s.supervisorSpots.map((sp) => sp.id));
     Object.keys(d.supervisorAssignments || {}).forEach((spotId) => {
@@ -1032,8 +1045,8 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       }
     });
     if (Object.keys(moves).length || Object.keys(mo).length || Object.keys(trainerOverrides).length
-        || Object.keys(supervisorAssignments).length || d.note) {
-      days[k] = { moves, minOverrides: mo, trainerOverrides, supervisorAssignments,
+        || Object.keys(hospitalWatches).length || Object.keys(supervisorAssignments).length || d.note) {
+      days[k] = { moves, minOverrides: mo, trainerOverrides, hospitalWatches, supervisorAssignments,
         note: d.note || '' };
     }
   });
@@ -1133,8 +1146,8 @@ const groupName = (id) => (group(id) ? group(id).name : '—');
 
 function dayRecord(dateStr, create) {
   if (!state.days[dateStr]) {
-    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, supervisorAssignments: {}, note: '' };
-    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, supervisorAssignments: {}, note: '' };
+    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, note: '' };
+    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, note: '' };
   }
   return state.days[dateStr];
 }
@@ -1144,6 +1157,7 @@ function pruneDay(dateStr) {
   if (!rec) return;
   if (!Object.keys(rec.moves).length && !Object.keys(rec.minOverrides).length
       && !Object.keys(rec.trainerOverrides || {}).length
+      && !Object.keys(rec.hospitalWatches || {}).length
       && !Object.keys(rec.supervisorAssignments || {}).length && !rec.note) {
     delete state.days[dateStr];
   }
@@ -1612,11 +1626,13 @@ function showModal(title, bodyHtml, buttons) {
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
   const acts = $('modalActions');
+  acts.className = buttons.some((b) => b.printOption) ? 'print-options' : '';
   acts.innerHTML = '';
   buttons.forEach((b) => {
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
+    el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '')
+      + (b.printOption ? ' print-option' : '') + (b.printCancel ? ' print-cancel' : '');
     el.textContent = b.label;
     // Marks the button Enter should press from inside a field.
     if (b.primary) el.setAttribute('data-modal-primary', '1');
@@ -1832,10 +1848,10 @@ function printMode(mode) {
 async function choosePrint() {
   const kind = await showModal('Choose what to print',
     '<p>The current date and shift will be used.</p>', [
-      { label: 'Cancel', value: null },
-      { label: 'Roll call by name', value: 'rollcall' },
-      { label: 'Exact admin template (Word)', value: 'admin' },
-      { label: 'New schedule by post', value: 'lineup', primary: true },
+      { label: 'Cancel', value: null, printCancel: true },
+      { label: 'Roll call by name', value: 'rollcall', printOption: true },
+      { label: 'Exact admin template (Word)', value: 'admin', printOption: true },
+      { label: 'New schedule by post', value: 'lineup', printOption: true },
     ]);
   if (kind === 'rollcall') printRollCall();
   else if (kind === 'admin') exportAdminTemplate();
@@ -1958,15 +1974,12 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value) {
   const cell = cells[cellIndex];
   if (!cell) throw new Error('The embedded template no longer matches its field map.');
 
-  // The issued form is one page. Long names and crossed-out staffing boxes must compress inside
-  // their existing cells instead of wrapping and making Word grow the table onto page two.
+  // The issued form is one page. Keep populated values on one line so Word cannot grow rows.
+  // Do not use tcFitText: Word renders it by spreading short names across the entire cell.
   let properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
   if (!properties) properties = cell.insertBefore(doc.createElementNS(W, 'w:tcPr'), cell.firstChild);
   if (!Array.from(properties.children).some((node) => node.localName === 'noWrap')) {
     properties.appendChild(doc.createElementNS(W, 'w:noWrap'));
-  }
-  if (!Array.from(properties.children).some((node) => node.localName === 'tcFitText')) {
-    properties.appendChild(doc.createElementNS(W, 'w:tcFitText'));
   }
 
   const texts = Array.from(cell.getElementsByTagNameNS(W, 't'));
@@ -2021,6 +2034,38 @@ async function buildAdminTemplateBytes() {
   const doc = parser.parseFromString(new TextDecoder().decode(entries['word/document.xml']), 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('The administrative template XML could not be read.');
   const rows = wordTableRows(doc);
+  const table = rows[0] && rows[0].parentNode;
+  if (table) {
+    let tableProperties = Array.from(table.children).find((node) => node.localName === 'tblPr');
+    if (!tableProperties) tableProperties = table.insertBefore(doc.createElementNS(W, 'w:tblPr'), table.firstChild);
+    let layout = Array.from(tableProperties.children).find((node) => node.localName === 'tblLayout');
+    if (!layout) layout = tableProperties.appendChild(doc.createElementNS(W, 'w:tblLayout'));
+    layout.setAttributeNS(W, 'w:type', 'fixed');
+    Array.from(table.getElementsByTagNameNS(W, 'p')).forEach((paragraph) => {
+      let pPr = Array.from(paragraph.children).find((node) => node.localName === 'pPr');
+      if (!pPr) pPr = paragraph.insertBefore(doc.createElementNS(W, 'w:pPr'), paragraph.firstChild);
+      let spacing = Array.from(pPr.children).find((node) => node.localName === 'spacing');
+      if (!spacing) spacing = pPr.appendChild(doc.createElementNS(W, 'w:spacing'));
+      spacing.setAttributeNS(W, 'w:before', '0');
+      spacing.setAttributeNS(W, 'w:after', '0');
+      spacing.setAttributeNS(W, 'w:line', '160');
+      spacing.setAttributeNS(W, 'w:lineRule', 'exact');
+    });
+    // An eight-point font inside an exact eight-point line clips capitals and descenders in Word.
+    // Keep the one-page line grid, but cap detail text at seven points so every glyph fits fully.
+    rows.slice(3).forEach((row) => {
+      Array.from(row.getElementsByTagNameNS(W, 'r')).forEach((run) => {
+        let rPr = Array.from(run.children).find((node) => node.localName === 'rPr');
+        if (!rPr) rPr = run.insertBefore(doc.createElementNS(W, 'w:rPr'), run.firstChild);
+        ['sz', 'szCs'].forEach((name) => {
+          let size = Array.from(rPr.children).find((node) => node.localName === name);
+          if (!size) size = rPr.appendChild(doc.createElementNS(W, 'w:' + name));
+          const currentSize = Number(size.getAttributeNS(W, 'val') || 14);
+          if (!Number.isFinite(currentSize) || currentSize > 14) size.setAttributeNS(W, 'w:val', '14');
+        });
+      });
+    });
+  }
   const day = buildDay(current.date, current.shiftId);
   const selectedShift = shift(current.shiftId);
   const date = new Date(current.date + 'T12:00:00');
@@ -2029,22 +2074,23 @@ async function buildAdminTemplateBytes() {
   setWordCell(doc, rows, 1, 0, 'Day: ' + date.toLocaleDateString(undefined, { weekday: 'long' }));
   setWordCell(doc, rows, 1, 1, 'Date: ' + date.toLocaleDateString());
 
+  const supervisorKey = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const supervisors = {};
   day.supervisorCoverage.forEach((x) => {
-    supervisors[String(x.spot.name || '').toUpperCase()] = x.depId ? deputyName(x.depId) : '';
+    supervisors[supervisorKey(x.spot.name)] = x.depId ? deputyName(x.depId) : '';
   });
-  const supervisor = (keys) => {
-    for (const key of keys) {
-      const name = Object.keys(supervisors).find((candidate) => candidate === key || candidate.includes(key));
-      if (name && supervisors[name]) return supervisors[name];
+  const supervisor = (aliases) => {
+    for (const alias of aliases) {
+      const value = supervisors[supervisorKey(alias)];
+      if (value) return value;
     }
     return '';
   };
-  setWordCell(doc, rows, 3, 1, supervisor(['ADMIN', 'COMMAND']));
-  setWordCell(doc, rows, 4, 2, supervisor(['RECEPTION']));
-  setWordCell(doc, rows, 4, 3, supervisor(['B']));
-  setWordCell(doc, rows, 4, 4, supervisor(['G-C', 'C-G', 'GC']));
-  setWordCell(doc, rows, 4, 5, supervisor(['E-F', 'EF']));
+  setWordCell(doc, rows, 3, 1, supervisor(['Admin', 'Shift Commander', 'Command']));
+  setWordCell(doc, rows, 4, 2, supervisor(['Reception']));
+  setWordCell(doc, rows, 4, 3, supervisor(['1st floor Supervisor', 'First floor Supervisor', 'B']));
+  setWordCell(doc, rows, 4, 4, supervisor(['C and G Units', 'G-C', 'C-G', 'GC']));
+  setWordCell(doc, rows, 4, 5, supervisor(['2nd floor Supervisor', 'Second floor Supervisor', 'E-F', 'EF']));
 
   [
     [['B2'], [[6,1]], true], [['B4'], [[7,1]], true], [['B6'], [[8,1]], true],
@@ -2072,12 +2118,21 @@ async function buildAdminTemplateBytes() {
     [['PERIMETER CHECKS'], [[45,3],[46,3]]],
   ].forEach((mapping) => fillTemplateSlots(doc, rows, day, mapping[0], mapping[1], mapping[2]));
 
+  const hospitalDetails = dayRecord(current.date, false).hospitalWatches || {};
   const hospital = day.byPost.filter((b) => /hospital/i.test(b.post.name))
-    .flatMap((b) => b.assigned.map((x) => ({ deputy: x.dep.name, location: b.post.name })));
+    .flatMap((b) => b.assigned.map((x) => ({
+      deputy: x.dep.name,
+      hospital: (hospitalDetails[x.dep.id] || {}).hospital || '',
+      inmateName: (hospitalDetails[x.dep.id] || {}).inmateName || '',
+      soNumber: (hospitalDetails[x.dep.id] || {}).soNumber || '',
+    })));
   const outside = day.byPost.filter((b) => /transport|outside|escort/i.test(b.post.name + ' ' + b.post.area))
     .flatMap((b) => b.assigned.map((x) => ({ deputy: x.dep.name, location: b.post.name })));
   for (let i = 0; i < 6; i++) {
-    setWordCell(doc, rows, 49 + i, 2, hospital[i] ? hospital[i].deputy : '');
+    const watch = hospital[i];
+    setWordCell(doc, rows, 49 + i, 0, watch ? watch.inmateName + ' / ' + watch.soNumber : '');
+    setWordCell(doc, rows, 49 + i, 1, watch ? watch.hospital : '');
+    setWordCell(doc, rows, 49 + i, 2, watch ? watch.deputy : '');
     setWordCell(doc, rows, 49 + i, 4, outside[i] ? outside[i].location : '');
     setWordCell(doc, rows, 49 + i, 5, outside[i] ? outside[i].deputy : '');
   }
@@ -2493,9 +2548,7 @@ function renderToday() {
        + (day.offDuty.length ? esc(day.offDuty.map((x) => x.dep.name).sort().join(', ')) : 'nobody')
        + '</div>';
   }
-  h += '<div class="row end noprint" style="margin-top:10px">'
-     + '<button class="btn small primary" type="button" onclick="choosePrint()">Choose what to print</button>'
-     + '</div></div>';
+  h += '</div>';
   h += '</div>';
 
   if (inactivePosts.length) {
@@ -2546,6 +2599,33 @@ async function placePicked(postId) {
   await setTodayPost(depId, postId);
 }
 
+function isHospitalWatchPost(value) {
+  const p = typeof value === 'string' ? post(value) : value;
+  return !!p && /hospital\s*watch/i.test(p.name || '');
+}
+
+async function askHospitalWatchDetails(depId) {
+  const previous = (dayRecord(current.date, false).hospitalWatches || {})[depId] || {};
+  let values = { hospital: previous.hospital || '', inmateName: previous.inmateName || '', soNumber: previous.soNumber || '' };
+  while (true) {
+    const body = '<p class="hint">All three fields are required for the hospital-watch schedule.</p>'
+      + '<label for="watchHospital">Hospital</label><input id="watchHospital" value="' + esc(values.hospital) + '" autocomplete="off">'
+      + '<label for="watchInmate">Inmate name</label><input id="watchInmate" value="' + esc(values.inmateName) + '" autocomplete="off">'
+      + '<label for="watchSo">SO#</label><input id="watchSo" value="' + esc(values.soNumber) + '" autocomplete="off">';
+    const result = await showModal('Hospital watch details', body, [
+      { label: 'Cancel', value: null },
+      { label: 'Save hospital watch', primary: true, collect: () => ({
+        hospital: $('watchHospital').value.trim(), inmateName: $('watchInmate').value.trim(),
+        soNumber: $('watchSo').value.trim(),
+      }) },
+    ]);
+    if (result === null) return null;
+    values = result;
+    if (values.hospital && values.inmateName && values.soNumber) return values;
+    await alertBox('Hospital watch details required', 'Enter the hospital, inmate name, and SO# before saving this assignment.');
+  }
+}
+
 async function setTodayPost(depId, postId) {
   const d = deputy(depId);
   if (!d) return;
@@ -2588,10 +2668,22 @@ async function setTodayPost(depId, postId) {
       return;
     }
   }
+  let watchDetails = null;
+  if (postId && isHospitalWatchPost(postId)) {
+    watchDetails = await askHospitalWatchDetails(depId);
+    if (!watchDetails) { renderAll(); return; }
+  }
   if (!postId || postId === d.standingPostId) {
     if (state.days[current.date]) delete state.days[current.date].moves[depId];
   } else {
     dayRecord(current.date, true).moves[depId] = postId;
+  }
+  if (watchDetails) {
+    const record = dayRecord(current.date, true);
+    if (!record.hospitalWatches) record.hospitalWatches = {};
+    record.hospitalWatches[depId] = watchDetails;
+  } else if (state.days[current.date] && state.days[current.date].hospitalWatches) {
+    delete state.days[current.date].hospitalWatches[depId];
   }
   pruneDay(current.date);
   saveState();
@@ -2704,14 +2796,16 @@ async function askMove(depId) {
     return;
   }
 
-  if (v === '') {
-    if (state.days[current.date]) delete state.days[current.date].moves[depId];
+  if (v === 'OFF') {
+    const record = dayRecord(current.date, true);
+    record.moves[depId] = 'OFF';
+    if (record.hospitalWatches) delete record.hospitalWatches[depId];
+    pruneDay(current.date);
+    saveState();
+    renderAll();
   } else {
-    dayRecord(current.date, true).moves[depId] = v;
+    await setTodayPost(depId, v);
   }
-  pruneDay(current.date);
-  saveState();
-  renderAll();
 }
 
 async function askAttachTrainee(depId) {

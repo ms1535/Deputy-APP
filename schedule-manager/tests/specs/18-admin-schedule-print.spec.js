@@ -27,6 +27,11 @@ exports.run = async (base, t) => {
         { name: 'RUNNER', group: 'M/T', post: 'Transport', certified: true },
         { name: 'LEAVE', group: 'M/T', post: 'JK-B1' },
         { name: 'CALLED OFF', group: 'M/T', post: 'JK-B2' },
+        { name: 'SGT ADMIN', group: 'M/T', supervisor: true },
+        { name: 'SGT RECEPTION', group: 'M/T', supervisor: true },
+        { name: 'SGT FIRST', group: 'M/T', supervisor: true },
+        { name: 'SGT CG', group: 'M/T', supervisor: true },
+        { name: 'SGT SECOND', group: 'M/T', supervisor: true },
       ],
       leave: [{ name: 'LEAVE', type: 'VA8', start: DAY }],
       days: { [DAY]: { moves: { 'CALLED OFF': 'OFF' } } },
@@ -34,6 +39,23 @@ exports.run = async (base, t) => {
   }, async (page, pageErrors) => {
     await page.evaluate((d) => {
       current.date = d;
+      const watch = state.deputies.find((item) => item.name === 'WATCH');
+      const record = dayRecord(d, true);
+      state.supervisorSpots = [
+        { id: 'admin', name: 'Admin', order: 1 },
+        { id: 'reception', name: 'Reception', order: 2 },
+        { id: 'first', name: '1st floor Supervisor', order: 3 },
+        { id: 'cg', name: 'C and G Units', order: 4 },
+        { id: 'second', name: '2nd floor Supervisor', order: 5 },
+      ];
+      record.supervisorAssignments = {
+        admin: state.deputies.find((x) => x.name === 'SGT ADMIN').id,
+        reception: state.deputies.find((x) => x.name === 'SGT RECEPTION').id,
+        first: state.deputies.find((x) => x.name === 'SGT FIRST').id,
+        cg: state.deputies.find((x) => x.name === 'SGT CG').id,
+        second: state.deputies.find((x) => x.name === 'SGT SECOND').id,
+      };
+      record.hospitalWatches = { [watch.id]: { hospital: 'Grant Medical Center', inmateName: 'DOE, JOHN', soNumber: '123456' } };
       current.shiftId = state.shifts[0].id;
       const closed = state.posts.find((p) => p.name === 'JK-B1');
       closed.closed = true;
@@ -62,8 +84,32 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tcFitText').length,
         noWrapCells: doc.getElementsByTagNameNS(
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'noWrap').length,
+        fixedLayouts: Array.from(doc.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
+          .filter((node) => node.getAttributeNS(
+            'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
+        oversizedDetailRuns: rows.slice(3).flatMap((row) => Array.from(row.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'r')))
+          .filter((run) => {
+            const size = run.getElementsByTagNameNS(
+              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'sz')[0];
+            return !size || Number(size.getAttributeNS(
+              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'val')) > 14;
+          }).length,
+        compactParagraphs: Array.from(doc.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'spacing'))
+          .filter((node) => node.getAttributeNS(
+            'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'lineRule') === 'exact'
+            && node.getAttributeNS(
+              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'line') === '160').length,
+        printOptionCount: (choosePrint.toString().match(/printOption: true/g) || []).length,
+        printOptionCss: Array.from(document.styleSheets).some((sheet) =>
+          Array.from(sheet.cssRules || []).some((rule) => rule.selectorText === '#modalActions.print-options')),
         text,
+        hospitalPrompt: askHospitalWatchDetails.toString(),
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
+        printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
+        printInTodayPane: !!document.querySelector('#pane-today button[onclick="choosePrint()"]'),
         shiftNames: state.shifts.map((item) => item.name),
       };
     });
@@ -72,10 +118,27 @@ exports.run = async (base, t) => {
     t.soft(result.sameParts,
       'every template package part except the filled document text is byte-for-byte unchanged');
     t.soft(result.rowCount === 67, 'the original 67-row form is still the form', String(result.rowCount));
-    t.soft(result.fittedCells > 40 && result.noWrapCells === result.fittedCells,
-      'filled cells stay on one line and compress instead of pushing the form to page two',
+    t.soft(result.fittedCells === 0 && result.noWrapCells > 40,
+      'filled cells stay on one line without Word spreading letters across the cell',
       result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
+    t.soft(result.fixedLayouts === 1,
+      'the issued table keeps its fixed column widths so populated rows remain on one page');
+    t.soft(result.compactParagraphs > 100,
+      'the table uses exact compact line spacing so its final rows remain on page one');
+    t.soft(result.oversizedDetailRuns === 0,
+      'detail text is sized below the exact line height so capitals and descenders are not clipped');
+    t.soft(/SGT ADMIN[\s\S]*SGT RECEPTION[\s\S]*SGT FIRST[\s\S]*SGT CG[\s\S]*SGT SECOND/.test(result.text),
+      'all five supervisor positions populate the administrative form');
+    t.soft(result.printOptionCount === 3 && result.printOptionCss,
+      'all three print choices share the same one-row option style');
+    t.soft(/DOE, JOHN \/ 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
+      'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
+    t.soft(result.hospitalPrompt.includes('watchHospital')
+      && result.hospitalPrompt.includes('watchInmate') && result.hospitalPrompt.includes('watchSo'),
+      'assigning a hospital watch asks for hospital, inmate name, and SO number');
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
+    t.soft(result.printInNav && !result.printInTodayPane,
+      'the print schedule action is in the main navigation instead of the bottom of Today');
     t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
       'the three standard shifts use the Company names from the template',
       result.shiftNames.join(' | '));
