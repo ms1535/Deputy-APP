@@ -1,17 +1,17 @@
 'use strict';
-// The office still requires its legacy daily schedule form even though supervisors work from
-// the new post-based PDF. This verifies that the form is filled from buildDay rather than asking
-// somebody to type the same lineup a second time, and that it is a selectable print output.
+// Admin requires its established Word form exactly as issued. Schedule Manager may fill the
+// blanks, but it must not redraw or restyle that form. The embedded DOCX remains the source and
+// every package part except word/document.xml must pass through byte-for-byte.
 
 const { withApp, seed } = require('../lib');
 
-exports.name = 'the administrative schedule form fills from the current lineup and prints';
+exports.name = 'the exact administrative Word template is filled from the current schedule';
 const DAY = '2026-08-12';
 
 exports.run = async (base, t) => {
   await withApp(base, {
     init: seed({
-      shifts: ['A-Co'],
+      shifts: ['A Company'],
       posts: [
         { name: 'JK-B1', min: 1 },
         { name: 'JK-B2', min: 1 },
@@ -36,49 +36,50 @@ exports.run = async (base, t) => {
       current.date = d;
       current.shiftId = state.shifts[0].id;
       showTab('today');
-      renderAdminPrintSheet();
     }, DAY);
     await page.waitForTimeout(150);
 
-    const result = await page.evaluate(() => {
-      const text = document.getElementById('adminPrintSheet').textContent;
+    const result = await page.evaluate(async () => {
+      const before = await unzipBytes(base64Bytes(ADMIN_TEMPLATE_B64).buffer);
+      const built = await buildAdminTemplateBytes();
+      const after = await unzipBytes(built.buffer);
+      const unchanged = Object.keys(before).filter((name) => name !== 'word/document.xml')
+        .every((name) => {
+          const a = before[name], b = after[name];
+          return b && a.length === b.length && a.every((byte, i) => byte === b[i]);
+        });
+      const xml = new TextDecoder().decode(after['word/document.xml']);
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      const text = doc.documentElement.textContent;
+      const rows = wordTableRows(doc);
       return {
+        signature: String.fromCharCode(built[0], built[1]),
+        sameParts: unchanged && Object.keys(before).length === Object.keys(after).length,
+        rowCount: rows.length,
         text,
-        chooseButton: Array.from(document.querySelectorAll('#pane-today button'))
-          .some((b) => b.textContent.includes('Choose what to print')),
-        hasAdminChoice: choosePrint.toString().includes('Admin schedule form'),
+        chooser: choosePrint.toString().includes('Exact admin template (Word)'),
       };
     });
 
-    t.soft(result.chooseButton, 'the Today screen has one plain print chooser');
-    t.soft(result.hasAdminChoice, 'the chooser offers the administrative schedule');
-    t.soft(/Female Orientation \(B1\)[\s\S]*ALPHA/.test(result.text),
-      'B1 is filled from the current post assignment');
-    t.soft(/Male Inmate Workers \(B2\)[\s\S]*BRAVO/.test(result.text),
-      'B2 is filled from the current post assignment');
-    t.soft(/Control Center[\s\S]*CONTROL/.test(result.text),
-      'support posts are filled too');
+    t.soft(result.signature === 'PK', 'the result is a real Word ZIP package', result.signature);
+    t.soft(result.sameParts,
+      'every template package part except the filled document text is byte-for-byte unchanged');
+    t.soft(result.rowCount === 67, 'the original 67-row form is still the form', String(result.rowCount));
+    t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
+    t.soft(/Female Orientation \(B1\)[\s\S]*1 ALPHA/.test(result.text),
+      'B1 is filled in its existing template cell');
+    t.soft(/Male Inmate Workers \(B2\)[\s\S]*1 BRAVO/.test(result.text),
+      'B2 is filled in its existing template cell');
+    t.soft(/Control Center[\s\S]*1 CONTROL/.test(result.text),
+      'Control Center is filled in its existing template cell');
     t.soft(/Hospital Watches[\s\S]*WATCH/.test(result.text),
-      'hospital watches are carried onto the form');
-    t.soft(/Outside Runs[\s\S]*RUNNER/.test(result.text),
-      'outside runs are carried onto the form');
-    t.soft(/Approved Leave[\s\S]*LEAVE/.test(result.text),
-      'approved leave is carried onto the form');
+      'hospital watches are filled in the original section');
+    t.soft(/Outside Runs[\s\S]*Transport[\s\S]*RUNNER/.test(result.text),
+      'outside runs are filled in the original section');
+    t.soft(/Approved Leave[\s\S]*LEAVE[\s\S]*VA8/.test(result.text),
+      'approved leave is filled in the original section');
     t.soft(/Mark Offs[\s\S]*CALLED OFF/.test(result.text),
-      'same-day mark offs are carried onto the form');
-
-    await page.evaluate(() => document.body.classList.add('mode-admin-form'));
-    await page.emulateMedia({ media: 'print' });
-    const visible = await page.evaluate(() => ({
-      form: getComputedStyle(document.getElementById('adminPrintSheet')).display,
-      main: getComputedStyle(document.querySelector('main')).display,
-    }));
-    t.soft(visible.form !== 'none', 'the administrative form is selected for print');
-    t.soft(visible.main === 'none', 'the new wall schedule is left out of that print job');
-
-    const pdf = await page.pdf({ format: 'Letter', landscape: true, printBackground: true });
-    const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
-    t.soft(pages === 1, 'the administrative form fits one sheet', pages + ' pages');
+      'mark offs are filled in the original section');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };
