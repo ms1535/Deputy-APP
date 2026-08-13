@@ -6,7 +6,7 @@ node tests/run.js overtime     # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 19 specs, about forty seconds.
+Exit code is non-zero if anything fails. 20 specs, about forty seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -35,6 +35,7 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `12-place-and-print` | Press a name in the tray, press the post — the picked name is a different colour, only qualified posts offer to take them, and the placement is a one-day move. The lineup prints on a single sheet with the controls dropped and who is away kept. |
 | `17-no-popup-storm` | Pressing every post on the board opens nothing. A short post only offers **Assign** when somebody working is actually free for it; otherwise it says "nobody free" on the post. A refusal appears as a notice that clears itself, never a dialog — and it still refuses. Removing a post is still a question, so it still asks. |
 | `20-outside-runs` | A deputy out of the building at a time — court, a hospital, a transport. Only somebody certified for outside runs can be put on one. It rides alongside the post rather than emptying it, it is for one day like a move, half an entry is refused, roll call gathers them ahead of the names in the order they happen, and they reach the admin sheet under Outside Runs without being listed twice. |
+| `21-control-center-and-order` | The Control Center certification is a tick on the post, not a reading of its name, so it holds whether the post is called Master Control, Control Center or anything else. Setting a post's print order inserts it there and renumbers the rest 1..n — no two posts share a number, and a number past the end means last. |
 | `16-dialog-keyboard-and-ids` | A dialog can be answered without a mouse — Escape backs out **with the value every caller cancels on**, Tab stays inside it, Enter in a field saves, and focus goes back to the button they were on. An id that is not the shape this app writes is never loaded, because ids go into inline handlers. A backup from a newer build is refused rather than read and stripped. |
 | `11-leave-book-calendar` | The leave book as a wall calendar: the month rollover (an August page opens in July), the hours in the tail of the code, mark-offs being absences, and "supervisors on-duty" never being imported as leave. A part day does not empty a post. A blank cell mid-column does not truncate the section. |
 

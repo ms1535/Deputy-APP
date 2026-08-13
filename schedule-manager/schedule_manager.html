@@ -312,7 +312,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.49';
+const BUILD = 'Build 2026-08-11.09.50';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -810,7 +810,8 @@ function defaultSupervisorSpots() {
 function defaultPosts(shifts) {
   const min = (n) => Object.fromEntries(shifts.map((sh) => [sh.id, n]));
   const P = (id, name, area, minimum, certifiedOnly) => ({
-    id, name, area, certifiedOnly: !!certifiedOnly, certs: [], min: min(minimum), order: {},
+    id, name, area, certifiedOnly: !!certifiedOnly, controlOnly: CONTROL_POST_RE.test(name),
+    certs: [], min: min(minimum), order: {},
   });
   const housing = [
     'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
@@ -945,6 +946,8 @@ function validate(raw) {
     id: p.id, name: p.name, area: p.area || '',
 certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       : arr(p.certs).some((c) => /hospital|transport|outside/i.test(c)),
+    controlOnly: typeof p.controlOnly === 'boolean' ? p.controlOnly
+      : CONTROL_POST_RE.test(p.name || ''),
     closed: !!p.closed,
     certs: arr(p.certs), min: (p.min && typeof p.min === 'object') ? p.min : {},
     order: (p.order && typeof p.order === 'object') ? p.order : {},
@@ -1249,8 +1252,15 @@ function requiresCertified(p) {
     || /hospital\s*watch|transport|outside\s*run/i.test(p.name || ''));
 }
 
+/* Named Control Center here, Master Control on the older paperwork -- the admin form lists both
+   for the same block. The requirement used to be read off the post's name and only matched
+   "Master Control", so renaming the post to what the office actually calls it silently took the
+   certification away: anybody could be put in there and nothing said otherwise. It is a tick on
+   the post now, seeded from the name for setups that predate it. */
+const CONTROL_POST_RE = /master\s*control|control\s*cent(er|re)/i;
+
 function requiresMasterControlTraining(p) {
-  return !!p && /master\s*control/i.test(p.name || '');
+  return !!p && !!p.controlOnly;
 }
 
 function canWorkPost(d, p) {
@@ -3343,7 +3353,7 @@ function otCandidates(dateStr, shiftId, postId) {
       if (onLeave.length) blocked = 'on ' + onLeave[0].type;
       else if (alreadyAccepted) blocked = 'already accepted overtime today';
       else if (requiresCertified(p) && !d.certified) blocked = 'not certified';
-      else if (requiresMasterControlTraining(p) && !d.masterControlTrained) blocked = 'no Master Control training';
+      else if (requiresMasterControlTraining(p) && !d.masterControlTrained) blocked = 'not certified for the Control Center';
 
       return { dep: d, hist, blocked, source };
     })
@@ -4162,7 +4172,8 @@ function renderRoster() {
        + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Certified</label>'
        + '<label class="certs" style="white-space:nowrap"><input type="checkbox"'
        + (d.masterControlTrained ? ' checked' : '') + ' onchange="editMasterControlTraining(\'' + d.id
-       + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Master Control</label></div>'
+       + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px"'
+       + ' title="Master Control / Control Center">Control Center</label></div>'
        + (d.supervisor ? ' <span class="tag ot">supervisor</span>' : '') + '</td>';
     tr += '<td><select onchange="editDep(\'' + d.id + '\',\'shiftId\',this.value)">'
        + optionList(state.shifts.slice().sort((a, b) => a.order - b.order), d.shiftId, null)
@@ -4268,7 +4279,7 @@ function renderRoster() {
   overtimePool.slice().sort((a, b) => (a.company || '').localeCompare(b.company || '') || a.name.localeCompare(b.name)).forEach((d) => {
     h += '<tr><td><div class="row" style="flex-wrap:nowrap"><input value="' + esc(d.name) + '" onchange="editDep(\'' + d.id + '\',\'name\',this.value)">'
       + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.certified ? ' checked' : '') + ' onchange="editCertified(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Certified</label>'
-      + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.masterControlTrained ? ' checked' : '') + ' onchange="editMasterControlTraining(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Master Control</label></div></td>';
+      + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.masterControlTrained ? ' checked' : '') + ' onchange="editMasterControlTraining(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px" title="Master Control / Control Center">Control Center</label></div></td>';
     h += '<td><select onchange="editDep(\'' + d.id + '\',\'company\',this.value)"><option' + (d.company === 'B-Co' ? ' selected' : '') + '>B-Co</option><option' + (d.company === 'C-Co' ? ' selected' : '') + '>C-Co</option><option' + (d.company === 'Other shift' ? ' selected' : '') + '>Other shift</option></select></td>';
     h += '<td><select onchange="editDep(\'' + d.id + '\',\'groupId\',this.value)">' + optionList(state.groups.slice().sort((a, b) => a.order - b.order), d.groupId, 'none set') + '</select></td>';
     h += '<td><input type="checkbox"' + (d.active ? ' checked' : '') + ' onchange="editDep(\'' + d.id + '\',\'active\',this.checked)" style="width:auto;min-height:auto"></td>';
@@ -4577,8 +4588,9 @@ function renderPosts() {
      + '<button class="btn primary" type="button" onclick="addPost()">Add a post</button></div>';
 h += '<div class="tablewrap"><table id="postsTable"><thead><tr><th>Post</th><th>Area</th>'
      + '<th>' + esc(shift(current.shiftId).name) + ' minimum</th><th>Print order</th>'
-     + '<th>Closed</th><th>Certified only</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!state.posts.length) h += '<tr><td colspan="7" style="color:var(--ink-soft)">No posts yet.</td></tr>';
+     + '<th>Closed</th><th>Certified only</th><th>Control Center</th>'
+     + '<th class="noprint"></th></tr></thead><tbody>';
+  if (!state.posts.length) h += '<tr><td colspan="8" style="color:var(--ink-soft)">No posts yet.</td></tr>';
   orderedPosts(current.shiftId).forEach((p) => {
     h += '<tr data-post="' + esc(p.id) + '">';
     h += '<td><input value="' + esc(p.name) + '" onchange="editPost(\'' + p.id + '\',\'name\',this.value)"></td>';
@@ -4595,6 +4607,9 @@ h += '<div class="tablewrap"><table id="postsTable"><thead><tr><th>Post</th><th>
     h += '<td><input type="checkbox"' + (p.closed ? ' checked' : '')
        + ' onchange="setPostClosed(\'' + p.id + '\',this.checked)" style="width:auto;min-height:auto"'
 + ' title="Hide this post from daily scheduling while keeping its setup"></td>';
+    h += '<td><input type="checkbox"' + (requiresMasterControlTraining(p) ? ' checked' : '')
+       + ' onchange="editPostControlOnly(\'' + p.id + '\',this.checked)" style="width:auto;min-height:auto"'
+       + ' title="Only deputies certified for the Control Center can work this post"></td>';
     h += '<td><input type="checkbox"' + (requiresCertified(p) ? ' checked' : '')
        + ' onchange="editPostCertified(\'' + p.id + '\',this.checked)"'
        + ' style="width:auto;min-height:auto"'
@@ -4690,7 +4705,8 @@ async function addPost() {
   state.shifts.forEach((s) => { min[s.id] = 1; });
   const order = {};
   state.shifts.forEach((s) => { order[s.id] = state.posts.length + 1; });
-  state.posts.push({ id: uid('po'), name: v.name, area: v.area, certifiedOnly: false, certs: [], min, order, closed: false });
+  state.posts.push({ id: uid('po'), name: v.name, area: v.area, certifiedOnly: false,
+    controlOnly: CONTROL_POST_RE.test(v.name), certs: [], min, order, closed: false });
   saveState();
   renderAll();
 }
@@ -4735,12 +4751,33 @@ async function editPostMin(id, shiftId, value) {
   renderAll();
 }
 
+/* Moving a post to 33 puts it at 33 and pushes everything from there down one, then renumbers
+   the whole list 1..n. It used to write the number and nothing else, so two posts both sat on 33
+   and the tie was broken alphabetically -- the printed sheet came out in an order nobody chose,
+   and the numbers on the screen said something that was not true. Numbering is per shift, so
+   only the shift being edited is renumbered. */
 function editPostOrder(id, shiftId, value) {
   const p = post(id);
   const n = Number(value);
   if (!p || !Number.isFinite(n) || n < 1 || !shift(shiftId)) return;
-  if (!p.order) p.order = {};
-  p.order[shiftId] = Math.floor(n);
+
+  const rest = orderedPosts(shiftId).filter((x) => x.id !== id);
+  // Past the end just means last, rather than leaving a hole in the numbering.
+  const target = Math.min(Math.max(Math.floor(n), 1), rest.length + 1);
+  rest.splice(target - 1, 0, p);
+  rest.forEach((x, i) => {
+    if (!x.order) x.order = {};
+    x.order[shiftId] = i + 1;
+  });
+
+  saveState();
+  renderAll();
+}
+
+function editPostControlOnly(id, checked) {
+  const p = post(id);
+  if (!p) return;
+  p.controlOnly = checked;
   saveState();
   renderAll();
 }
