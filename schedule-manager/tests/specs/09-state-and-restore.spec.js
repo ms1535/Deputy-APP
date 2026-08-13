@@ -103,6 +103,73 @@ exports.run = async (base, t) => {
       'got ' + after.nextDay);
   });
 
+  // ---- a save that cannot be stored has to say so ------------------------------------------
+  // The daily save is the one that matters most and the one nobody watches. When the browser is
+  // out of room it fails right here, and for a while it failed in silence: the write threw into
+  // a queue that logged to a console nobody has open, saveFailed stayed false, no banner. The
+  // supervisor kept working on a schedule that had stopped being saved and found out when the
+  // page was closed.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 2 }],
+      deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5' }],
+    }),
+  }, async (page, pageErrors) => {
+    const said = await page.evaluate(async () => {
+      const real = localStorage.setItem.bind(localStorage);
+      localStorage.setItem = (k, v) => {
+        if (k === 'sm_state') { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; }
+        return real(k, v);
+      };
+      state.deputies[0].note = 'a change the supervisor just made';
+      try { await saveState(); } catch (e) { /* the app is meant to handle this itself */ }
+      await new Promise((r) => setTimeout(r, 120));
+      localStorage.setItem = real;
+      return {
+        flag: saveFailed,
+        banner: (document.getElementById('globalBanners') || {}).textContent || '',
+        dialog: document.getElementById('modalOverlay').classList.contains('open')
+          ? document.getElementById('modalTitle').textContent : '',
+      };
+    });
+    t.soft(said.flag === true, 'a save that could not be stored is recorded as failed');
+    t.soft(/did not save/i.test(said.banner),
+      'and the screen says so, rather than looking exactly like a save that worked', said.banner);
+    t.soft(/not being saved/i.test(said.dialog),
+      'the first one is worth stopping for -- this is lost work, not a refusal', said.dialog);
+    t.soft(/backup/i.test(said.banner),
+      'with the way out on it: take a backup file now', said.banner);
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- and it does not then ask twenty times -----------------------------------------------
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 2 }],
+      deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5' }],
+    }),
+  }, async (page) => {
+    const count = await page.evaluate(async () => {
+      let opened = 0;
+      const ov = document.getElementById('modalOverlay');
+      new MutationObserver(() => { if (ov.classList.contains('open')) opened++; })
+        .observe(ov, { attributes: true, attributeFilter: ['class'] });
+      const real = localStorage.setItem.bind(localStorage);
+      localStorage.setItem = (k, v) => {
+        if (k === 'sm_state') { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; }
+        return real(k, v);
+      };
+      for (let i = 0; i < 5; i++) {
+        state.deputies[0].note = 'change ' + i;
+        try { await saveState(); } catch (e) { /* handled */ }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      localStorage.setItem = real;
+      return opened;
+    });
+    t.soft(count === 1, 'five failed saves in a row give one dialog, not five', 'got ' + count);
+  });
+
   // ---- a restore that cannot be stored ----------------------------------------------------
   await withApp(base, {
     init: seed({

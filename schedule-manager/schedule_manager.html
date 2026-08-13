@@ -292,7 +292,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.38';
+const BUILD = 'Build 2026-08-11.09.39';
 const SCHEMA_VERSION = 2;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -459,6 +459,34 @@ async function reloadFromMaster() {
   }
 }
 
+/* Writes the schedule to this computer and says so if it could not.
+
+   The bare localStorage.setItem this replaces threw straight into the save queue, which logs to
+   a console nobody has open. A browser out of room fails exactly here, and the supervisor
+   carried on working on a schedule that had stopped being saved -- no banner, no flag, nothing
+   until the page was closed and the day's work was gone. The banner stays up because the
+   condition stays true; the dialog is shown once, because a save runs on every change and
+   twenty of them would be its own kind of useless. */
+function saveLocal() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    saveFailed = true;
+    renderGlobalBanners();
+    if (!saveFailAnnounced) {
+      saveFailAnnounced = true;
+      // Not awaited. Saves run through a queue, and holding it open until somebody dismisses a
+      // dialog would stall every save behind it while they are away from the desk.
+      alertBox('The schedule is not being saved',
+        'The browser refused to store it (' + (e && e.name ? e.name : 'unknown error') + '). '
+        + 'Nothing since your last save is on this computer. Use Settings → Save a backup file '
+        + 'now, before you close the page.');
+    }
+    return false;
+  }
+}
+
 async function saveStateToMaster() {
   const handle = await getFileHandle('masterSchedule');
 
@@ -467,11 +495,12 @@ async function saveStateToMaster() {
       saveFailed = true;
       syncStatus = 'Offline — changes not synced';
       renderGlobalBanners();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      saveLocal();
       throw new Error('The shared master was configured but is currently unavailable.');
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (!saveLocal()) return;
     saveFailed = false;
+    saveFailAnnounced = false;
     syncStatus = 'Local';
     return;
   }
@@ -1582,6 +1611,9 @@ const SETUP_TABS = ['alignment', 'roster', 'posts', 'leave', 'settings'];
 const SETUP_MODE_KEY = 'sm_setup_open';
 let setupOpen = false;
 let saveFailed = false;
+// A save runs on every change, so the "it is not saving" dialog is shown once and the banner
+// carries it from there. Reset when a save gets through again.
+let saveFailAnnounced = false;
 let current = { date: todayStr(), shiftId: null, tab: 'today' };
 
 function hasRegularRoster() {
