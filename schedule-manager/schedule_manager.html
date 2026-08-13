@@ -298,7 +298,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.41';
+const BUILD = 'Build 2026-08-11.09.42';
 const SCHEMA_VERSION = 2;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -815,9 +815,9 @@ function blankState() {
     build: BUILD,
     quarter: '',
     shifts: [
-      { id: 'sh_aco', name: 'A-Co', order: 1 },
-      { id: 'sh_bco', name: 'B-Co', order: 2 },
-      { id: 'sh_cco', name: 'C-Co', order: 3 },
+      { id: 'sh_aco', name: 'A Company', order: 1 },
+      { id: 'sh_bco', name: 'B Company', order: 2 },
+      { id: 'sh_cco', name: 'C Company', order: 3 },
     ],
     shiftCatalogVersion: 1,
     groups: defaultGroups(),
@@ -860,17 +860,21 @@ function validate(raw) {
       typeof x.name === 'string' && x.name.trim()
   );
   if (!s.shifts.length) s.shifts = blankState().shifts;
-  s.shifts.forEach((sh, i) => { if (typeof sh.order !== 'number') sh.order = i + 1; });
+  s.shifts.forEach((sh, i) => {
+    if (typeof sh.order !== 'number') sh.order = i + 1;
+    const standard = /^\s*([ABC])\s*(?:[-.]?\s*(?:CO|COMPANY))\s*$/i.exec(sh.name);
+    if (standard) sh.name = standard[1].toUpperCase() + ' Company';
+  });
 
   if (Number(raw.shiftCatalogVersion || 0) < 1) {
     const oldPrimary = s.shifts.slice().sort((a, b) => a.order - b.order)[0];
     if (oldPrimary && (/^day\s*shift$/i.test(oldPrimary.name) || s.shifts.length === 1)) {
-      oldPrimary.name = 'A-Co';
+      oldPrimary.name = 'A Company';
       oldPrimary.order = 1;
     }
     const have = new Set(s.shifts.map((x) => x.name.charAt(0).toLowerCase()));
-    if (!have.has('b')) s.shifts.push({ id: 'sh_bco', name: 'B-Co', order: 2 });
-    if (!have.has('c')) s.shifts.push({ id: 'sh_cco', name: 'C-Co', order: 3 });
+    if (!have.has('b')) s.shifts.push({ id: 'sh_bco', name: 'B Company', order: 2 });
+    if (!have.has('c')) s.shifts.push({ id: 'sh_cco', name: 'C Company', order: 3 });
   }
   s.shiftCatalogVersion = 1;
 
@@ -1918,24 +1922,32 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value) {
   texts.slice(1).forEach((node) => { node.textContent = ''; });
 }
 
-function templatePostNames(day, aliases) {
+function templatePosts(day, aliases) {
   const key = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const wanted = aliases.map(key);
-  const names = [];
-  day.byPost.forEach((b) => {
+  return day.byPost.filter((b) => {
     const postKey = key(b.post.name);
     const simple = postKey.replace(/^JK/, '');
-    if (!wanted.some((alias) => postKey === alias || simple === alias)) return;
+    return wanted.some((alias) => postKey === alias || simple === alias);
+  });
+}
+
+function templatePostNames(day, aliases) {
+  const names = [];
+  templatePosts(day, aliases).forEach((b) => {
     b.assigned.forEach((x) => names.push(x.dep.name + (x.trainee ? ' (trainee)' : '')));
   });
   return names;
 }
 
-function fillTemplateSlots(doc, rows, day, aliases, slots) {
+function fillTemplateSlots(doc, rows, day, aliases, slots, markClosed) {
+  const matches = templatePosts(day, aliases);
+  const closed = !!markClosed && matches.length > 0
+    && matches.every((b) => !postIsOpen(b.post, current.date, current.shiftId));
   const names = templatePostNames(day, aliases);
   slots.forEach((slot, i) => {
-    let name = names[i] || '';
-    if (i === slots.length - 1 && names.length > slots.length) {
+    let name = closed ? 'XXXXXXXX' : (names[i] || '');
+    if (!closed && i === slots.length - 1 && names.length > slots.length) {
       name = names.slice(i).join(' / ');
     }
     setWordCell(doc, rows, slot[0], slot[1], (i + 1) + (name ? ' ' + name : ''));
@@ -1976,16 +1988,16 @@ async function buildAdminTemplateBytes() {
   setWordCell(doc, rows, 4, 5, supervisor(['E-F', 'EF']));
 
   [
-    [['B2'], [[6,1]]], [['B4'], [[7,1]]], [['B6'], [[8,1]]],
-    [['B1'], [[9,1],[10,1]]], [['B3'], [[11,1],[12,1],[13,1]]],
-    [['B5'], [[14,1],[15,1],[16,1]]], [['C2'], [[17,1]]],
-    [['C4'], [[18,1]]], [['C6'], [[19,1]]], [['C3'], [[20,1],[21,1]]],
-    [['C5'], [[22,1]]], [['G2'], [[23,1]]], [['G4'], [[24,1]]], [['G6'], [[25,1]]],
-    [['E4'], [[6,3],[7,3]]], [['E1'], [[8,3]]], [['E3'], [[9,3]]],
-    [['E5'], [[10,3],[11,3]]], [['F2'], [[12,3]]], [['F4'], [[13,3]]],
-    [['F6'], [[14,3],[15,3]]], [['F1'], [[16,3],[17,3]]],
-    [['F3'], [[18,3],[19,3]]], [['F5'], [[20,3],[21,3]]],
-    [['G3'], [[23,3],[24,3]]], [['G5'], [[25,3]]],
+    [['B2'], [[6,1]], true], [['B4'], [[7,1]], true], [['B6'], [[8,1]], true],
+    [['B1'], [[9,1],[10,1]], true], [['B3'], [[11,1],[12,1],[13,1]], true],
+    [['B5'], [[14,1],[15,1],[16,1]], true], [['C2'], [[17,1]], true],
+    [['C4'], [[18,1]], true], [['C6'], [[19,1]], true], [['C3'], [[20,1],[21,1]], true],
+    [['C5'], [[22,1]], true], [['G2'], [[23,1]], true], [['G4'], [[24,1]], true], [['G6'], [[25,1]], true],
+    [['E4'], [[6,3],[7,3]], true], [['E1'], [[8,3]], true], [['E3'], [[9,3]], true],
+    [['E5'], [[10,3],[11,3]], true], [['F2'], [[12,3]], true], [['F4'], [[13,3]], true],
+    [['F6'], [[14,3],[15,3]], true], [['F1'], [[16,3],[17,3]], true],
+    [['F3'], [[18,3],[19,3]], true], [['F5'], [[20,3],[21,3]], true],
+    [['G3'], [[23,3],[24,3]], true], [['G5'], [[25,3]], true],
     [['ROVERS B', 'ROVERS B-C'], [[27,1],[28,1]]],
     [['ROVERS C'], [[29,1],[30,1]]],
     [['ROVERS E-F'], [[31,1],[32,1],[33,1]]],
@@ -1999,7 +2011,7 @@ async function buildAdminTemplateBytes() {
     [['PROPERTY'], [[39,3],[40,3]]], [['BODY SCANNER'], [[41,3]]],
     [['CTX CONTROL'], [[42,3]]], [['CTX'], [[43,3],[44,3]]],
     [['PERIMETER CHECKS'], [[45,3],[46,3]]],
-  ].forEach((mapping) => fillTemplateSlots(doc, rows, day, mapping[0], mapping[1]));
+  ].forEach((mapping) => fillTemplateSlots(doc, rows, day, mapping[0], mapping[1], mapping[2]));
 
   const hospital = day.byPost.filter((b) => /hospital/i.test(b.post.name))
     .flatMap((b) => b.assigned.map((x) => ({ deputy: x.dep.name, location: b.post.name })));
