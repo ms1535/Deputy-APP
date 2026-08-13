@@ -5,7 +5,7 @@
 //    inventory, then the first round as the beginning physical headcount. Closing an unfinished
 //    inventory must not skip it, and no round may be stamped while the deputy is still at the desk.
 //
-// 2. The trays/meds/count buttons open a round by calling toggleRound directly, not by
+// 2. The trays/meds buttons open a round by calling toggleRound directly, not by
 //    clicking the master button. Going through the button re-raises the inventory offer mid
 //    tray pass, and -- because the listener is async -- opens the round after handleToggle has
 //    already set the TRAYS flag, so the round start wipes it and the tray pass vanishes from

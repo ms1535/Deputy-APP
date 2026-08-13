@@ -915,13 +915,13 @@
 
   <div class="cs-overlay" id="imacsCountOverlay">
     <div class="cs-box" style="max-width:470px;">
-      <div class="cs-title">📋 Clear Your Beginning Count</div>
+      <div class="cs-title" id="imacsCountTitle">📋 Clear Your Beginning Count</div>
       <div style="font-size:15px; line-height:1.55; margin:8px 0 14px;">
-        Clear your beginning physical headcount with <b>Slating in IMACS</b> before moving on.
+        <span id="imacsCountMessage">Clear your beginning physical headcount with <b>Slating in IMACS</b> before moving on.</span>
       </div>
       <div class="vio-note">Leave this message open until Slating confirms the count is clear.</div>
       <div class="cs-actions" style="grid-template-columns:1fr;">
-        <button class="modal-btn primary" onclick="confirmImacsBeginningCount()">I Cleared the Count in IMACS</button>
+        <button class="modal-btn primary" onclick="confirmImacsCount()">I Cleared the Count in IMACS</button>
       </div>
     </div>
   </div>
@@ -1080,40 +1080,6 @@
   </div>
 
   <div class="accordion-box main-col">
-    <div class="accordion-header" onclick="toggleAccordion('haircutContent', 'haircutArrow')">
-      <span>✂️ Haircut List <span id="haircutCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE WAITING ]</span></span>
-      <span id="haircutArrow">▶</span>
-    </div>
-    <div class="accordion-content" id="haircutContent">
-      <label style="font-size:10px; color:var(--muted);">Haircuts for this housing unit are done on:</label>
-      <select id="haircutDay" class="custom-select" onchange="saveHaircutDay()">
-        <option value="">-- Choose day --</option><option>Sunday</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option>
-      </select>
-      <div class="add-form" style="margin-top:6px; grid-template-columns:1fr auto;">
-        <select id="haircutInmate" class="custom-select"><option value="">-- Select inmate from roster --</option></select>
-        <button onclick="addHaircutInmate()">Add</button>
-      </div>
-      <div class="list-container" id="haircutList"></div>
-      <button class="quick-btn" style="margin-top:6px;" onclick="printHaircutList()">🖨️ Print Haircut List</button>
-    </div>
-  </div>
-
-  <div class="accordion-box main-col">
-    <div class="accordion-header" onclick="toggleAccordion('dietContent', 'dietArrow')">
-      <span>🍽️ Special Diets <span id="dietCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE LOADED ]</span></span>
-      <span id="dietArrow">▶</span>
-    </div>
-    <div class="accordion-content" id="dietContent">
-      <div class="log-empty" style="margin-bottom:4px; font-size:10px;" id="dietStamp">No diet list loaded.</div>
-      <div class="list-container" id="dietList"></div>
-      <button class="quick-btn" style="margin-top:6px;" onclick="importDietList()">📄 Import the Jail Diet List (PDF)</button>
-      <button class="quick-btn" style="margin-top:6px;" onclick="printDietList()">🖨️ Print This Unit's Diet Sheet</button>
-      <button class="util-link clear-btn" style="margin-top:8px; display:block;" onclick="clearDietList()">Clear the diet list</button>
-    </div>
-  </div>
-
-
-  <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('dirContent', 'dirArrow')">
       <span>📞 Post Extensions Directory</span>
       <span id="dirArrow">▶</span>
@@ -1193,7 +1159,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.181 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.182 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1328,9 +1294,42 @@
   <!-- Not needed every shift, and each one was another header to scroll past on the
        busiest screen in the app. One line to open them, shut by default, and it remembers. -->
   <button class="drawer-toggle main-col" id="drawerToggle" onclick="toggleDrawer()" aria-expanded="false" aria-controls="drawerNote">
-    <span>📂 Other sections &mdash; supply, violations, intercom</span>
+    <span>📂 Other sections &mdash; diets, haircuts, supply, violations, intercom</span>
     <span id="drawerArrow">▶</span>
   </button>
+  <div class="accordion-box main-col drawer-item">
+    <div class="accordion-header" onclick="toggleAccordion('haircutContent', 'haircutArrow')">
+      <span>✂️ Haircut List <span id="haircutCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE WAITING ]</span></span>
+      <span id="haircutArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="haircutContent">
+      <label style="font-size:10px; color:var(--muted);">Haircuts for this housing unit are done on:</label>
+      <select id="haircutDay" class="custom-select" onchange="saveHaircutDay()">
+        <option value="">-- Choose day --</option><option>Sunday</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option>
+      </select>
+      <div class="add-form" style="margin-top:6px; grid-template-columns:1fr auto;">
+        <select id="haircutInmate" class="custom-select"><option value="">-- Select inmate from roster --</option></select>
+        <button onclick="addHaircutInmate()">Add</button>
+      </div>
+      <div class="list-container" id="haircutList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printHaircutList()">🖨️ Print Haircut List</button>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col drawer-item">
+    <div class="accordion-header" onclick="toggleAccordion('dietContent', 'dietArrow')">
+      <span>🍽️ Special Diets <span id="dietCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE LOADED ]</span></span>
+      <span id="dietArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="dietContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;" id="dietStamp">No diet list loaded.</div>
+      <div class="list-container" id="dietList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="importDietList()">📄 Import the Jail Diet List (PDF)</button>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printDietList()">🖨️ Print This Unit's Diet Sheet</button>
+      <button class="util-link clear-btn" style="margin-top:8px; display:block;" onclick="clearDietList()">Clear the diet list</button>
+    </div>
+  </div>
+
   <div class="accordion-box main-col drawer-item">
     <div class="accordion-header" onclick="toggleAccordion('intercomContent', 'intercomArrow')">
       <span>🔔 Intercom Directory</span>
@@ -1391,7 +1390,6 @@
     <button class="quick-btn" id="btnShiftOpen" onclick="openShiftStart()" style="grid-column: span 3; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);">🟢 Start Your Shift (guided setup)</button>
     <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
     <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
-    <button class="quick-btn" id="btnCount" onclick="handleToggle('COUNT')">📋 Count</button>
     <button class="quick-btn" id="btnRepairs" onclick="openRepairs()">🛠️ Repairs</button>
     <button class="quick-btn" id="btnSearch" onclick="openCellSearch()">🔍 Cell Search</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
@@ -1449,7 +1447,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.181</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.182</div>
 
 </div>
 
@@ -10027,15 +10025,14 @@
   function countsSoFar() {
     return log.filter(e => e.type === 'event' && /COUNT COMPLETED/.test(e.text || '')).length;
   }
-  function countLogText(done) {
+  function countLogText(done, forcedKind) {
     const end = getShiftEndDate();
     const nearEnd = end && (end.getTime() - Date.now()) <= 90 * 60000;
-    const which = countsSoFar() === 0 ? 'BEGINNING COUNT'
-                : (nearEnd ? 'FINAL COUNT' : 'HEADCOUNT');
+    const which = forcedKind || (countsSoFar() === 0 ? 'BEGINNING COUNT'
+                : (nearEnd ? 'FINAL COUNT' : 'HEADCOUNT'));
     return done ? `${which} COMPLETED -- PHYSICAL HEAD COUNT, ${countTally()}`
                 : `${which} STARTED -- PHYSICAL HEAD COUNT`;
   }
-
   const ROUND_ACTIVITIES = {
     TRAYS: { btnId: 'btnTrays', idle: '🍱 Trays', busy: '✅ FIN TRAYS',
              startLog: 'TRAYS ON POST, TRAY PASS STARTED',
@@ -12276,19 +12273,26 @@
     tick();
   }
 
-  function openImacsBeginningCount() {
+  function openImacsCount() {
+    const finalCount = shiftStartupStage() === 'imacs-final';
+    document.getElementById('imacsCountTitle').textContent = finalCount
+      ? '📋 Clear Your Final Count' : '📋 Clear Your Beginning Count';
+    document.getElementById('imacsCountMessage').innerHTML = finalCount
+      ? 'Clear your final physical headcount with <b>Slating in IMACS</b> before finishing the shift.'
+      : 'Clear your beginning physical headcount with <b>Slating in IMACS</b> before moving on.';
     document.getElementById('imacsCountOverlay').classList.add('open');
   }
 
-  window.confirmImacsBeginningCount = function() {
-    if (shiftStartupStage() !== 'imacs') return;
-    log.push({ type: 'event', time: new Date(), text: 'BEGINNING COUNT CLEARED WITH SLATING IN IMACS' });
+  window.confirmImacsCount = function() {
+    const stage = shiftStartupStage();
+    if (stage !== 'imacs' && stage !== 'imacs-final') return;
+    const which = stage === 'imacs-final' ? 'FINAL' : 'BEGINNING';
+    log.push({ type: 'event', time: new Date(), text: `${which} COUNT CLEARED WITH SLATING IN IMACS` });
     document.getElementById('imacsCountOverlay').classList.remove('open');
     setShiftStartupStage('');
     renderLog();
     saveState();
   }
-
   function shiftSupChecks(preTicked, shiftLetter) {
     const shiftCo = { A: 'A Company (1st)', B: 'B Company (2nd)', C: 'C Company (3rd)' }[shiftLetter]
       || { 1: 'A Company (1st)', 2: 'B Company (2nd)', 3: 'C Company (3rd)' }[currentShiftColumn()];
@@ -12701,6 +12705,7 @@
       masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
         : startup === 'headcount' ? "Start Beginning Physical Headcount"
         : startup === 'imacs' ? "Clear Beginning Count in IMACS"
+        : startup === 'imacs-final' ? "Clear Final Count in IMACS"
         : "Start Next Round (Get Up)";
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime
@@ -12749,6 +12754,7 @@
       masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
         : startup === 'headcount' ? "Start Beginning Physical Headcount"
         : startup === 'imacs' ? "Clear Beginning Count in IMACS"
+        : startup === 'imacs-final' ? "Clear Final Count in IMACS"
         : "Start Next Round (Get Up)";
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
@@ -12765,13 +12771,14 @@
     }
   }
 
-  // Named rather than left inline on the listener so the trays/meds/count buttons can open a
+  // Named rather than left inline on the listener so the trays/meds buttons can open a
   // round without re-offering the inventory, and so the offer can be answered before the
   // round is stamped instead of after.
   async function toggleRound(opts) {
     initAudio();
     resetAlarmCadence();     // getting up is what ends the alarm
     let finishedBeginningHeadcount = false;
+    let finishedFinalHeadcount = false;
     // The inventory is done at the desk before the first round, so offer it there rather than
     // relying on anyone remembering. Once per shift, and declining doesn't ask again.
     // Answered first: the old code fired this and carried straight on, so by the time anyone
@@ -12800,18 +12807,27 @@
       roundStartTime = now;
       roundHasTrays = false;
       roundHasMeds = false;
-      roundHasCount = !!(opts && opts.beginningHeadcount);
-      if (roundHasCount) isCountActive = true;
-      if (opts && opts.beginningHeadcount) setShiftStartupStage('headcount-active');
+      const beginningHeadcount = !!(opts && opts.beginningHeadcount);
+      // The last round this shift owes is the final formal headcount. Mark it from the same
+      // schedule that drives "rounds left" so nobody has to remember a separate Count button.
+      const finalHeadcount = !beginningHeadcount && roundsLeftInShift() === 1;
+      roundHasCount = beginningHeadcount || finalHeadcount;
+      isCountActive = false;       // count travels with the round; it is not a second toggle
+      if (beginningHeadcount) setShiftStartupStage('headcount-active');
       log.push({ type: 'start', time: now });
+      if (roundHasCount) log.push({ type: 'event', time: now,
+        text: countLogText(false, beginningHeadcount ? 'BEGINNING COUNT' : 'FINAL COUNT') });
     } else {
       finishedBeginningHeadcount = shiftStartupStage() === 'headcount-active' && roundHasCount;
+      finishedFinalHeadcount = roundHasCount && !finishedBeginningHeadcount;
       isOnRound = false;
       lastRoundCompleteTime = now;
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
       log.push({ type: 'complete', time: now, durationSeconds, gapSeconds, allowedMinutes: intervalMinutes, hadTrays: roundHasTrays, hadMeds: roundHasMeds, hadCount: roundHasCount });
+      if (roundHasCount) log.push({ type: 'event', time: now,
+        text: countLogText(true, finishedBeginningHeadcount ? 'BEGINNING COUNT' : 'FINAL COUNT') });
 
       // Finishing a round means the shift is properly under way, so anything from here is a
       // real movement -- nobody has to remember to switch the correction mode back off.
@@ -12827,9 +12843,9 @@
     renderLog();
     startTicker();
     saveState();
-    if (finishedBeginningHeadcount) {
-      setShiftStartupStage('imacs');
-      openImacsBeginningCount();
+    if (finishedBeginningHeadcount || finishedFinalHeadcount) {
+      setShiftStartupStage(finishedFinalHeadcount ? 'imacs-final' : 'imacs');
+      openImacsCount();
     }
   }
 
@@ -12837,7 +12853,7 @@
     const startup = shiftStartupStage();
     if (startup === 'inventory') { openPostInventory(); return; }
     if (startup === 'headcount') { toggleRound({ skipInventoryPrompt: true, beginningHeadcount: true }); return; }
-    if (startup === 'imacs') { openImacsBeginningCount(); return; }
+    if (startup === 'imacs' || startup === 'imacs-final') { openImacsCount(); return; }
     if (!shiftIsUnderway()) { openShiftStart(); return; }
     toggleRound();
   });
@@ -13518,7 +13534,7 @@
     renderRecoveryBar();
     // A reload cannot dismiss the required IMACS clearance. Put the same stop back once the
     // loading veil is gone, with no cancel path that could accidentally advance the shift.
-    if (shiftStartupStage() === 'imacs') setTimeout(openImacsBeginningCount, 450);
+    if (shiftStartupStage() === 'imacs' || shiftStartupStage() === 'imacs-final') setTimeout(openImacsCount, 450);
 
     masterBtn.disabled = false;
 

@@ -28,7 +28,7 @@
 </style></head><body>
 
 <h1>Corrections Post Monitor — Quick Reference</h1>
-<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-07-26.181</div>
+<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-07-26.182</div>
 
 <section>
 <h2>1. Before your first round</h2>
@@ -110,23 +110,25 @@ Each housing unit keeps its own <i>Deputy APP</i> folder on the share with its o
   <div>
     <p><b>Press the big button when you get up, and again when you sit back down.</b> That is the whole thing.</p>
     <p>The countdown runs from the time you <b>log the round in</b> &mdash; not when you started it &mdash; so a long tray pass doesn't eat your next window.</p>
-    <h3>Trays, meds and count</h3>
-    <p>Press <b>TRAYS</b>, <b>MEDS</b> or <b>COUNT</b> instead of the big button and it starts the round for you. Press the same button again when that job is done. More than one can run at once.</p>
+    <h3>Trays and meds</h3>
+    <p>Press <b>TRAYS</b> or <b>MEDS</b> instead of the big button and it starts the round for you. Press the same button again when that job is done. Both can run at once.</p>
     <h3>The tray button has a third press</h3>
     <p>Finish the tray pass and the button turns blue and reads <b>TRAYS &amp; TRASH IN</b>. Press it once more when the trays and the trash come back off the unit and it logs that too. It doesn't start another round.</p>
   </div>
 </div>
-<div class="box"><b>The count button knows which count it is.</b>
-<table style="margin-top:4px;">
-  <tr><th style="width:30%;">When you press it</th><th>What goes in the log</th></tr>
-  <tr><td class="k">First count of the shift</td><td>BEGINNING COUNT COMPLETED &mdash; PHYSICAL HEAD COUNT, 42 INMATES</td></tr>
-  <tr><td class="k">Any count in between</td><td>HEADCOUNT COMPLETED &mdash; PHYSICAL HEAD COUNT, &hellip;</td></tr>
-  <tr><td class="k">Inside the last 90 minutes</td><td>FINAL COUNT COMPLETED &mdash; PHYSICAL HEAD COUNT, &hellip;</td></tr>
-  <tr><td class="k">Tray pass (the TRAYS button)</td><td>TRAY PASS COMPLETED WITH FLOOR CARDS &mdash; SECOND PHYSICAL HEAD COUNT</td></tr>
-</table>
-Anybody out at court or the hospital is counted separately, so the line reads
-<span class="k" style="white-space:normal;">42 ON THE ROSTER, 2 OUT OF THE UNIT, 40 PRESENT</span> instead of one number
-somebody has to come back and query. You don't tell it which count it is &mdash; just press it.</div>
+<div class="box"><b>The app puts COUNT on the two formal rounds automatically.</b>
+The first round after inventory is the <b>BEGINNING PHYSICAL HEADCOUNT</b>. The last scheduled
+round before the shift ends is the <b>FINAL PHYSICAL HEADCOUNT</b>. Start and finish both with
+the large round button; there is no separate Count button to remember. COUNT appears under the
+running clock and the completed count goes into the log automatically.
+<br><br>
+After either formal headcount, the app stops on the IMACS message. Clear the count with Slating
+and press <b>I CLEARED THE COUNT IN IMACS</b>. The final one cannot be dismissed or skipped any
+more than the beginning one. Anybody at court or the hospital is counted separately, so the
+final line reads <span class="k" style="white-space:normal;">42 ON THE ROSTER, 2 OUT OF THE UNIT,
+40 PRESENT</span> instead of one number somebody has to come back and query.
+<br><br>
+The tray pass still logs <b>TRAY PASS COMPLETED WITH FLOOR CARDS &mdash; SECOND PHYSICAL HEAD COUNT</b>.</div>
 <div class="box"><b>Cleaning supplies nobody wanted still go in the book.</b>
 Open <b>CLEANING SUPPLIES OUT</b> and press <b>Offered, none taken</b>. One press, it logs
 <span class="k" style="white-space:normal;">CLEANING SUPPLIES OFFERED TO ALL CELLS &mdash; NONE REQUESTED</span> and closes.
@@ -239,7 +241,7 @@ and the tracker header shows <span class="k">[ 3 MEDS DUE ]</span> until the pas
 <p>Drop the <b>Visitation Activity Report</b> PDF into the box in the Video Visits Tracker and the whole day loads &mdash; inmate, cell, and the visit window. Re-import later in the day and only the new ones come in.</p>
 
 <h3>Haircut list</h3>
-<p>Open <b>Haircut List</b>, choose the weekday haircuts are normally done on this housing unit, then select an inmate whenever he asks and press <b>ADD</b>. The day and waiting list stay saved between shifts. An inmate can only appear once. Press <b>REMOVE</b> after his haircut is completed, or <b>PRINT HAIRCUT LIST</b> for a paper list with a completion box beside every name.</p>
+<p>Open <b>OTHER SECTIONS</b>, then <b>Haircut List</b>, choose the weekday haircuts are normally done on this housing unit, then select an inmate whenever he asks and press <b>ADD</b>. The day and waiting list stay saved between shifts. An inmate can only appear once. Press <b>REMOVE</b> after his haircut is completed, or <b>PRINT HAIRCUT LIST</b> for a paper list with a completion box beside every name.</p>
 <p>The section header carries the count even when it's closed: <span class="k">[ 2 OF 3 &middot; 4M ]</span> means one done, two to go, next one in four minutes. It turns amber at five minutes and red when it's time to pull him.</p>
 </section>
 
@@ -322,7 +324,7 @@ It's a switch rather than something the app asks for on its own, because a permi
 There's also a second clock running behind the app whose only job is to notice if the first one has been slowed down by Windows putting the app to sleep in the background. If that happens it wakes it up. You'll never see it; it's there so the alarm doesn't depend on one mechanism.</div>
 
 <div class="box"><b>The jail diet list.</b>
-In <b>Special Diets</b>, press <b>IMPORT THE JAIL DIET LIST (PDF)</b> and pick the Special Diet report. It covers the whole jail; every row carries a cell code like <i>JK-1-2-E5-05-A</i>, and the app keeps only the rows for your post and drops the rest. Put your housing post in first &mdash; that's how it knows which lines are yours.
+Open <b>OTHER SECTIONS</b>. In <b>Special Diets</b>, press <b>IMPORT THE JAIL DIET LIST (PDF)</b> and pick the Special Diet report. It covers the whole jail; every row carries a cell code like <i>JK-1-2-E5-05-A</i>, and the app keeps only the rows for your post and drops the rest. Put your housing post in first &mdash; that's how it knows which lines are yours.
 <br><br>
 <b>PRINT THIS UNIT'S DIET SHEET</b> gives you a sheet for the slot: cell, name, SO#, diet, notes, expiry. Expired ones print in bold. It says to check against the kitchen's copy, because the app's list is only as current as the file you fed it.
 <br><br>
@@ -513,9 +515,9 @@ That matters most where the ordinary answer used to sit on the Cancel button. "I
 Anything that can't be undone is a <b>red</b> button, and the wipes ask twice.</div>
 
 <div class="box"><b>Sections you don't need every shift are tucked away.</b>
-<b>Supply Inventory</b>, <b>Jail Violations</b> and the <b>Intercom Directory</b> sit behind
-one line near the bottom: <b>OTHER SECTIONS &mdash; SUPPLY, VIOLATIONS, INTERCOM</b>. Press it
-and all three appear; press it again and they go. It stays however you leave it, so if you use
+<b>Special Diets</b>, <b>Haircut List</b>, <b>Supply Inventory</b>, <b>Jail Violations</b> and the <b>Intercom Directory</b> sit behind
+one line near the bottom: <b>OTHER SECTIONS &mdash; DIETS, HAIRCUTS, SUPPLY, VIOLATIONS, INTERCOM</b>. Press it
+and those sections appear; press it again and they go. It stays however you leave it, so if you use
 one of them every day, open it once and it'll be there tomorrow.
 <br><br>
 One thing to know: the intercom search box only works while that drawer is open. The

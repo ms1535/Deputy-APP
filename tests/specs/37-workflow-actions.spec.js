@@ -71,11 +71,17 @@ exports.run = async (base, t) => {
       oldPhonePanel: !!document.getElementById('viapathContent'),
       oldArchibusPanel: !!document.getElementById('archibusContent'),
       haircut: !!document.getElementById('haircutContent'),
+      haircutTucked: document.getElementById('haircutContent').closest('.accordion-box').classList.contains('drawer-item'),
+      dietsTucked: document.getElementById('dietContent').closest('.accordion-box').classList.contains('drawer-item'),
+      countButton: !!document.getElementById('btnCount'),
     }));
     t.eq(trackerLayout.repairBoxes, 1, 'phone/video and Archibus trackers use one accordion');
     t.soft(trackerLayout.shared && !trackerLayout.oldPhonePanel && !trackerLayout.oldArchibusPanel,
       'the two old repair accordions no longer take separate screen space');
     t.soft(trackerLayout.haircut, 'the haircut list has its own compact accordion');
+    t.soft(trackerLayout.haircutTucked && trackerLayout.dietsTucked,
+      'haircuts and diets are tucked behind Other Sections');
+    t.soft(!trackerLayout.countButton, 'there is no separate Count button to remember');
 
     await page.click('#btnRepairs');
     const repairChoice = await page.evaluate(() => ({

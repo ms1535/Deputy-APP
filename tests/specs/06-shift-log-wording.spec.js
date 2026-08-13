@@ -46,13 +46,13 @@ exports.run = async (base, t) => {
     t.soft(await page.evaluate(() => shiftStartRosterCount === 10),
       'the beginning count is captured for the inventory form');
 
-    // Beginning count
-    await page.click('#btnCount'); await page.waitForTimeout(250);
-    await page.evaluate(() => document.getElementById('invOverlay').classList.remove('open'));
-    await page.click('#btnCount'); await page.waitForTimeout(350);
+    // Beginning count is the first guided round, not a separate activity button.
+    await page.evaluate(() => setShiftStartupStage('headcount'));
+    await page.click('#masterBtn'); await page.waitForTimeout(200);
+    await page.click('#masterBtn'); await page.waitForTimeout(300);
     t.soft(/^BEGINNING COUNT COMPLETED -- PHYSICAL HEAD COUNT, 10 INMATES$/.test(await last()),
-      'first count of the shift is the beginning count, with the number', await last());
-
+      'first round logs the beginning physical count with the number', await last());
+    await page.click('#imacsCountOverlay button'); await page.waitForTimeout(150);
     // Meds
     await page.click('#btnNurse'); await page.waitForTimeout(200);
     await page.click('#btnNurse'); await page.waitForTimeout(300);
@@ -77,30 +77,23 @@ exports.run = async (base, t) => {
     t.soft((await last()) === 'CLEANING SUPPLIES OFFERED TO ALL CELLS -- NONE REQUESTED',
       'an offer nobody took still goes in the book', await last());
 
-    // Final count, with two off the unit
+    // The last scheduled round is the final count, with two off the unit.
     await page.evaluate(() => {
       activeEscorts = [{ id: 1, cell: '1A', name: 'INMATE 1A', destination: 'Court' },
                        { id: 2, cell: '2B', name: 'INMATE 2B', destination: 'Hospital' }];
       const e = new Date(Date.now() + 40 * 60000);
       document.getElementById('shiftEndInput').value =
         String(e.getHours()).padStart(2, '0') + ':' + String(e.getMinutes()).padStart(2, '0');
+      deadline = Date.now() - 1000;
     });
-    await page.click('#btnCount'); await page.waitForTimeout(250);
-    await page.click('#btnCount'); await page.waitForTimeout(350);
+    await page.click('#masterBtn'); await page.waitForTimeout(200);
+    await page.click('#masterBtn'); await page.waitForTimeout(300);
     t.soft(/^FINAL COUNT COMPLETED -- PHYSICAL HEAD COUNT, 10 ON THE ROSTER, 2 OUT OF THE UNIT, 8 PRESENT$/
-      .test(await last()), 'the last count of the shift splits present from out', await last());
-
-    // A count in the middle of the shift is just a count
-    await page.evaluate(() => {
-      const e = new Date(Date.now() + 5 * 3600000);
-      document.getElementById('shiftEndInput').value =
-        String(e.getHours()).padStart(2, '0') + ':' + String(e.getMinutes()).padStart(2, '0');
-    });
-    await page.click('#btnCount'); await page.waitForTimeout(250);
-    await page.click('#btnCount'); await page.waitForTimeout(350);
-    t.soft(/^HEADCOUNT COMPLETED/.test(await last()),
-      'a count in between is not labelled beginning or final', await last());
-
+      .test(await last()), 'the last scheduled round logs the final count and splits present from out', await last());
+    t.soft(await page.evaluate(() => shiftStartupStage() === 'imacs-final' &&
+      /Final Count/.test(document.getElementById('imacsCountTitle').textContent)),
+      'the final count stops for its own IMACS clearance');
+    await page.click('#imacsCountOverlay button'); await page.waitForTimeout(150);
     t.soft(pageErrors.length === 0, 'no page errors across the whole shift', pageErrors[0]);
   });
 };
