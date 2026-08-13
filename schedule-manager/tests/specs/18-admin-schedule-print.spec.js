@@ -34,6 +34,9 @@ exports.run = async (base, t) => {
   }, async (page, pageErrors) => {
     await page.evaluate((d) => {
       current.date = d;
+      const watch = state.deputies.find((item) => item.name === 'WATCH');
+      const record = dayRecord(d, true);
+      record.hospitalWatches = { [watch.id]: { hospital: 'Grant Medical Center', inmateName: 'DOE, JOHN', soNumber: '123456' } };
       current.shiftId = state.shifts[0].id;
       const closed = state.posts.find((p) => p.name === 'JK-B1');
       closed.closed = true;
@@ -62,6 +65,10 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tcFitText').length,
         noWrapCells: doc.getElementsByTagNameNS(
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'noWrap').length,
+        fixedLayouts: Array.from(doc.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
+          .filter((node) => node.getAttributeNS(
+            'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
         text,
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
         printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
@@ -77,6 +84,10 @@ exports.run = async (base, t) => {
     t.soft(result.fittedCells === 0 && result.noWrapCells > 40,
       'filled cells stay on one line without Word spreading letters across the cell',
       result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
+    t.soft(result.fixedLayouts === 1,
+      'the issued table keeps its fixed column widths so populated rows remain on one page');
+    t.soft(/DOE, JOHN \/ 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
+      'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
     t.soft(result.printInNav && !result.printInTodayPane,
       'the print schedule action is in the main navigation instead of the bottom of Today');
