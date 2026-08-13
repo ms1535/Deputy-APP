@@ -64,6 +64,8 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'noWrap').length,
         text,
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
+        printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
+        printInTodayPane: !!document.querySelector('#pane-today button[onclick="choosePrint()"]'),
         shiftNames: state.shifts.map((item) => item.name),
       };
     });
@@ -72,10 +74,12 @@ exports.run = async (base, t) => {
     t.soft(result.sameParts,
       'every template package part except the filled document text is byte-for-byte unchanged');
     t.soft(result.rowCount === 67, 'the original 67-row form is still the form', String(result.rowCount));
-    t.soft(result.fittedCells > 40 && result.noWrapCells === result.fittedCells,
-      'filled cells stay on one line and compress instead of pushing the form to page two',
+    t.soft(result.fittedCells === 0 && result.noWrapCells > 40,
+      'filled cells stay on one line without Word spreading letters across the cell',
       result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
+    t.soft(result.printInNav && !result.printInTodayPane,
+      'the print schedule action is in the main navigation instead of the bottom of Today');
     t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
       'the three standard shifts use the Company names from the template',
       result.shiftNames.join(' | '));
