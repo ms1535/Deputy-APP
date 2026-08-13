@@ -69,6 +69,9 @@ th{font-size:.78rem; text-transform:uppercase; letter-spacing:.5px; color:var(--
 tbody tr:hover{background:#fafbfc}
 td input,td select{width:100%; padding:6px 7px; border:1px solid var(--line); border-radius:6px; min-height:36px; background:var(--paper)}
 .tablewrap{overflow-x:auto}
+/* Let these long setup tables participate in page scrolling so sticky headers use the viewport,
+   rather than adding the app-bar offset to the table wrapper's own starting position. */
+#pane-roster .tablewrap,#pane-posts .tablewrap{overflow:visible}
 #pane-roster .tablewrap thead th,#pane-posts .tablewrap thead th{
   position:sticky;top:var(--table-sticky-top,0);z-index:12;
   box-shadow:0 1px 0 var(--line),0 2px 4px rgba(15,18,22,.12)
@@ -302,7 +305,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.43';
+const BUILD = 'Build 2026-08-11.09.44';
 const SCHEMA_VERSION = 2;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
