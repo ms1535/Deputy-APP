@@ -1197,7 +1197,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.185 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.186 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1437,6 +1437,11 @@
          somewhere that's always there. -->
     <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
     <button class="quick-btn" id="btnAsk" onclick="addAsk()" style="grid-column: span 3;">📝 Someone Asked For Something</button>
+    <!-- Same trap, and I walked straight into it: the SOMEWHERE TO BE box also hides itself
+         when it is empty, and its "+ Add" lives inside the box -- so on a post with nothing on
+         the list there was no way to put the first one in. A section that can only be added to
+         from inside itself does not exist. -->
+    <button class="quick-btn" id="btnAppt" onclick="addAppointment()" style="grid-column: span 3;">🕒 Due Somewhere At A Certain Time</button>
   </div>
 
   <div class="paper-helper-box sidebar-col">
@@ -1485,7 +1490,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.185</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.186</div>
 
 </div>
 

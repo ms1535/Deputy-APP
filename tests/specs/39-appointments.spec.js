@@ -75,6 +75,24 @@ exports.run = async (base, t) => {
     const empty = await box(page);
     t.eq(empty.shown, false, 'an empty list is not a section, it is nothing at all');
 
+    // And the trap that comes with hiding an empty box, which this shipped with once: the only
+    // way to add an appointment was the "+ Add" INSIDE the box, so on a post with nothing on
+    // the list there was no way to put the first one in. "I don't see it" was exactly right.
+    // A section that can only be added to from inside itself does not exist.
+    const wayIn = await page.evaluate(() => {
+      const b = document.getElementById('btnAppt');
+      if (!b) return { there: false };
+      const r = b.getBoundingClientRect();
+      return { there: true, text: b.textContent.trim(),
+               visible: r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none',
+               calls: (b.getAttribute('onclick') || '').includes('addAppointment') };
+    });
+    t.eq(wayIn.there, true, 'there is a button for this outside the box it fills');
+    t.soft(wayIn.visible, 'and it is on the screen with an empty list', JSON.stringify(wayIn));
+    t.soft(wayIn.calls, 'and it opens the add flow', JSON.stringify(wayIn));
+    t.soft(/certain time|somewhere/i.test(wayIn.text),
+      'named the way the deputy would look for it', wayIn.text);
+
     const out = await add(page, { who: '4b', where: 'Interview', inMins: 80 });
     t.eq(out.list.length, 1, 'one appointment goes on');
     t.eq(out.list[0].name, "O'BRIEN, CHARLES", 'a cell finds the man in it');
