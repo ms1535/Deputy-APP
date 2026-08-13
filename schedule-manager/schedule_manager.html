@@ -306,8 +306,8 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.45';
-const SCHEMA_VERSION = 2;
+const BUILD = 'Build 2026-08-11.09.46';
+const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const isSafeId = (value) => typeof value === 'string' && SAFE_ID_RE.test(value);
@@ -1023,6 +1023,15 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
         trainerOverrides[traineeId] = trainerId;
       }
     });
+    const hospitalWatches = {};
+    Object.keys(d.hospitalWatches || {}).forEach((depId) => {
+      const detail = d.hospitalWatches[depId] || {};
+      if (!depIds.has(depId)) return;
+      const hospital = String(detail.hospital || '').trim().slice(0, 100);
+      const inmateName = String(detail.inmateName || '').trim().slice(0, 100);
+      const soNumber = String(detail.soNumber || '').trim().slice(0, 40);
+      if (hospital && inmateName && soNumber) hospitalWatches[depId] = { hospital, inmateName, soNumber };
+    });
     const supervisorAssignments = {};
     const validSupervisorSpotIds = new Set(s.supervisorSpots.map((sp) => sp.id));
     Object.keys(d.supervisorAssignments || {}).forEach((spotId) => {
@@ -1033,8 +1042,8 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       }
     });
     if (Object.keys(moves).length || Object.keys(mo).length || Object.keys(trainerOverrides).length
-        || Object.keys(supervisorAssignments).length || d.note) {
-      days[k] = { moves, minOverrides: mo, trainerOverrides, supervisorAssignments,
+        || Object.keys(hospitalWatches).length || Object.keys(supervisorAssignments).length || d.note) {
+      days[k] = { moves, minOverrides: mo, trainerOverrides, hospitalWatches, supervisorAssignments,
         note: d.note || '' };
     }
   });
@@ -1134,8 +1143,8 @@ const groupName = (id) => (group(id) ? group(id).name : '—');
 
 function dayRecord(dateStr, create) {
   if (!state.days[dateStr]) {
-    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, supervisorAssignments: {}, note: '' };
-    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, supervisorAssignments: {}, note: '' };
+    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, note: '' };
+    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, note: '' };
   }
   return state.days[dateStr];
 }
@@ -1145,6 +1154,7 @@ function pruneDay(dateStr) {
   if (!rec) return;
   if (!Object.keys(rec.moves).length && !Object.keys(rec.minOverrides).length
       && !Object.keys(rec.trainerOverrides || {}).length
+      && !Object.keys(rec.hospitalWatches || {}).length
       && !Object.keys(rec.supervisorAssignments || {}).length && !rec.note) {
     delete state.days[dateStr];
   }
@@ -2019,6 +2029,14 @@ async function buildAdminTemplateBytes() {
   const doc = parser.parseFromString(new TextDecoder().decode(entries['word/document.xml']), 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('The administrative template XML could not be read.');
   const rows = wordTableRows(doc);
+  const table = rows[0] && rows[0].parentNode;
+  if (table) {
+    let tableProperties = Array.from(table.children).find((node) => node.localName === 'tblPr');
+    if (!tableProperties) tableProperties = table.insertBefore(doc.createElementNS(W, 'w:tblPr'), table.firstChild);
+    let layout = Array.from(tableProperties.children).find((node) => node.localName === 'tblLayout');
+    if (!layout) layout = tableProperties.appendChild(doc.createElementNS(W, 'w:tblLayout'));
+    layout.setAttributeNS(W, 'w:type', 'fixed');
+  }
   const day = buildDay(current.date, current.shiftId);
   const selectedShift = shift(current.shiftId);
   const date = new Date(current.date + 'T12:00:00');
@@ -2070,12 +2088,21 @@ async function buildAdminTemplateBytes() {
     [['PERIMETER CHECKS'], [[45,3],[46,3]]],
   ].forEach((mapping) => fillTemplateSlots(doc, rows, day, mapping[0], mapping[1], mapping[2]));
 
+  const hospitalDetails = dayRecord(current.date, false).hospitalWatches || {};
   const hospital = day.byPost.filter((b) => /hospital/i.test(b.post.name))
-    .flatMap((b) => b.assigned.map((x) => ({ deputy: x.dep.name, location: b.post.name })));
+    .flatMap((b) => b.assigned.map((x) => ({
+      deputy: x.dep.name,
+      hospital: (hospitalDetails[x.dep.id] || {}).hospital || '',
+      inmateName: (hospitalDetails[x.dep.id] || {}).inmateName || '',
+      soNumber: (hospitalDetails[x.dep.id] || {}).soNumber || '',
+    })));
   const outside = day.byPost.filter((b) => /transport|outside|escort/i.test(b.post.name + ' ' + b.post.area))
     .flatMap((b) => b.assigned.map((x) => ({ deputy: x.dep.name, location: b.post.name })));
   for (let i = 0; i < 6; i++) {
-    setWordCell(doc, rows, 49 + i, 2, hospital[i] ? hospital[i].deputy : '');
+    const watch = hospital[i];
+    setWordCell(doc, rows, 49 + i, 0, watch ? watch.inmateName + ' / ' + watch.soNumber : '');
+    setWordCell(doc, rows, 49 + i, 1, watch ? watch.hospital : '');
+    setWordCell(doc, rows, 49 + i, 2, watch ? watch.deputy : '');
     setWordCell(doc, rows, 49 + i, 4, outside[i] ? outside[i].location : '');
     setWordCell(doc, rows, 49 + i, 5, outside[i] ? outside[i].deputy : '');
   }
@@ -2542,6 +2569,33 @@ async function placePicked(postId) {
   await setTodayPost(depId, postId);
 }
 
+function isHospitalWatchPost(value) {
+  const p = typeof value === 'string' ? post(value) : value;
+  return !!p && /hospital\s*watch/i.test(p.name || '');
+}
+
+async function askHospitalWatchDetails(depId) {
+  const previous = (dayRecord(current.date, false).hospitalWatches || {})[depId] || {};
+  let values = { hospital: previous.hospital || '', inmateName: previous.inmateName || '', soNumber: previous.soNumber || '' };
+  while (true) {
+    const body = '<p class="hint">All three fields are required for the hospital-watch schedule.</p>'
+      + '<label for="watchHospital">Hospital</label><input id="watchHospital" value="' + esc(values.hospital) + '" autocomplete="off">'
+      + '<label for="watchInmate">Inmate name</label><input id="watchInmate" value="' + esc(values.inmateName) + '" autocomplete="off">'
+      + '<label for="watchSo">SO#</label><input id="watchSo" value="' + esc(values.soNumber) + '" autocomplete="off">';
+    const result = await showModal('Hospital watch details', body, [
+      { label: 'Cancel', value: null },
+      { label: 'Save hospital watch', primary: true, collect: () => ({
+        hospital: $('watchHospital').value.trim(), inmateName: $('watchInmate').value.trim(),
+        soNumber: $('watchSo').value.trim(),
+      }) },
+    ]);
+    if (result === null) return null;
+    values = result;
+    if (values.hospital && values.inmateName && values.soNumber) return values;
+    await alertBox('Hospital watch details required', 'Enter the hospital, inmate name, and SO# before saving this assignment.');
+  }
+}
+
 async function setTodayPost(depId, postId) {
   const d = deputy(depId);
   if (!d) return;
@@ -2584,10 +2638,22 @@ async function setTodayPost(depId, postId) {
       return;
     }
   }
+  let watchDetails = null;
+  if (postId && isHospitalWatchPost(postId)) {
+    watchDetails = await askHospitalWatchDetails(depId);
+    if (!watchDetails) { renderAll(); return; }
+  }
   if (!postId || postId === d.standingPostId) {
     if (state.days[current.date]) delete state.days[current.date].moves[depId];
   } else {
     dayRecord(current.date, true).moves[depId] = postId;
+  }
+  if (watchDetails) {
+    const record = dayRecord(current.date, true);
+    if (!record.hospitalWatches) record.hospitalWatches = {};
+    record.hospitalWatches[depId] = watchDetails;
+  } else if (state.days[current.date] && state.days[current.date].hospitalWatches) {
+    delete state.days[current.date].hospitalWatches[depId];
   }
   pruneDay(current.date);
   saveState();
@@ -2700,14 +2766,16 @@ async function askMove(depId) {
     return;
   }
 
-  if (v === '') {
-    if (state.days[current.date]) delete state.days[current.date].moves[depId];
+  if (v === 'OFF') {
+    const record = dayRecord(current.date, true);
+    record.moves[depId] = 'OFF';
+    if (record.hospitalWatches) delete record.hospitalWatches[depId];
+    pruneDay(current.date);
+    saveState();
+    renderAll();
   } else {
-    dayRecord(current.date, true).moves[depId] = v;
+    await setTodayPost(depId, v);
   }
-  pruneDay(current.date);
-  saveState();
-  renderAll();
 }
 
 async function askAttachTrainee(depId) {
