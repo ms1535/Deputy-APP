@@ -71,6 +71,8 @@ exports.run = async (base, t) => {
         postsPosition: postsStyle.position,
         top,
         offset: getComputedStyle(document.documentElement).getPropertyValue('--table-sticky-top'),
+        rosterOverflow: getComputedStyle(roster.closest('.tablewrap')).overflow,
+        postsOverflow: getComputedStyle(posts.closest('.tablewrap')).overflow,
       };
     });
 
@@ -78,6 +80,9 @@ exports.run = async (base, t) => {
       'Roster and Posts headings are sticky', JSON.stringify(sticky));
     t.soft(parseFloat(sticky.top) > 0 && parseFloat(sticky.offset) > 0,
       'the headings stop below the sticky app controls instead of hiding behind them',
+      JSON.stringify(sticky));
+    t.soft(sticky.rosterOverflow === 'visible' && sticky.postsOverflow === 'visible',
+      'the table wrappers do not become a second sticky positioning container',
       JSON.stringify(sticky));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
