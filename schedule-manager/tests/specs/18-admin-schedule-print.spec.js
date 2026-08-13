@@ -58,6 +58,10 @@ exports.run = async (base, t) => {
         signature: String.fromCharCode(built[0], built[1]),
         sameParts: unchanged && Object.keys(before).length === Object.keys(after).length,
         rowCount: rows.length,
+        fittedCells: doc.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tcFitText').length,
+        noWrapCells: doc.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'noWrap').length,
         text,
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
         shiftNames: state.shifts.map((item) => item.name),
@@ -68,6 +72,9 @@ exports.run = async (base, t) => {
     t.soft(result.sameParts,
       'every template package part except the filled document text is byte-for-byte unchanged');
     t.soft(result.rowCount === 67, 'the original 67-row form is still the form', String(result.rowCount));
+    t.soft(result.fittedCells > 40 && result.noWrapCells === result.fittedCells,
+      'filled cells stay on one line and compress instead of pushing the form to page two',
+      result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
     t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
       'the three standard shifts use the Company names from the template',
