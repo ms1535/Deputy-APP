@@ -166,6 +166,9 @@ details{margin:.5em 0} summary{cursor:pointer; font-weight:600; padding:6px 0}
 #modalOverlay.open{display:flex}
 #modalBox{background:var(--paper); border-radius:12px; max-width:680px; width:100%; max-height:86vh; overflow:auto; padding:18px}
 #modalActions{display:flex; gap:8px; justify-content:flex-end; margin-top:14px; flex-wrap:wrap}
+#modalActions .print-option{flex:1 1 0;white-space:nowrap;background:var(--accent);color:#fff;border-color:var(--accent)}
+#modalActions.print-options{flex-wrap:nowrap}
+#modalActions.print-options .print-cancel{flex:0 0 auto}
 #modalBody label{display:block; margin:.6em 0 .2em; font-weight:600; font-size:.9rem}
 #modalBody input,#modalBody select,#modalBody textarea{width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:7px; min-height:40px}
 
@@ -306,7 +309,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.46';
+const BUILD = 'Build 2026-08-11.09.47';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -1623,11 +1626,13 @@ function showModal(title, bodyHtml, buttons) {
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
   const acts = $('modalActions');
+  acts.className = buttons.some((b) => b.printOption) ? 'print-options' : '';
   acts.innerHTML = '';
   buttons.forEach((b) => {
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
+    el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '')
+      + (b.printOption ? ' print-option' : '') + (b.printCancel ? ' print-cancel' : '');
     el.textContent = b.label;
     // Marks the button Enter should press from inside a field.
     if (b.primary) el.setAttribute('data-modal-primary', '1');
@@ -1843,10 +1848,10 @@ function printMode(mode) {
 async function choosePrint() {
   const kind = await showModal('Choose what to print',
     '<p>The current date and shift will be used.</p>', [
-      { label: 'Cancel', value: null },
-      { label: 'Roll call by name', value: 'rollcall' },
-      { label: 'Exact admin template (Word)', value: 'admin' },
-      { label: 'New schedule by post', value: 'lineup', primary: true },
+      { label: 'Cancel', value: null, printCancel: true },
+      { label: 'Roll call by name', value: 'rollcall', printOption: true },
+      { label: 'Exact admin template (Word)', value: 'admin', printOption: true },
+      { label: 'New schedule by post', value: 'lineup', printOption: true },
     ]);
   if (kind === 'rollcall') printRollCall();
   else if (kind === 'admin') exportAdminTemplate();
@@ -2036,6 +2041,16 @@ async function buildAdminTemplateBytes() {
     let layout = Array.from(tableProperties.children).find((node) => node.localName === 'tblLayout');
     if (!layout) layout = tableProperties.appendChild(doc.createElementNS(W, 'w:tblLayout'));
     layout.setAttributeNS(W, 'w:type', 'fixed');
+    Array.from(table.getElementsByTagNameNS(W, 'p')).forEach((paragraph) => {
+      let pPr = Array.from(paragraph.children).find((node) => node.localName === 'pPr');
+      if (!pPr) pPr = paragraph.insertBefore(doc.createElementNS(W, 'w:pPr'), paragraph.firstChild);
+      let spacing = Array.from(pPr.children).find((node) => node.localName === 'spacing');
+      if (!spacing) spacing = pPr.appendChild(doc.createElementNS(W, 'w:spacing'));
+      spacing.setAttributeNS(W, 'w:before', '0');
+      spacing.setAttributeNS(W, 'w:after', '0');
+      spacing.setAttributeNS(W, 'w:line', '160');
+      spacing.setAttributeNS(W, 'w:lineRule', 'exact');
+    });
   }
   const day = buildDay(current.date, current.shiftId);
   const selectedShift = shift(current.shiftId);
@@ -2045,22 +2060,23 @@ async function buildAdminTemplateBytes() {
   setWordCell(doc, rows, 1, 0, 'Day: ' + date.toLocaleDateString(undefined, { weekday: 'long' }));
   setWordCell(doc, rows, 1, 1, 'Date: ' + date.toLocaleDateString());
 
+  const supervisorKey = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const supervisors = {};
   day.supervisorCoverage.forEach((x) => {
-    supervisors[String(x.spot.name || '').toUpperCase()] = x.depId ? deputyName(x.depId) : '';
+    supervisors[supervisorKey(x.spot.name)] = x.depId ? deputyName(x.depId) : '';
   });
-  const supervisor = (keys) => {
-    for (const key of keys) {
-      const name = Object.keys(supervisors).find((candidate) => candidate === key || candidate.includes(key));
-      if (name && supervisors[name]) return supervisors[name];
+  const supervisor = (aliases) => {
+    for (const alias of aliases) {
+      const value = supervisors[supervisorKey(alias)];
+      if (value) return value;
     }
     return '';
   };
-  setWordCell(doc, rows, 3, 1, supervisor(['ADMIN', 'COMMAND']));
-  setWordCell(doc, rows, 4, 2, supervisor(['RECEPTION']));
-  setWordCell(doc, rows, 4, 3, supervisor(['B']));
-  setWordCell(doc, rows, 4, 4, supervisor(['G-C', 'C-G', 'GC']));
-  setWordCell(doc, rows, 4, 5, supervisor(['E-F', 'EF']));
+  setWordCell(doc, rows, 3, 1, supervisor(['Admin', 'Shift Commander', 'Command']));
+  setWordCell(doc, rows, 4, 2, supervisor(['Reception']));
+  setWordCell(doc, rows, 4, 3, supervisor(['1st floor Supervisor', 'First floor Supervisor', 'B']));
+  setWordCell(doc, rows, 4, 4, supervisor(['C and G Units', 'G-C', 'C-G', 'GC']));
+  setWordCell(doc, rows, 4, 5, supervisor(['2nd floor Supervisor', 'Second floor Supervisor', 'E-F', 'EF']));
 
   [
     [['B2'], [[6,1]], true], [['B4'], [[7,1]], true], [['B6'], [[8,1]], true],
