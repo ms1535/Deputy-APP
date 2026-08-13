@@ -404,6 +404,33 @@
   .ask-row.old .ask-age { color: var(--over); font-weight: 700; }
   .asks-box.has-old { border-color: var(--over); }
 
+  /* Somewhere to be at a time somebody else set. Same shape as the asks box on purpose --
+     it sits directly above it and the two are read in one glance -- but it starts QUIETER,
+     with no border colour of its own. An appointment at 14:30 is not news at 09:00, and a
+     box that is lit from the moment it appears is a box that stops meaning anything by the
+     time it matters. It earns amber twenty minutes out and red when the time passes. */
+  .appt-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px; padding: 8px 10px; margin-bottom: 7px; }
+  .appt-box.soon { border-color: var(--warn); }
+  .appt-box.late { border-color: var(--over); }
+  .appt-head { display: flex; align-items: center; gap: 8px; font-size: 9px; font-weight: 700;
+    letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .appt-head span { flex: 1; }
+  .appt-box.soon .appt-head { color: var(--warn); }
+  .appt-box.late .appt-head { color: var(--over); }
+  .appt-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--panel-edge); }
+  .appt-row:first-child { border-top: none; }
+  .appt-text { flex: 1; min-width: 0; font-size: 11px; line-height: 1.35; color: var(--text); }
+  /* The time is a button because a jail moves times all day -- court runs late, the
+     investigator turns up early -- and re-typing the whole entry to change one number is how
+     a list ends up out of date. */
+  .appt-time { background: none; border: none; padding: 0; margin-left: 4px; cursor: pointer;
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800;
+    color: var(--info); text-decoration: underline dotted; }
+  .appt-left { font-size: 9px; color: var(--muted); font-family: 'JetBrains Mono', monospace; margin-left: 6px; }
+  .appt-row.soon .appt-left { color: var(--warn); font-weight: 700; }
+  .appt-row.late .appt-left { color: var(--over); font-weight: 700; }
+  .appt-btns { display: flex; gap: 5px; flex-shrink: 0; }
+
   .panel-footnote { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--panel-edge); }
   .panel-footnote-title { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin-bottom: 5px; }
   .backup-row { border: 1px solid rgba(255,255,255,0.05); background: rgba(0,0,0,0.16); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -697,6 +724,16 @@
       style="width:100%; margin-top:7px; padding:10px; background:var(--info-dim); color:var(--info); border-color:var(--info); font-size:12px;">
       🚔 Inmate Off Unit / Escort
     </button>
+    <!-- Above the request list, because the difference between the two is the whole point: a
+         request waits for the next round, and a 14:30 interview does not wait at all. Same
+         corner of the screen, same rule -- not there until there is something. -->
+    <div class="appt-box" id="apptBox" style="display:none;">
+      <div class="appt-head">
+        <span id="apptTitle">SOMEWHERE TO BE</span>
+        <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="addAppointment()">+ Add</button>
+      </div>
+      <div id="apptList"></div>
+    </div>
     <!-- Directly under the button you press to get up, because that is the one moment you are
          guaranteed to be looking at this corner of the screen and the one moment the list is
          actually useful. Not a panel and not an accordion -- it isn't there at all until
@@ -1160,7 +1197,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.184 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.185 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1448,7 +1485,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.184</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.185</div>
 
 </div>
 
@@ -3766,6 +3803,10 @@
       activeEscorts.forEach(e => carrying.push(`${e.name} (${e.cell}) is out -- ${e.destination || 'destination not recorded'}`));
       activeRec.forEach(r => carrying.push(`${r.name} (${r.cell}) is out for rec`));
       Object.entries(lockdowns).forEach(([cell, l]) => carrying.push(`${l.name || 'Unknown'} (${cell}) is locked down -- ${l.reason}`));
+      // The next deputy inherits somebody else's clock. This is the first thing on the list
+      // that has a time attached to it, so it goes above the open-ended ones.
+      appointments.forEach(a => carrying.push(
+        `${a.name} (${a.cell}) is due at ${a.where} ${apptWhen(a.dueMs)}`));
       asks.forEach(a => carrying.push(`Still to do: ${a.cell ? a.cell + ' -- ' : ''}${a.what}`));
       // Not a mistake and not fixable from this post -- but the next deputy is the one who gets
       // asked about it, so they hear it from the app rather than from a man at the door.
@@ -6817,6 +6858,274 @@
     if (t) t.textContent = asks.length === 1 ? 'TAKE ON YOUR NEXT ROUND' : `TAKE ON YOUR NEXT ROUND (${asks.length})`;
   }
 
+  // ---- Somewhere to be, at a time somebody else set ----------------------------------------
+  // An interview at 14:30. A video arraignment. A pre-sentence investigator who gets one slot
+  // and does not come back. A classification interview that has been rescheduled twice.
+  //
+  // These are not requests. A request waits for the next round; this does not wait at all, and
+  // it is not the deputy's to reschedule. They are not escorts either, because the difficulty
+  // is the hour BEFORE anybody moves -- once he is walking, the escort tracker already has it.
+  // Until now the only thing holding this was a sticky note on the monitor and somebody's
+  // memory, and the failure is always the same one: the round starts at 14:15, and at 14:35
+  // the man is still in his cell and somebody who drove in for the appointment is stood in the
+  // corridor.
+  //
+  // So it lives where the asks do -- under the button you press to get up -- but above them,
+  // and it counts DOWN instead of up.
+  const APPT_WARN_MINS = 20;        // amber: time to be getting him ready, not time to walk
+  const APPT_NAG_MS = 5 * 60000;    // how often it says so again once the time has gone past
+  const APPT_PLACES = ['Interview', 'Video Arraignment', 'Attorney Visit', 'Classification',
+                       'Court', 'Medical', 'Dentist', 'X-Ray', 'Mental Health', 'Programs',
+                       'Property', 'Pro Visit'];
+  let appointments = [];
+  // id -> when we last made a noise about it. Deliberately NOT saved: reopening the app is
+  // usually a different person at the desk, and nobody has heard the last one.
+  let apptNoted = {};
+
+  function loadAppointments() {
+    const saved = storageGet('jail_appointments');
+    if (saved) { try { appointments = JSON.parse(saved) || []; } catch (e) { appointments = []; } }
+    appointments = appointments.filter(a => a && typeof a.dueMs === 'number');
+    // Yesterday's 14:30 has either happened or been chased by somebody else. Leaving it on
+    // makes the list a thing people scroll past, which is the one thing it cannot become.
+    const cutoff = Date.now() - 12 * 3600000;
+    const kept = appointments.filter(a => a.dueMs >= cutoff);
+    if (kept.length !== appointments.length) { appointments = kept; saveAppointments(); }
+    appointments.sort((a, b) => a.dueMs - b.dueMs);
+  }
+  function saveAppointments() { storageSet('jail_appointments', JSON.stringify(appointments)); }
+
+  // Ceiling, not rounding. The time is typed to the minute, so an appointment at 14:30 is due
+  // at 14:30:00 and rounding calls it late from 14:30:31 -- a deputy who typed half two and is
+  // looking at the clock on the wall at half two should not be told he is a minute behind.
+  // The whole minute of 14:30 reads DUE NOW; 14:31 is the first minute that is late.
+  function apptMinsLeft(a) { return Math.ceil((a.dueMs - Date.now()) / 60000); }
+
+  // A time on its own can only mean today, and a court run set up the night before is a real
+  // thing -- so anything not on today's date carries its date with it.
+  function apptWhen(ms) {
+    const d = new Date(ms);
+    const day = new Date(ms); day.setHours(0, 0, 0, 0);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    return hhmmColon(d) + (day.getTime() === today.getTime()
+      ? '' : ' ' + d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }));
+  }
+  function apptCountdown(mins) {
+    const span = (m) => (m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm');
+    if (mins < 0) return span(-mins) + ' LATE';
+    if (mins === 0) return 'DUE NOW';
+    return 'in ' + span(mins);
+  }
+
+  window.addAppointment = async function() {
+    const typed = await appPrompt(
+      'Who has to be somewhere?\n\nCell or name -- "4B", "obrien".', '', 'Somewhere To Be');
+    if (typed === null || !String(typed).trim()) return;
+    const hit = await pickRosterInmate(typed);
+    if (hit.cancelled) return;
+    if (hit.none && currentRoster.length && !(await appConfirm(
+        `Nobody on the roster matches "${typed.trim()}".\n\nPut it down against "${normalizeCellId(typed.trim())}" anyway?`,
+        'Somewhere To Be', false, 'Put it down anyway', 'Go back'))) return;
+    const inmate = hit.inmate || null;
+    const cell = inmate ? inmate.cell : normalizeCellId(typed.trim());
+    const name = inmate ? inmate.name : cell;
+
+    // Picked rather than typed for the same reason the escort destinations are: this ends up
+    // on the movement sheet the moment they walk, and "atty visit", "Attorney" and "ATTY" are
+    // one trip written three ways on a document somebody else has to read.
+    const picked = await appSelect(`What has ${name} got?`,
+      APPT_PLACES.map(p => ({ value: p, label: p })).concat([{ value: '__other', label: 'Other...' }]),
+      'Somewhere To Be');
+    if (picked === null) return;
+    let where = picked;
+    if (picked === '__other') {
+      const other = await appPrompt(`What has ${name} got, and where?`, '', 'Somewhere To Be');
+      if (other === null || !String(other).trim()) return;
+      where = other.trim();
+    }
+
+    // An hour out is the usual case -- somebody rings the unit to say what is coming -- and it
+    // is a starting point to change, not an answer.
+    const suggest = new Date(Date.now() + 60 * 60000);
+    suggest.setSeconds(0, 0);
+    const raw = await appDateTime(`What time does ${name} have to be there?`, suggest, 'Time Due');
+    if (raw === null) return;
+    const due = raw ? new Date(raw) : null;
+    if (!due || isNaN(due.getTime())) { await appAlert('That date and time could not be read.'); return; }
+
+    appointments.push({ id: Date.now() + Math.random(), cell, name,
+                        so: inmate ? inmate.id : soFor(cell, name), where, dueMs: due.getTime() });
+    appointments.sort((a, b) => a.dueMs - b.dueMs);
+    saveAppointments();
+    log.push({ type: 'event', time: new Date(),
+      text: `DUE OUT: ${name} (${cell}) -- ${where} at ${apptWhen(due.getTime())}` });
+    renderAppointments();
+    renderLog(); saveState();
+  };
+
+  window.editApptTime = async function(id) {
+    const a = appointments.find(x => x.id === id);
+    if (!a) return;
+    const raw = await appDateTime(`What time does ${a.name} have to be at ${a.where}?`,
+                                  new Date(a.dueMs), 'Time Due');
+    if (raw === null) return;
+    const due = raw ? new Date(raw) : null;
+    if (!due || isNaN(due.getTime())) { await appAlert('That date and time could not be read.'); return; }
+    const was = apptWhen(a.dueMs);
+    a.dueMs = due.getTime();
+    appointments.sort((x, y) => x.dueMs - y.dueMs);
+    delete apptNoted[a.id];          // a new time gets its own warning
+    saveAppointments();
+    log.push({ type: 'event', time: new Date(),
+      text: `DUE OUT MOVED: ${a.name} (${a.cell}) -- ${a.where} moved from ${was} to ${apptWhen(a.dueMs)}` });
+    renderAppointments(); renderLog(); saveState();
+  };
+
+  // The point of the whole section. The app already knows who, where and when, so sending him
+  // is one press instead of the escort flow's four questions -- and it lands on the movement
+  // sheet exactly the same way, because a man off the unit belongs on that sheet whether or
+  // not anybody had the patience to type him in a second time.
+  window.sendAppointment = async function(id) {
+    const a = appointments.find(x => x.id === id);
+    if (!a) return;
+    if (activeEscorts.some(e => e.name === a.name && e.cell === a.cell)) {
+      await appAlert(`${a.name} is already logged as off the unit.`);
+      return;
+    }
+    const now = new Date();
+    if (!(await appConfirm(
+      `Send ${a.name} (${a.cell}) out to ${a.where} now?\n\n` +
+      `It goes on the movement sheet as leaving at ${hhmmColon(now)}.`,
+      'Send Them Out', false, 'Send them out now', 'Not yet'))) return;
+
+    const escort = { id: Date.now(), name: a.name, cell: a.cell, so: a.so,
+                     destination: a.where, timeOutMs: now.getTime() };
+    activeEscorts.push(escort);
+    saveActiveEscorts();
+    movementLog.push({ timeIn: '', timeOut: fmtHHMM(now), outMs: now.getTime(),
+                       destination: escort.destination, name: escort.name, cell: escort.cell,
+                       so: escort.so, remarks: String(floorCount()), escortId: escort.id });
+    saveMovementLog();
+    // The same wording as a hand-entered escort, on purpose: whoever reads this log back is
+    // reading about a man leaving the unit, not about which button was pressed.
+    log.push({ type: 'event', time: now,
+      text: `ESCORT OUT: ${a.name} (${a.cell}) to ${a.where} at ${hhmmColon(now)}${ncTag()}` });
+    clearAppointment(a.id);
+    renderLog(); saveState();
+    renderActiveEscorts();
+    filterRoster();
+  };
+
+  // Not everything on this list ends in an escort. An investigator comes to the unit, a video
+  // arraignment happens on the dayroom screen, a visit gets cancelled from the other end.
+  window.doneAppointment = async function(id) {
+    const a = appointments.find(x => x.id === id);
+    if (!a) return;
+    if (!(await appConfirm(
+      `Take ${a.name} (${a.cell}) -- ${a.where} at ${apptWhen(a.dueMs)} off the list?`,
+      'Sorted', false, 'Take it off', 'Leave it on'))) return;
+    log.push({ type: 'event', time: new Date(),
+      text: `DUE OUT SORTED: ${a.name} (${a.cell}) -- ${a.where} at ${apptWhen(a.dueMs)}` });
+    clearAppointment(a.id);
+    renderLog(); saveState();
+  };
+
+  function clearAppointment(id) {
+    appointments = appointments.filter(x => x.id !== id);
+    delete apptNoted[id];
+    saveAppointments();
+    renderAppointments();
+  }
+  // Somebody released, transferred or admitted to hospital has no appointment on this post any
+  // more, and a row naming a man who is not on the roster is how a list loses its authority.
+  function dropAppointmentsFor(cell, name) {
+    const gone = appointments.filter(a => a.name === name && a.cell === cell);
+    gone.forEach(a => {
+      log.push({ type: 'event', time: new Date(),
+        text: `DUE OUT CANCELLED: ${a.name} (${a.cell}) -- ${a.where} at ${apptWhen(a.dueMs)}, off the count` });
+      clearAppointment(a.id);
+    });
+    return gone.length;
+  }
+
+  function renderAppointments() {
+    const box = document.getElementById('apptBox');
+    const list = document.getElementById('apptList');
+    if (!box || !list) return;
+    if (!appointments.length) {
+      box.style.display = 'none';
+      box.classList.remove('soon', 'late');
+      setListHTML(list, '');
+      return;
+    }
+    box.style.display = 'block';
+    let anySoon = false, anyLate = false;
+    const html = appointments.map(a => {
+      const mins = apptMinsLeft(a);
+      const late = mins < 0, soon = !late && mins <= APPT_WARN_MINS;
+      if (late) anyLate = true; else if (soon) anySoon = true;
+      return `<div class="appt-row ${late ? 'late' : (soon ? 'soon' : '')}">
+        <div class="appt-text">
+          <div><span class="ask-cell">${escapeHTML(a.cell)}</span> <span class="ask-name">${escapeHTML(a.name)}</span></div>
+          ${escapeHTML(a.where)} <button class="appt-time" onclick="editApptTime(${a.id})"
+            title="Change the time">${escapeHTML(apptWhen(a.dueMs))}</button> <span
+            class="appt-left">${escapeHTML(apptCountdown(mins))}</span>
+        </div>
+        <div class="appt-btns">
+          <button class="quick-btn" style="width:auto; padding:3px 8px; background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="sendAppointment(${a.id})">SEND</button>
+          <button class="quick-btn" style="width:auto; padding:3px 8px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="doneAppointment(${a.id})">DONE</button>
+        </div>
+      </div>`;
+    }).join('');
+    setListHTML(list, html);
+    box.classList.toggle('soon', anySoon && !anyLate);
+    box.classList.toggle('late', anyLate);
+    const t = document.getElementById('apptTitle');
+    if (t) t.textContent = appointments.length === 1
+      ? 'SOMEWHERE TO BE' : `SOMEWHERE TO BE (${appointments.length})`;
+  }
+
+  // Its own cadence, deliberately not the round's. maybeAlarm carries one shared "what sounded
+  // last" between the warning tone and the overdue tone, so borrowing it here would let an
+  // appointment reset the round alarm -- and the round alarm is the one thing on this screen
+  // that must never come out of a change quieter than it went in.
+  //
+  // Twice, not continuously: once when it comes into range, then every five minutes while the
+  // time is still going past. A continuous alarm is what an overdue ROUND sounds like, and two
+  // continuous alarms meaning different things is one alarm nobody can act on.
+  function checkAppointments() {
+    if (!appointments.length) return;
+    const now = Date.now();
+    for (const a of appointments) {
+      const mins = apptMinsLeft(a);
+      if (mins > APPT_WARN_MINS) { delete apptNoted[a.id]; continue; }   // put back: say it again
+      const noted = apptNoted[a.id];
+      const late = mins < 0;
+      // Crossing from "twenty minutes" into "the time has gone" sounds AT ONCE rather than
+      // waiting out the nag interval -- the same rule the round alarm follows when a warning
+      // becomes an overdue. Those are different facts, and the second one is the one that
+      // needs somebody to move.
+      if (noted && noted.late === late && (!late || now - noted.at < APPT_NAG_MS)) continue;
+      apptNoted[a.id] = { at: now, late };
+      playTone(late ? 'overdue' : 'warning');
+      notifyAppointment(a, mins);
+    }
+  }
+
+  function notifyAppointment(a, mins) {
+    try {
+      if (!notifyEnabled()) return;
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const unit = (postInput.value || '').trim();
+      const n = new Notification((unit ? unit + ' — ' : '') + a.name + ' — ' + a.where, {
+        body: `${a.cell} — due at ${apptWhen(a.dueMs)}, ${apptCountdown(mins).toLowerCase()}.`,
+        tag: 'post-monitor-appt-' + a.id,     // replaces its own predecessor, never stacks
+        requireInteraction: true,
+      });
+      n.onclick = () => { try { window.focus(); n.close(); } catch (e) {} };
+    } catch (e) { /* never let a notification stop a shift */ }
+  }
+
   // ---- Loss of rec (disciplinary) ---------------------------------------------------------
   // A sanction runs for days, across three shifts of different people. Until now the only thing
   // keeping a man who lost his rec off the rec sheet was whoever happened to be on the post
@@ -8570,6 +8879,9 @@
     if (lockdowns[fromCell]) { lockdowns[toCell] = lockdowns[fromCell]; delete lockdowns[fromCell]; saveLockdowns(); }
     asks.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
     saveAsks();
+    appointments.forEach(a => { if (a.cell === fromCell) a.cell = toCell; });
+    saveAppointments();
+    renderAppointments();
     if (recLoss[fromCell]) { recLoss[toCell] = recLoss[fromCell]; delete recLoss[fromCell]; saveRecLoss(); }
     activeSharps.forEach(sp => { if (sp.cell === fromCell) sp.cell = toCell; });
     saveSharpsData();
@@ -8628,6 +8940,8 @@
       log.push({ type: 'event', time: new Date(atMs),
         text: `ESCORT CLOSED -- OFF COUNT: ${removedName} (${removedCell}) at ${openEscort.destination}` });
     }
+
+    dropAppointmentsFor(removedCell, removedName);
 
     currentRoster.splice(index, 1);
     saveRosterData();
@@ -9805,6 +10119,16 @@
     const away = awayCount();
     if (away) add(`${away} off unit`, 'warn');
     if (activeRec.length) add(`${activeRec.length} at rec`);
+
+    // Somewhere to be. Only the soonest, and given as a TIME rather than a count -- a time is
+    // the one thing on this line that can be acted on without opening anything, and the second
+    // appointment is never the one that gets missed.
+    if (appointments.length) {
+      const next = appointments.reduce((a, b) => (a.dueMs <= b.dueMs ? a : b));
+      const mins = apptMinsLeft(next);
+      add(`due out ${apptWhen(next.dueMs)}`,
+          mins < 0 ? 'bad' : (mins <= APPT_WARN_MINS ? 'warn' : ''));
+    }
 
     // Still to do, and how stale the oldest is -- an hour-old request is the one that gets
     // forgotten, so it is the one that changes colour.
@@ -12773,6 +13097,8 @@
     if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
     
     renderAsks();
+    renderAppointments();
+    checkAppointments();
     updateShiftEndAlert();
     updateRoundsRemaining();
     updateHeldNote();
@@ -13595,6 +13921,7 @@
     loadSharpsData();
     loadLockdowns();
     loadAsks();
+    loadAppointments();
     loadRecLoss();
     loadSearchEmails();
     loadDrawer();
@@ -13621,6 +13948,7 @@
     renderCleanTracker();
     renderSharpsTracker();
     renderAsks();
+    renderAppointments();
     renderOfflineCells();
     renderViapath();
     renderArchibus();
