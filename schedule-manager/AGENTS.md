@@ -71,6 +71,36 @@ Put new logic there rather than working it out again in a renderer.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
+### Outside runs
+
+A deputy can be sent out of the building at a time — court, a hospital, a prison transport. It
+hangs off the day beside the move, and it follows the same rules as everything else here:
+
+- **Only somebody certified for outside runs can be put on one.** The same clearance the outside
+  posts are already under, so there is one answer to "can he go", not two.
+
+- **It does not empty the post.** They still hold it, the way part-day leave leaves them on it. A
+  body out for an hour has not vacated a post, and a board that starts reporting a gap for it
+  sends somebody chasing overtime that is not needed.
+- **It is for one day.** A standing weekly commitment is a cover day on the roster, not something
+  retyped every morning.
+
+Roll call gathers them ahead of the names, in the order they happen. That is the point of the
+feature: read down a roster sorted by surname and a 9am court run is buried under whichever
+letter the name starts with. They also fill the **Outside Runs** block on the admin Word sheet,
+alongside whoever holds an outside post all day, with nobody listed twice.
+
+### The admin Word form clips what it is given
+
+Everything below the header rows sits on **exact** line spacing, which does not grow to fit its
+text — whatever does not fit inside the line is cut off, top and bottom. Several cells in the
+issued form carry no size of their own, so filled text landed at the document default and came
+out with the tops of capitals and the tails of g, y and p shaved off. `setWordCell` now pins
+anything it writes to 7pt or smaller, and spec `18` fails if a run carrying text escapes that.
+
+Do not fix this by restyling the form. Every package part except `word/document.xml` has to pass
+through byte-for-byte, and that is also specced.
+
 ## Branches
 
 | Branch | Whose |

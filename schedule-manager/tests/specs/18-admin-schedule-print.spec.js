@@ -88,8 +88,12 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
           .filter((node) => node.getAttributeNS(
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
+        // Runs that carry text. The issued form has dozens of empty runs in its blank cells and
+        // they arrive with no <w:sz> of their own -- nothing to clip, and giving them one would
+        // be restyling the form this spec elsewhere requires to pass through untouched.
         oversizedDetailRuns: rows.slice(3).flatMap((row) => Array.from(row.getElementsByTagNameNS(
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'r')))
+          .filter((run) => (run.textContent || '').trim())
           .filter((run) => {
             const size = run.getElementsByTagNameNS(
               'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'sz')[0];
