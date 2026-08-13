@@ -27,6 +27,11 @@ exports.run = async (base, t) => {
         { name: 'RUNNER', group: 'M/T', post: 'Transport', certified: true },
         { name: 'LEAVE', group: 'M/T', post: 'JK-B1' },
         { name: 'CALLED OFF', group: 'M/T', post: 'JK-B2' },
+        { name: 'SGT ADMIN', group: 'M/T', supervisor: true },
+        { name: 'SGT RECEPTION', group: 'M/T', supervisor: true },
+        { name: 'SGT FIRST', group: 'M/T', supervisor: true },
+        { name: 'SGT CG', group: 'M/T', supervisor: true },
+        { name: 'SGT SECOND', group: 'M/T', supervisor: true },
       ],
       leave: [{ name: 'LEAVE', type: 'VA8', start: DAY }],
       days: { [DAY]: { moves: { 'CALLED OFF': 'OFF' } } },
@@ -36,6 +41,20 @@ exports.run = async (base, t) => {
       current.date = d;
       const watch = state.deputies.find((item) => item.name === 'WATCH');
       const record = dayRecord(d, true);
+      state.supervisorSpots = [
+        { id: 'admin', name: 'Admin', order: 1 },
+        { id: 'reception', name: 'Reception', order: 2 },
+        { id: 'first', name: '1st floor Supervisor', order: 3 },
+        { id: 'cg', name: 'C and G Units', order: 4 },
+        { id: 'second', name: '2nd floor Supervisor', order: 5 },
+      ];
+      record.supervisorAssignments = {
+        admin: state.deputies.find((x) => x.name === 'SGT ADMIN').id,
+        reception: state.deputies.find((x) => x.name === 'SGT RECEPTION').id,
+        first: state.deputies.find((x) => x.name === 'SGT FIRST').id,
+        cg: state.deputies.find((x) => x.name === 'SGT CG').id,
+        second: state.deputies.find((x) => x.name === 'SGT SECOND').id,
+      };
       record.hospitalWatches = { [watch.id]: { hospital: 'Grant Medical Center', inmateName: 'DOE, JOHN', soNumber: '123456' } };
       current.shiftId = state.shifts[0].id;
       const closed = state.posts.find((p) => p.name === 'JK-B1');
@@ -69,6 +88,13 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
           .filter((node) => node.getAttributeNS(
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
+        compactParagraphs: Array.from(doc.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'spacing'))
+          .filter((node) => node.getAttributeNS(
+            'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'lineRule') === 'exact'
+            && node.getAttributeNS(
+              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'line') === '160').length,
+        printOptions: Array.from(document.querySelectorAll('#modalActions .print-option')),
         text,
         hospitalPrompt: askHospitalWatchDetails.toString(),
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
@@ -87,6 +113,12 @@ exports.run = async (base, t) => {
       result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
     t.soft(result.fixedLayouts === 1,
       'the issued table keeps its fixed column widths so populated rows remain on one page');
+    t.soft(result.compactParagraphs > 100,
+      'the table uses exact compact line spacing so its final rows remain on page one');
+    t.soft(/SGT ADMIN[\s\S]*SGT RECEPTION[\s\S]*SGT FIRST[\s\S]*SGT CG[\s\S]*SGT SECOND/.test(result.text),
+      'all five supervisor positions populate the administrative form');
+    t.soft(result.printOptions.length === 3,
+      'all three print choices share the same one-row option style');
     t.soft(/DOE, JOHN \/ 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
       'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
     t.soft(result.hospitalPrompt.includes('watchHospital')
