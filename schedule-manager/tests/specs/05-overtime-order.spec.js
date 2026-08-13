@@ -134,7 +134,10 @@ exports.run = async (base, t) => {
     const trained = mc.find((c) => c.name === 'MC_TRAINED');
     const untrained = mc.find((c) => c.name === 'NOT_CERTIFIED');
     t.soft(!!trained && !trained.blocked, 'Master Control goes to somebody trained on it');
-    t.soft(!!untrained && /master control/i.test(untrained.blocked || ''),
+    // The office calls it the Control Center, so that is what the reason says. The reason is
+    // what gets read back to somebody asking why they were not called, so it has to be in the
+    // words they use.
+    t.soft(!!untrained && /control cent(er|re)/i.test(untrained.blocked || ''),
       'and says so for anybody who is not', untrained && untrained.blocked);
   });
 

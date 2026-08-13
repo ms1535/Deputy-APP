@@ -71,6 +71,28 @@ Put new logic there rather than working it out again in a renderer.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
+### The Control Center
+
+The office calls it the **Control Center**; older paperwork says Master Control, and the admin
+form lists both for the same block. Only a deputy certified for it can work it.
+
+That requirement is a **tick on the post** (`controlOnly`), seeded from the name for setups that
+predate the tick. It used to be read off the post's name and matched only the spelling "Master
+Control", so renaming the post to what the office actually calls it silently removed the
+requirement — anybody could be put in there and nothing said otherwise. Nothing had been deleted;
+it had stopped matching, which is worse, because a missing tick is visible on screen and a rule
+that quietly stopped applying is not.
+
+**Do not infer a rule from a name a user can edit.** If a post has to behave a certain way, that
+belongs on the post where somebody can see it and change it.
+
+### Print order
+
+The number beside a post is a **position**, not a label. Setting one inserts the post there and
+renumbers the whole list 1..n for that shift. It used to write the number and nothing else, so
+two posts could both be 33; the tie fell to alphabetical order, and the printed sheet came out in
+an order nobody chose while the screen showed numbers that were not true.
+
 ### Outside runs
 
 A deputy can be sent out of the building at a time — court, a hospital, a prison transport. It
