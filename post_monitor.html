@@ -647,6 +647,7 @@
     <span style="font-weight:400; opacity:0.9;">Every unit's folder is called Deputy APP, so it is easy to land in the wrong one.
     Everything saved from here &mdash; forms, sheets, the handoff &mdash; is going into their folder.</span></span>
     <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Link this unit's folder</button>
+    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:6px;" onclick="fixFolderLabel()">This IS my folder &mdash; fix the label</button>
   </div>
 
   <div class="log-empty full-span" id="phoneModeBar" style="display:none; background:#15223a; border:1px solid var(--info); color:var(--info); padding:8px 10px; border-radius:8px; font-weight:600; font-style:normal; font-size:12px; line-height:1.4; margin-bottom:12px;">
@@ -716,7 +717,7 @@
     </div>
     <div class="profile-group">
       <label>Housing Post / Pod</label>
-      <input type="text" id="postInput" placeholder="e.g., E5 Roster">
+      <input type="text" id="postInput" placeholder="e.g., E5">
     </div>
   </div>
   <div class="data-health sidebar-col" id="dataHealth" role="status">Saved locally &middot; Folder not linked</div>
@@ -1159,7 +1160,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.182 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.183 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1447,7 +1448,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.182</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.183</div>
 
 </div>
 
@@ -3053,6 +3054,33 @@
 
   function postName() { return (postInput.value || '').trim().toUpperCase().replace(/\s+/g, ''); }
 
+  // The unit, with the words that are not the unit taken off. A post typed as "E5 Roster" -- which
+  // is what the box's own example said for months -- became E5ROSTER, and a folder stamped that
+  // way never matched a post later typed as plain E5. Neither spelling is wrong; they are the
+  // same unit written two ways, and the app was the only thing that could not see it.
+  const POST_NOISE = ['HOUSING', 'ROSTER', 'BLOCK', 'POST', 'UNIT', 'POD'];
+  function postKey(v) {
+    // Punctuation and spaces first, because the stamp on the folder has already had its spaces
+    // taken out -- "E5 Roster" was written to it as E5ROSTER. So the noise word has to come off
+    // a run of letters with no boundary to find it by, which is why this is a substring pass
+    // and not a word-boundary one. Longest first, so HOUSING goes before POST inside HOUSINGPOST.
+    let t = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    for (let guard = 0; guard < 8; guard++) {
+      let changed = false;
+      for (const w of POST_NOISE) {
+        // Never strip it down to nothing: a post somebody typed as just "Roster" is a bad name,
+        // not an empty one, and blanking it here would make it match every other bad name.
+        if (t.length > w.length && t.indexOf(w) !== -1) {
+          t = t.replace(w, '');
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    return t;
+  }
+  const samePost = (a, b) => !!postKey(a) && postKey(a) === postKey(b);
+
   async function readFolderUnit() {
     if (!handoffDirHandle) return null;
     try {
@@ -3093,7 +3121,7 @@
   // not evidence of anything.
   function unitMismatch() {
     const mine = postName();
-    return !!(handoffDirHandle && mine && folderUnit && folderUnit !== mine);
+    return !!(handoffDirHandle && mine && folderUnit && !samePost(folderUnit, mine));
   }
 
   function updateUnitMismatchBar() {
@@ -3110,8 +3138,53 @@
   async function checkFolderUnit() {
     folderUnit = await readFolderUnit();
     if (!folderUnit) await stampFolderUnit();   // claim an unclaimed folder for this post
+    // A stamp that is only a different spelling of this post is quietly put right. Nobody needs
+    // telling that E5 ROSTER and E5 are the same place; they need the warning to stop.
+    else if (samePost(folderUnit, postName()) && folderUnit !== postName()) await restampFolderUnit();
     updateUnitMismatchBar();
   }
+
+  // Overwrites a stamp that is already there. stampFolderUnit deliberately will not -- claiming
+  // an unclaimed folder and relabelling somebody else's are different acts -- so this is the one
+  // that means "I know whose folder this is, and the label is wrong".
+  async function restampFolderUnit() {
+    const post = postName();
+    if (!post || !handoffDirHandle) return false;
+    if (!(await handoffPermission(handoffDirHandle, true))) return false;
+    try {
+      const fh = await (writeDir()).getFileHandle(UNIT_STAMP_FILE, { create: true });
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify({ post, stampedAt: new Date().toISOString() }, null, 2));
+      await w.close();
+      folderUnit = post;
+      updateUnitMismatchBar();
+      return true;
+    } catch (e) { return false; }
+  }
+
+  window.fixFolderLabel = async function() {
+    const was = folderUnit;
+    const mine = postName();
+    if (!mine) {
+      await appAlert('Put the housing post in first -- that is the name the folder gets.');
+      return;
+    }
+    if (!await appConfirm(
+        `Relabel this folder as ${mine}'s?\n\n`
+        + `It is currently marked as ${was}'s. Only do this if you are sure it is the right `
+        + `folder for this post -- if it really is another unit's, press LINK THIS UNIT'S FOLDER `
+        + `instead and pick your own.\n\n`
+        + `Nothing in the folder is moved or deleted; only the label changes.`,
+        'Relabel Folder', true, `Yes, this is ${mine}'s folder`, 'Leave it alone')) return;
+    if (!await restampFolderUnit()) {
+      await appAlert('The folder would not take the change. Press RECONNECT and try again.');
+      return;
+    }
+    log.push({ type: 'event', time: new Date(),
+      text: `UNIT FOLDER RELABELLED: was ${was}, now ${mine}` });
+    renderLog(); saveState();
+    await appAlert(`Done -- the folder is ${mine}'s now. The warning should be gone.`);
+  };
 
   function updateWrongFolderBar() {
     const bar = document.getElementById('wrongFolderBar');
