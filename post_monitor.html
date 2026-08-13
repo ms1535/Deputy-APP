@@ -683,6 +683,19 @@
          take a colour. -->
     <div class="post-strip" id="postStrip" role="status" aria-live="polite"></div>
     <button class="action-btn" id="masterBtn">Start First Round</button>
+    <!-- A round done away from the desk belongs with the live round control. Keeping its form
+         here also makes an interrupted-round recovery land where the deputy expects it. -->
+    <button class="util-link backup-btn" id="manualEntryToggle" style="text-align:left; padding:2px 0;">&#128221; Log a round at a different time (away from desk)</button>
+    <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
+      <input type="time" id="manualStartTimeInput" title="Round Start Time">
+      <input type="time" id="manualTimeInput" title="Round Finish Time">
+      <input type="text" id="manualReasonInput" placeholder="Note (optional)">
+      <button onclick="submitManualRound()">Log</button>
+    </div>
+    <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()"
+      style="width:100%; margin-top:7px; padding:10px; background:var(--info-dim); color:var(--info); border-color:var(--info); font-size:12px;">
+      🚔 Inmate Off Unit / Escort
+    </button>
     <!-- Directly under the button you press to get up, because that is the one moment you are
          guaranteed to be looking at this corner of the screen and the one moment the list is
          actually useful. Not a panel and not an accordion -- it isn't there at all until
@@ -858,7 +871,20 @@
 
   <div class="cs-overlay" id="shiftOpenOverlay">
     <div class="cs-box">
-      <div class="cs-title">🟢 Start of Shift</div>
+      <div class="cs-title">🟢 Start Your Shift</div>
+      <div class="vio-note" style="margin-bottom:10px;">1. Shift and handoff &nbsp;→&nbsp; 2. Beginning count and supervisors &nbsp;→&nbsp; 3. Post inventory &nbsp;→&nbsp; 4. Beginning physical headcount</div>
+      <div class="cs-field">
+        <label>Which shift are you working?</label>
+        <select id="soShift" onchange="changeShiftStartChoice()">
+          <option value="A">ACO — 7:00 AM to 3:00 PM</option>
+          <option value="B">BCO — 3:00 PM to 11:00 PM</option>
+          <option value="C">CCO — 11:00 PM to 7:00 AM</option>
+        </select>
+      </div>
+      <div class="cs-field">
+        <label>What time did the previous shift finish its last round?</label>
+        <input type="time" id="soLastRound">
+      </div>
       <div class="cs-field">
         <label>Who is on the post</label>
         <input type="text" id="soDeputy" placeholder="e.g., Dep. Smith #402">
@@ -882,8 +908,35 @@
       <div class="vio-note">Last shift's picks come back ticked, so most days this is one press.</div>
       <div class="cs-actions">
         <button class="modal-btn" onclick="closeShiftStart()">Cancel</button>
-        <button class="modal-btn primary" onclick="submitShiftStart()">Log Start of Shift</button>
+        <button class="modal-btn primary" onclick="submitShiftStart()">Save Start &amp; Open Post Inventory</button>
       </div>
+    </div>
+  </div>
+
+  <div class="cs-overlay" id="imacsCountOverlay">
+    <div class="cs-box" style="max-width:470px;">
+      <div class="cs-title">📋 Clear Your Beginning Count</div>
+      <div style="font-size:15px; line-height:1.55; margin:8px 0 14px;">
+        Clear your beginning physical headcount with <b>Slating in IMACS</b> before moving on.
+      </div>
+      <div class="vio-note">Leave this message open until Slating confirms the count is clear.</div>
+      <div class="cs-actions" style="grid-template-columns:1fr;">
+        <button class="modal-btn primary" onclick="confirmImacsBeginningCount()">I Cleared the Count in IMACS</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cs-overlay" id="repairsOverlay">
+    <div class="cs-box" style="max-width:460px;">
+      <div class="cs-title">🛠️ Repairs</div>
+      <div class="vio-note" style="margin-bottom:12px;">Choose who handles the repair. Both kinds stay on their own open list until the work is finished.</div>
+      <button class="quick-btn" style="width:100%; margin-bottom:8px; padding:12px; text-align:left;" onclick="chooseRepair('viapath')">
+        <b>☎️ Phone / Video Screen</b><br><span style="color:var(--muted); font-size:10px;">Viapath repair request</span>
+      </button>
+      <button class="quick-btn" style="width:100%; padding:12px; text-align:left;" onclick="chooseRepair('archibus')">
+        <b>🔧 Building / Cell / Equipment</b><br><span style="color:var(--muted); font-size:10px;">Open Archibus, submit there, then record its work-order number here</span>
+      </button>
+      <div class="cs-actions"><button class="modal-btn" onclick="closeRepairs()">Cancel</button></div>
     </div>
   </div>
 
@@ -1010,16 +1063,38 @@
   </div>
 
   <div class="accordion-box main-col">
-    <div class="accordion-header" onclick="toggleAccordion('viapathContent', 'viapathArrow')">
-      <span>☎️ Phone / Video Repairs <span id="viapathCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ ALL WORKING ]</span></span>
-      <span id="viapathArrow">▶</span>
+    <div class="accordion-header" onclick="toggleAccordion('repairsTrackerContent', 'repairsTrackerArrow')">
+      <span>🛠️ Repairs <span id="viapathCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ PHONES ALL WORKING ]</span> <span id="archibusCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NO WORK ORDERS ]</span></span>
+      <span id="repairsTrackerArrow">▶</span>
     </div>
-    <div class="accordion-content" id="viapathContent">
-      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Inmate phones and video visit screens belong to Viapath, not the county -- no Archibus work order, no cell coming off the count. This is what has been reported to them and how long it has been out.</div>
+    <div class="accordion-content" id="repairsTrackerContent">
+      <div class="log-empty" style="margin-bottom:4px; font-size:10px;"><b>PHONE / VIDEO — VIAPATH</b> · Reported equipment stays here until it is working.</div>
       <div class="list-container" id="viapathList"></div>
       <button class="quick-btn" style="margin-top:6px;" onclick="handleViapathClick()">☎️ Report a Phone or Video Screen Down</button>
       <button class="quick-btn" id="viapathChaseAllBtn" style="margin-top:6px; display:none;" onclick="viapathChaseAll()">📧 One Follow-up Email Covering All Of Them</button>
-      <button class="quick-btn" style="margin-top:6px;" onclick="printOpenRepairs()">🖨️ Print What's Out (Phones + Work Orders)</button>
+      <div class="log-empty" style="margin:12px 0 4px; font-size:10px;"><b>BUILDING / CELL / EQUIPMENT — ARCHIBUS</b> · County work orders stay here until completed.</div>
+      <div class="list-container" id="archibusList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="handleArchibusClick()">🔧 Open Archibus — Then Record Work Order</button>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printOpenRepairs()">🖨️ Print What's Out</button>
+    </div>
+  </div>
+
+  <div class="accordion-box main-col">
+    <div class="accordion-header" onclick="toggleAccordion('haircutContent', 'haircutArrow')">
+      <span>✂️ Haircut List <span id="haircutCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE WAITING ]</span></span>
+      <span id="haircutArrow">▶</span>
+    </div>
+    <div class="accordion-content" id="haircutContent">
+      <label style="font-size:10px; color:var(--muted);">Haircuts for this housing unit are done on:</label>
+      <select id="haircutDay" class="custom-select" onchange="saveHaircutDay()">
+        <option value="">-- Choose day --</option><option>Sunday</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option>
+      </select>
+      <div class="add-form" style="margin-top:6px; grid-template-columns:1fr auto;">
+        <select id="haircutInmate" class="custom-select"><option value="">-- Select inmate from roster --</option></select>
+        <button onclick="addHaircutInmate()">Add</button>
+      </div>
+      <div class="list-container" id="haircutList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printHaircutList()">🖨️ Print Haircut List</button>
     </div>
   </div>
 
@@ -1037,18 +1112,6 @@
     </div>
   </div>
 
-  <div class="accordion-box main-col">
-    <div class="accordion-header" onclick="toggleAccordion('archibusContent', 'archibusArrow')">
-      <span>🔧 Maintenance / Archibus <span id="archibusCount" style="font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--muted);">[ NONE OPEN ]</span></span>
-      <span id="archibusArrow">▶</span>
-    </div>
-    <div class="accordion-content" id="archibusContent">
-      <div class="log-empty" style="margin-bottom:4px; font-size:10px;">County work orders raised from this post, and how long they have been open. A cell taken out of service also shows in the Cell Tracker; this is the work order itself, including the ones that are not about a cell at all.</div>
-      <div class="list-container" id="archibusList"></div>
-      <button class="quick-btn" style="margin-top:6px;" onclick="handleArchibusClick()">🔧 Log an Archibus Work Order</button>
-      <button class="quick-btn" style="margin-top:6px;" onclick="printOpenRepairs()">🖨️ Print What's Out (Phones + Work Orders)</button>
-    </div>
-  </div>
 
   <div class="accordion-box main-col">
     <div class="accordion-header" onclick="toggleAccordion('dirContent', 'dirArrow')">
@@ -1130,7 +1193,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.174 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.181 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1325,31 +1388,19 @@
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
   <div class="actions-grid sidebar-col">
-    <button class="quick-btn" id="btnShiftOpen" onclick="openShiftStart()" style="grid-column: span 3; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);">🟢 Start of Shift (opening log entry)</button>
+    <button class="quick-btn" id="btnShiftOpen" onclick="openShiftStart()" style="grid-column: span 3; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);">🟢 Start Your Shift (guided setup)</button>
     <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
     <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
     <button class="quick-btn" id="btnCount" onclick="handleToggle('COUNT')">📋 Count</button>
-    <button class="quick-btn" id="btnArchibus" onclick="handleArchibusClick()">🔧 Archibus</button>
+    <button class="quick-btn" id="btnRepairs" onclick="openRepairs()">🛠️ Repairs</button>
     <button class="quick-btn" id="btnSearch" onclick="openCellSearch()">🔍 Cell Search</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
     <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" style="grid-column: span 3;">📋 Post Inventory (SHR-CC-136)</button>
     <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
-    <button class="quick-btn" id="btnViapath" onclick="handleViapathClick()" style="grid-column: span 3;">☎️ Phone / Video Screen Down (Viapath)</button>
-    <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()" style="grid-column: span 3;">🚔 Escort Out (Court / Hospital)</button>
-    <button class="quick-btn" id="btnLockdown" onclick="handleLockdownClick()" style="grid-column: span 3; background:var(--over-dim); color:var(--over); border-color:var(--over);">🔒 Lock Down Early (with reason)</button>
     <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
          somewhere that's always there. -->
     <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
     <button class="quick-btn" id="btnAsk" onclick="addAsk()" style="grid-column: span 3;">📝 Someone Asked For Something</button>
-  </div>
-
-
-  <button class="util-link backup-btn sidebar-col" id="manualEntryToggle" style="text-align:left; padding:2px 0;">📝 Log a round at a different time (away from desk)</button>
-  <div class="add-form manual sidebar-col" id="manualEntryForm" style="display:none; margin-top:0;">
-    <input type="time" id="manualStartTimeInput" title="Round Start Time">
-    <input type="time" id="manualTimeInput" title="Round Finish Time">
-    <input type="text" id="manualReasonInput" placeholder="Note (optional)">
-    <button onclick="submitManualRound()">Log</button>
   </div>
 
   <div class="paper-helper-box sidebar-col">
@@ -1398,7 +1449,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.174</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.181</div>
 
 </div>
 
@@ -3162,7 +3213,11 @@
   function askForFolderBackOnFirstTouch() {
     if (!handoffNeedsReallow) return;
     let used = false;
-    const go = async () => {
+    const go = async (event) => {
+      // Start Your Shift owns this permission request because it cannot open until the folder
+      // is live. Letting the global first-touch helper ask as well produces two overlapping
+      // browser prompts from one click.
+      if (event && event.target && event.target.closest && event.target.closest('#masterBtn, #btnShiftOpen')) return;
       if (used) return;
       used = true;
       document.removeEventListener('click', go, true);
@@ -3441,6 +3496,7 @@
         // machines -- an East and a West side, both on the same folder -- hands over across
         // them every shift, and "their shift ended two hours ago" is the difference between a
         // routine take-over and interrupting somebody mid-round.
+        shiftStart: (shiftStartInput.value || ''),
         shiftEnd: (shiftEndInput.value || ''),
         onRound: !!isOnRound }));
       await w.close();
@@ -3554,17 +3610,21 @@
   function holderShiftOver() {
     if (!heldBy || !heldBy.shiftEnd || !/^\d{1,2}:\d{2}$/.test(heldBy.shiftEnd)) return null;
     const [hh, mm] = heldBy.shiftEnd.split(':').map(Number);
-    const end = new Date();
-    end.setHours(hh, mm, 0, 0);
-    // Read on the day of their last heartbeat, which for a live lease is today. A shift end that
-    // has not arrived yet is a shift still running -- an earlier cut of this rolled such a time
-    // back a day to force it into the past, and so called every mid-shift take-over routine.
     const theirNow = new Date(heldBy.at || Date.now());
     const ended = new Date(theirNow);
     ended.setHours(hh, mm, 0, 0);
+    // CCO ends after midnight. A clock time alone made 00:59 look already over when its live
+    // shift had started that evening. New leases carry both ends, so anchor an overnight end
+    // to tomorrow only while the heartbeat is still on the evening side of that shift.
+    if (heldBy.shiftStart && /^\d{1,2}:\d{2}$/.test(heldBy.shiftStart)) {
+      const [sh, sm] = heldBy.shiftStart.split(':').map(Number);
+      const startMinutes = sh * 60 + sm;
+      const endMinutes = hh * 60 + mm;
+      const heartbeatMinutes = theirNow.getHours() * 60 + theirNow.getMinutes();
+      if (endMinutes <= startMinutes && heartbeatMinutes >= startMinutes) ended.setDate(ended.getDate() + 1);
+    }
     return { at: heldBy.shiftEnd, over: Date.now() >= ended.getTime(), endedMs: ended.getTime() };
   }
-
   window.takeOverPost = async function() {
     const who = heldBy ? `${heldBy.name && heldBy.name !== 'Unknown' ? heldBy.name : 'the other deputy'} (${heldBy.browser || '?'})` : 'the current holder';
     const shift = holderShiftOver();
@@ -3954,8 +4014,8 @@
       if (contentId === 'rosterContent') filterRoster();
       if (contentId === 'recContent') renderRecTracker();
       if (contentId === 'cellTrackerContent') renderOfflineCells();
-      if (contentId === 'viapathContent') renderViapath();
-      if (contentId === 'archibusContent') renderArchibus();
+      if (contentId === 'repairsTrackerContent') { renderViapath(); renderArchibus(); }
+      if (contentId === 'haircutContent') renderHaircuts();
       if (contentId === 'dietContent') renderDiets();
       if (contentId === 'supplyContent') renderSupply();
       if (contentId === 'violationContent') renderViolationPanel();
@@ -5078,6 +5138,7 @@
   // Anything open longer than this has stopped being a note and started being something to
   // ask about. Longer than the Viapath one: county maintenance is not a vendor with a contract.
   const ARCHIBUS_OLD_HRS = 72;
+  const ARCHIBUS_URL = 'https://archibus.co.franklin.oh.us/archibus/schema/ab-core/views/navigator/ab-navigator.axvw';
 
   function archibusLabel(j) {
     const where = j.cell ? `Cell ${j.cell}` : (j.place || 'Unit');
@@ -5230,6 +5291,61 @@
     }).join('');
     setListHTML(list, html);
   }
+
+  // A request can come on any shift while haircut day may be several days away. Keep this
+  // list independently of the roster so importing tomorrow's worksheet cannot erase it.
+  let haircutDay = '';
+  let haircutList = [];
+  function loadHaircuts() {
+    haircutDay = storageGet('jail_haircut_day') || '';
+    try { haircutList = JSON.parse(storageGet('jail_haircut_list') || '[]'); }
+    catch (e) { haircutList = []; }
+    if (!Array.isArray(haircutList)) haircutList = [];
+  }
+  function saveHaircuts() { storageSet('jail_haircut_list', JSON.stringify(haircutList)); }
+  window.saveHaircutDay = function() {
+    haircutDay = document.getElementById('haircutDay').value;
+    storageSet('jail_haircut_day', haircutDay);
+    renderHaircuts();
+  };
+  window.addHaircutInmate = async function() {
+    const select = document.getElementById('haircutInmate');
+    const inmate = currentRoster[Number(select.value)];
+    if (!inmate) { await appAlert('Choose an inmate from the roster first.', 'Haircut List'); return; }
+    if (haircutList.some(x => String(x.id) === String(inmate.id))) {
+      await appAlert(`${inmate.name} is already on the haircut list.`, 'Already Listed'); return;
+    }
+    haircutList.push({ id: inmate.id, name: inmate.name, cell: inmate.cell, addedAt: Date.now() });
+    saveHaircuts(); renderHaircuts();
+  };
+  window.removeHaircutInmate = function(id) {
+    haircutList = haircutList.filter(x => String(x.id) !== String(id));
+    saveHaircuts(); renderHaircuts();
+  };
+  function renderHaircuts() {
+    const day = document.getElementById('haircutDay');
+    const select = document.getElementById('haircutInmate');
+    const list = document.getElementById('haircutList');
+    const count = document.getElementById('haircutCount');
+    if (!day || !select || !list) return;
+    day.value = haircutDay;
+    const previous = select.value;
+    select.innerHTML = '<option value="">-- Select inmate from roster --</option>'
+      + currentRoster.map((r, index) => ({r, index})).sort((a,b) => String(a.r.cell).localeCompare(String(b.r.cell), undefined, {numeric:true}))
+        .map(x => `<option value="${x.index}">${escapeHTML(x.r.cell)} — ${escapeHTML(x.r.name)}</option>`).join('');
+    if (Array.from(select.options).some(o => o.value === previous)) select.value = previous;
+    if (count) count.textContent = haircutList.length ? `[ ${haircutList.length} WAITING ]` : '[ NONE WAITING ]';
+    setListHTML(list, haircutList.length ? haircutList.map(x => `<div class="item-row"><div class="item-content"><div class="title-text">${escapeHTML(x.cell)} — ${escapeHTML(x.name)}</div><div class="sub-text">Added ${escapeHTML(new Date(x.addedAt).toLocaleDateString())}</div></div><button class="quick-btn" style="width:auto;padding:3px 9px;font-size:9px;" onclick="removeHaircutInmate('${escapeHTML(String(x.id))}')">REMOVE</button></div>`).join('') : '<div class="log-empty" style="text-align:center;">Nobody is waiting for a haircut.</div>');
+  }
+  window.printHaircutList = async function() {
+    if (!haircutDay) { await appAlert('Choose the unit haircut day before printing.', 'Haircut Day Needed'); return; }
+    const esc = escapeHTML;
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    document.getElementById('printSheet').innerHTML = `<h1>${esc(unit)} — ${esc(haircutDay)} Haircut List</h1><div class="ps-sub">Printed ${esc(new Date().toLocaleString())} · ${haircutList.length} inmate${haircutList.length === 1 ? '' : 's'} waiting</div>`
+      + (haircutList.length ? `<table><thead><tr><th>Cell</th><th>Inmate</th><th>SO #</th><th>Completed</th></tr></thead><tbody>${haircutList.map(x => `<tr><td>${esc(x.cell)}</td><td>${esc(x.name)}</td><td>${esc(String(x.id))}</td><td>☐</td></tr>`).join('')}</tbody></table>` : '<div class="ps-none">Nobody is currently on the haircut list.</div>')
+      + '<div class="ps-foot">Remove each inmate from the app after the haircut is completed so the next printed list stays current.</div>';
+    window.print();
+  };
 
   // ==========================================
   // 6. UNIVERSAL ROSTER, MULTI-TAGS & RECREATION ENGINE
@@ -6803,21 +6919,24 @@
     const hit = await pickRosterInmate(typed);
     if (hit.cancelled) return;
     if (hit.none) { await appAlert(`Nobody on the roster matches "${typed.trim()}".`); return; }
-    const inmate = hit.inmate;
+    await lockDownInmate(hit.inmate);
+  }
+
+  async function lockDownInmate(inmate) {
 
     if (lockdowns[inmate.cell] && lockdowns[inmate.cell].name === inmate.name) {
       await appAlert(`${inmate.name} (${inmate.cell}) is already locked down -- ${lockdowns[inmate.cell].reason}.\n\nUse LIFT on their roster row to end it.`);
-      return;
+      return false;
     }
 
     const reason = await appSelect(`Why is ${inmate.name} (${inmate.cell}) being locked down early?`,
       LOCKDOWN_REASONS.map(r => ({ value: r, label: r })).concat([{ value: '__other', label: 'Something else…' }]),
       'Lock Down');
-    if (reason === null) return;
+    if (reason === null) return false;
     let finalReason = reason;
     if (reason === '__other') {
       const typedReason = await appPrompt('Reason for the lockdown:', '', 'Lock Down');
-      if (typedReason === null || !typedReason.trim()) return;
+      if (typedReason === null || !typedReason.trim()) return false;
       finalReason = typedReason.trim();
     }
 
@@ -6833,6 +6952,34 @@
     renderLog(); saveState();
     // The supervisor hears about it either way; this is a nudge, not a workflow.
     await appAlert(`${inmate.name} (${inmate.cell}) is down as locked down at ${fmtTime(now)}.\n\n${finalReason}\n\nIt shows on the roster and goes to the next shift with the handoff. Tell your supervisor if you haven't.`, 'Locked Down');
+    return true;
+  }
+
+  window.lockDownFromRec = async function(index) {
+    const target = activeRec[index];
+    if (!target) return;
+    // Locking him down means rec is over. Do not remove the row first: if the reason is
+    // cancelled, or a tablet is still out, he must remain visibly out on the floor.
+    if (target.tablet && !(await appConfirm(
+        `${target.name} (${target.cell}) took a tablet out.\n\nHave you got it back before locking him down?`,
+        'Tablet Back?', false, 'Got it back', 'Not yet'))) return;
+    if (!(await lockDownInmate({ cell: target.cell, name: target.name }))) return;
+
+    const minsOut = Math.floor((Date.now() - target.startTime) / 60000);
+    if (target.tablet) log.push({ type: 'event', time: new Date(),
+      text: `TABLET RETURNED: ${target.name} (${target.cell})` });
+    log.push({ type: 'event', time: new Date(),
+      text: `REC TIME ENDED: ${target.name} (${target.cell}) - Out for ${minsOut} mins` });
+    if (recRoundLog[target.cell]) {
+      recRoundLog[target.cell].timeIn = fmtHHMM(new Date());
+      saveRecRoundLog();
+    }
+    activeRec.splice(index, 1);
+    saveRecData();
+    renderRecTracker();
+    filterRoster();
+    renderLog();
+    saveState();
   }
 
   window.liftLockdownAt = async function(index) {
@@ -7460,12 +7607,13 @@
                 <div class="title-text">${escapeHTML(r.name)} (${escapeHTML(slotLabel(r.cell))})${tabletTag}</div>
                 <div class="visit-status" style="color: ${isOver ? 'var(--over)' : 'var(--highlight)'};">${statusText}</div>
             </div>
-            <div class="item-actions" style="display:flex; gap:6px;">
+            <div class="item-actions" style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
                 <button class="quick-btn" style="${r.tablet
                     ? 'background:var(--warn-dim); color:var(--warn); border-color:var(--warn);'
                     : ''}" onclick="toggleRecTablet(${i})" title="${r.tablet ? 'They have a tablet out -- press when it is back' : 'They asked for a tablet'}">\ud83d\udcf1</button>
                 <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="undoSendToRec(${i})" title="Undo an accidental OUT click (no log entry)">UNDO</button>
                 <button class="quick-btn" style="background:var(--info-dim); color:var(--info); border-color:var(--info);" onclick="editRecTime(${i})" title="Edit Start Time">EDIT</button>
+                <button class="quick-btn" style="background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="lockDownFromRec(${i})">LOCK DOWN</button>
                 <button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="returnFromRec(${i})">SECURE</button>
             </div>
         </div>
@@ -11559,6 +11707,9 @@
 
   window.closePostInventory = function() {
     document.getElementById('invOverlay').classList.remove('open');
+    // Closing does not skip the step. The large round button brings the inventory back,
+    // which is safer than silently treating an unfinished county form as complete.
+    if (shiftStartupStage() === 'inventory') tick();
   }
 
   function invRowHtml(r, assigned) {
@@ -11745,6 +11896,7 @@
         : 'POST INVENTORY COMPLETE: all items accounted for' });
     renderLog(); saveState();
     storageSet('jail_inventory_done', todayKey() + '|' + invShiftLabel());
+    if (shiftStartupStage() === 'inventory') setShiftStartupStage('headcount');
     saveInvExtras();
 
     const url = signatureDataUrl('invSigPad');
@@ -11753,10 +11905,30 @@
     closePostInventory();
     await appAlert(`Inventory saved to ${savedTo} as ${fileName}.` + saved.note +
       (shortages.length ? `\n\nNot matching:\n` + shortages.join('\n') : ''));
+    tick();
+  }
+
+  window.openRepairs = function() {
+    document.getElementById('repairsOverlay').classList.add('open');
+  }
+  window.closeRepairs = function() {
+    document.getElementById('repairsOverlay').classList.remove('open');
+  }
+  window.chooseRepair = function(kind) {
+    closeRepairs();
+    if (kind === 'viapath') handleViapathClick();
+    else if (kind === 'archibus') handleArchibusClick();
   }
 
   window.handleArchibusClick = async function() {
-    const woNum = await appPrompt("Enter Archibus Work Order # (e.g. WO-40912):");
+    // Archibus is the official submission system. Open it only from this deliberate button
+    // press; the deputy completes its authenticated form there, then returns with the number.
+    // We do not say it was submitted until that official number is brought back here.
+    window.open(ARCHIBUS_URL, '_blank', 'noopener,noreferrer');
+    const woNum = await appPrompt(
+      "Archibus opened in a new tab. Submit the repair there first.\n\n" +
+      "When Archibus gives you the work-order number, return here and enter it below.\n\n" +
+      "Cancel if you did not submit the request.", '', 'Record Submitted Archibus Work Order');
     if (!woNum || woNum.trim() === "") return;
     const wo = woNum.trim().toUpperCase();
 
@@ -11916,7 +12088,7 @@
     const soSups = document.getElementById('soSups');
     if (soSups && document.getElementById('shiftOpenOverlay').classList.contains('open')) {
       const ticked = shiftSupsPicked();
-      soSups.innerHTML = shiftSupChecks(ticked);
+      soSups.innerHTML = shiftSupChecks(ticked, document.getElementById('soShift').value);
     }
   };
 
@@ -12096,9 +12268,30 @@
   // post with, who you are, and which supervisors are working. All of it is already in the
   // app somewhere -- this is one press that puts it together and writes the line.
   const SHIFT_LETTER = { 1: 'ACO', 2: 'BCO', 3: 'CCO' };
+  const SHIFT_STARTUP_KEY = 'jail_shift_startup_stage';
+  function shiftStartupStage() { return storageGet(SHIFT_STARTUP_KEY) || ''; }
+  function setShiftStartupStage(stage) {
+    if (stage) storageSet(SHIFT_STARTUP_KEY, stage);
+    else { try { localStorage.removeItem(SHIFT_STARTUP_KEY); } catch (e) {} }
+    tick();
+  }
 
-  function shiftSupChecks(preTicked) {
-    const shiftCo = { 1: 'A Company (1st)', 2: 'B Company (2nd)', 3: 'C Company (3rd)' }[currentShiftColumn()];
+  function openImacsBeginningCount() {
+    document.getElementById('imacsCountOverlay').classList.add('open');
+  }
+
+  window.confirmImacsBeginningCount = function() {
+    if (shiftStartupStage() !== 'imacs') return;
+    log.push({ type: 'event', time: new Date(), text: 'BEGINNING COUNT CLEARED WITH SLATING IN IMACS' });
+    document.getElementById('imacsCountOverlay').classList.remove('open');
+    setShiftStartupStage('');
+    renderLog();
+    saveState();
+  }
+
+  function shiftSupChecks(preTicked, shiftLetter) {
+    const shiftCo = { A: 'A Company (1st)', B: 'B Company (2nd)', C: 'C Company (3rd)' }[shiftLetter]
+      || { 1: 'A Company (1st)', 2: 'B Company (2nd)', 3: 'C Company (3rd)' }[currentShiftColumn()];
     // This shift's own company first, then the rest of JAK, then Pike -- Pike supervisors
     // pick up overtime here, so they have to be reachable without being in the way.
     const rank = (s) => (s.f === 'JAK' ? 0 : 100) + (s.g === shiftCo && s.f === 'JAK' ? -10 : 0);
@@ -12131,14 +12324,44 @@
     document.querySelectorAll('#soSups input[type=checkbox]').forEach(cb => { cb.checked = false; });
   }
 
-  window.openShiftStart = function() {
+  window.changeShiftStartChoice = function() {
+    const picked = shiftSupsPicked();
+    document.getElementById('soSups').innerHTML = shiftSupChecks(
+      picked, document.getElementById('soShift').value);
+  }
+
+  async function shiftFolderReady() {
+    if (!HANDOFF_SUPPORTED) {
+      await appAlert("This browser cannot link the unit folder, so the shift cannot be started here. Open the app in Microsoft Edge on the post computer.", 'Folder Required');
+      return false;
+    }
+    if (!handoffDirHandle) await linkHandoffFolder();
+    else if (!(await handoffPermissionGranted())) await regrantHandoffFolder();
+
+    if (!handoffDirHandle || !(await handoffPermissionGranted())) {
+      await appAlert('Link the Deputy APP folder and choose Allow before starting the shift. Local saving still works, but the handoff, backups, forms and sheets cannot reach the unit folder yet.', 'Folder Required');
+      return false;
+    }
+    await resolveUnitSubfolders();
+    if (linkedIsWrongFolder()) {
+      await appAlert(`Go up one level and link the folder called Deputy APP before starting the shift. "${handoffDirHandle.name}" is one of the folders inside it.`, 'Wrong Folder');
+      return false;
+    }
+    return true;
+  }
+
+  window.openShiftStart = async function(options) {
+    if (!(options && options.skipFolderGate) && !(await shiftFolderReady())) return;
     let remembered = [];
     try { remembered = JSON.parse(storageGet('jail_shift_sups') || '[]') || []; } catch (e) { remembered = []; }
     document.getElementById('soDeputy').value = officerInput.value || '';
+    document.getElementById('soShift').value = ({ 1:'A', 2:'B', 3:'C' })[currentShiftColumn()] || 'A';
+    document.getElementById('soLastRound').value = lastRoundCompleteTime
+      ? `${String(lastRoundCompleteTime.getHours()).padStart(2,'0')}:${String(lastRoundCompleteTime.getMinutes()).padStart(2,'0')}` : '';
     // The count coming on duty is the roster unless somebody already captured it.
     document.getElementById('soCount').value = String(shiftStartRosterCount ?? currentRoster.length ?? '');
     document.getElementById('soSupOther').value = '';
-    document.getElementById('soSups').innerHTML = shiftSupChecks(remembered);
+    document.getElementById('soSups').innerHTML = shiftSupChecks(remembered, document.getElementById('soShift').value);
     document.getElementById('shiftOpenOverlay').classList.add('open');
   }
 
@@ -12147,6 +12370,10 @@
   }
 
   window.submitShiftStart = async function() {
+    const shift = document.getElementById('soShift').value;
+    const lastRoundRaw = document.getElementById('soLastRound').value;
+    if (!SHIFT_PRESETS[shift]) { await appAlert('Choose ACO, BCO, or CCO.'); return; }
+    if (!lastRoundRaw) { await appAlert("Enter the time the previous shift finished its last round."); return; }
     const who = document.getElementById('soDeputy').value.trim();
     if (!who) { await appAlert('Put your name and badge in first -- it goes on the line.'); return; }
     const countRaw = document.getElementById('soCount').value.trim();
@@ -12166,6 +12393,11 @@
     refreshActivityButtons();
     if (officerInput.value.trim() !== who) { officerInput.value = who; saveProfileDebounced(); }
 
+    applyShiftPreset(shift);
+    // Use the same handoff path as the Shift & Handoff panel so its countdown and log agree.
+    document.getElementById('handoffTimeInput').value = lastRoundRaw;
+    await applyHandoff();
+
     const now = new Date();
     const letter = SHIFT_LETTER[currentShiftColumn()] || 'ON';
     const post = postInput.value.trim() || 'POST';
@@ -12176,6 +12408,8 @@
     closeShiftStart();
     renderLog();
     saveState();
+    setShiftStartupStage('inventory');
+    openPostInventory();
   }
 
   // Picked rather than typed, so the movement sheet reads the same every time -- "Pro Visit",
@@ -12463,7 +12697,11 @@
       statusLabel.textContent = remainingSeconds <= 0
         ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
         : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
-      masterBtn.textContent = "Start Next Round (Get Up)";
+      const startup = shiftStartupStage();
+      masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
+        : startup === 'headcount' ? "Start Beginning Physical Headcount"
+        : startup === 'imacs' ? "Clear Beginning Count in IMACS"
+        : "Start Next Round (Get Up)";
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime
         ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : 'Rounds complete';
@@ -12507,7 +12745,11 @@
       setTitleState(state === 'over' ? 'OVERDUE' : state === 'warn' ? 'due soon' : '');
 
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
-      masterBtn.textContent = "Start Next Round (Get Up)";
+      const startup = shiftStartupStage();
+      masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
+        : startup === 'headcount' ? "Start Beginning Physical Headcount"
+        : startup === 'imacs' ? "Clear Beginning Count in IMACS"
+        : "Start Next Round (Get Up)";
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
     } else {
@@ -12516,7 +12758,7 @@
       clockDisplay.textContent = "00:00";
       clockDisplay.className = "clock ok";
       statusLabel.textContent = "TIMER PENDING";
-      masterBtn.textContent = "Start First Round";
+      masterBtn.textContent = "Start Your Shift";
       masterBtn.className = "action-btn";
       clockSub.textContent = "Pending shift start";
       setTitleState('');
@@ -12529,6 +12771,7 @@
   async function toggleRound(opts) {
     initAudio();
     resetAlarmCadence();     // getting up is what ends the alarm
+    let finishedBeginningHeadcount = false;
     // The inventory is done at the desk before the first round, so offer it there rather than
     // relying on anyone remembering. Once per shift, and declining doesn't ask again.
     // Answered first: the old code fired this and carried straight on, so by the time anyone
@@ -12557,9 +12800,12 @@
       roundStartTime = now;
       roundHasTrays = false;
       roundHasMeds = false;
-      roundHasCount = false;
+      roundHasCount = !!(opts && opts.beginningHeadcount);
+      if (roundHasCount) isCountActive = true;
+      if (opts && opts.beginningHeadcount) setShiftStartupStage('headcount-active');
       log.push({ type: 'start', time: now });
     } else {
+      finishedBeginningHeadcount = shiftStartupStage() === 'headcount-active' && roundHasCount;
       isOnRound = false;
       lastRoundCompleteTime = now;
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
@@ -12581,9 +12827,20 @@
     renderLog();
     startTicker();
     saveState();
+    if (finishedBeginningHeadcount) {
+      setShiftStartupStage('imacs');
+      openImacsBeginningCount();
+    }
   }
 
-  masterBtn.addEventListener('click', () => { toggleRound(); });
+  masterBtn.addEventListener('click', () => {
+    const startup = shiftStartupStage();
+    if (startup === 'inventory') { openPostInventory(); return; }
+    if (startup === 'headcount') { toggleRound({ skipInventoryPrompt: true, beginningHeadcount: true }); return; }
+    if (startup === 'imacs') { openImacsBeginningCount(); return; }
+    if (!shiftIsUnderway()) { openShiftStart(); return; }
+    toggleRound();
+  });
 
   function csvField(value) {
     return `"${String(value).replace(/"/g, '""')}"`;
@@ -13226,6 +13483,7 @@
     loadMedPass();
     loadBoardFix();
     loadPassdown();
+    loadHaircuts();
     initWakeLock();
     initAccordionAccessibility();
     showPhoneModeIfNeeded();   // may show the incoming note, so it isn't awaited into the boot path
@@ -13247,6 +13505,8 @@
     renderAsks();
     renderOfflineCells();
     renderViapath();
+    renderArchibus();
+    renderHaircuts();
     populateVisitDropdown();
     renderActiveEscorts();
     renderSupply();
@@ -13256,6 +13516,9 @@
     if (isOnRound || deadline) startTicker();
     // After everything is loaded, so the summary can say what is actually being held.
     renderRecoveryBar();
+    // A reload cannot dismiss the required IMACS clearance. Put the same stop back once the
+    // loading veil is gone, with no cancel path that could accidentally advance the shift.
+    if (shiftStartupStage() === 'imacs') setTimeout(openImacsBeginningCount, 450);
 
     masterBtn.disabled = false;
 

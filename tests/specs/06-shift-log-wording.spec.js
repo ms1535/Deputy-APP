@@ -29,13 +29,16 @@ exports.run = async (base, t) => {
 
     // Start of shift
     await page.evaluate(() => {
-      openShiftStart();
+      openShiftStart({ skipFolderGate: true });
+      document.getElementById('soShift').value = 'A';
+      document.getElementById('soLastRound').value = '06:30';
       const cb = Array.from(document.querySelectorAll('#soSups input'))
         .find((c) => /Sgt\./.test(c.getAttribute('data-sup')));
       if (cb) cb.checked = true;
       submitShiftStart();
     });
     await page.waitForTimeout(500);
+    await page.evaluate(() => { closePostInventory(); setShiftStartupStage(''); });
     const opening = (await events())[0] || '';
     t.soft(/^ACO ON SHIFT /.test(opening), 'opening line names the shift', opening);
     t.soft(/BEGINNING COUNT: 10\./.test(opening), 'opening line carries the beginning count', opening);
