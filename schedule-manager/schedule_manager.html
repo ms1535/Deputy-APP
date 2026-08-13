@@ -312,7 +312,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.51';
+const BUILD = 'Build 2026-08-11.09.52';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -1072,7 +1072,12 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
     }
   });
   s.days = days;
-  s.otLog = arr(s.otLog).filter((o) => o && depIds.has(o.deputyId) && isDate(o.date));
+  s.otLog = arr(s.otLog).filter((o) => o && depIds.has(o.deputyId) && isDate(o.date)).map((o) => ({
+    id: isSafeId(o.id) ? o.id : uid('ot'), date: o.date, shiftId: o.shiftId,
+    deputyId: o.deputyId, postId: o.postId, result: o.result,
+    hours: ['7-11', '11-3'].includes(o.hours) ? o.hours : '',
+    at: String(o.at || new Date().toISOString()),
+  }));
   const rd = raw.realignmentDraft;
   s.realignmentDraft = (rd && typeof rd === 'object' && shiftIds.has(rd.shiftId)) ? {
     id: isSafeId(rd.id) ? rd.id : uid('ra'),
@@ -1412,6 +1417,7 @@ function buildDay(dateStr, shiftId) {
         moved: false,
         leave: null,
         ot: true,
+        otHours: o.hours || '',
         partLeave: partialLeave,
       });
     });
@@ -2087,7 +2093,11 @@ function templatePosts(day, aliases) {
 function templatePostNames(day, aliases) {
   const names = [];
   templatePosts(day, aliases).forEach((b) => {
-    b.assigned.forEach((x) => names.push(x.dep.name + (x.trainee ? ' (trainee)' : '')));
+    b.assigned.forEach((x) => {
+      const suffix = x.ot ? ' (OT)' + (x.otHours ? ' (' + x.otHours + ')' : '')
+        : (x.trainee ? ' (trainee)' : '');
+      names.push(x.dep.name + suffix);
+    });
   });
   return names;
 }
@@ -2232,11 +2242,16 @@ async function buildAdminTemplateBytes() {
   const marked = day.markedOff.map((x) => ({
     name: x.dep.name, code: x.leave ? x.leave.type : 'OFF'
   }));
+  const overtime = day.working.filter((x) => x.ot).map((x) => ({
+    name: x.dep.name + ' (OT)', hours: x.otHours || ''
+  }));
   for (let i = 0; i < 5; i++) {
     setWordCell(doc, rows, 56 + i, 0, approved[i] ? approved[i].name : '');
     setWordCell(doc, rows, 56 + i, 1, approved[i] ? approved[i].code : '');
     setWordCell(doc, rows, 56 + i, 3, marked[i] ? marked[i].name : '');
     setWordCell(doc, rows, 56 + i, 4, marked[i] ? marked[i].code : '');
+    setWordCell(doc, rows, 56 + i, 5, overtime[i]
+      ? overtime[i].name + (overtime[i].hours ? ' (' + overtime[i].hours + ')' : '') : '');
   }
 
   const record = state.days[current.date] || {};
@@ -2247,6 +2262,9 @@ async function buildAdminTemplateBytes() {
   setWordCell(doc, rows, 62, 0, 'DEPUTIES (' + deputiesOnDuty + ') ON DUTY / ('
     + hospital.length + ') HOSPITAL WATCH / (' + outside.length + ') OUTSIDE RUNS');
   setWordCell(doc, rows, 63, 0, 'DEPUTIES (' + marked.length + ') ON MARK OFF');
+  const ot711 = overtime.filter((x) => x.hours === '7-11').length;
+  const ot113 = overtime.filter((x) => x.hours === '11-3').length;
+  setWordCell(doc, rows, 64, 0, 'OT (' + ot711 + ') 7-11 - (' + ot113 + ') 11-3');
   setWordCell(doc, rows, 65, 0, '(' + inBuilding + ') DEPUTIES IN THE BUILDING ');
 
   entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
@@ -3461,7 +3479,7 @@ async function addOvertimeDeputy() {
   renderAll();
 }
 
-function logOT(depId, postId, result) {
+async function logOT(depId, postId, result) {
   const d = deputy(depId);
   const p = post(postId);
 
@@ -3487,9 +3505,20 @@ function logOT(depId, postId, result) {
     }
   }
 
+  let hours = '';
+  if (result === 'accepted') {
+    hours = await showModal('Overtime hours for ' + d.name,
+      '<p class="hint">Choose the hours that will appear beside the name on the schedule.</p>', [
+        { label: 'Cancel', value: null },
+        { label: '7-11', value: '7-11', primary: true },
+        { label: '11-3', value: '11-3' },
+      ]);
+    if (!hours) return;
+  }
+
   state.otLog.push({
     id: uid('ot'), date: current.date, shiftId: current.shiftId,
-    deputyId: depId, postId, result, at: new Date().toISOString(),
+    deputyId: depId, postId, result, hours, at: new Date().toISOString(),
   });
   saveState();
   renderAll();
