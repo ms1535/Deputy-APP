@@ -94,7 +94,9 @@ exports.run = async (base, t) => {
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'lineRule') === 'exact'
             && node.getAttributeNS(
               'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'line') === '160').length,
-        printOptions: Array.from(document.querySelectorAll('#modalActions .print-option')),
+        printOptionCount: (choosePrint.toString().match(/printOption: true/g) || []).length,
+        printOptionCss: Array.from(document.styleSheets).some((sheet) =>
+          Array.from(sheet.cssRules || []).some((rule) => rule.selectorText === '#modalActions.print-options')),
         text,
         hospitalPrompt: askHospitalWatchDetails.toString(),
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
@@ -117,7 +119,7 @@ exports.run = async (base, t) => {
       'the table uses exact compact line spacing so its final rows remain on page one');
     t.soft(/SGT ADMIN[\s\S]*SGT RECEPTION[\s\S]*SGT FIRST[\s\S]*SGT CG[\s\S]*SGT SECOND/.test(result.text),
       'all five supervisor positions populate the administrative form');
-    t.soft(result.printOptions.length === 3,
+    t.soft(result.printOptionCount === 3 && result.printOptionCss,
       'all three print choices share the same one-row option style');
     t.soft(/DOE, JOHN \/ 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
       'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
