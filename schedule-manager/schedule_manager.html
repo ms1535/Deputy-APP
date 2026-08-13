@@ -309,7 +309,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.47';
+const BUILD = 'Build 2026-08-11.09.48';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -2050,6 +2050,20 @@ async function buildAdminTemplateBytes() {
       spacing.setAttributeNS(W, 'w:after', '0');
       spacing.setAttributeNS(W, 'w:line', '160');
       spacing.setAttributeNS(W, 'w:lineRule', 'exact');
+    });
+    // An eight-point font inside an exact eight-point line clips capitals and descenders in Word.
+    // Keep the one-page line grid, but cap detail text at seven points so every glyph fits fully.
+    rows.slice(3).forEach((row) => {
+      Array.from(row.getElementsByTagNameNS(W, 'r')).forEach((run) => {
+        let rPr = Array.from(run.children).find((node) => node.localName === 'rPr');
+        if (!rPr) rPr = run.insertBefore(doc.createElementNS(W, 'w:rPr'), run.firstChild);
+        ['sz', 'szCs'].forEach((name) => {
+          let size = Array.from(rPr.children).find((node) => node.localName === name);
+          if (!size) size = rPr.appendChild(doc.createElementNS(W, 'w:' + name));
+          const currentSize = Number(size.getAttributeNS(W, 'val') || 14);
+          if (!Number.isFinite(currentSize) || currentSize > 14) size.setAttributeNS(W, 'w:val', '14');
+        });
+      });
     });
   }
   const day = buildDay(current.date, current.shiftId);
