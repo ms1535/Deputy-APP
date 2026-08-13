@@ -70,6 +70,7 @@ exports.run = async (base, t) => {
           .filter((node) => node.getAttributeNS(
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
         text,
+        hospitalPrompt: askHospitalWatchDetails.toString(),
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
         printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
         printInTodayPane: !!document.querySelector('#pane-today button[onclick="choosePrint()"]'),
@@ -88,6 +89,9 @@ exports.run = async (base, t) => {
       'the issued table keeps its fixed column widths so populated rows remain on one page');
     t.soft(/DOE, JOHN \/ 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
       'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
+    t.soft(result.hospitalPrompt.includes('watchHospital')
+      && result.hospitalPrompt.includes('watchInmate') && result.hospitalPrompt.includes('watchSo'),
+      'assigning a hospital watch asks for hospital, inmate name, and SO number');
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
     t.soft(result.printInNav && !result.printInTodayPane,
       'the print schedule action is in the main navigation instead of the bottom of Today');
