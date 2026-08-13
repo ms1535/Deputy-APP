@@ -263,6 +263,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <nav class="tabs" id="tabs" role="tablist">
   <button role="tab" id="tab-today"     aria-selected="true"  type="button">Today</button>
   <button role="tab" id="tab-ot"        aria-selected="false" type="button">Overtime</button>
+  <button type="button" id="btnPrintSchedule" class="noprint" onclick="choosePrint()">Print schedule</button>
   <span class="tab-spacer" aria-hidden="true"></span>
   <button type="button" id="btnSetupToggle" class="btn-setup-toggle noprint" aria-pressed="false">Setup</button>
   <button role="tab" id="tab-alignment" class="tab-setup" aria-selected="false" type="button">Realignment</button>
@@ -1958,15 +1959,12 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value) {
   const cell = cells[cellIndex];
   if (!cell) throw new Error('The embedded template no longer matches its field map.');
 
-  // The issued form is one page. Long names and crossed-out staffing boxes must compress inside
-  // their existing cells instead of wrapping and making Word grow the table onto page two.
+  // The issued form is one page. Keep populated values on one line so Word cannot grow rows.
+  // Do not use tcFitText: Word renders it by spreading short names across the entire cell.
   let properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
   if (!properties) properties = cell.insertBefore(doc.createElementNS(W, 'w:tcPr'), cell.firstChild);
   if (!Array.from(properties.children).some((node) => node.localName === 'noWrap')) {
     properties.appendChild(doc.createElementNS(W, 'w:noWrap'));
-  }
-  if (!Array.from(properties.children).some((node) => node.localName === 'tcFitText')) {
-    properties.appendChild(doc.createElementNS(W, 'w:tcFitText'));
   }
 
   const texts = Array.from(cell.getElementsByTagNameNS(W, 't'));
@@ -2493,9 +2491,7 @@ function renderToday() {
        + (day.offDuty.length ? esc(day.offDuty.map((x) => x.dep.name).sort().join(', ')) : 'nobody')
        + '</div>';
   }
-  h += '<div class="row end noprint" style="margin-top:10px">'
-     + '<button class="btn small primary" type="button" onclick="choosePrint()">Choose what to print</button>'
-     + '</div></div>';
+  h += '</div>';
   h += '</div>';
 
   if (inactivePosts.length) {
