@@ -1807,15 +1807,13 @@ async function choosePrint() {
 }
 
 function adminPostNames(day, aliases) {
-  const wanted = aliases.map((x) => String(x).toUpperCase());
+  const key = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const wanted = aliases.map(key);
   const names = [];
   day.byPost.forEach((b) => {
-    const postNameUpper = String(b.post.name || '').toUpperCase();
-    const simple = postNameUpper.replace(/^JK[- ]?/, '');
-    const hit = wanted.some((alias) => {
-      const a = alias.toUpperCase();
-      return postNameUpper === a || simple === a || postNameUpper.includes(a);
-    });
+    const postKey = key(b.post.name);
+    const simple = postKey.replace(/^JK/, '');
+    const hit = wanted.some((alias) => postKey === alias || simple === alias);
     if (hit) b.assigned.forEach((x) => names.push(x.dep.name + (x.trainee ? ' (trainee)' : '')));
   });
   return names;
