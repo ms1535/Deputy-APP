@@ -9,8 +9,21 @@
 // And no line carried the count. The count is the reason the entry exists: the book gets a
 // name and a new number, and the number is what the next shift and the sergeant read.
 //
-// What counts is bodies on the floor, not names on the roster. A man at rec is on the unit.
-// A man at court is not.
+// What the count IS took two goes to get right, and the second answer came from the desk:
+//
+//   "I checked the inmate movement form and it was lowering the count for people going to
+//    court, when they still count on the floor."
+//
+// So it is not bodies physically present. A man at court is still this unit's -- still on the
+// roster, still coming back, still theirs to account for -- and the number in the book does not
+// move for him. What moves it is somebody leaving the roster: released, or gone to another unit.
+// Being admitted to hospital moves it the same way, by coming off the roster rather than by
+// being an escort.
+//
+// The first reading here was mine, from "someone leaves, N/C is 29 now" -- which meant leaving
+// for good, not leaving the building for the afternoon. Getting it wrong put a wrong number in a
+// legal record every time somebody went to court, so this spec now says which is which in as
+// many words.
 
 const { withApp } = require('../lib');
 
@@ -50,21 +63,23 @@ exports.run = async (base, t) => {
       await handleEscortClick();
     });
     await page.waitForTimeout(200);
-    t.eq(await page.evaluate(() => floorCount()), 2, 'a man at court is off the floor');
-    t.soft(/ESCORT OUT: ALPHA, ANDREW \(1A\) to Court at \d{2}:\d{2} -- N\/C 2/.test(await last(page)),
-      'and the log line carries the new count', await last(page));
-    t.eq(await countShown(page), '2 ON FLOOR / 3',
-      'the header separates who is on the floor from who is on the unit');
+    t.eq(await page.evaluate(() => floorCount()), 3,
+      'a man at court still counts -- he is out of the building, not off this unit');
+    t.eq(await page.evaluate(() => awayCount()), 1, 'but the app knows he is out');
+    t.soft(/ESCORT OUT: ALPHA, ANDREW \(1A\) to Court at \d{2}:\d{2} -- N\/C 3/.test(await last(page)),
+      'and the log line carries the count unchanged, because it did not change', await last(page));
+    t.eq(await countShown(page), '3 ON COUNT / 1 OUT',
+      'the header says both numbers rather than making one of them the count');
 
-    // The movement sheet's count column is the same number, for the same reason.
-    t.eq(await page.evaluate(() => movementLog[movementLog.length - 1].remarks), '2',
-      'the movement sheet gets the floor count, not the roster size');
+    // The movement sheet's count column is the count, and this is the one that was wrong.
+    t.eq(await page.evaluate(() => movementLog[movementLog.length - 1].remarks), '3',
+      'the movement sheet does not drop the count for a court run');
 
     // ---- Back again ---------------------------------------------------------------------------
     await page.evaluate(() => returnEscort(activeEscorts[0].id));
     await page.waitForTimeout(200);
     t.soft(/ESCORT RETURNED: ALPHA, ANDREW \(1A\) from Court -- N\/C 3/.test(await last(page)),
-      'coming back puts the count back, on the line', await last(page));
+      'coming back leaves the count where it was, because it never moved', await last(page));
     t.eq(await countShown(page), '3', 'and the header goes back to one number');
 
     // ---- Somebody new on the unit -------------------------------------------------------------
@@ -102,12 +117,73 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
 
+  // ---- A cell somebody was released from ------------------------------------------------------
+  // "I cleared an inmate for release and it didn't ask to set the cell to be cleaned."
+  //
+  // A move asked. A release did not, and put the cell straight to EMPTY -- so the one cell most
+  // likely to need turning round was the only one nobody was asked about.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` },
+    async (page, pageErrors) => {
+      await page.evaluate(ROSTER);
+      const out = await page.evaluate(async () => {
+        window.__asked = [];
+        appPrompt = async () => 'Released';
+        appConfirm = async (m) => { window.__asked.push(m); return /need cleaning/.test(m); };
+        appAlert = async () => {};
+        await deleteInmate(currentRoster.findIndex((r) => r.cell === '1B'));
+        return { asked: window.__asked.join(' | '),
+                 cell: offlineCells.find((c) => c.cell === '1B'),
+                 events: log.filter((e) => e.type === 'event').map((e) => e.text) };
+      });
+      t.soft(/Does cell 1B need cleaning before it's used again\?/.test(out.asked),
+        'a release asks the same question a move does', out.asked);
+      t.soft(out.cell && out.cell.status === 'CLEANING',
+        'and saying yes puts the cell down as needing cleaning', JSON.stringify(out.cell));
+      t.soft(/CELL NEEDS CLEANING: 1B after BRAVO, BRENDAN came off the count/
+        .test(out.events.join('|')),
+        'with a line saying why, so the next shift knows what the cell is waiting on',
+        out.events.slice(-1)[0]);
+
+      t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+    });
+
+  // Saying no leaves it ready, which is the other real answer.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const cell = await page.evaluate(async () => {
+      appPrompt = async () => 'Released';
+      appConfirm = async (m) => !/need cleaning/.test(m);
+      appAlert = async () => {};
+      await deleteInmate(currentRoster.findIndex((r) => r.cell === '1C'));
+      return offlineCells.find((c) => c.cell === '1C');
+    });
+    t.soft(cell && cell.status === 'EMPTY', 'answering no leaves the cell open and ready',
+      JSON.stringify(cell));
+  });
+
+  // A cell already down for maintenance is a bigger fact than needing a mop.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const cell = await page.evaluate(async () => {
+      offlineCells = [{ cell: '1A', status: 'MAINTENANCE', archibus: 'WO-9', since: Date.now() }];
+      saveOfflineCells();
+      appPrompt = async () => 'Released';
+      appConfirm = async () => true;
+      appAlert = async () => {};
+      await deleteInmate(currentRoster.findIndex((r) => r.cell === '1A'));
+      return offlineCells.find((c) => c.cell === '1A');
+    });
+    t.soft(cell && cell.status === 'MAINTENANCE',
+      'a cell already out of service stays out of service', JSON.stringify(cell));
+    t.eq(cell.archibus, 'WO-9', 'with its work order intact');
+  });
+
   // ---- What does and does not come off the count ---------------------------------------------
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     await page.evaluate(ROSTER);
     await page.evaluate(() => { sendToRec('1A', 'ALPHA, ANDREW'); });
     await page.waitForTimeout(150);
-    t.eq(await page.evaluate(() => floorCount()), 3, 'a man out at rec is still on the floor');
+    t.eq(await page.evaluate(() => floorCount()), 3, 'a man out at rec still counts');
 
     await page.evaluate(() => {
       lockdowns['1B'] = { name: 'BRAVO, BRENDAN', reason: 'Fighting', sinceMs: Date.now() };

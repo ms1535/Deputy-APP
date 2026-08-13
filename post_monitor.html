@@ -1160,7 +1160,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.183 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.184 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1448,7 +1448,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.183</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.184</div>
 
 </div>
 
@@ -8287,21 +8287,32 @@
   // on the roster: a man at rec is still on the unit, a man at court is not. So the roster
   // minus whoever is signed out of the unit -- and stale escorts for men no longer on the
   // roster are ignored rather than counted twice.
-  function floorCount() {
-    const away = activeEscorts.filter(e =>
+  // How many are out of the unit right now -- at court, at the hospital for the day. Useful to
+  // know, and shown as such, but it is not the count.
+  function awayCount() {
+    return activeEscorts.filter(e =>
       currentRoster.some(r => r.cell === e.cell && r.name === e.name)).length;
-    return Math.max(0, currentRoster.length - away);
   }
+
+  // The count is who this unit has, not who is standing on the floor this minute.
+  //
+  // It used to subtract anybody out on an escort, which dropped the number every time somebody
+  // went to court -- and they still count. A man at court is still this unit's, still on the
+  // roster, still coming back, and the count in the book does not move for him. What moves it is
+  // somebody leaving the roster: released, or transferred to another unit. Being admitted to
+  // hospital works the same way, by being taken off the roster rather than by being an escort.
+  function floorCount() { return currentRoster.length; }
   // Written on the end of any line where the number changed, the way it goes in the book.
   function ncTag() { return ' -- N/C ' + floorCount(); }
 
   function renderRoster(filterText = "") {
     const list = document.getElementById('rosterList');
     const countDisplay = document.getElementById('inmateCountDisplay');
-    const away = currentRoster.length - floorCount();
+    const away = awayCount();
     // The number to read straight into the book, and the roster total behind it when they
     // differ -- 41 on the floor out of 43 on the unit is two different facts.
-    countDisplay.textContent = away ? `${floorCount()} ON FLOOR / ${currentRoster.length}` : currentRoster.length;
+    countDisplay.textContent = away
+      ? `${currentRoster.length} ON COUNT / ${away} OUT` : currentRoster.length;
 
     const q = filterText.toLowerCase();
     const cycleFilter = document.getElementById('recCycleFilter').value;
@@ -8624,11 +8635,29 @@
     renderActiveEscorts();
     populateVisitDropdown();
 
-    if(!offlineCells.find(c => c.cell === removedCell)) {
-        offlineCells.push({ cell: removedCell, status: "EMPTY" });
+    // A move asks whether the cell somebody left needs cleaning; a release did not, and set it
+    // straight to EMPTY -- so the one cell most likely to need turning round was the one nobody
+    // was asked about. Same question, same place in the flow.
+    let vacatedStatus = 'EMPTY';
+    if (!boardFixMode && await appConfirm(
+        `Does cell ${removedCell} need cleaning before it's used again?`, 'Vacated Cell', false,
+        'Yes, needs cleaning', 'No, it is ready')) {
+      vacatedStatus = 'CLEANING';
+    }
+    const existingCell = offlineCells.find(c => c.cell === removedCell);
+    if (!existingCell) {
+        offlineCells.push({ cell: removedCell, status: vacatedStatus });
         offlineCells.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
-        saveOfflineCells();
-        renderOfflineCells();
+    } else if (vacatedStatus === 'CLEANING' && !isClosedStatus(existingCell.status)) {
+        // Already listed as open or dirty: dirty wins. A cell already down for maintenance is
+        // left where it is -- that is a bigger fact than needing a mop.
+        existingCell.status = 'CLEANING';
+    }
+    saveOfflineCells();
+    renderOfflineCells();
+    if (vacatedStatus === 'CLEANING') {
+      log.push({ type: 'event', time: new Date(atMs),
+        text: `CELL NEEDS CLEANING: ${removedCell} after ${removedName} came off the count` });
     }
 
     if (shiftIsUnderway() && !boardFixMode) {
@@ -9773,7 +9802,7 @@
     else if (left !== null) add(`${left} round${left === 1 ? '' : 's'} left`);
 
     // Who is not on the floor. Two different things, and a deputy counting heads needs both.
-    const away = Math.max(0, currentRoster.length - floorCount());
+    const away = awayCount();
     if (away) add(`${away} off unit`, 'warn');
     if (activeRec.length) add(`${activeRec.length} at rec`);
 
