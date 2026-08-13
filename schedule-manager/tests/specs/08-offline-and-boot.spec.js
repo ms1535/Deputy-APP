@@ -78,7 +78,11 @@ exports.run = async (base, t) => {
         settings: (document.getElementById('buildSettings') || {}).textContent || '',
       };
     });
-    const dated = /^Build \d{4}-\d{2}-\d{2}\.\d+$/;
+    // Dated, then one or more numbers. The point of the marker is that somebody ringing up
+    // can read which copy is on their desktop, so the date has to be in it and later has to
+    // sort after earlier. How many numbers follow the date is nobody's business but the
+    // person doing the numbering -- 2026-08-11.09.37 says as much as 2026-08-08.27.
+    const dated = /^Build \d{4}-\d{2}-\d{2}(\.\d+)+$/;
     t.soft(dated.test(marks.footer.trim()), 'the footer carries a dated build marker', marks.footer);
     t.soft(dated.test(marks.header.trim()),
       'the header carries it too, without scrolling anywhere', marks.header);
