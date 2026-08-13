@@ -11,7 +11,7 @@ const DAY = '2026-08-12';
 exports.run = async (base, t) => {
   await withApp(base, {
     init: seed({
-      shifts: ['A Company'],
+      shifts: ['A-Co', 'B-Co', 'C-Co'],
       posts: [
         { name: 'JK-B1', min: 1 },
         { name: 'JK-B2', min: 1 },
@@ -35,6 +35,8 @@ exports.run = async (base, t) => {
     await page.evaluate((d) => {
       current.date = d;
       current.shiftId = state.shifts[0].id;
+      const closed = state.posts.find((p) => p.name === 'JK-B1');
+      closed.closed = true;
       showTab('today');
     }, DAY);
     await page.waitForTimeout(150);
@@ -58,6 +60,7 @@ exports.run = async (base, t) => {
         rowCount: rows.length,
         text,
         chooser: choosePrint.toString().includes('Exact admin template (Word)'),
+        shiftNames: state.shifts.map((item) => item.name),
       };
     });
 
@@ -66,8 +69,11 @@ exports.run = async (base, t) => {
       'every template package part except the filled document text is byte-for-byte unchanged');
     t.soft(result.rowCount === 67, 'the original 67-row form is still the form', String(result.rowCount));
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
-    t.soft(/Female Orientation \(B1\)[\s\S]*1 ALPHA/.test(result.text),
-      'B1 is filled in its existing template cell');
+    t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
+      'the three standard shifts use the Company names from the template',
+      result.shiftNames.join(' | '));
+    t.soft(/Female Orientation \(B1\)[\s\S]*1 XXXXXXXX[\s\S]*2 XXXXXXXX/.test(result.text),
+      'every staffing box for a closed housing unit is crossed out');
     t.soft(/Male Inmate Workers \(B2\)[\s\S]*1 BRAVO/.test(result.text),
       'B2 is filled in its existing template cell');
     t.soft(/Control Center[\s\S]*1 CONTROL/.test(result.text),
