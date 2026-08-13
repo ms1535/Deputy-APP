@@ -29,12 +29,15 @@ const raise = (page, { wo, cell = '', what, place = '', confirm = false }) =>
     if (!a.cell) answers.push(a.place);
     let p = 0;
     window.__said = [];
+    window.__opened = '';
+    window.open = (url) => { window.__opened = url; return null; };
     appPrompt = async () => (p < answers.length ? answers[p++] : null);
     appConfirm = async () => a.confirm;
     appAlert = async (m) => { window.__said.push(m); };
     await handleArchibusClick();
     return {
       said: window.__said,
+      opened: window.__opened,
       jobs: archibusJobs.map((j) => ({ wo: j.wo, what: j.what, cell: j.cell, place: j.place })),
       events: log.filter((e) => e.type === 'event').map((e) => e.text),
     };
@@ -57,6 +60,8 @@ exports.run = async (base, t) => {
   await withApp(base, { init: seeded() }, async (page, pageErrors) => {
     const out = await raise(page, { wo: 'wo-40912', what: 'dryer not heating', place: 'laundry' });
 
+    t.soft(/archibus\.co\.franklin\.oh\.us/.test(out.opened),
+      'the county Archibus site opens before the work order is recorded', out.opened);
     t.eq(out.jobs.length, 1, 'a work order with no cell still goes on a list');
     t.eq(out.jobs[0].wo, 'WO-40912', 'with the number, as typed but tidied');
     t.eq(out.jobs[0].what, 'dryer not heating', 'and what it is actually for');
