@@ -71,6 +71,21 @@ Put new logic there rather than working it out again in a renderer.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
+### Somewhere to be
+
+A deputy can be due at a place by a time — court, a transport, a training class. It hangs off the
+day beside the move, and it follows the same two rules as everything else here:
+
+- **It does not empty the post.** They still hold it, the way part-day leave leaves them on it. A
+  body out for an hour has not vacated a post, and a board that starts reporting a gap for it
+  sends somebody chasing overtime that is not needed.
+- **It is for one day.** A standing weekly commitment is a cover day on the roster, not something
+  retyped every morning.
+
+Roll call gathers them ahead of the names, in the order they happen. That is the point of the
+feature: read down a roster sorted by surname and a 9am court run is buried under whichever
+letter the name starts with.
+
 ## Branches
 
 | Branch | Whose |

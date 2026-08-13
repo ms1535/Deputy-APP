@@ -227,6 +227,9 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 }
 
 .printline{display:none}
+/* Somewhere to be reads as its own thing -- not a gap, not leave, not a move. */
+.tag.due{color:var(--move); background:var(--move-soft); border-color:#d9c2ee}
+.rc-due{margin:0 0 10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px}
 .rollcall{display:none}
 .rc-list{margin:0; padding:0 0 0 2.2em; columns:2; column-gap:22pt}
 .rc-list li{break-inside:avoid; page-break-inside:avoid; padding:1pt 0; font-size:9pt}
@@ -306,7 +309,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.46';
+const BUILD = 'Build 2026-08-11.09.47';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -1032,6 +1035,20 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       const soNumber = String(detail.soNumber || '').trim().slice(0, 40);
       if (hospital && inmateName && soNumber) hospitalWatches[depId] = { hospital, inmateName, soNumber };
     });
+    /* Somewhere a deputy has to be, at a time, today. Court, a transport, a training class, a
+       meeting. It rides alongside the post rather than replacing it -- the same way part-day
+       leave does -- because the supervisor still needs to see whose post it is, and a body that
+       is out for an hour has not vacated it. A time with no place, or a place with no time, is
+       not something anybody can be told at roll call, so both are required. */
+    const dueAt = {};
+    Object.keys(d.dueAt || {}).forEach((depId) => {
+      const item = d.dueAt[depId] || {};
+      if (!depIds.has(depId)) return;
+      const time = String(item.time || '').trim();
+      const place = String(item.place || '').trim().slice(0, 60);
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !place) return;
+      dueAt[depId] = { time, place, note: String(item.note || '').trim().slice(0, 120) };
+    });
     const supervisorAssignments = {};
     const validSupervisorSpotIds = new Set(s.supervisorSpots.map((sp) => sp.id));
     Object.keys(d.supervisorAssignments || {}).forEach((spotId) => {
@@ -1042,9 +1059,10 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       }
     });
     if (Object.keys(moves).length || Object.keys(mo).length || Object.keys(trainerOverrides).length
-        || Object.keys(hospitalWatches).length || Object.keys(supervisorAssignments).length || d.note) {
+        || Object.keys(hospitalWatches).length || Object.keys(supervisorAssignments).length
+        || Object.keys(dueAt).length || d.note) {
       days[k] = { moves, minOverrides: mo, trainerOverrides, hospitalWatches, supervisorAssignments,
-        note: d.note || '' };
+        dueAt, note: d.note || '' };
     }
   });
   s.days = days;
@@ -1143,8 +1161,8 @@ const groupName = (id) => (group(id) ? group(id).name : '—');
 
 function dayRecord(dateStr, create) {
   if (!state.days[dateStr]) {
-    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, note: '' };
-    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, note: '' };
+    if (!create) return { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, dueAt: {}, note: '' };
+    state.days[dateStr] = { moves: {}, minOverrides: {}, trainerOverrides: {}, hospitalWatches: {}, supervisorAssignments: {}, dueAt: {}, note: '' };
   }
   return state.days[dateStr];
 }
@@ -1155,7 +1173,8 @@ function pruneDay(dateStr) {
   if (!Object.keys(rec.moves).length && !Object.keys(rec.minOverrides).length
       && !Object.keys(rec.trainerOverrides || {}).length
       && !Object.keys(rec.hospitalWatches || {}).length
-      && !Object.keys(rec.supervisorAssignments || {}).length && !rec.note) {
+      && !Object.keys(rec.supervisorAssignments || {}).length
+      && !Object.keys(rec.dueAt || {}).length && !rec.note) {
     delete state.days[dateStr];
   }
 }
@@ -1383,6 +1402,13 @@ function buildDay(dateStr, shiftId) {
         partLeave: partialLeave,
       });
     });
+
+  // Everything reads the day from here, so this is where somewhere-to-be gets attached rather
+  // than being looked up again in each renderer.
+  const dueToday = rec.dueAt || {};
+  people.forEach((x) => {
+    if (x.status === 'working' && dueToday[x.dep.id]) x.dueAt = dueToday[x.dep.id];
+  });
 
   const trainerOverrides = rec.trainerOverrides || {};
   people.forEach((x) => {
@@ -2365,6 +2391,7 @@ function renderToday() {
       else if (x.moved) h += '<span class="tag moved">moved here</span>';
       else h += '<span class="tag standing">standing</span>';
       // A part day is not an absence, but the post is only covered for part of the shift.
+      if (x.dueAt) h += '<span class="tag due">' + esc(dueAtLabel(x)) + '</span>';
       (x.partLeave || []).forEach((l) => {
         h += '<span class="tag leave">' + esc(l.type) + ' &mdash; ' + leaveHours(l) + 'h</span>';
       });
@@ -2437,12 +2464,15 @@ function renderToday() {
                 : x.calledIn ? '<span class="tag ot">called in</span>'
                 : x.moved ? '<span class="tag moved">moved</span>'
                 : x.dep.supervisor ? '<span class="tag ot">supervisor</span>'
-                : '<span class="tag standing">standing</span>') + '</td>';
+                : '<span class="tag standing">standing</span>')
+       + (x.dueAt ? ' <span class="tag due">' + esc(dueAtLabel(x)) + '</span>' : '') + '</td>';
     h += '<td class="noprint"><div class="row">'
        + '<button class="btn small danger" type="button" onclick="askMarkOff(\'' + x.dep.id + '\')">Mark Off</button>'
        + '<button class="btn small" type="button" onclick="'
        + (x.trainee ? 'askAttachTrainee' : 'askMove') + '(\'' + x.dep.id + '\')">'
        + (x.trainee ? 'Change trainer' : 'Move') + '</button>'
+       + '<button class="btn small" type="button" onclick="askDueAt(\'' + x.dep.id + '\')">'
+       + (x.dueAt ? 'Change where' : 'Somewhere to be') + '</button>'
        + (dayRecord(current.date, false).moves[x.dep.id]
           ? '<button class="btn small" type="button" onclick="clearMove(\'' + x.dep.id + '\')">Undo</button>' : '')
        + '</div></td></tr>';
@@ -2492,6 +2522,7 @@ function renderToday() {
       if (x.ot) bits.push('OT');
       else if (x.calledIn) bits.push('called in');
       else if (x.moved) bits.push('moved');
+      if (x.dueAt) bits.push(dueAtLabel(x));
       (x.partLeave || []).forEach((l) => bits.push(l.type + ' ' + leaveHours(l) + 'h'));
       return '<li><span class="rc-name">' + esc(x.dep.name) + '</span>'
         + '<span class="rc-post">' + esc(x.postId ? postName(x.postId) : '— no post —') + '</span>'
@@ -2502,7 +2533,24 @@ function renderToday() {
     h += '<div class="rollcall">';
     h += '<h2 class="rc-head">Roll call &mdash; ' + esc(shift(current.shiftId).name) + ', '
        + esc(prettyDate(current.date)) + '</h2>';
+    /* Ahead of the names, in time order. Read down the roster and a 9am court run is buried
+       under whichever letter the name starts with; the supervisor wants the morning's fixtures
+       in the order they happen, and wants them read out first while everybody is still
+       stood there rather than at the end when half of them have gone. */
+    const due = day.working.filter((x) => x.dueAt)
+      .sort((a, b) => (a.dueAt.time.localeCompare(b.dueAt.time)
+        || a.dep.name.localeCompare(b.dep.name)));
+    if (due.length) {
+      h += '<div class="rc-due"><strong>Somewhere to be today (' + due.length + '):</strong>'
+        + '<ol class="rc-list">'
+        + due.map((x) => '<li><span class="rc-name">' + esc(prettyTime(x.dueAt.time)) + '</span>'
+          + '<span class="rc-post">' + esc(x.dep.name) + ' &mdash; ' + esc(x.dueAt.place) + '</span>'
+          + (x.dueAt.note ? '<span class="rc-note">' + esc(x.dueAt.note) + '</span>' : '')
+          + '</li>').join('')
+        + '</ol></div>';
+    }
     h += '<ol class="rc-list">' + working.map(line).join('') + '</ol>';
+
     const notIn = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')').sort();
     h += '<div class="rc-foot"><strong>Not in today (' + notIn.length + '):</strong> '
        + (notIn.length ? esc(notIn.join(', ')) : 'nobody') + '</div>';
@@ -2716,6 +2764,68 @@ async function askAssignPost(postId) {
   }
   await setTodayPost(match.dep.id, postId);
 }
+
+/* Somewhere a deputy has to be today, at a time. This is the thing that gets forgotten between
+   the supervisor being told at 5am and roll call at 6, and forgetting it means somebody misses a
+   court run. It is for one day, like a move -- a standing weekly commitment belongs on the
+   roster as a cover day, not written out again every morning. */
+async function askDueAt(depId) {
+  const d = deputy(depId);
+  if (!d) return;
+  const here = (dayRecord(current.date, false).dueAt || {})[depId] || {};
+
+  const body = '<p class="hint">Somewhere ' + esc(d.name) + ' has to be on '
+      + esc(prettyDate(current.date)) + '. They keep their post &mdash; this is read out at roll '
+      + 'call so they know where to go and when.</p>'
+    + '<label for="dueTime">Time</label>'
+    + '<input type="time" id="dueTime" value="' + esc(here.time || '') + '">'
+    + '<label for="duePlace">Where</label>'
+    + '<input id="duePlace" list="duePlaces" maxlength="60" placeholder="Court, transport, training"'
+    + ' value="' + esc(here.place || '') + '">'
+    + '<datalist id="duePlaces">'
+    + ['Court', 'Transport', 'Hospital', 'Training', 'Medical', 'Meeting', 'Range']
+        .map((p) => '<option value="' + p + '">').join('')
+    + '</datalist>'
+    + '<label for="dueNote">Anything else (optional)</label>'
+    + '<input id="dueNote" maxlength="120" placeholder="who with, what for" value="'
+    + esc(here.note || '') + '">';
+
+  const buttons = [{ label: 'Cancel', value: null }];
+  // Only offer to take it off when there is one to take off.
+  if (here.time) buttons.push({ label: 'Clear it', value: 'clear' });
+  buttons.push({ label: 'Save', primary: true, collect: () => ({
+    time: $('dueTime').value, place: $('duePlace').value.trim(), note: $('dueNote').value.trim() }) });
+
+  const v = await showModal('Where does ' + d.name + ' have to be?', body, buttons);
+  if (v === null) return;
+
+  const rec = dayRecord(current.date, true);
+  if (!rec.dueAt) rec.dueAt = {};
+  if (v === 'clear') {
+    delete rec.dueAt[depId];
+  } else {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v.time) || !v.place) {
+      notice('A time and a place are both needed, or there is nothing to tell them.');
+      return;
+    }
+    rec.dueAt[depId] = { time: v.time, place: v.place.slice(0, 60), note: v.note.slice(0, 120) };
+  }
+  pruneDay(current.date);
+  saveState();
+  renderAll();
+}
+
+// 14:30 reads as 2:30pm to everybody who has to hear it read out.
+function prettyTime(t) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(t || ''));
+  if (!m) return String(t || '');
+  const h = Number(m[1]);
+  const suffix = h < 12 ? 'am' : 'pm';
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return hour + ':' + m[2] + suffix;
+}
+
+const dueAtLabel = (x) => prettyTime(x.dueAt.time) + ' ' + x.dueAt.place;
 
 async function askMove(depId) {
   const d = deputy(depId);
