@@ -69,6 +69,10 @@ th{font-size:.78rem; text-transform:uppercase; letter-spacing:.5px; color:var(--
 tbody tr:hover{background:#fafbfc}
 td input,td select{width:100%; padding:6px 7px; border:1px solid var(--line); border-radius:6px; min-height:36px; background:var(--paper)}
 .tablewrap{overflow-x:auto}
+#pane-roster .tablewrap thead th,#pane-posts .tablewrap thead th{
+  position:sticky;top:var(--table-sticky-top,0);z-index:12;
+  box-shadow:0 1px 0 var(--line),0 2px 4px rgba(15,18,22,.12)
+}
 .num{width:72px; text-align:center}
 
 .tag{display:inline-block; padding:2px 8px; border-radius:999px; font-size:.76rem; font-weight:700; white-space:nowrap}
@@ -298,7 +302,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.42';
+const BUILD = 'Build 2026-08-11.09.43';
 const SCHEMA_VERSION = 2;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -398,32 +402,34 @@ function createNetworkPayload(nextRevision) {
 }
 
 async function readMasterPayload(handle) {
-  const hasPermission = await verifyPermission(handle, 'read');
-  if (!hasPermission) throw new Error('Read permission for the master schedule was denied.');
-  
-  const file = await handle.getFile();
-  const text = await file.text();
-  
-  if (!text.trim()) throw new Error('The master schedule file is empty.');
-  
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error('The master schedule contains invalid JSON.');
-  }
+  return (async () => {
+    const hasPermission = await verifyPermission(handle, 'read');
+    if (!hasPermission) throw new Error('Read permission for the master schedule was denied.');
 
-  if (
-    !payload ||
-    typeof payload !== 'object' ||
-    !Number.isInteger(payload.revision) ||
-    payload.revision < 0 ||
-    !payload.state
-  ) {
+    const file = await handle.getFile();
+    const text = await file.text();
+    if (!text.trim()) throw new Error('The master schedule file is empty.');
+
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error('The master schedule contains invalid JSON.');
+    }
+
+    if (raw && typeof raw === 'object' && Number.isInteger(raw.revision)
+        && raw.revision >= 0 && raw.state) {
+      return raw;
+    }
+
+    // A normal backup contains the state directly. Supervisors reasonably choose that file
+    // when establishing a master, so accept it and let reloadFromMaster wrap it in the revision
+    // envelope used for conflict detection.
+    const backupState = validate(raw);
+    if (backupState) return { revision: 0, state: backupState, backupNeedsMasterWrapper: true };
+
     throw new Error('The master schedule has an invalid format.');
-  }
-
-  return payload;
+  })();
 }
 
 async function reloadFromMaster() {
@@ -440,17 +446,30 @@ async function reloadFromMaster() {
     const validated = validate(payload.state);
     if (!validated) throw new Error('Data validation failed.');
 
+    let revision = payload.revision;
+    if (payload.backupNeedsMasterWrapper) {
+      const hasWritePermission = await verifyPermission(handle, 'readwrite');
+      if (!hasWritePermission) {
+        throw new Error('Write permission is needed to turn this backup into the master schedule.');
+      }
+      revision = 1;
+      const writable = await handle.createWritable();
+      await writable.write(JSON.stringify({
+        revision,
+        lastModified: new Date().toISOString(),
+        state: validated,
+      }, null, 2));
+      await writable.close();
+    }
+
     state = validated;
-    currentRevision = payload.revision;
+    currentRevision = revision;
     sharedMasterConfigured = true;
-
     draftReviewMode = false;
-
     syncStatus = `Connected — Rev ${currentRevision}`;
     saveFailed = false;
-
+    saveFailAnnounced = false;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-
     renderAll();
     return true;
   } catch (error) {
@@ -598,7 +617,16 @@ async function connectMasterSchedule() {
     });
 
     await saveFileHandle('masterSchedule', fileHandle);
-    await reloadFromMaster();
+    const connected = await reloadFromMaster();
+    if (!connected) {
+      const db = await getDB();
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete('masterSchedule');
+      sharedMasterConfigured = false;
+      syncStatus = 'Local';
+      renderAll();
+      throw new Error('The selected file could not be used as a master schedule.');
+    }
   } catch (error) {
     if (error.name !== 'AbortError') {
       console.error(error);
@@ -1910,6 +1938,18 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value) {
   const cells = Array.from(rows[rowIndex].children).filter((node) => node.localName === 'tc');
   const cell = cells[cellIndex];
   if (!cell) throw new Error('The embedded template no longer matches its field map.');
+
+  // The issued form is one page. Long names and crossed-out staffing boxes must compress inside
+  // their existing cells instead of wrapping and making Word grow the table onto page two.
+  let properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
+  if (!properties) properties = cell.insertBefore(doc.createElementNS(W, 'w:tcPr'), cell.firstChild);
+  if (!Array.from(properties.children).some((node) => node.localName === 'noWrap')) {
+    properties.appendChild(doc.createElementNS(W, 'w:noWrap'));
+  }
+  if (!Array.from(properties.children).some((node) => node.localName === 'tcFitText')) {
+    properties.appendChild(doc.createElementNS(W, 'w:tcFitText'));
+  }
+
   const texts = Array.from(cell.getElementsByTagNameNS(W, 't'));
   let first = texts[0];
   if (!first) {
@@ -2128,6 +2168,10 @@ function renderAll() {
   }[current.tab] || renderToday;
 
   renderer();
+
+  const sticky = document.querySelector('.sticky-wrapper');
+  document.documentElement.style.setProperty('--table-sticky-top',
+    Math.max(0, sticky ? sticky.getBoundingClientRect().height : 0) + 'px');
 
   const main = document.querySelector('main');
 
