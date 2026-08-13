@@ -312,7 +312,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.50';
+const BUILD = 'Build 2026-08-11.09.51';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -5406,9 +5406,13 @@ function nameKey(s) {
   return { last: tail, first: head };
 }
 
+function surnameParts(s) {
+  return nameKey(s).last.split('-').map((part) => part.trim()).filter(Boolean);
+}
+
 function nameTokens(s) {
-  return normalizeName(s).replace(/,/g, ' ').split(/\s+/)
-    .filter((x) => /^[a-z-]{2,}$/.test(x));
+  return normalizeName(s).replace(/,/g, ' ').split(/[-\s]+/)
+    .filter((x) => /^[a-z]{2,}$/.test(x));
 }
 
 function editDistance(a, b) {
@@ -5433,10 +5437,10 @@ function resolveName(raw) {
   if (d) return { deputy: d };
   const want = nameKey(raw);
   if (!want.last) return { unknown: true, near: null };
-  const sharing = state.deputies.filter((x) => {
-    const l = nameKey(x.name).last;
-    return l === want.last || l.startsWith(want.last) || want.last.startsWith(l);
-  });
+  const wantedSurnames = surnameParts(raw);
+  const sharing = state.deputies.filter((x) => surnameParts(x.name).some((part) =>
+    wantedSurnames.some((wanted) => part === wanted
+      || part.startsWith(wanted) || wanted.startsWith(part))));
   if (sharing.length > 1) return { ambiguous: sharing.map((x) => x.name) };
   const close = state.deputies.filter((x) => editDistance(want.last, nameKey(x.name).last) === 1);
   return { unknown: true, near: close.length === 1 ? close[0].name : null };
@@ -5445,8 +5449,25 @@ function resolveName(raw) {
 function matchDeputy(raw) {
   const want = nameKey(raw);
   if (!want.last) return null;
-  const cands = state.deputies.filter((d) => nameKey(d.name).last === want.last);
+  let cands = state.deputies.filter((d) => nameKey(d.name).last === want.last);
+
+  // The Leave Book may keep the pre-marriage/base surname (PERNIA, H) while the roster uses a
+  // hyphenated surname (H PERNIA-SMITH). Treat each hyphen component as a surname, but only accept
+  // a unique result. An initial narrows multiple people before the ambiguity check.
+  if (!cands.length) {
+    const wantedParts = surnameParts(raw);
+    cands = state.deputies.filter((d) =>
+      surnameParts(d.name).some((part) => wantedParts.includes(part)));
+  }
+  if (cands.length > 1 && want.first) {
+    const initialHits = cands.filter((d) => {
+      const first = nameKey(d.name).first;
+      return first && (first === want.first || first[0] === want.first[0]);
+    });
+    if (initialHits.length) cands = initialHits;
+  }
   if (cands.length === 1) return cands[0];
+
   if (!cands.length) {
     const wantedTokens = new Set(nameTokens(raw));
     if (!wantedTokens.size) return null;
@@ -5454,12 +5475,7 @@ function matchDeputy(raw) {
       nameTokens(d.name).some((token) => wantedTokens.has(token)));
     return tokenHits.length === 1 ? tokenHits[0] : null;
   }
-  const hit = cands.filter((d) => {
-    const k = nameKey(d.name);
-    if (!k.first || !want.first) return false;
-    return k.first === want.first || k.first[0] === want.first[0];
-  });
-  return hit.length === 1 ? hit[0] : null;
+  return null;
 }
 
 function parseAnyDate(v) {
