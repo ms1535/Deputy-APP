@@ -88,6 +88,14 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
           .filter((node) => node.getAttributeNS(
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
+        oversizedDetailRuns: rows.slice(3).flatMap((row) => Array.from(row.getElementsByTagNameNS(
+          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'r')))
+          .filter((run) => {
+            const size = run.getElementsByTagNameNS(
+              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'sz')[0];
+            return !size || Number(size.getAttributeNS(
+              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'val')) > 14;
+          }).length,
         compactParagraphs: Array.from(doc.getElementsByTagNameNS(
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'spacing'))
           .filter((node) => node.getAttributeNS(
@@ -117,6 +125,8 @@ exports.run = async (base, t) => {
       'the issued table keeps its fixed column widths so populated rows remain on one page');
     t.soft(result.compactParagraphs > 100,
       'the table uses exact compact line spacing so its final rows remain on page one');
+    t.soft(result.oversizedDetailRuns === 0,
+      'detail text is sized below the exact line height so capitals and descenders are not clipped');
     t.soft(/SGT ADMIN[\s\S]*SGT RECEPTION[\s\S]*SGT FIRST[\s\S]*SGT CG[\s\S]*SGT SECOND/.test(result.text),
       'all five supervisor positions populate the administrative form');
     t.soft(result.printOptionCount === 3 && result.printOptionCss,
