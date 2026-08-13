@@ -305,7 +305,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.44';
+const BUILD = 'Build 2026-08-11.09.45';
 const SCHEMA_VERSION = 2;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -649,7 +649,7 @@ async function reconnectMaster() {
 
 async function disconnectMaster(skipConfirmation) {
   if (!skipConfirmation) {
-    const ok = await confirmBox('Disconnect?', 'This will unlink the shared master schedule and switch to local mode only. Your current roster will stay in local memory.', 'Disconnect');
+    const ok = await confirmBox('Disconnect?', 'This will unlink the shared master schedule and switch to local mode only. Your current roster will stay in local memory.', 'Disconnect', true);
     if (!ok) return;
   }
   
@@ -1508,8 +1508,20 @@ function focusModalStart() {
   const items = modalFocusableElements();
   const box = document.getElementById('modalBox');
 
+  // A dialog that asks for something puts the cursor in its field. One that only asks a
+  // question focuses the button it has highlighted, because that is what the highlight means
+  // and Enter has to agree with it -- it used to focus whatever came first, which is Cancel, so
+  // the blue button said "this is what Enter does" and Enter did the opposite.
+  //
+  // Except when the answer destroys something. Removing a deputy is not what a reflexive Enter
+  // should do, so those dialogs mark their button and keep focus on Cancel.
+  const field = document.querySelector('#modalBody button, #modalBody [href], #modalBody input,'
+    + ' #modalBody select, #modalBody textarea, #modalBody [tabindex]:not([tabindex="-1"])');
+  const primary = document.querySelector('#modalActions [data-modal-primary]:not(.danger)');
+  const start = field || primary || items[0];
+
   if (items.length) {
-    items[0].focus();
+    (items.indexOf(start) >= 0 ? start : items[0]).focus();
     // Select what is already there, so typing replaces it. Without this the cursor lands at the
     // start and a supervisor retyping a note ends up with the new text glued onto the old.
     if (items[0].tagName === 'INPUT' && typeof items[0].select === 'function') {
@@ -1639,10 +1651,14 @@ function notice(msg) {
 const alertBox = (title, msg) =>
   showModal(title, '<p>' + esc(msg) + '</p>', [{ label: 'OK', primary: true, value: true }]);
 
-const confirmBox = (title, msg, okLabel) =>
+/* `destructive` marks the answers that cannot be taken back -- removing somebody, replacing the
+   whole schedule, discarding a draft. Those get the red button and keep focus on Cancel, so a
+   reflexive Enter backs out rather than deletes. Everything else focuses its own button, which
+   is what the highlight has been promising all along. */
+const confirmBox = (title, msg, okLabel, destructive) =>
   showModal(title, '<p>' + esc(msg) + '</p>', [
     { label: 'Cancel', value: false },
-    { label: okLabel || 'Yes', primary: true, value: true },
+    { label: okLabel || 'Yes', primary: true, danger: !!destructive, value: true },
   ]);
 
 // ===== 6. TABS =======================================================================
@@ -2854,7 +2870,7 @@ async function syncLiveLeaveBook(userInitiated) {
 }
 
 async function unlinkLiveLeaveBook() {
-  const ok = await confirmBox('Unlink the live Leave Book?', 'Imported leave stays in the schedule, but automatic reading will stop.', 'Unlink');
+  const ok = await confirmBox('Unlink the live Leave Book?', 'Imported leave stays in the schedule, but automatic reading will stop.', 'Unlink', true);
   if (!ok) return;
   const db = await getDB();
   const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -3289,7 +3305,7 @@ async function chooseRealignmentGroup(depId, groupId) {
 
 async function cancelDaysOffRealignment() {
   if (!state.realignmentDraft) return;
-  const ok = await confirmBox('Discard this draft?', 'The current days-off assignments will not change.', 'Discard draft');
+  const ok = await confirmBox('Discard this draft?', 'The current days-off assignments will not change.', 'Discard draft', true);
   if (!ok) return;
   state.realignmentDraft = null; saveState(); renderAll();
 }
@@ -4240,7 +4256,7 @@ async function removeDeputy(id) {
   const ok = await confirmBox('Remove ' + d.name + '?',
     'This also removes their ' + lv + ' leave book ' + (lv === 1 ? 'entry' : 'entries')
     + ' and any day they were moved. If they have left, untick "on the books" instead &mdash; '
-    + 'that keeps the record and takes them off the daily screen.', 'Remove them');
+    + 'that keeps the record and takes them off the daily screen.', 'Remove them', true);
   if (!ok) return;
   state.deputies = state.deputies.filter((x) => x.id !== id);
   state.leave = state.leave.filter((l) => l.deputyId !== id);
@@ -4381,7 +4397,7 @@ async function removeSupervisorSpot(id) {
   if (!sp) return;
   const ok = await confirmBox('Remove ' + sp.name + '?',
     'This removes the coverage area and clears its supervisor assignment from every saved day.',
-    'Remove it');
+    'Remove it', true);
   if (!ok) return;
   state.supervisorSpots = state.supervisorSpots.filter((x) => x.id !== id);
   Object.keys(state.days).forEach((date) => {
@@ -4476,7 +4492,7 @@ async function removePost(id) {
   const ok = await confirmBox('Remove ' + p.name + '?',
     standing.length ? standing.length + ' ' + (standing.length === 1 ? 'person has' : 'people have')
       + ' this as their standing post and will be left without one.'
-      : 'Nothing is standing-assigned to it.', 'Remove it');
+      : 'Nothing is standing-assigned to it.', 'Remove it', true);
   if (!ok) return;
   state.posts = state.posts.filter((x) => x.id !== id);
   state.deputies.forEach((d) => { if (d.standingPostId === id) d.standingPostId = ''; });
@@ -5292,13 +5308,13 @@ async function removeMarkOffReason(index) {
   if (!reason) return;
   if (reasons.length <= 1) { await alertBox('Keep one reason', 'Log Call-In needs at least one choice.'); return; }
   const ok = await confirmBox('Remove ' + reason.label + '?',
-    'It will disappear from future call-ins. Existing leave records using ' + reason.letters + ' will stay unchanged.', 'Remove reason');
+    'It will disappear from future call-ins. Existing leave records using ' + reason.letters + ' will stay unchanged.', 'Remove reason', true);
   if (!ok) return;
   state.markOffReasons.splice(index, 1); saveState(); renderAll();
 }
 
 async function restoreDefaultMarkOffReasons() {
-  const ok = await confirmBox('Restore the standard reasons?', 'Custom reasons will be replaced. Existing leave records stay unchanged.', 'Restore defaults');
+  const ok = await confirmBox('Restore the standard reasons?', 'Custom reasons will be replaced. Existing leave records stay unchanged.', 'Restore defaults', true);
   if (!ok) return;
   state.markOffReasons = defaultMarkOffReasons(); saveState(); renderAll();
 }
@@ -5323,7 +5339,7 @@ async function removeShift(id) {
   const n = state.deputies.filter((d) => d.shiftId === id).length;
   const ok = await confirmBox('Remove this shift?',
     n ? n + ' people are on it and will move to ' + state.shifts.find((s) => s.id !== id).name + '.'
-      : 'Nobody is on it.', 'Remove it');
+      : 'Nobody is on it.', 'Remove it', true);
   if (!ok) return;
   const fallback = state.shifts.find((s) => s.id !== id).id;
   state.deputies.forEach((d) => { if (d.shiftId === id) d.shiftId = fallback; });
@@ -5369,7 +5385,7 @@ async function onRestoreFile(ev) {
   const ok = await confirmBox('Restore from ' + file.name + '?',
     'This replaces everything on this computer: ' + state.deputies.length + ' on the roster becomes '
     + incoming.deputies.length + ', ' + state.leave.length + ' leave entries become '
-    + incoming.leave.length + '.', 'Replace it all');
+    + incoming.leave.length + '.', 'Replace it all', true);
   if (!ok) return;
 
   const previous = state;
