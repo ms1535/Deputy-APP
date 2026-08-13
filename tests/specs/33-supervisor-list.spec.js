@@ -59,7 +59,7 @@ exports.run = async (base, t) => {
         const v = getComputedStyle(el).zIndex;
         return { open: el.classList.contains('open'), z: v === 'auto' ? 0 : Number(v) };
       };
-      openShiftStart();
+      openShiftStart({ skipFolderGate: true });
       openSupEditor();
       const i = SUPERVISORS.findIndex((s) => s.n === 'Sgt. Jonathan Moore');
       moveSupervisor(i);                                  // not awaited: leave the prompt up

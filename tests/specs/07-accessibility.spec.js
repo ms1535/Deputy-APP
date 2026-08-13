@@ -49,9 +49,9 @@ exports.run = async (base, t) => {
                remembered: localStorage.getItem('jail_drawer_open') === '1',
                arrow: document.getElementById('drawerArrow').textContent };
     });
-    t.soft(drawer.n === 3, 'three sections are behind the toggle', `found ${drawer.n}`);
+    t.soft(drawer.n === 5, 'five less-used sections are behind the toggle', `found ${drawer.n}`);
     t.soft(drawer.shut, 'they are out of the way until asked for');
-    t.soft(drawer.open, 'pressing the toggle brings all three back');
+    t.soft(drawer.open, 'pressing the toggle brings all five back');
     t.soft(drawer.remembered, 'the choice is remembered');
     t.soft(drawer.arrow === '\u25bc', 'the arrow turns to match');
 

@@ -33,6 +33,9 @@ const SET = (o) => {
   postRole = o.role || 'holder';
   if (o.endsInMins != null) {
     const end = new Date(Date.now() + o.endsInMins * 60000);
+    const start = new Date(end.getTime() - 8 * 3600000);
+    document.getElementById('shiftStartInput').value =
+      String(start.getHours()).padStart(2, '0') + ':' + String(start.getMinutes()).padStart(2, '0');
     document.getElementById('shiftEndInput').value =
       String(end.getHours()).padStart(2, '0') + ':' + String(end.getMinutes()).padStart(2, '0');
     intervalMinutes = 52;

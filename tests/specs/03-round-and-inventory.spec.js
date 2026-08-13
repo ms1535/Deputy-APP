@@ -1,11 +1,11 @@
 'use strict';
 // Two things that have to hold together:
 //
-// 1. The post inventory is done at the desk. The offer has to be answered BEFORE the round is
-//    stamped, or the shift log says a round started at a minute the deputy spent standing at
-//    the desk filling in a form. Saying yes opens the form and does not start the round.
+// 1. A new shift follows the actual handoff: shift/last round, opening count/supervisors,
+//    inventory, then the first round as the beginning physical headcount. Closing an unfinished
+//    inventory must not skip it, and no round may be stamped while the deputy is still at the desk.
 //
-// 2. The trays/meds/count buttons open a round by calling toggleRound directly, not by
+// 2. The trays/meds buttons open a round by calling toggleRound directly, not by
 //    clicking the master button. Going through the button re-raises the inventory offer mid
 //    tray pass, and -- because the listener is async -- opens the round after handleToggle has
 //    already set the TRAYS flag, so the round start wipes it and the tray pass vanishes from
@@ -13,70 +13,97 @@
 //
 // Both have been reverted once by an outside edit.
 
-const { withApp } = require('../lib');
+const { withApp, FAKE_SHARE, linkFakeShare } = require('../lib');
 
-exports.name = 'the inventory offer, the round, and the tray pass';
+exports.name = 'the shift-start flow, first headcount, and tray pass';
 
 exports.run = async (base, t) => {
-  const clearInv = () => localStorage.removeItem('jail_inventory_done');
-  const modalOpen = (page) => page.evaluate(() => document.getElementById('modalOverlay').classList.contains('open'));
-  const answer = (page, which) => page.evaluate((w) => {
-    const bs = document.getElementById('modalActions').querySelectorAll('button');
-    (w === 'ok' ? bs[bs.length - 1] : bs[0]).click();
-  }, which);
   const state = (page) => page.evaluate(() => ({
     onRound: isOnRound,
     starts: log.filter((e) => e.type === 'start').length,
     inv: document.getElementById('invOverlay').classList.contains('open'),
+    shift: document.getElementById('shiftOpenOverlay').classList.contains('open'),
+    stage: shiftStartupStage(),
+    button: document.getElementById('masterBtn').textContent.trim(),
+    hadCount: roundHasCount,
+    imacs: document.getElementById('imacsCountOverlay').classList.contains('open'),
   }));
 
-  // ---- offer is answered before the round is stamped ----------------------------------
-  await withApp(base, {}, async (page) => {
-    await page.evaluate(clearInv);
+  // ---- the opening handoff leads to inventory before any round is stamped ---------------
+  await withApp(base, { init: `(${FAKE_SHARE.toString()})();` }, async (page) => {
+    await linkFakeShare(page);
     await page.click('#masterBtn');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(200);
 
-    t.soft(await modalOpen(page), 'the inventory offer appears on the first press');
     let v = await state(page);
-    t.soft(v.onRound === false, 'round has NOT started while the offer is unanswered');
-    t.soft(v.starts === 0, 'no "start" line written while the offer is unanswered');
+    t.soft(v.shift === true, 'the first press opens Start Your Shift');
+    t.soft(v.onRound === false && v.starts === 0, 'opening setup does not stamp a round');
 
-    await answer(page, 'ok');
-    await page.waitForTimeout(600);
+    await page.evaluate(async () => {
+      document.getElementById('soShift').value = 'B';
+      document.getElementById('soLastRound').value = '14:30';
+      document.getElementById('soDeputy').value = 'Dep. Smith #402';
+      document.getElementById('soCount').value = '42';
+      await submitShiftStart();
+    });
+    await page.waitForTimeout(300);
     v = await state(page);
-    t.soft(v.inv === true, 'saying yes opens the inventory');
-    t.soft(v.onRound === false, 'saying yes does NOT start the round -- they are still at the desk');
-    t.soft(v.starts === 0, 'saying yes writes no "start" line');
+    t.soft(v.inv === true && v.stage === 'inventory', 'saving the opening moves directly to post inventory');
+    t.soft(v.onRound === false && v.starts === 0, 'inventory work is still at the desk, with no round stamped');
+    t.soft(await page.evaluate(() => document.getElementById('shiftStartInput').value === '15:00'),
+      'the selected BCO shift sets the shift times');
+    t.soft(await page.evaluate(() => log.some(e => e.type === 'handoff') &&
+      log.some(e => e.type === 'event' && /^BCO ON SHIFT /.test(e.text))),
+      'the previous round and opening line are both logged');
 
-    await page.evaluate(() => document.getElementById('invOverlay').classList.remove('open'));
-    await page.click('#masterBtn');
-    await page.waitForTimeout(500);
-    t.soft((await modalOpen(page)) === false, 'the offer is once a shift, not once a press');
+    await page.evaluate(() => closePostInventory());
+    await page.waitForTimeout(100);
     v = await state(page);
-    t.soft(v.onRound === true, 'pressing again on the way out starts the round');
-    t.soft(v.starts === 1, 'exactly one "start" line');
-  });
-
-  // ---- declining starts the round there and then ---------------------------------------
-  await withApp(base, {}, async (page) => {
-    await page.evaluate(clearInv);
+    t.soft(v.stage === 'inventory' && /Complete Post Inventory/.test(v.button),
+      'closing an unfinished inventory leaves that step waiting');
     await page.click('#masterBtn');
-    await page.waitForTimeout(400);
-    await answer(page, 'cancel');
-    await page.waitForTimeout(500);
-    const v = await state(page);
-    t.soft(v.inv === false, 'declining does not open the inventory');
-    t.soft(v.onRound === true, 'declining starts the round immediately');
-    t.soft(v.starts === 1, 'declining writes exactly one "start" line');
+    await page.waitForTimeout(150);
+    v = await state(page);
+    t.soft(v.inv === true, 'the large button brings the unfinished inventory back');
+
+    // The PDF save path is covered by the form specs; advance as a successful save would.
+    await page.evaluate(() => { closePostInventory(); setShiftStartupStage('headcount'); });
+    v = await state(page);
+    t.soft(/Beginning Physical Headcount/.test(v.button), 'inventory completion reveals the correct first-round action');
+    await page.click('#masterBtn');
+    await page.waitForTimeout(200);
+    v = await state(page);
+    t.soft(v.onRound === true && v.starts === 1, 'the beginning headcount button starts exactly one round');
+    t.soft(v.hadCount === true && v.stage === 'headcount-active',
+      'the first round carries COUNT and keeps startup attached to that round');
+
+    await page.click('#masterBtn');
+    await page.waitForTimeout(250);
+    v = await state(page);
+    t.soft(v.onRound === false && v.imacs === true && v.stage === 'imacs',
+      'sitting down from the beginning headcount opens the required IMACS clearance');
+    t.soft(/Clear Beginning Count in IMACS/.test(v.button),
+      'the main button cannot advance to another round while IMACS is waiting');
+
+    await page.reload();
+    await page.waitForTimeout(800);
+    v = await state(page);
+    t.soft(v.imacs === true && v.stage === 'imacs', 'a reload cannot bypass the IMACS clearance');
+    await page.click('#imacsCountOverlay button');
+    await page.waitForTimeout(150);
+    v = await state(page);
+    t.soft(v.imacs === false && v.stage === '', 'only the confirmation releases the shift');
+    t.soft(await page.evaluate(() => log.some(e => e.type === 'event' && /CLEARED WITH SLATING IN IMACS/.test(e.text))),
+      'the clearance is written to the shift log');
   });
 
   // ---- a shift that opens with a tray pass ---------------------------------------------
   await withApp(base, {}, async (page) => {
-    await page.evaluate(clearInv);
+    await page.evaluate(() => localStorage.setItem('jail_inventory_done', 'skip'));
     await page.click('#btnTrays');
     await page.waitForTimeout(600);
 
-    t.soft((await modalOpen(page)) === false,
+    t.soft((await page.evaluate(() => document.getElementById('modalOverlay').classList.contains('open'))) === false,
       'no inventory offer in the middle of a tray pass');
     const mid = await page.evaluate(() => ({ onRound: isOnRound, hadTrays: roundHasTrays }));
     t.soft(mid.onRound === true, 'the tray button opens the round synchronously');

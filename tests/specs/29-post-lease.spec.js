@@ -315,7 +315,7 @@ exports.run = async (base, t) => {
     // The ordinary case: their shift finished, ours is starting.
     const routine = await page.evaluate(async (mk) => {
       const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-      eval('(' + mk + ')')({ shiftEnd: hhmm(new Date(Date.now() - 30 * 60000)), onRound: false });
+      eval('(' + mk + ')')({ shiftStart: hhmm(new Date(Date.now() - 8 * 3600000)), shiftEnd: hhmm(new Date(Date.now() - 30 * 60000)), onRound: false });
       await evaluatePost();
       window.__asked = '';
       appConfirm = async (m) => { window.__asked = m; return false; };
@@ -331,7 +331,7 @@ exports.run = async (base, t) => {
     // Their shift is not over. Same button, and it should not read the same.
     const early = await page.evaluate(async (mk) => {
       const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-      eval('(' + mk + ')')({ shiftEnd: hhmm(new Date(Date.now() + 3 * 3600000)), onRound: false });
+      eval('(' + mk + ')')({ shiftStart: hhmm(new Date(Date.now() - 3 * 3600000)), shiftEnd: hhmm(new Date(Date.now() + 3 * 3600000)), onRound: false });
       await evaluatePost();
       window.__asked = '';
       appConfirm = async (m) => { window.__asked = m; return false; };
