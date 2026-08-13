@@ -119,6 +119,49 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- Enter presses the button the dialog has highlighted ---------------------------------
+  // Focus went to whatever came first in the box, which on a question is Cancel. So the blue
+  // button said "this is what Enter does" and Enter did the opposite -- every "yes" in the app
+  // had to be reached for with the mouse. Except where the answer cannot be taken back: those
+  // keep Cancel, so a reflexive Enter backs out instead of removing somebody.
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    await page.evaluate(() => {
+      window.__a = 'pending';
+      confirmBox('Print anyway?', 'It may run onto a second sheet.', 'Print anyway')
+        .then((v) => { window.__a = v; });
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('modalOverlay').contains(document.activeElement));
+    t.softEq(await page.evaluate(() => document.activeElement.textContent), 'Print anyway',
+      'an ordinary question focuses its own highlighted button');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(120);
+    t.softEq(await page.evaluate(() => window.__a), true,
+      'so Enter answers it, rather than quietly cancelling');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    // The real removal path, which is the one that matters.
+    await page.evaluate(() => { removeDeputy(state.deputies[0].id); });
+    await page.waitForFunction(() =>
+      document.getElementById('modalOverlay').contains(document.activeElement));
+
+    const dialog = await page.evaluate(() => ({
+      focused: document.activeElement.textContent,
+      red: !!document.querySelector('#modalActions .danger'),
+    }));
+    t.softEq(dialog.focused, 'Cancel',
+      'a dialog that removes somebody keeps focus on Cancel');
+    t.soft(dialog.red, 'and marks the button that does it');
+
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    t.softEq(await page.evaluate(() => state.deputies.length), 1,
+      'so Enter on it backs out -- nobody is removed by a keystroke meant for something else');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- Tab stays inside the dialog --------------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     await page.evaluate(() => {
