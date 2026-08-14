@@ -106,6 +106,68 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- the check runs on every render, so it may not do any real work -----------------------
+  // It used to count the unmatched names by walking every row of the leave book and resolving
+  // each one. On the real book that is 5,175 rows against 95 deputies: 330ms, on every click in
+  // the app, for a number that only changes when an import runs. The import already knows it.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ZALIPKSI', group: 'M/T', post: 'E5' }, { name: 'J HARGER', group: 'M/T' },
+                 { name: 'S HARGER', group: 'M/T' }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      // Enough rows that walking them would show up plainly against not walking them.
+      const rows = [];
+      for (let i = 0; i < 4000; i++) {
+        rows.push({ name: 'ZALIPSKI', type: 'VA8', hours: 8, date: '2026-08-12', section: 'leave' });
+        rows.push({ name: 'HARGER', type: 'VA8', hours: 8, date: '2026-08-12', section: 'leave' });
+      }
+      importJakLeaveRows(rows, 'big.xlsx');
+
+      setupChecks();
+      const t0 = performance.now();
+      for (let i = 0; i < 20; i++) setupChecks();
+      const per = (performance.now() - t0) / 20;
+
+      const title = (setupChecks().find((c) => /not matched/i.test(c.title)) || {}).title || '';
+      return { per, title, rows: rows.length, cached: lastLeaveImport.unmatchedNames };
+    });
+
+    t.soft(out.per < 25,
+      'the setup check does not walk the whole leave book every time it renders',
+      out.per.toFixed(1) + 'ms per call over ' + out.rows + ' rows');
+    t.soft(/2 leave book names/.test(out.title),
+      'and still reports the right number', out.title);
+    t.softEq(out.cached, 2, 'which is the one the import already counted');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- and the number follows what a person settles ------------------------------------------
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ZALIPKSI', group: 'M/T', post: 'E5' }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const rows = [
+        { name: 'ZALIPSKI', type: 'VA8', hours: 8, date: '2026-08-12', section: 'leave' },
+        { name: 'STRANGER', type: 'VA8', hours: 8, date: '2026-08-12', section: 'leave' },
+      ];
+      importJakLeaveRows(rows, 'book.xlsx');
+      const before = (setupChecks().find((c) => /not matched/i.test(c.title)) || {}).title;
+      state.nameAliases = { ZALIPSKI: state.deputies[0].id, STRANGER: 'none' };
+      importJakLeaveRows(rows, 'book.xlsx');
+      const after = setupChecks().find((c) => /not matched/i.test(c.title));
+      return { before, gone: !after };
+    });
+    t.soft(/2 leave book names/.test(out.before), 'two names to settle to begin with', out.before);
+    t.soft(out.gone, 'and once they are settled the row goes away rather than going stale');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- the safety net that fails the quietest -----------------------------------------------
   // The folder backup loses its permission on a browser restart exactly as the Leave Book does,
   // and the only sign used to be a line of status text on a tab nobody opens.
