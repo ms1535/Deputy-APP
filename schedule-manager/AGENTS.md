@@ -80,6 +80,22 @@ Put new logic there rather than working it out again in a renderer.
   Nothing in the matching dialog is preselected — the matcher's opinion is a hint on the label,
   and the choice stays a person's.
 
+### The shared master file
+
+Several supervisors, one file. Two rules, and spec `23` holds both:
+
+- **The master is never overwritten by a copy that did not start from it.** The revision is
+  checked before writing; if somebody else got there first the write is refused, their version
+  is reloaded, and our blocked changes are kept as a local draft to re-apply.
+- **Whatever happens to the share, the work stays on this computer.** Moved, renamed, read-only,
+  write failed — every one of those paths calls `saveLocal()` before it gives up. It did not
+  used to: three branches threw before writing anything, while the banner said "your recent
+  changes are saved locally as an unsynced draft". A supervisor who worked a shift with the
+  share offline and then closed the browser lost the lot.
+
+If you add another way out of `saveStateToMaster()`, it saves locally first. The banner is a
+promise the code has to keep.
+
 ### The Control Center
 
 The office calls it the **Control Center**; older paperwork says Master Control, and the admin
