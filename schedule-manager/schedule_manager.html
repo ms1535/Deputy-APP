@@ -312,7 +312,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.52';
+const BUILD = 'Build 2026-08-11.09.53';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -865,6 +865,10 @@ function blankState() {
     posts: [],
     deputies: [],
     leave: [],
+    // Leave-book spelling -> deputy id, or 'none' for a name that is not one of ours. Set by a
+    // person, once, and kept: the leave book is typed by hand at the other end of the building
+    // and the same misspellings come back every week.
+    nameAliases: {},
     days: {},
     otLog: [],
     supervisorSpots: defaultSupervisorSpots(),
@@ -1078,6 +1082,20 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
     hours: ['7-11', '11-3'].includes(o.hours) ? o.hours : '',
     at: String(o.at || new Date().toISOString()),
   }));
+  /* A name somebody has already matched by hand. It survives a re-import, which is the whole
+     point. An alias pointing at a deputy who has left is dropped; 'none' is kept, because "this
+     is not one of ours" stays true whoever leaves. */
+  const aliases = {};
+  const rawAliases = (s.nameAliases && typeof s.nameAliases === 'object') ? s.nameAliases : {};
+  Object.keys(rawAliases).forEach((k) => {
+    const key = String(k || '').trim().toUpperCase().slice(0, 80);
+    const v = rawAliases[k];
+    if (!key) return;
+    if (v === 'none') { aliases[key] = 'none'; return; }
+    if (isSafeId(v) && depIds.has(v)) aliases[key] = v;
+  });
+  s.nameAliases = aliases;
+
   const rd = raw.realignmentDraft;
   s.realignmentDraft = (rd && typeof rd === 'object' && shiftIds.has(rd.shiftId)) ? {
     id: isSafeId(rd.id) ? rd.id : uid('ra'),
@@ -5181,6 +5199,88 @@ async function onLeaveFile(ev) {
   await leaveImportReport(result, 'Leave book imported');
 }
 
+/* Every leave-book name the app could not place, with somewhere to say who it is.
+
+   Until now the import reported them and stopped there. On the real book that is 189 entries for
+   deputies who ARE on the roster: ZALIPSKI for ZALIPKSI thirty-six times, OSBURN for SGT. OSBORN
+   twenty-five, HARGER and THOMAS and the Henley-Holtmans where the book gives no initial. Every
+   one is somebody shown at work on a day they are off, and the report scrolled past once a week
+   and could not be acted on.
+
+   The rule does not change: a name is never guessed. This asks a person, keeps the answer, and
+   re-runs the import with it. */
+async function askMatchNames() {
+  if (!lastLeaveImport) {
+    notice('Import the leave book first, then the names it could not place can be matched here.');
+    return;
+  }
+
+  const pending = new Map();
+  lastLeaveImport.rows.forEach((r) => {
+    const res = resolveName(r.name);
+    if (res.deputy || res.notOurs) return;
+    const key = aliasKey(r.name);
+    const cur = pending.get(key) || { key, shown: r.name, count: 0, res };
+    cur.count++;
+    pending.set(key, cur);
+  });
+
+  if (!pending.size) {
+    notice('Every name in the leave book is matched to somebody.');
+    return;
+  }
+
+  // Worst first: the name costing the most missing days is the one worth settling.
+  const rows = Array.from(pending.values()).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  const people = state.deputies.slice().sort((a, b) => a.name.localeCompare(b.name));
+
+  let body = '<p class="hint">These names are in the leave book and could not be matched to '
+    + 'exactly one deputy, so their leave was left out and they are showing at work on days they '
+    + 'are off. Say who each one is and it stays said &mdash; the next import matches them on '
+    + 'its own.</p>';
+  rows.forEach((row, i) => {
+    const hint = row.res.ambiguous ? 'could be ' + row.res.ambiguous.join(' or ')
+      : (row.res.near ? 'looks like ' + row.res.near : 'not on this roster');
+    body += '<label for="al' + i + '">' + esc(row.shown) + ' <span class="certs">&mdash; '
+      + row.count + (row.count === 1 ? ' entry' : ' entries') + ', ' + esc(hint) + '</span></label>'
+      // Nothing is preselected. The matcher's opinion is in the label; the choice is the
+      // supervisor's, because putting the wrong person on leave is worse than leaving it unmatched.
+      + '<select id="al' + i + '" data-key="' + esc(row.key) + '">'
+      + '<option value="">leave it unmatched for now</option>'
+      + '<option value="none">not one of ours &mdash; stop asking</option>'
+      + people.map((d) => '<option value="' + esc(d.id) + '">' + esc(d.name) + '</option>').join('')
+      + '</select>';
+  });
+
+  const v = await showModal('Names the leave book uses', body, [
+    { label: 'Cancel', value: null },
+    { label: 'Save and re-read', primary: true, collect: () => {
+        const out = {};
+        rows.forEach((row, i) => {
+          const el = $('al' + i);
+          if (el && el.value) out[el.getAttribute('data-key')] = el.value;
+        });
+        return out;
+      } },
+  ]);
+  if (v === null) return;
+
+  const picked = Object.keys(v);
+  if (!picked.length) { notice('Nothing was matched, so nothing changed.'); return; }
+
+  if (!state.nameAliases) state.nameAliases = {};
+  picked.forEach((k) => { state.nameAliases[k] = v[k]; });
+
+  // Re-run the same rows. importJakLeaveRows clears its own source first, so this is not a
+  // double-up, and the supervisor does not have to go and find the file again.
+  const result = importJakLeaveRows(lastLeaveImport.rows, lastLeaveImport.sourceName);
+  saveState();
+  renderAll();
+  // The title is set as text, not HTML, so a real dash rather than an entity.
+  await leaveImportReport(result, picked.length + (picked.length === 1 ? ' name' : ' names')
+    + ' matched \u2014 leave book read again');
+}
+
 async function leaveImportReport(result, title) {
   let msg = '<p><strong>' + result.added + '</strong> ' + (result.added === 1 ? 'entry' : 'entries') + ' added.</p>';
   if (result.selectedDateMatches) {
@@ -5232,7 +5332,14 @@ async function leaveImportReport(result, title) {
     + 'another shift, since the leave book covers the whole facility:',
     (n, v) => esc(n) + ' <span class="certs">(' + v.count + ')</span>');
   if (result.badDates) msg += '<p>' + result.badDates + ' rows had a date that could not be read.</p>';
-  await showModal(title, msg, [{ label: 'OK', primary: true, value: true }]);
+  const stuck = (result.typos ? result.typos.size : 0)
+    + (result.ambiguous ? result.ambiguous.size : 0)
+    + (result.unknown ? result.unknown.size : 0);
+  const buttons = [{ label: 'OK', primary: true, value: true }];
+  // The report is where somebody is looking at the problem, so it is where the fix is offered.
+  if (stuck) buttons.unshift({ label: 'Match these names', value: 'match' });
+  const answer = await showModal(title, msg, buttons);
+  if (answer === 'match') await askMatchNames();
 }
 
 const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
@@ -5345,7 +5452,12 @@ function readJakLeaveBook(sheets) {
   return found;
 }
 
+// The rows of the last leave book read, kept so matching a name by hand can re-run the import
+// there and then. Re-running is safe: the rows for a source are cleared first.
+let lastLeaveImport = null;
+
 function importJakLeaveRows(rows, sourceName) {
+  lastLeaveImport = { rows, sourceName };
   let added = 0, duplicates = 0, partial = 0;
   const unmatched = [], unseen = new Set(), byPerson = new Map();
   const ambiguous = new Map(), typos = new Map(), unknown = new Map();
@@ -5359,6 +5471,8 @@ function importJakLeaveRows(rows, sourceName) {
     const res = resolveName(r.name);
     const d = res.deputy;
     if (!d) {
+      // Already settled as somebody else's. Not a problem, so not reported again every week.
+      if (res.notOurs) return;
       const k = normalizeName(r.name).toUpperCase();
       if (res.ambiguous) bump(ambiguous, k, res.ambiguous.join(' or '));
       else if (res.near) bump(typos, k, res.near);
@@ -5461,7 +5575,18 @@ function editDistance(a, b) {
   return d[a.length][b.length];
 }
 
+const aliasKey = (raw) => normalizeName(raw).toUpperCase();
+
 function resolveName(raw) {
+  /* What a person has already said wins over what the matcher can work out. This does not break
+     "a name is never guessed" -- nothing here is a guess. Somebody sat down in front of the
+     import report and said this spelling is this deputy. */
+  const alias = (state.nameAliases || {})[aliasKey(raw)];
+  if (alias === 'none') return { notOurs: true };
+  if (alias) {
+    const named = deputy(alias);
+    if (named) return { deputy: named };
+  }
   const d = matchDeputy(raw);
   if (d) return { deputy: d };
   const want = nameKey(raw);
@@ -5603,6 +5728,7 @@ function renderSettings() {
      + '<p class="hint">Links one official Excel workbook on this computer. The app requests read-only access and cannot modify the workbook. '
      + 'If browser permission expires, supervisors will see one Allow button.</p><div class="row">'
      + '<button class="btn primary" type="button" onclick="linkLiveLeaveBook()">Link Leave Book</button>'
+     + '<button class="btn" type="button" onclick="askMatchNames()">Match names</button>'
      + '<button class="btn" type="button" onclick="syncLiveLeaveBook(true)">Sync Now</button>'
      + (liveLeaveBookStatus !== 'Not linked' ? '<button class="btn danger" type="button" onclick="unlinkLiveLeaveBook()">Unlink</button>' : '')
      + '</div></div>';

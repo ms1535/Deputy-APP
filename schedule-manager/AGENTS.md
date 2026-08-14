@@ -71,6 +71,15 @@ Put new logic there rather than working it out again in a renderer.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
+  Reporting it is not enough on its own. On the real leave book that was **189 entries for
+  deputies who are on the roster** — `ZALIPSKI` for ZALIPKSI thirty-six times, `OSBURN` for SGT.
+  OSBORN twenty-five, `HARGER` and `THOMAS` where the book gives no initial — every one of them
+  somebody shown at work on a day they are off, in a report that scrolled past once a week with
+  nothing to press. `state.nameAliases` holds what a person has said: leave-book spelling to
+  deputy id, or `'none'` for a name that belongs to another shift. `resolveName` reads it first.
+  Nothing in the matching dialog is preselected — the matcher's opinion is a hint on the label,
+  and the choice stays a person's.
+
 ### The Control Center
 
 The office calls it the **Control Center**; older paperwork says Master Control, and the admin
