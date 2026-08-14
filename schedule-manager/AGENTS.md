@@ -100,6 +100,14 @@ Two of these cannot be removed, only made obvious, and it is worth knowing which
 there is something a supervisor will find out about by pressing a button and watching nothing
 happen.
 
+**`setupChecks()` runs on every render, so it must not do real work.** It reads flags and cached
+numbers only. The unmatched-name count is worked out once, inside `importJakLeaveRows`, from maps
+it has already built — the first version counted it here by walking every row of the leave book
+and resolving each name, which on the real book is 5,175 rows against 95 deputies: **330ms on
+every click in the app**, for a number that only changes when an import runs. If a row needs
+something expensive, count it where the data changes and cache it. Spec `24` fails if the check
+gets slow again.
+
 ### The shared master file
 
 Several supervisors, one file. Two rules, and spec `23` holds both:

@@ -325,7 +325,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-14.15.01';
+const BUILD = 'Build 2026-08-14.15.02';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -5903,6 +5903,15 @@ function importJakLeaveRows(rows, sourceName) {
     markOffAudit.push({ date, read: raw.length, matched: raw.length - unmatchedNames.length,
       unmatched: unmatchedNames });
   }
+  /* How many leave-book names are still not matched to anybody. Counted here, once, because the
+     three maps above already hold exactly that and the rows have just been walked anyway.
+
+     The setup check used to work this out for itself on every render, which meant walking all
+     5,175 rows of the real leave book and calling resolveName on each -- 330ms, on every click
+     in the app, for a number that only changes when an import runs or somebody matches a name.
+     Both of those come back through here, so the cached number is never stale. */
+  lastLeaveImport.unmatchedNames = ambiguous.size + typos.size + unknown.size;
+
   return { added, duplicates, partial, badDates: 0, unmatched, ambiguous, typos, unknown,
     selectedDateMatches, selectedDateUnmatched, markOffAudit };
 }
@@ -6116,14 +6125,8 @@ function setupChecks() {
 
   // The names nobody has settled yet, which is leave that is not reaching the lineup.
   if (lastLeaveImport) {
-    let stuck = 0;
-    const seen = {};
-    lastLeaveImport.rows.forEach((r) => {
-      const res = resolveName(r.name);
-      if (res.deputy || res.notOurs) return;
-      const k = aliasKey(r.name);
-      if (!seen[k]) { seen[k] = 1; stuck++; }
-    });
+    // Counted at import time rather than here: this runs on every render.
+    const stuck = lastLeaveImport.unmatchedNames || 0;
     if (stuck) {
       out.push({ ok: false, title: stuck + ' leave book ' + (stuck === 1 ? 'name is' : 'names are')
           + ' not matched to anybody',
