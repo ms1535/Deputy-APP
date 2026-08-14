@@ -106,6 +106,46 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- the safety net that fails the quietest -----------------------------------------------
+  // The folder backup loses its permission on a browser restart exactly as the Leave Book does,
+  // and the only sign used to be a line of status text on a tab nobody opens.
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    const rows = await page.evaluate(() => {
+      const pick = (status) => {
+        autoBackupStatus = status;
+        const c = setupChecks().find((x) => /backup/i.test(x.title));
+        return c ? { title: c.title, ok: c.ok, button: c.button, detail: c.detail } : null;
+      };
+      return {
+        needsPermission: pick('Permission needed'),
+        failed: pick('Backup failed'),
+        notSetUp: pick('Not set up'),
+        working: pick('Last backup: 14/08/2026 06:12'),
+      };
+    });
+
+    t.soft(rows.needsPermission && !rows.needsPermission.ok,
+      'a backup folder that lost its permission is something to do',
+      rows.needsPermission && rows.needsPermission.title);
+    t.soft(rows.needsPermission && /restarts/i.test(rows.needsPermission.detail),
+      'and says it is the browser forgetting, same as the Leave Book',
+      rows.needsPermission && rows.needsPermission.detail);
+    t.soft(rows.failed && !rows.failed.ok, 'a backup that failed is too',
+      rows.failed && rows.failed.title);
+    t.soft(rows.failed && /still being saved on this computer/i.test(rows.failed.detail),
+      'while making clear the schedule itself is not at risk',
+      rows.failed && rows.failed.detail);
+
+    t.soft(rows.notSetUp && rows.notSetUp.ok,
+      'never having set one up is not a fault, just an offer',
+      rows.notSetUp && rows.notSetUp.title);
+    t.softEq(rows.notSetUp && rows.notSetUp.button, 'Choose backup folder',
+      'with the way to turn it on');
+    t.soft(rows.working && rows.working.ok && /Last backup/.test(rows.working.detail),
+      'and a working one says when it last ran', rows.working && rows.working.detail);
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- a save that is not working outranks the setup nagging --------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const out = await page.evaluate(() => {

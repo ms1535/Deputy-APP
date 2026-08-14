@@ -248,6 +248,13 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
 .rc-head{font-size:12pt; margin:0 0 6pt}
 
+/* The four print choices need a wider dialog to remain on one row. */
+#modalBox:has(#modalActions.print-options){
+  max-width:760px;
+}
+#modalActions.print-options button{
+  flex-shrink:0;
+}
 
 </style>
 </head>
@@ -318,7 +325,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.55';
+const BUILD = 'Build 2026-08-14.15.01';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -386,6 +393,87 @@ let draftReviewMode = false;
 let liveLeaveBookStatus = 'Not linked';
 let leaveBookNeedsPermission = false;
 let lastLeaveBookUpdate = '';
+let autoBackupStatus = 'Not set up';
+let autoBackupTimer = null;
+
+const leaveBookHandleKey = (shiftId) => 'liveLeaveBook_' + (shiftId || current.shiftId || 'unknown');
+const leaveBookUpdateKey = (shiftId) => 'sm_live_leave_last_update_' + (shiftId || current.shiftId || 'unknown');
+const leaveBookStatusKey = (shiftId) => 'sm_live_leave_status_' + (shiftId || current.shiftId || 'unknown');
+
+function loadLeaveBookUiState(shiftId) {
+  const id = shiftId || current.shiftId;
+  leaveBookNeedsPermission = false;
+  try {
+    lastLeaveBookUpdate = localStorage.getItem(leaveBookUpdateKey(id)) || '';
+    liveLeaveBookStatus = localStorage.getItem(leaveBookStatusKey(id)) || 'Not linked';
+  } catch (error) {
+    lastLeaveBookUpdate = '';
+    liveLeaveBookStatus = 'Not linked';
+  }
+}
+
+function rememberLeaveBookUiState(shiftId) {
+  const id = shiftId || current.shiftId;
+  try {
+    localStorage.setItem(leaveBookUpdateKey(id), lastLeaveBookUpdate || '');
+    localStorage.setItem(leaveBookStatusKey(id), liveLeaveBookStatus || 'Not linked');
+  } catch (error) {}
+}
+
+async function writeAutoBackup(showResult) {
+  const folder = await getFileHandle('autoBackupFolder');
+  if (!folder) {
+    autoBackupStatus = 'Not set up';
+    if (showResult) await alertBox('Automatic backup is not set up', 'Choose a backup folder in Settings first.');
+    return false;
+  }
+  try {
+    const permission = await folder.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') {
+      autoBackupStatus = 'Permission needed';
+      if (showResult) await alertBox('Allow the backup folder again', 'Use Choose backup folder in Settings, then select the same folder.');
+      renderSettings();
+      return false;
+    }
+    const name = 'schedule-auto-backup-' + todayStr() + '.json';
+    const file = await folder.getFileHandle(name, { create: true });
+    const writable = await file.createWritable();
+    await writable.write(JSON.stringify(state, null, 2));
+    await writable.close();
+    const stamp = new Date();
+    autoBackupStatus = 'Last backup: ' + stamp.toLocaleDateString() + ' ' + stamp.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    localStorage.setItem(STORAGE_KEY + '_auto_backup_time', stamp.toISOString());
+    if (showResult) notice('Automatic backup saved.');
+    renderSettings();
+    return true;
+  } catch (error) {
+    autoBackupStatus = 'Backup failed';
+    console.error('Automatic backup failed:', error);
+    if (showResult) await alertBox('The automatic backup could not be saved', error.message || 'The folder may be unavailable.');
+    renderSettings();
+    return false;
+  }
+}
+
+function queueAutoBackup() {
+  clearTimeout(autoBackupTimer);
+  autoBackupTimer = setTimeout(() => { writeAutoBackup(false); }, 1200);
+}
+
+async function chooseAutoBackupFolder() {
+  if (!window.showDirectoryPicker) {
+    await alertBox('Folder backups are not supported', 'Open this app in the current version of Chrome or Edge.');
+    return;
+  }
+  try {
+    const folder = await window.showDirectoryPicker({ mode: 'readwrite' });
+    await saveFileHandle('autoBackupFolder', folder);
+    autoBackupStatus = 'Folder selected';
+    await writeAutoBackup(true);
+  } catch (error) {
+    if (error && error.name !== 'AbortError') await alertBox('The folder was not connected', error.message || 'Please try again.');
+  }
+}
 
 function saveState() {
   if (draftReviewMode) {
@@ -402,6 +490,7 @@ function saveState() {
 
   saveQueue = saveQueue
     .then(() => saveStateToMaster())
+    .then(() => queueAutoBackup())
     .catch((error) => {
       console.error('Queued save failed:', error);
     });
@@ -2425,6 +2514,7 @@ function renderShiftButtons() {
 function selectScheduleShift(shiftId) {
   if (!shift(shiftId)) return;
   current.shiftId = shiftId;
+  loadLeaveBookUiState(shiftId);
   renderAll();
 }
 
@@ -2553,7 +2643,10 @@ function renderToday() {
       });
       h += '<button class="btn small noprint" type="button" onclick="'
         + (x.trainee ? 'askAttachTrainee' : 'askMove') + '(\'' + x.dep.id + '\')">'
-        + (x.trainee ? 'Change trainer' : 'Move') + '</button></li>';
+        + (x.trainee ? 'Change trainer' : 'Move') + '</button>'
+        + (!x.trainee && (x.ot || x.moved || x.calledIn)
+          ? '<button class="btn small danger noprint" type="button" onclick="removeFromPost(\''
+            + x.dep.id + '\')">Remove</button>' : '') + '</li>';
     });
     // With a deputy picked up from the tray, every post they can work offers to take them.
     if (picked && !full && canWorkPost(picked, b.post)) {
@@ -2632,6 +2725,9 @@ function renderToday() {
             + (x.dueAt ? 'Change run' : 'Outside run') + '</button>' : '')
        + (dayRecord(current.date, false).moves[x.dep.id]
           ? '<button class="btn small" type="button" onclick="clearMove(\'' + x.dep.id + '\')">Undo</button>' : '')
+       + (!x.trainee && (x.ot || x.moved || x.calledIn)
+          ? '<button class="btn small danger" type="button" onclick="removeFromPost(\''
+            + x.dep.id + '\')">Remove from post</button>' : '')
        + '</div></td></tr>';
   });
   h += '</tbody></table></div>';
@@ -3174,7 +3270,7 @@ async function linkLiveLeaveBook() {
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx', '.xlsm'] } }],
       excludeAcceptAllOption: true, multiple: false,
     });
-    await saveFileHandle('liveLeaveBook', handle);
+    await saveFileHandle(leaveBookHandleKey(current.shiftId), handle);
     await syncLiveLeaveBook(true);
   } catch (error) {
     if (error && error.name !== 'AbortError') {
@@ -3185,16 +3281,19 @@ async function linkLiveLeaveBook() {
 }
 
 async function syncLiveLeaveBook(userInitiated) {
+  const syncingShiftId = current.shiftId;
   let handle;
-  try { handle = await getFileHandle('liveLeaveBook'); } catch (error) { handle = null; }
+  try { handle = await getFileHandle(leaveBookHandleKey(syncingShiftId)); } catch (error) { handle = null; }
   if (!handle) {
-    liveLeaveBookStatus = 'Not linked'; leaveBookNeedsPermission = false; renderGlobalBanners(); return false;
+    liveLeaveBookStatus = 'Not linked'; leaveBookNeedsPermission = false;
+    rememberLeaveBookUiState(syncingShiftId); renderGlobalBanners(); return false;
   }
   try {
     let permission = await handle.queryPermission({ mode: 'read' });
     if (permission !== 'granted' && userInitiated) permission = await handle.requestPermission({ mode: 'read' });
     if (permission !== 'granted') {
       leaveBookNeedsPermission = true; liveLeaveBookStatus = 'Permission required';
+      rememberLeaveBookUiState(syncingShiftId);
       renderGlobalBanners(); return false;
     }
     leaveBookNeedsPermission = false;
@@ -3202,16 +3301,18 @@ async function syncLiveLeaveBook(userInitiated) {
     const sheets = await readXlsx(await file.arrayBuffer());
     const rows = readJakLeaveBook(sheets);
     if (!rows) throw new Error('The linked workbook does not match the JAK Leave Book layout.');
-    state.leave = state.leave.filter((l) => !String(l.source || '').startsWith('Live Leave Book: '));
-    const result = importJakLeaveRows(rows, 'Live Leave Book: ' + file.name);
+    const sourcePrefix = 'Live Leave Book [' + syncingShiftId + ']: ';
+    state.leave = state.leave.filter((l) => !String(l.source || '').startsWith(sourcePrefix));
+    const result = importJakLeaveRows(rows, sourcePrefix + file.name);
     lastLeaveBookUpdate = new Date().toLocaleString();
-    try { localStorage.setItem('sm_live_leave_last_update', lastLeaveBookUpdate); } catch (error) {}
     liveLeaveBookStatus = 'Updated ' + lastLeaveBookUpdate + ' (' + result.added + ' entries)';
+    rememberLeaveBookUiState(syncingShiftId);
     await saveState(); renderAll(); return true;
   } catch (error) {
     console.error('Leave Book sync failed:', error);
     leaveBookNeedsPermission = false;
     liveLeaveBookStatus = 'Sync failed — using last successful data';
+    rememberLeaveBookUiState(syncingShiftId);
     renderGlobalBanners(); return false;
   }
 }
@@ -3221,8 +3322,9 @@ async function unlinkLiveLeaveBook() {
   if (!ok) return;
   const db = await getDB();
   const tx = db.transaction(STORE_NAME, 'readwrite');
-  tx.objectStore(STORE_NAME).delete('liveLeaveBook');
-  liveLeaveBookStatus = 'Not linked'; leaveBookNeedsPermission = false; renderAll();
+  tx.objectStore(STORE_NAME).delete(leaveBookHandleKey(current.shiftId));
+  liveLeaveBookStatus = 'Not linked'; lastLeaveBookUpdate = ''; leaveBookNeedsPermission = false;
+  rememberLeaveBookUiState(current.shiftId); renderAll();
 }
 
 async function quickCallIn() {
@@ -3332,6 +3434,36 @@ function clearMove(depId) {
   renderAll();
 }
 
+async function removeFromPost(depId) {
+  const d = deputy(depId);
+  if (!d) return;
+  const acceptedOT = state.otLog.filter((entry) => entry.date === current.date
+    && entry.shiftId === current.shiftId && entry.deputyId === depId
+    && entry.result === 'accepted');
+  const hasMove = !!(state.days[current.date] && state.days[current.date].moves
+    && state.days[current.date].moves[depId]);
+  if (!acceptedOT.length && !hasMove) {
+    notice(d.name + ' does not have a temporary post assignment to remove.');
+    return;
+  }
+  const ok = await confirmBox('Remove ' + d.name + ' from this post?',
+    acceptedOT.length
+      ? 'This removes the accepted overtime assignment for ' + shift(current.shiftId).name
+        + '. The earlier declined or passed entries stay in the overtime record.'
+      : 'This clears today\'s temporary move. Their normal standing assignment will apply again if they have one.',
+    'Remove from post', true);
+  if (!ok) return;
+  if (acceptedOT.length) {
+    const ids = new Set(acceptedOT.map((entry) => entry.id));
+    state.otLog = state.otLog.filter((entry) => !ids.has(entry.id));
+  }
+  if (hasMove) delete state.days[current.date].moves[depId];
+  pruneDay(current.date);
+  saveState();
+  renderAll();
+  notice(d.name + ' was removed from the post.');
+}
+
 async function reopenPost(postId) {
   const p = post(postId);
   if (!p) return;
@@ -3411,7 +3543,10 @@ function otCandidates(dateStr, shiftId, postId) {
     .map((d) => {
       const rdo = isRegularDayOff(d, dateStr);
       if (rdo || isOwnShiftForOT(d, shiftId) || (!d.overtimeOnly && !adj.includes(d.shiftId))) return null;
-      const source = d.overtimeOnly ? ((d.company || 'Other shift') + ' overtime pool') : 'shift either side';
+      const homeShift = d.overtimeOnly
+        ? (d.company || 'Other shift')
+        : (shift(d.shiftId) ? shift(d.shiftId).name : 'Other shift');
+      const source = homeShift + (d.overtimeOnly ? ' overtime pool' : ' — adjacent shift');
 
       const hist = otHistory(d.id);
       const onLeave = leaveOn(d.id, dateStr);
@@ -3424,7 +3559,7 @@ function otCandidates(dateStr, shiftId, postId) {
       else if (requiresCertified(p) && !d.certified) blocked = 'not certified';
       else if (requiresMasterControlTraining(p) && !d.masterControlTrained) blocked = 'not certified for the Control Center';
 
-      return { dep: d, hist, blocked, source };
+      return { dep: d, hist, blocked, source, homeShift };
     })
     .filter(Boolean)
     .sort((a, b) => {
@@ -3435,16 +3570,18 @@ function otCandidates(dateStr, shiftId, postId) {
     });
 }
 
-function renderOT() {
+function renderOTLegacy() {
   const day = buildDay(current.date, current.shiftId);
   let h = '';
 
-  h += '<div class="card"><h2>Overtime for ' + esc(prettyDate(current.date)) + '</h2>';
+  const targetShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'Selected shift';
+  h += '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
+     + esc(prettyDate(current.date)) + '</h2>';
   h += '<p class="hint">One list per gap. Deputies on their regular days off and deputies assigned to this shift are excluded. '
      + 'Eligible deputies come from the shift either side or the saved B-Co/C-Co overtime pool. Fewest times asked comes first, then longest since last asked. Nobody is '
      + 'moved up or down by hand.</p>';
   h += '<div class="row noprint"><button class="btn primary small" type="button" '
-     + 'onclick="addOvertimeDeputy()">Add B-Co / C-Co deputy</button>'
+     + 'onclick="addOvertimeDeputy()">Add Deputy</button>'
      + '<button class="btn small" type="button" onclick="showTab(\'roster\')">Manage overtime pool</button></div>';
   if (!day.gaps.length) h += '<div class="banner ok">Nothing to post &mdash; every post is at its minimum.</div>';
   h += '</div>';
@@ -3452,14 +3589,15 @@ function renderOT() {
   day.gaps.forEach((g) => {
     const cands = otCandidates(current.date, current.shiftId, g.post.id);
     h += '<div class="card" data-otpost="' + esc(g.post.id) + '">';
-    h += '<h2>' + esc(g.post.name) + ' <span class="tag gap">short ' + g.gap + '</span></h2>';
+    h += '<h2>' + esc(targetShiftName) + ' — ' + esc(g.post.name)
+       + ' <span class="tag gap">short ' + g.gap + '</span></h2>';
     h += '<p class="hint">' + g.filled + ' of ' + g.required + ' filled'
        + (postRequirement(g.post) ? '. Requires ' + postRequirement(g.post).slice(2, -1) : '')
        + (g.away.length ? '. ' + esc(g.away.join('; ')) : '') + '</p>';
-    h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Why they are free</th>'
+    h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Home shift</th><th>Why they are free</th>'
        + '<th>Times asked</th><th>Last asked</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
     if (!cands.length) {
-      h += '<tr><td colspan="7" style="color:var(--ink-soft)">Nobody is free. Everyone is either '
+      h += '<tr><td colspan="8" style="color:var(--ink-soft)">Nobody is free. Everyone is either '
          + 'working, on leave, or has no days-off group set on the Roster.</td></tr>';
     }
     let n = 0;
@@ -3469,6 +3607,7 @@ function renderOT() {
       h += '<td>' + (c.blocked ? '—' : n) + '</td>';
       h += '<td>' + esc(c.dep.name) + (c.dep.certified
         ? ' <span class="tag ok">certified</span>' : '') + '</td>';
+      h += '<td><strong>' + esc(c.homeShift) + '</strong></td>';
       h += '<td>' + esc(c.source) + '</td>';
       h += '<td>' + c.hist.offers + '</td>';
       h += '<td>' + esc(c.hist.last || 'never') + '</td>';
@@ -3486,11 +3625,14 @@ function renderOT() {
   const recent = state.otLog.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40);
   h += '<div class="card"><h2>Overtime record</h2>';
   h += '<p class="hint">Every ask, in order. This is what answers "why did he get it and I didn\'t".</p>';
-  h += '<div class="tablewrap"><table id="otLogTable"><thead><tr><th>Day</th><th>Name</th><th>Post</th>'
+  h += '<div class="tablewrap"><table id="otLogTable"><thead><tr><th>Day</th><th>Covering shift</th><th>Name</th><th>Post</th>'
      + '<th>Answer</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!recent.length) h += '<tr><td colspan="5" style="color:var(--ink-soft)">Nothing yet.</td></tr>';
+  if (!recent.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nothing yet.</td></tr>';
   recent.forEach((o) => {
-    h += '<tr><td>' + esc(o.date) + '</td><td>' + esc(deputyName(o.deputyId)) + '</td>'
+    const coveringShift = shift(o.shiftId);
+    h += '<tr><td>' + esc(o.date) + '</td><td><strong>'
+       + esc(coveringShift ? coveringShift.name : 'Unknown shift') + '</strong></td><td>'
+       + esc(deputyName(o.deputyId)) + '</td>'
        + '<td>' + esc(postName(o.postId)) + '</td>'
        + '<td>' + (o.result === 'accepted' ? '<span class="tag ok">took it</span>'
                                            : '<span class="tag off">passed</span>') + '</td>'
@@ -3500,6 +3642,202 @@ function renderOT() {
   h += '</tbody></table></div></div>';
 
   $('pane-ot').innerHTML = h;
+}
+
+function renderOTGroupedLegacy() {
+  const day = buildDay(current.date, current.shiftId);
+  const targetShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'Selected shift';
+  let h = '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
+    + esc(prettyDate(current.date)) + '</h2>';
+  h += '<p class="hint">Candidates are separated by their home shift. Fewest times asked comes first, '
+    + 'then longest since last asked.</p>';
+  h += '<div class="row noprint"><input id="otNameSearch" type="search" '
+    + 'placeholder="Start typing a deputy name" aria-label="Search overtime deputies" '
+    + 'oninput="filterOTNames(this.value)" style="min-width:260px;flex:1">'
+    + '<button class="btn primary small" type="button" onclick="addOvertimeDeputy()">Add Deputy</button>'
+    + '<button class="btn small" type="button" onclick="showTab(\'roster\')">Manage overtime pool</button></div>';
+  if (!day.gaps.length) h += '<div class="banner ok">Nothing to post — every post is at its minimum.</div>';
+  h += '</div>';
+
+  day.gaps.forEach((g) => {
+    const candidates = otCandidates(current.date, current.shiftId, g.post.id);
+    const byShift = new Map();
+    candidates.forEach((candidate) => {
+      if (!byShift.has(candidate.homeShift)) byShift.set(candidate.homeShift, []);
+      byShift.get(candidate.homeShift).push(candidate);
+    });
+
+    h += '<div class="card" data-otpost="' + esc(g.post.id) + '"><h2>'
+      + esc(targetShiftName) + ' — ' + esc(g.post.name)
+      + ' <span class="tag gap">short ' + g.gap + '</span></h2>';
+    h += '<p class="hint">' + g.filled + ' of ' + g.required + ' filled'
+      + (postRequirement(g.post) ? '. Requires ' + postRequirement(g.post).slice(2, -1) : '')
+      + (g.away.length ? '. ' + esc(g.away.join('; ')) : '') + '</p>';
+
+    if (!candidates.length) {
+      h += '<p style="color:var(--ink-soft)">Nobody is free. Everyone is either working, on leave, '
+        + 'or has no days-off group set on the Roster.</p>';
+    }
+
+    byShift.forEach((list, homeShift) => {
+      h += '<section class="ot-shift-group" data-ot-group><h3>' + esc(homeShift)
+        + ' <span class="tag">' + list.length + '</span></h3>';
+      h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Why they are free</th>'
+        + '<th>Times asked</th><th>Last asked</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
+      let number = 0;
+      list.forEach((candidate) => {
+        if (!candidate.blocked) number++;
+        h += '<tr data-ot-name="' + esc(candidate.dep.name.toLowerCase()) + '"'
+          + (candidate.blocked ? ' style="opacity:.55"' : '') + '>';
+        h += '<td>' + (candidate.blocked ? '—' : number) + '</td>';
+        h += '<td><strong>' + esc(candidate.dep.name) + '</strong>' + (candidate.dep.certified
+          ? ' <span class="tag ok">certified</span>' : '') + '</td>';
+        h += '<td>' + esc(candidate.source) + '</td><td>' + candidate.hist.offers + '</td>';
+        h += '<td>' + esc(candidate.hist.last || 'never') + '</td>';
+        h += '<td>' + (candidate.blocked
+          ? '<span class="tag leave">' + esc(candidate.blocked) + '</span>'
+          : '<span class="tag ok">can be asked</span>') + '</td>';
+        h += '<td class="noprint">' + (candidate.blocked ? ''
+          : '<div class="row"><button class="btn small primary" type="button" onclick="logOT(\''
+            + candidate.dep.id + '\',\'' + g.post.id + '\',\'accepted\')">Took it</button>'
+            + '<button class="btn small" type="button" onclick="logOT(\'' + candidate.dep.id + '\',\''
+            + g.post.id + '\',\'declined\')">Passed</button></div>') + '</td></tr>';
+      });
+      h += '</tbody></table></div></section>';
+    });
+    h += '<p class="hint ot-no-match" hidden>No deputy in this shortage matches that search.</p></div>';
+  });
+
+  const recent = state.otLog.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40);
+  h += '<div class="card"><h2>Overtime record</h2>'
+    + '<p class="hint">Every ask, separated by the shift being covered.</p>'
+    + '<div class="tablewrap"><table id="otLogTable"><thead><tr><th>Day</th><th>Covering shift</th>'
+    + '<th>Name</th><th>Post</th><th>Answer</th><th class="noprint"></th></tr></thead><tbody>';
+  if (!recent.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nothing yet.</td></tr>';
+  recent.forEach((entry) => {
+    const coveringShift = shift(entry.shiftId);
+    h += '<tr><td>' + esc(entry.date) + '</td><td><strong>'
+      + esc(coveringShift ? coveringShift.name : 'Unknown shift') + '</strong></td><td>'
+      + esc(deputyName(entry.deputyId)) + '</td><td>' + esc(postName(entry.postId)) + '</td><td>'
+      + (entry.result === 'accepted' ? '<span class="tag ok">took it</span>'
+        : '<span class="tag off">passed</span>') + '</td><td class="noprint">'
+      + '<button class="btn small danger" type="button" onclick="removeOT(\'' + entry.id
+      + '\')">Remove</button></td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  $('pane-ot').innerHTML = h;
+}
+
+function selectOTPost(postId) {
+  current.otPostId = postId;
+  renderOT();
+}
+
+function renderOT() {
+  const day = buildDay(current.date, current.shiftId);
+  const targetShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'Selected shift';
+  if (!day.gaps.some((gap) => gap.post.id === current.otPostId)) {
+    current.otPostId = day.gaps.length ? day.gaps[0].post.id : '';
+  }
+  const selectedGap = day.gaps.find((gap) => gap.post.id === current.otPostId) || null;
+  let h = '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
+    + esc(prettyDate(current.date)) + '</h2>';
+  h += '<p class="hint">Choose one shortage. Candidates are separated by their home shift. '
+    + 'Fewest times asked comes first, then longest since last asked.</p>';
+  if (day.gaps.length) {
+    h += '<div class="row noprint"><label for="otPostChoice"><strong>Shortage to cover</strong></label>'
+      + '<select id="otPostChoice" onchange="selectOTPost(this.value)" style="min-width:260px">'
+      + day.gaps.map((gap) => '<option value="' + esc(gap.post.id) + '"'
+        + (gap.post.id === current.otPostId ? ' selected' : '') + '>' + esc(gap.post.name)
+        + ' — short ' + gap.gap + '</option>').join('') + '</select>'
+      + '<input id="otNameSearch" type="search" placeholder="Start typing a deputy name" '
+      + 'aria-label="Search overtime deputies" oninput="filterOTNames(this.value)" '
+      + 'style="min-width:260px;flex:1"></div>';
+  }
+  h += '<div class="row noprint"><button class="btn primary small" type="button" '
+    + 'onclick="addOvertimeDeputy()">Add Deputy</button>'
+    + '<button class="btn small" type="button" onclick="showTab(\'roster\')">Manage overtime pool</button></div>';
+  if (!day.gaps.length) h += '<div class="banner ok">Nothing to post — every post is at its minimum.</div>';
+  h += '</div>';
+
+  if (selectedGap) {
+    const candidates = otCandidates(current.date, current.shiftId, selectedGap.post.id);
+    const byShift = new Map();
+    candidates.forEach((candidate) => {
+      if (!byShift.has(candidate.homeShift)) byShift.set(candidate.homeShift, []);
+      byShift.get(candidate.homeShift).push(candidate);
+    });
+    h += '<div class="card" data-otpost="' + esc(selectedGap.post.id) + '"><h2>'
+      + esc(targetShiftName) + ' — ' + esc(selectedGap.post.name)
+      + ' <span class="tag gap">short ' + selectedGap.gap + '</span></h2>';
+    h += '<p class="hint">' + selectedGap.filled + ' of ' + selectedGap.required + ' filled'
+      + (postRequirement(selectedGap.post) ? '. Requires '
+        + postRequirement(selectedGap.post).slice(2, -1) : '')
+      + (selectedGap.away.length ? '. ' + esc(selectedGap.away.join('; ')) : '') + '</p>';
+    if (!candidates.length) h += '<p style="color:var(--ink-soft)">Nobody is eligible for this shortage.</p>';
+    byShift.forEach((list, homeShift) => {
+      h += '<section data-ot-group><h3>' + esc(homeShift) + ' <span class="tag">'
+        + list.length + '</span></h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th>'
+        + '<th>Why they are free</th><th>Times asked</th><th>Last asked</th><th>Status</th>'
+        + '<th class="noprint"></th></tr></thead><tbody>';
+      let number = 0;
+      list.forEach((candidate) => {
+        if (!candidate.blocked) number++;
+        h += '<tr data-ot-name="' + esc(candidate.dep.name.toLowerCase()) + '"'
+          + (candidate.blocked ? ' style="opacity:.55"' : '') + '><td>'
+          + (candidate.blocked ? '—' : number) + '</td><td><strong>' + esc(candidate.dep.name)
+          + '</strong>' + (candidate.dep.certified ? ' <span class="tag ok">certified</span>' : '')
+          + '</td><td>' + esc(candidate.source) + '</td><td>' + candidate.hist.offers + '</td><td>'
+          + esc(candidate.hist.last || 'never') + '</td><td>' + (candidate.blocked
+            ? '<span class="tag leave">' + esc(candidate.blocked) + '</span>'
+            : '<span class="tag ok">can be asked</span>') + '</td><td class="noprint">'
+          + (candidate.blocked ? '' : '<div class="row"><button class="btn small primary" '
+            + 'type="button" onclick="logOT(\'' + candidate.dep.id + '\',\'' + selectedGap.post.id
+            + '\',\'accepted\')">Took it</button><button class="btn small" type="button" '
+            + 'onclick="logOT(\'' + candidate.dep.id + '\',\'' + selectedGap.post.id
+            + '\',\'declined\')">Passed</button></div>') + '</td></tr>';
+      });
+      h += '</tbody></table></div></section>';
+    });
+    h += '<p class="hint ot-no-match" hidden>No deputy matches that search.</p></div>';
+  }
+
+  const recent = state.otLog.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40);
+  h += '<div class="card"><h2>Overtime record</h2><div class="tablewrap"><table id="otLogTable">'
+    + '<thead><tr><th>Day</th><th>Covering shift</th><th>Name</th><th>Post</th><th>Answer</th>'
+    + '<th class="noprint"></th></tr></thead><tbody>';
+  if (!recent.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nothing yet.</td></tr>';
+  recent.forEach((entry) => {
+    const coveringShift = shift(entry.shiftId);
+    h += '<tr><td>' + esc(entry.date) + '</td><td><strong>'
+      + esc(coveringShift ? coveringShift.name : 'Unknown shift') + '</strong></td><td>'
+      + esc(deputyName(entry.deputyId)) + '</td><td>' + esc(postName(entry.postId)) + '</td><td>'
+      + (entry.result === 'accepted' ? '<span class="tag ok">took it</span>'
+        : '<span class="tag off">passed</span>') + '</td><td class="noprint"><button '
+      + 'class="btn small danger" type="button" onclick="removeOT(\'' + entry.id
+      + '\')">Remove</button></td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  $('pane-ot').innerHTML = h;
+}
+
+function filterOTNames(value) {
+  const query = String(value || '').trim().toLowerCase();
+  document.querySelectorAll('#pane-ot [data-otpost]').forEach((card) => {
+    let cardMatches = 0;
+    card.querySelectorAll('[data-ot-group]').forEach((section) => {
+      let groupMatches = 0;
+      section.querySelectorAll('tr[data-ot-name]').forEach((row) => {
+        const visible = !query || String(row.dataset.otName || '').includes(query);
+        row.hidden = !visible;
+        if (visible) groupMatches++;
+      });
+      section.hidden = groupMatches === 0;
+      cardMatches += groupMatches;
+    });
+    const empty = card.querySelector('.ot-no-match');
+    if (empty) empty.hidden = !query || cardMatches > 0;
+  });
 }
 
 async function addOvertimeDeputy() {
@@ -3558,11 +3896,14 @@ async function logOT(depId, postId, result) {
 
   let hours = '';
   if (result === 'accepted') {
+    const coveringShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'selected shift';
     hours = await showModal('Overtime hours for ' + d.name,
-      '<p class="hint">Choose the hours that will appear beside the name on the schedule.</p>', [
+      '<p><strong>Covering: ' + esc(coveringShiftName) + ' — ' + esc(postName(postId)) + '</strong></p>'
+      + '<p class="hint">Choose which half of ' + esc(coveringShiftName)
+      + ' the deputy is covering. These hours appear beside the name on the schedule.</p>', [
         { label: 'Cancel', value: null },
-        { label: '7-11', value: '7-11', primary: true },
-        { label: '11-3', value: '11-3' },
+        { label: 'First half (7-11)', value: '7-11', primary: true },
+        { label: 'Second half (11-3)', value: '11-3' },
       ]);
     if (!hours) return;
   }
@@ -3794,7 +4135,8 @@ function renderAlignment() {
     h += '</tr>';
   }
   const sups = sorted.map((g) => state.deputies
-    .filter((d) => d.active && d.supervisor && d.groupId === g.id).map((d) => d.name).join(', '));
+    .filter((d) => d.active && d.supervisor && d.shiftId === current.shiftId && d.groupId === g.id)
+    .map((d) => d.name).join(', '));
   if (sups.some(Boolean)) {
     h += '<tr class="sgt"><td class="slot"></td>' + sups.map((s) => '<td>' + esc(s) + '</td>').join('') + '</tr>';
   }
@@ -4136,9 +4478,13 @@ function applyAlignment(parsed, replace, quarter) {
 
   const before = state.deputies.slice();
   const remember = new Map();
-  before.forEach((d) => remember.set(normalizeName(d.name), d));
+  before.filter((d) => d.shiftId === current.shiftId)
+    .forEach((d) => remember.set(normalizeName(d.name), d));
 
-  if (replace) state.deputies = before.filter((d) => d.overtimeOnly || d.trainerId);
+  // The file belongs to the company currently selected. Replacing it must preserve the other
+  // companies' rosters.
+  if (replace) state.deputies = before.filter((d) => d.overtimeOnly || d.trainerId
+    || d.shiftId !== current.shiftId);
 
   parsed.cols.forEach((name, i) => {
     if (state.groups.some((g) => g.name.toUpperCase() === name)) return;
@@ -4165,7 +4511,7 @@ function applyAlignment(parsed, replace, quarter) {
       name: rawName,
       badge: prior ? prior.badge : '',
       rank: isSup ? 'Supervisor' : (prior ? prior.rank : 'Deputy'),
-      shiftId: prior && shift(prior.shiftId) ? prior.shiftId : state.shifts[0].id,
+      shiftId: current.shiftId,
       groupId: g.id,
       slot: slot || 0,
       daysOffHistory: prior ? (prior.daysOffHistory || []).map((x) => Object.assign({}, x)) : [],
@@ -4181,7 +4527,7 @@ function applyAlignment(parsed, replace, quarter) {
       company: '',
     };
     const existing = state.deputies.findIndex((d) =>
-      d.id === record.id || normalizeName(d.name) === normalized);
+      d.id === record.id || (d.shiftId === current.shiftId && normalizeName(d.name) === normalized));
     if (existing >= 0) state.deputies[existing] = record;
     else state.deputies.push(record);
     if (isSup) supervisors++; else added++;
@@ -4353,7 +4699,7 @@ function renderRoster() {
 
   h += '<div class="card"><h2>Overtime pool (' + overtimePool.filter((d) => d.active).length + ')</h2>';
   h += '<p class="hint">Manually added deputies from B-Co, C-Co, or other assignments. They appear on overtime lists but do not count as members of your regular roster.</p>';
-  h += '<div class="row noprint" style="margin-bottom:10px"><button class="btn primary" type="button" onclick="addOvertimeDeputy()">Add B-Co / C-Co deputy</button></div>';
+  h += '<div class="row noprint" style="margin-bottom:10px"><button class="btn primary" type="button" onclick="addOvertimeDeputy()">Add Deputy</button></div>';
   h += '<div class="tablewrap"><table id="otPoolTable"><thead><tr><th>Name / Training</th><th>Shift</th><th>Days off</th><th>Available</th><th class="noprint"></th></tr></thead><tbody>';
   if (!overtimePool.length) h += '<tr><td colspan="5" style="color:var(--ink-soft)">Nobody added yet.</td></tr>';
   overtimePool.slice().sort((a, b) => (a.company || '').localeCompare(b.company || '') || a.name.localeCompare(b.name)).forEach((d) => {
@@ -5800,6 +6146,29 @@ function setupChecks() {
       button: 'Set up sharing', action: 'connectMasterSchedule()' });
   }
 
+  /* The folder backup is the safety net under everything else, and it fails the quietest: the
+     browser drops the folder permission when it restarts, exactly as it does for the Leave Book,
+     and the only sign was a line of status text on a tab nobody opens. A safety net that has
+     stopped working without saying so is worse than not having one. */
+  if (/permission/i.test(autoBackupStatus)) {
+    out.push({ ok: false, title: 'The backup folder needs permission again',
+      detail: 'The browser forgets this when it restarts, so nothing has been backed up since. '
+        + 'Choose the same folder again and it carries on.',
+      button: 'Choose backup folder', action: 'chooseAutoBackupFolder()' });
+  } else if (/failed/i.test(autoBackupStatus)) {
+    out.push({ ok: false, title: 'The last automatic backup did not save',
+      detail: 'The folder may have moved or gone offline. Nothing is being backed up until this '
+        + 'is sorted, though the schedule itself is still being saved on this computer.',
+      button: 'Choose backup folder', action: 'chooseAutoBackupFolder()' });
+  } else if (/not set up/i.test(autoBackupStatus)) {
+    out.push({ ok: true, title: 'No automatic backup folder',
+      detail: 'Optional, but it is what gets the schedule back if this computer is wiped or '
+        + 'replaced. It writes a file each day and needs no thinking about afterwards.',
+      button: 'Choose backup folder', action: 'chooseAutoBackupFolder()' });
+  } else {
+    out.push({ ok: true, title: 'Automatic backup is working', detail: autoBackupStatus + '.' });
+  }
+
   if (savedByNewerBuild) {
     out.push({ ok: false, title: 'This copy of the app is out of date',
       detail: 'The schedule here was saved by ' + savedByNewerBuild + '. Nothing will be saved '
@@ -5872,10 +6241,10 @@ function renderSettings() {
   }
   h += '</div>';
 
-  h += '<div class="card"><h2>Live Leave Book</h2>'
+  h += '<div class="card"><h2>Live Leave Book — ' + esc(shift(current.shiftId).name) + '</h2>'
      + '<p>Status: <strong>' + esc(liveLeaveBookStatus) + '</strong></p>'
      + (lastLeaveBookUpdate ? '<p class="hint">Last successful read: ' + esc(lastLeaveBookUpdate) + '</p>' : '')
-     + '<p class="hint">Links one official Excel workbook on this computer. The app requests read-only access and cannot modify the workbook. '
+     + '<p class="hint">This connection applies only to ' + esc(shift(current.shiftId).name) + '. Each company can link its own official Excel workbook. The app requests read-only access and cannot modify the workbook. '
      + 'If browser permission expires, supervisors will see one Allow button.</p><div class="row">'
      + '<button class="btn primary" type="button" onclick="linkLiveLeaveBook()">Link Leave Book</button>'
      + '<button class="btn" type="button" onclick="askMatchNames()">Match names</button>'
@@ -5894,8 +6263,17 @@ function renderSettings() {
      + '<button class="btn" type="button" onclick="restoreDefaultMarkOffReasons()">Restore defaults</button></div></div>';
 
   h += '<div class="card"><h2>Backups</h2>';
-  h += '<p class="hint">Save a backup to the share once the roster is set up, and after any big change.</p>';
+  const savedAutoBackup = localStorage.getItem(STORAGE_KEY + '_auto_backup_time');
+  if (autoBackupStatus === 'Not set up' && savedAutoBackup) {
+    const savedAt = new Date(savedAutoBackup);
+    if (!Number.isNaN(savedAt.getTime())) autoBackupStatus = 'Last backup: ' + savedAt.toLocaleDateString() + ' '
+      + savedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  h += '<p class="hint">Choose a folder once. After that, every saved change updates one dated backup file for the day. Saved name matches are included.</p>';
+  h += '<p><strong>Automatic backup:</strong> ' + esc(autoBackupStatus) + '</p>';
   h += '<div class="row">'
+     + '<button class="btn primary" type="button" onclick="chooseAutoBackupFolder()">Choose backup folder</button>'
+     + '<button class="btn" type="button" onclick="writeAutoBackup(true)">Back up now</button>'
      + '<button class="btn primary" type="button" onclick="saveBackup()">Save a backup file</button>'
      + '<label class="btn" for="restoreFile" style="display:inline-flex;align-items:center">Restore from a backup</label>'
      + '<input type="file" id="restoreFile" accept=".json" style="display:none"></div></div>';
@@ -6038,18 +6416,22 @@ async function onRestoreFile(ev) {
 
 function boot() {
   loadState();
-  try { lastLeaveBookUpdate = localStorage.getItem('sm_live_leave_last_update') || ''; } catch (e) {}
   $('buildFooter').textContent = BUILD;
   $('buildHeader').textContent = BUILD;
   current.date = todayStr();
   current.shiftId = state.shifts[0].id;
+  loadLeaveBookUiState(current.shiftId);
 
   try { setupOpen = localStorage.getItem(SETUP_MODE_KEY) === '1'; } catch (e) {}
 
   $('theDate').addEventListener('change', (e) => {
     if (isDate(e.target.value)) { current.date = e.target.value; renderAll(); }
   });
-  $('theShift').addEventListener('change', (e) => { current.shiftId = e.target.value; renderAll(); });
+  $('theShift').addEventListener('change', (e) => {
+    current.shiftId = e.target.value;
+    loadLeaveBookUiState(current.shiftId);
+    renderAll();
+  });
   $('shiftButtons').addEventListener('click', (e) => {
     const button = e.target.closest('button[data-shift-id]');
     if (button) selectScheduleShift(button.getAttribute('data-shift-id'));
