@@ -38,7 +38,19 @@ exports.run = async (base, t) => {
       submitShiftStart();
     });
     await page.waitForTimeout(500);
-    await page.evaluate(() => { closePostInventory(); setShiftStartupStage(''); });
+    await page.evaluate(() => {
+      closePostInventory(); setShiftStartupStage('');
+      // Picking A shift in the guided start writes A shift's own window over the end time set
+      // above -- 07:00 to 15:00. So from about one o'clock onwards this walk-through began with
+      // its last round already due, and every line after that read FINAL COUNT instead of the
+      // one under test. It passed all morning and failed all afternoon, which is the worst kind
+      // of spec. The wording is what is being checked here, not the clock, so give the shift
+      // room whatever time of day the suite is run at. The final round is forced deliberately
+      // further down by moving the end to forty minutes out.
+      const e = new Date(Date.now() + 7 * 3600000);
+      document.getElementById('shiftEndInput').value =
+        String(e.getHours()).padStart(2, '0') + ':' + String(e.getMinutes()).padStart(2, '0');
+    });
     const opening = (await events())[0] || '';
     t.soft(/^ACO ON SHIFT /.test(opening), 'opening line names the shift', opening);
     t.soft(/BEGINNING COUNT: 10\./.test(opening), 'opening line carries the beginning count', opening);
