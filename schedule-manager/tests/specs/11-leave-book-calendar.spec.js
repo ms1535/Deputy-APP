@@ -203,7 +203,8 @@ exports.run = async (base, t) => {
       deputies: [
         { name: 'G WILLIAMS', group: 'M/T' }, { name: 'ZALIPKSI', group: 'M/T' },
         { name: 'BALLARD', group: 'M/T' }, { name: 'J MERIDIAN', group: 'M/T' },
-        { name: 'S MERIDIAN', group: 'M/T' },
+        { name: 'S MERIDIAN', group: 'M/T' }, { name: 'H PERNIA-SMITH', group: 'M/T' },
+        { name: 'J PERNIA-JONES', group: 'M/T' },
       ],
     }),
   }, async (page) => {
@@ -216,6 +217,13 @@ exports.run = async (base, t) => {
     t.softEq((await resolve('WILLIAMS G')).name, 'G WILLIAMS',
       'a surname written before the initial still finds the deputy');
     t.softEq((await resolve('G WILLIAMS')).name, 'G WILLIAMS', 'and so does the other order');
+
+    t.softEq((await resolve('PERNIA, H')).name, 'H PERNIA-SMITH',
+      'a Leave Book base surname and initial match the correct hyphenated roster name');
+    const hyphenAmbiguous = await resolve('PERNIA');
+    t.soft(hyphenAmbiguous.name === null && (hyphenAmbiguous.ambiguous || []).length === 2,
+      'a shared base surname without an initial remains ambiguous instead of guessing',
+      JSON.stringify(hyphenAmbiguous));
 
     // A transposition is one edit, and worth suggesting.
     const z = await resolve('ZALIPSKI');

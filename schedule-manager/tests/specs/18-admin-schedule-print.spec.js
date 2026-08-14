@@ -32,6 +32,8 @@ exports.run = async (base, t) => {
         { name: 'SGT FIRST', group: 'M/T', supervisor: true },
         { name: 'SGT CG', group: 'M/T', supervisor: true },
         { name: 'SGT SECOND', group: 'M/T', supervisor: true },
+        { name: 'OVERTIME ONE', group: 'M/T', post: 'JK-B2', shift: 1 },
+        { name: 'OVERTIME TWO', group: 'M/T', post: 'JK-B2', shift: 2 },
       ],
       leave: [{ name: 'LEAVE', type: 'VA8', start: DAY }],
       days: { [DAY]: { moves: { 'CALLED OFF': 'OFF' } } },
@@ -56,6 +58,14 @@ exports.run = async (base, t) => {
         second: state.deputies.find((x) => x.name === 'SGT SECOND').id,
       };
       record.hospitalWatches = { [watch.id]: { hospital: 'Grant Medical Center', inmateName: 'DOE, JOHN', soNumber: '123456' } };
+      const otPost = state.posts.find((item) => item.name === 'JK-B2');
+      state.otLog.push(
+        { id: 'ot_one', date: d, shiftId: state.shifts[0].id,
+          deputyId: state.deputies.find((x) => x.name === 'OVERTIME ONE').id,
+          postId: otPost.id, result: 'accepted', hours: '7-11', at: d + 'T07:00:00Z' },
+        { id: 'ot_two', date: d, shiftId: state.shifts[0].id,
+          deputyId: state.deputies.find((x) => x.name === 'OVERTIME TWO').id,
+          postId: otPost.id, result: 'accepted', hours: '11-3', at: d + 'T11:00:00Z' });
       current.shiftId = state.shifts[0].id;
       const closed = state.posts.find((p) => p.name === 'JK-B1');
       closed.closed = true;
@@ -143,6 +153,11 @@ exports.run = async (base, t) => {
     t.soft(result.chooser, 'the exact Word template is selectable from the print chooser');
     t.soft(result.printInNav && !result.printInTodayPane,
       'the print schedule action is in the main navigation instead of the bottom of Today');
+    t.soft(/OVERTIME ONE \(OT\) \(7-11\)/.test(result.text)
+      && /OVERTIME TWO \(OT\) \(11-3\)/.test(result.text),
+      'overtime names carry OT and their working hours on the schedule and in the right-hand box');
+    t.soft(/OT \(1\) 7-11 - \(1\) 11-3/.test(result.text),
+      'Roll Call Notes counts overtime separately for each time block');
     t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
       'the three standard shifts use the Company names from the template',
       result.shiftNames.join(' | '));
