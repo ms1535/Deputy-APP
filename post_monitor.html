@@ -1209,7 +1209,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.187 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.188 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1497,7 +1497,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.187</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.188</div>
 
 </div>
 
@@ -6780,18 +6780,16 @@
   // note carries both the cell and the name. You remember the name when he's at the door and
   // the cell when you're walking; a note that only holds the half you happened to type is a
   // note somebody else has to look up.
-  function splitAsk(text) {
-    const raw = String(text || '').trim();
-    const m = raw.match(/^(\S+)\s+(.*)$/);
-    if (!m) return { cell: '', name: '', what: raw };
-    const lead = m[1], rest = m[2].trim();
-
+  // One word resolved to somebody on the post. Split out of splitAsk because a note that is
+  // NOTHING but that word turns up too -- "1C 1430" is a real thing to type with the phone
+  // going, and once the time comes out of it there is no "rest" left for splitAsk to work on.
+  function askWhoFromLead(lead) {
     // A cell first: exact, and it wins even if nobody is in it -- an empty cell can still need
     // something doing to it.
     const cell = normalizeCellId(lead);
     const inCell = currentRoster.find(r => r.cell === cell);
-    if (inCell) return { cell: inCell.cell, name: inCell.name, what: rest };
-    if (/^\d{1,2}[A-Za-z]$/.test(lead)) return { cell, name: '', what: rest };
+    if (inCell) return { cell: inCell.cell, name: inCell.name };
+    if (/^\d{1,2}[A-Za-z]$/.test(lead)) return { cell, name: '' };
 
     // Otherwise try it as a name. Only when it lands on exactly one man -- guessing between
     // two people is worse than leaving the note as typed, and this has to stay one keystroke.
@@ -6803,9 +6801,23 @@
     const q = flat(lead);
     if (q.length >= 3) {
       const hits = currentRoster.filter(r => flat(r.name).includes(q));
-      if (hits.length === 1) return { cell: hits[0].cell, name: hits[0].name, what: rest };
+      if (hits.length === 1) return { cell: hits[0].cell, name: hits[0].name };
     }
-    return { cell: '', name: '', what: raw };
+    return null;
+  }
+
+  function splitAsk(text) {
+    const raw = String(text || '').trim();
+    const m = raw.match(/^(\S+)\s+(.*)$/);
+    // Nothing but the one word: no "what" to carry, but still worth knowing who it is about.
+    if (!m) {
+      const solo = raw ? askWhoFromLead(raw) : null;
+      return solo ? { cell: solo.cell, name: solo.name, what: '' }
+                  : { cell: '', name: '', what: raw };
+    }
+    const who = askWhoFromLead(m[1]);
+    return who ? { cell: who.cell, name: who.name, what: m[2].trim() }
+               : { cell: '', name: '', what: raw };
   }
 
   // "1C -- O'BRIEN, CHARLES -- " for the log, and nothing at all when it's not about anybody.
@@ -6814,11 +6826,102 @@
     return bits.length ? bits.join(' -- ') + ' -- ' : '';
   }
 
+  // ---- A time in the line -------------------------------------------------------------------
+  // Two buttons that both start by asking "who?" make the deputy sort out the app's categories
+  // before they can write down what just happened, which is the same fault as OK/Cancel one
+  // level up. A request and an appointment are genuinely different things -- one waits for the
+  // next round and one does not wait at all -- but the deputy should not have to say which at
+  // the door. Typing a time IS how you say it.
+  //
+  // The whole difficulty is not grabbing numbers that are not times. A jail line is full of
+  // them: "2C wants 3 request forms", "needs form 108", "cell 15 light out", an SO number, a
+  // form called SHR-CC-136. So the rules are deliberately narrow:
+  //
+  //   * the token must stand alone -- space or start of line either side, which is what keeps
+  //     the 136 in SHR-CC-136 out of it;
+  //   * one or two bare digits are NEVER a time -- "3 request forms", "cell 15";
+  //   * three bare digits are never a time either, because that is what form numbers look like;
+  //     "at 230" is fine, because "at" says what it is;
+  //   * four digits are read as a clock only if they actually are one, so 1430 yes, 1499 no.
+  //
+  // And a false positive costs a single "no", because the routing is offered rather than done.
+  function parseAskTime(raw) {
+    const text = ' ' + String(raw || '').trim() + ' ';
+    // Most specific first: whatever says out loud that it is a time wins over what merely
+    // looks like one. `bare` marks the forms that need a stand-alone digits-only token.
+    const forms = [
+      { re: /(?:^|\s)(?:at\s+|@\s*)?(\d{1,2})[:.](\d{2})\s*([ap])\.?m\.?(?=\s|[.,;!?]|$)/gi, ap: true },
+      { re: /(?:^|\s)(?:at\s+|@\s*)?(\d{1,2})()\s*([ap])\.?m\.?(?=\s|[.,;!?]|$)/gi, ap: true },
+      { re: /(?:^|\s)(?:at\s+|@\s*)?(\d{1,2})[:.](\d{2})(?=\s|[.,;!?]|$)/g },
+      { re: /(?:^|\s)(?:at\s+|@\s*)(\d{1,2})([0-5]\d)(?=\s|[.,;!?]|$)/g },   // "at 230", "at 1430"
+      { re: /(?:^|\s)(\d{2})([0-5]\d)(?=\s|[.,;!?]|$)/g },                    // bare, four digits only
+    ];
+    for (const f of forms) {
+      let hit = null, m;
+      f.re.lastIndex = 0;
+      while ((m = f.re.exec(text)) !== null) hit = m;   // the last one: times come at the end
+      if (!hit) continue;
+      let h = Number(hit[1]);
+      const mm = hit[2] === '' || hit[2] == null ? 0 : Number(hit[2]);
+      const ap = f.ap ? String(hit[3] || '').toLowerCase() : '';
+      if (mm > 59) continue;
+      let ambiguous = false;
+      if (ap) h = (h % 12) + (ap === 'p' ? 12 : 0);
+      else if (h > 23) continue;
+      else if (h <= 12 && String(hit[1]).length <= 2 && !/^0\d$/.test(String(hit[1]))) ambiguous = true;
+      // "0830" said what it meant; "2:30" did not, and could be either half of the day.
+      const dueMs = nextClockTime(h, mm, ambiguous);
+      const rest = (text.slice(0, hit.index) + ' ' + text.slice(hit.index + hit[0].length))
+        .replace(/\s+/g, ' ').replace(/\s+([.,;!?])/g, '$1').trim();
+      return { dueMs, rest, matched: hit[0].trim() };
+    }
+    return null;
+  }
+
+  // The next time that clock reading comes round. Somebody ringing the unit is nearly always
+  // talking about later today, and when they are not -- a court run set up the night before --
+  // the row carries the date, so it says so.
+  function nextClockTime(h, m, ambiguous) {
+    const now = new Date();
+    const at = (hh) => { const d = new Date(now); d.setHours(hh, m, 0, 0); return d.getTime(); };
+    const tries = ambiguous ? [at(h % 12), at((h % 12) + 12)] : [at(h)];
+    // Two minutes of grace, so typing the time it is now does not put it on tomorrow.
+    const floor = now.getTime() - 2 * 60000;
+    return tries
+      .map(t => (t >= floor ? t : t + 86400000))
+      .sort((a, b) => a - b)[0];
+  }
+
   window.addAsk = async function() {
     const text = await appPrompt(
-      'What do they want, and who?\n\nType it how you\'d say it -- "1C grievance form", "2A wants to see medical".',
+      'What do they want, and who?\n\nType it how you\'d say it -- "1C grievance form", '
+      + '"2A wants to see medical".\n\nPut a time on it -- "1C attorney visit 1430" -- and it '
+      + 'goes on SOMEWHERE TO BE instead, with a countdown.',
       '', 'Take On Next Round');
     if (text === null || !String(text).trim()) return;
+
+    // Offered, never done silently. A "no" leaves the line exactly as typed, numbers and all,
+    // which is the answer for "2C wants 3 request forms" if that ever does get grabbed.
+    //
+    // And only offered when the line is about somebody. SOMEWHERE TO BE is a list of men who
+    // have to be somewhere; "ring the sergeant at 1430" has a time on it and no inmate, so it
+    // stays a request and nothing is asked -- a question with no useful answer is worse than
+    // no question.
+    const timed = parseAskTime(text);
+    const who = timed ? splitAsk(timed.rest) : null;
+    if (who && (who.cell || who.name) && await appConfirm(
+        `There's a time in that -- ${apptWhen(timed.dueMs)}.\n\n`
+        + `Put it on SOMEWHERE TO BE with a countdown, instead of the request list?`,
+        'Is There A Time On It?', false,
+        `Yes, it's for ${apptWhen(timed.dueMs)}`, "No, it's just a request")) {
+      if (await askBecameAppointment(timed, who)) return;
+      // Backed out of the one question it still had to ask -- fall through and keep the note
+      // rather than losing what they typed.
+    }
+    pushAsk(text);
+  };
+
+  function pushAsk(text) {
     const { cell, name, what } = splitAsk(text);
     if (!what) return;
     asks.push({ id: Date.now() + Math.random(), cell, name, what, atMs: Date.now() });
@@ -6827,7 +6930,35 @@
       text: `REQUEST TAKEN: ${askWho(cell, name)}${what}` });
     renderAsks();
     renderLog(); saveState();
-  };
+  }
+
+  // What is left after the time comes out is what he has got: "1C attorney visit 1430" leaves
+  // "attorney visit". If nothing is left -- somebody typed a cell and a time and nothing else
+  // -- that one question does get asked, because an appointment with no purpose on it tells
+  // the next deputy nothing.
+  async function askBecameAppointment(timed, split) {
+    const cell = split.cell, name = split.name || split.cell;
+    let where = split.what;
+    if (!where) {
+      const typed = await appPrompt(`What has ${name} got at ${apptWhen(timed.dueMs)}?`,
+                                    '', 'Somewhere To Be');
+      if (typed === null || !String(typed).trim()) return false;
+      where = typed.trim();
+    }
+    const inmate = currentRoster.find(r => r.cell === cell && r.name === split.name)
+                || currentRoster.find(r => r.name === split.name);
+    appointments.push({ id: Date.now() + Math.random(), cell, name,
+                        so: inmate ? inmate.id : soFor(cell, name), where, dueMs: timed.dueMs });
+    appointments.sort((a, b) => a.dueMs - b.dueMs);
+    saveAppointments();
+    // Word for word the line the SOMEWHERE TO BE button writes. Which button was pressed is
+    // not a fact about the post.
+    log.push({ type: 'event', time: new Date(),
+      text: `DUE OUT: ${name} (${cell}) -- ${where} at ${apptWhen(timed.dueMs)}` });
+    renderAppointments();
+    renderLog(); saveState();
+    return true;
+  }
 
   window.doneAsk = function(id) {
     const row = asks.find(a => a.id === id);
