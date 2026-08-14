@@ -80,6 +80,26 @@ Put new logic there rather than working it out again in a renderer.
   Nothing in the matching dialog is preselected — the matcher's opinion is a hint on the label,
   and the choice stays a person's.
 
+### Setting up a machine
+
+Every supervisor's PC has to be set up on its own: the roster in, the Leave Book linked, and the
+browser's file permission granted again after each restart. **Check this computer** on Settings
+answers "is this machine ready" in sentences with the button that fixes each thing, and the daily
+screen carries a count when something is outstanding.
+
+Two of these cannot be removed, only made obvious, and it is worth knowing which:
+
+- A browser will not hand a page a file without somebody clicking, so the link is per person, per
+  machine, per browser profile. `syncLiveLeaveBook(false)` on boot deliberately never calls
+  `requestPermission` — without a gesture it would fail anyway. It reports "Permission required"
+  and offers the press instead.
+- The permission does not survive a browser restart, so first thing each morning is one click.
+  The check says so in those words, because a supervisor who is not told reads it as a fault.
+
+**A new setup step means a new row in `setupChecks()`.** Anything a machine needs that is not in
+there is something a supervisor will find out about by pressing a button and watching nothing
+happen.
+
 ### The shared master file
 
 Several supervisors, one file. Two rules, and spec `23` holds both:

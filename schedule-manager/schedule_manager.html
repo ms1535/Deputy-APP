@@ -233,6 +233,12 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 /* Somewhere to be reads as its own thing -- not a gap, not leave, not a move. */
 .tag.due{color:var(--move); background:var(--move-soft); border-color:#d9c2ee}
 .rc-due{margin:0 0 10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px}
+.setup-checks{display:flex; flex-direction:column; gap:8px}
+/* Sentence on the left, the button that fixes it on the right, rather than the button landing
+   in the middle of the sentence wherever the text happens to wrap. */
+.setup-checks .banner{margin:0; display:flex; gap:12px; align-items:center; justify-content:space-between}
+.setup-checks .banner span{flex:1}
+.setup-checks .banner button{flex:none; white-space:nowrap}
 .rollcall{display:none}
 .rc-list{margin:0; padding:0 0 0 2.2em; columns:2; column-gap:22pt}
 .rc-list li{break-inside:avoid; page-break-inside:avoid; padding:1pt 0; font-size:9pt}
@@ -312,7 +318,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-11.09.54';
+const BUILD = 'Build 2026-08-11.09.55';
 const SCHEMA_VERSION = 3;
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -1823,6 +1829,17 @@ function renderGlobalBanners() {
        + '<button class="btn small primary" type="button" onclick="saveBackup()">Save a backup now</button></div>';
   }
 
+  // Not everything is worth a banner, but "this machine is not set up" is: the supervisor is on
+  // the daily screen and would otherwise find out by pressing something that does nothing.
+  const problems = setupProblems();
+  if (problems && !saveFailed && !savedByNewerBuild) {
+    h += '<div id="setupCheckBanner" class="banner warn" role="status"><span><strong>'
+       + problems + (problems === 1 ? ' thing needs' : ' things need')
+       + ' setting up on this computer.</strong> The daily screen works either way.</span>'
+       + '<button class="btn small primary" type="button" onclick="showTab(\'settings\')">'
+       + 'Check this computer</button></div>';
+  }
+
   if (savedByNewerBuild) {
     h += '<div id="oldCopyBanner" class="banner gap" role="alert"><span><strong>This copy of the app '
        + 'is out of date.</strong> The schedule on this computer was saved by ' + esc(savedByNewerBuild)
@@ -3140,7 +3157,15 @@ async function askMarkOff(depId) {
 
 async function linkLiveLeaveBook() {
   if (typeof window.showOpenFilePicker !== 'function') {
-    await alertBox('Linking is not supported here', 'Open the app in Microsoft Edge or Google Chrome to link the Excel Leave Book. Manual import still works.');
+    // It used to say "open it in Edge or Chrome", which is confusing advice to give somebody who
+    // is already in Edge. The usual reason is how the page was opened, not which browser it is.
+    await alertBox('Linking is not available here',
+      location.protocol === 'file:'
+        ? 'The app was opened straight off the disk, and this browser will not let a page opened '
+          + 'that way pick a file. Open it from the shared folder address instead. Importing the '
+          + 'Leave Book by hand works either way.'
+        : 'This browser cannot link to a file. Microsoft Edge and Google Chrome can. Importing '
+          + 'the Leave Book by hand works either way.');
     return;
   }
   try {
@@ -5694,8 +5719,125 @@ function importLeaveRows(rows, map, sourceName) {
 
 // ===== 14. SETTINGS ==================================================================
 
+/* One place that answers "is this computer set up properly", because the answer used to be
+   spread across five screens and a supervisor only found out by pressing something that did
+   nothing. Each row is a plain sentence and, where there is one, the button that fixes it.
+
+   Some of this cannot be fixed from inside the app -- a browser will not hand a page a file
+   without somebody clicking, and it forgets that permission when it restarts. That is a rule,
+   not a fault, so the job here is to make it one obvious click instead of a mystery. */
+function setupChecks() {
+  const out = [];
+  const fileLinks = typeof window.showOpenFilePicker === 'function';
+  const openedAsFile = location.protocol === 'file:';
+
+  out.push(hasRegularRoster()
+    ? { ok: true, title: 'The roster is loaded',
+        detail: state.deputies.filter((d) => d.active).length + ' on the books.' }
+    : { ok: false, title: 'No roster yet',
+        detail: 'The daily screen cannot work until the quarterly realignment is in.',
+        button: 'Load the roster', action: "goNextStep('alignment')" });
+
+  if (!fileLinks) {
+    out.push({ ok: false, title: 'This copy cannot link to files',
+      detail: openedAsFile
+        ? 'The app was opened straight off the disk, and this browser will not let a page opened '
+          + 'that way pick a file. Open it from the shared folder address instead, or use Import '
+          + 'a file by hand on the Leave book tab -- everything else works either way.'
+        : 'This browser does not support linking to a file. Microsoft Edge or Google Chrome do. '
+          + 'Import a file by hand on the Leave book tab still works.' });
+  } else if (openedAsFile) {
+    out.push({ ok: true, title: 'Opened straight off the disk',
+      detail: 'File linking looks available. If pressing Link Leave Book does nothing, open the '
+        + 'app from the shared folder address instead and it will work.' });
+  }
+
+  if (leaveBookNeedsPermission) {
+    out.push({ ok: false, title: 'The Leave Book needs permission again',
+      detail: 'The browser forgets this every time it restarts, so expect it first thing. One '
+        + 'press and it reads the book again.',
+      button: 'Allow Leave Book access', action: 'syncLiveLeaveBook(true)' });
+  } else if (/not linked/i.test(liveLeaveBookStatus)) {
+    out.push({ ok: false, title: 'The Leave Book is not linked on this computer',
+      detail: 'Link it once to the synced copy in the shared folder and leave gets read in on '
+        + 'its own. Each person does this once on their own machine.',
+      button: 'Link Leave Book', action: 'linkLiveLeaveBook()' });
+  } else {
+    out.push({ ok: true, title: 'The Leave Book is linked',
+      detail: lastLeaveBookUpdate ? 'Last read ' + lastLeaveBookUpdate + '.' : liveLeaveBookStatus,
+      button: 'Sync now', action: 'syncLiveLeaveBook(true)' });
+  }
+
+  // The names nobody has settled yet, which is leave that is not reaching the lineup.
+  if (lastLeaveImport) {
+    let stuck = 0;
+    const seen = {};
+    lastLeaveImport.rows.forEach((r) => {
+      const res = resolveName(r.name);
+      if (res.deputy || res.notOurs) return;
+      const k = aliasKey(r.name);
+      if (!seen[k]) { seen[k] = 1; stuck++; }
+    });
+    if (stuck) {
+      out.push({ ok: false, title: stuck + ' leave book ' + (stuck === 1 ? 'name is' : 'names are')
+          + ' not matched to anybody',
+        detail: 'Their leave is not reaching the lineup, so they show at work on days they are '
+          + 'off. Settle them once and it stays settled.',
+        button: 'Match names', action: 'askMatchNames()' });
+    }
+  }
+
+  if (sharedMasterConfigured) {
+    const good = /Connected/i.test(syncStatus);
+    out.push({ ok: good, title: good ? 'Sharing with the other supervisors' : 'The shared schedule is not reachable',
+      detail: syncStatus + (good ? '' : ' — your work is still being kept on this computer.'),
+      button: good ? null : 'Reconnect', action: good ? null : 'reconnectMaster()' });
+  } else {
+    out.push({ ok: true, title: 'This copy is on its own',
+      detail: 'Fine for one person. Link a shared schedule and the roster, the posts and the '
+        + 'leave book name matches are shared with the other supervisors instead of each doing '
+        + 'them again.',
+      button: 'Set up sharing', action: 'connectMasterSchedule()' });
+  }
+
+  if (savedByNewerBuild) {
+    out.push({ ok: false, title: 'This copy of the app is out of date',
+      detail: 'The schedule here was saved by ' + savedByNewerBuild + '. Nothing will be saved '
+        + 'until you open the newer copy of the app.' });
+  } else if (saveFailed) {
+    out.push({ ok: false, title: 'The last save did not go through',
+      detail: 'Take a backup file now so nothing is lost.',
+      button: 'Save a backup', action: 'saveBackup()' });
+  } else {
+    out.push({ ok: true, title: 'Saving is working', detail: 'Changes are being kept on this computer.' });
+  }
+
+  return out;
+}
+
+const setupProblems = () => setupChecks().filter((c) => !c.ok).length;
+
+function renderSetupCheck() {
+  const checks = setupChecks();
+  const bad = checks.filter((c) => !c.ok).length;
+  let h = '<div class="card"><h2>Check this computer</h2>';
+  h += '<p class="hint">' + (bad
+    ? bad + (bad === 1 ? ' thing needs' : ' things need') + ' doing before this machine is ready.'
+    : 'Everything this machine needs is in place.') + '</p>';
+  h += '<div class="setup-checks">';
+  checks.forEach((c) => {
+    h += '<div class="banner ' + (c.ok ? 'good' : 'warn') + '"><span><strong>'
+      + (c.ok ? '✓ ' : '') + esc(c.title) + '</strong><br>' + esc(c.detail) + '</span>'
+      + (c.button ? '<button class="btn small' + (c.ok ? '' : ' primary')
+          + '" type="button" onclick="' + c.action + '">' + esc(c.button) + '</button>' : '')
+      + '</div>';
+  });
+  h += '</div></div>';
+  return h;
+}
+
 function renderSettings() {
-  let h = '';
+  let h = renderSetupCheck();
   h += '<div class="card"><h2>Shifts</h2>';
   h += '<p class="hint">Most of the time there is one. If the realignment covers more than one '
      + 'shift, add them here &mdash; the order matters, because overtime is offered to the shift '
