@@ -75,23 +75,33 @@ exports.run = async (base, t) => {
     const empty = await box(page);
     t.eq(empty.shown, false, 'an empty list is not a section, it is nothing at all');
 
-    // And the trap that comes with hiding an empty box, which this shipped with once: the only
-    // way to add an appointment was the "+ Add" INSIDE the box, so on a post with nothing on
-    // the list there was no way to put the first one in. "I don't see it" was exactly right.
-    // A section that can only be added to from inside itself does not exist.
+    // And the trap that comes with hiding an empty box, which this shipped with twice.
+    //
+    // First go: the only way to add an appointment was the "+ Add" INSIDE the box, so on a post
+    // with nothing on the list there was no way to put the first one in. A section that can
+    // only be added to from inside itself does not exist.
+    //
+    // Second go: a button was added -- at the foot of the actions grid, which on a post
+    // computer runs off the bottom of the screen. Measured, it landed at y=892 in an 880px
+    // window. It existed, it had a width and a height, and every check below passed, and the
+    // deputy still could not see it. "Height greater than nought" is not visibility.
     const wayIn = await page.evaluate(() => {
       const b = document.getElementById('btnAppt');
       if (!b) return { there: false };
       const r = b.getBoundingClientRect();
       return { there: true, text: b.textContent.trim(),
-               visible: r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none',
+               top: Math.round(r.top), fold: window.innerHeight,
+               boxed: r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none',
                calls: (b.getAttribute('onclick') || '').includes('addAppointment') };
     });
     t.eq(wayIn.there, true, 'there is a button for this outside the box it fills');
-    t.soft(wayIn.visible, 'and it is on the screen with an empty list', JSON.stringify(wayIn));
+    t.soft(wayIn.boxed, 'and it is drawn', JSON.stringify(wayIn));
     t.soft(wayIn.calls, 'and it opens the add flow', JSON.stringify(wayIn));
     t.soft(/certain time|somewhere/i.test(wayIn.text),
       'named the way the deputy would look for it', wayIn.text);
+    t.soft(wayIn.top >= 0 && wayIn.top + 20 < wayIn.fold,
+      'and it is ON THE SCREEN without scrolling -- the check that would have caught this',
+      JSON.stringify(wayIn));
 
     const out = await add(page, { who: '4b', where: 'Interview', inMins: 80 });
     t.eq(out.list.length, 1, 'one appointment goes on');
@@ -109,6 +119,23 @@ exports.run = async (base, t) => {
       'naming the cell, the man and what he has got', one.text);
 
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
+  });
+
+  // The size that actually matters. The suite's default page is 1280x950, and at 950 tall the
+  // button was visible even sitting at the foot of the actions grid -- which is why the spec
+  // went green while the deputy was looking at a screen that did not have it on. A post
+  // computer is a small window on a shared desk, so this is checked at one.
+  await withApp(base, { init: seeded(), viewport: { width: 930, height: 880 } }, async (page) => {
+    const seen = await page.evaluate(() => {
+      const r = document.getElementById('btnAppt').getBoundingClientRect();
+      const esc = document.getElementById('btnEscort').getBoundingClientRect();
+      return { top: Math.round(r.top), fold: window.innerHeight, escort: Math.round(esc.top) };
+    });
+    t.soft(seen.top + 20 < seen.fold,
+      'on a post-sized window the way in is still on the screen', JSON.stringify(seen));
+    t.soft(seen.top > seen.escort && seen.top - seen.escort < 120,
+      'sat with the escort button, because both are about a man leaving the unit -- one now '
+      + 'and one at half two', JSON.stringify(seen));
   });
 
   // ---- It counts down, and that is the entire point -------------------------------------------
