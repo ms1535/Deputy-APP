@@ -6,7 +6,7 @@ node tests/run.js overtime     # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 22 specs, about forty-five seconds.
+Exit code is non-zero if anything fails. 23 specs, about forty-five seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -38,6 +38,7 @@ actually see. Each spec gets a fresh browser context, so nothing leaks between t
 | `21-control-center-and-order` | The Control Center certification is a tick on the post, not a reading of its name, so it holds whether the post is called Master Control, Control Center or anything else. Setting a post's print order inserts it there and renumbers the rest 1..n — no two posts share a number, and a number past the end means last. |
 | `22-match-leave-book-names` | A leave-book spelling can be matched to a deputy by hand, once. Nothing is preselected, so the app still never guesses a name. The answer is kept, the same rows are read again without the file, a name settled as somebody else's stops being reported, and an alias to a deputy who has left is dropped. |
 | `23-shared-master-safety` | Several supervisors, one shared file. The master is never overwritten when somebody else got there first — their revision survives and our changes are kept as a draft. And whatever happens to the share — moved, read-only, write failed — the work is still on this computer, which is what the offline banner has always promised. |
+| `24-setup-check` | One page says whether this computer is ready — roster, Leave Book link, the permission the browser forgets on restart, unmatched names, sharing, saving — each with the button that fixes it. The daily screen counts what is outstanding and says the day still works. A failed save outranks it rather than stacking two banners. |
 | `16-dialog-keyboard-and-ids` | A dialog can be answered without a mouse — Escape backs out **with the value every caller cancels on**, Tab stays inside it, Enter in a field saves, and focus goes back to the button they were on. An id that is not the shape this app writes is never loaded, because ids go into inline handlers. A backup from a newer build is refused rather than read and stripped. |
 | `11-leave-book-calendar` | The leave book as a wall calendar: the month rollover (an August page opens in July), the hours in the tail of the code, mark-offs being absences, and "supervisors on-duty" never being imported as leave. A part day does not empty a post. A blank cell mid-column does not truncate the section. |
 
