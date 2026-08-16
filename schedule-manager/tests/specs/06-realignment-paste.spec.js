@@ -51,12 +51,14 @@ exports.run = async (base, t) => {
       quarter: state.quarter,
       byGroup: state.groups.reduce((acc, g) => {
         acc[g.name] = state.deputies.filter((d) => d.groupId === g.id && !d.supervisor)
-          .sort((a, b) => a.slot - b.slot).map((d) => d.name);
+          .sort((a, b) => a.groupSlot - b.groupSlot).map((d) => d.name);
         return acc;
       }, {}),
+      // `slot` is seniority across the whole shift now; the number down the side of the
+      // realignment sheet is `groupSlot`. Two different things that used to share a field.
       slotOf: (() => {
         const d = state.deputies.find((x) => x.name === 'OSCAR');
-        return d ? d.slot : null;
+        return d ? d.groupSlot : null;
       })(),
     }));
 
@@ -93,7 +95,7 @@ exports.run = async (base, t) => {
     const duty = await page.evaluate(() => {
       const deps = state.deputies.filter((d) => d.active && !d.supervisor);
       const inGroup = (n) => deps.filter((d) => groupName(d.groupId) === n).length;
-      const row = onDutyByWeekday()[1];
+      const row = onDutyByWeekday(state.shifts[0].id)[1];
       return {
         monday: row.onDuty,
         supervisors: row.supervisors,
