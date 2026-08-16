@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Response to Aggression — U-10.128A Report Builder</title>
+<style>
+  /* Same palette as post_monitor.html so the two apps don't look like strangers. */
+  :root {
+    --bg: #12161a;
+    --panel: #1b2127;
+    --panel-edge: #262e36;
+    --field: #0f1317;
+    --text: #e9edf1;
+    --muted: #7c8a97;
+    --ok: #45a973;
+    --ok-dim: #234531;
+    --warn: #d9a441;
+    --warn-dim: #4a3c1e;
+    --over: #d9534f;
+    --info: #3b82f6;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text); line-height: 1.45; padding: 14px;
+    font: 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  .wrap { max-width: 1600px; margin: 0 auto; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: start; }
+  @media (max-width: 1150px) { .wrap { grid-template-columns: 1fr; } }
+
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .col-right { position: sticky; top: 14px; max-height: calc(100vh - 28px); overflow-y: auto; }
+  @media (max-width: 1150px) { .col-right { position: static; max-height: none; } }
+
+  .card { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 8px; }
+  .card > h2 {
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--panel-edge);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .card > h2 .n { color: var(--info); }
+  .card-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+
+  .row { display: grid; gap: 10px; }
+  .r2 { grid-template-columns: 1fr 1fr; }
+  .r3 { grid-template-columns: 1fr 1fr 1fr; }
+  .r4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
+  @media (max-width: 620px) { .r2, .r3, .r4 { grid-template-columns: 1fr; } }
+
+  .f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .f > label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  input[type=text], input[type=date], select, textarea {
+    background: var(--field); border: 1px solid var(--panel-edge); border-radius: 5px;
+    color: var(--text); padding: 7px 9px; font-size: 13px; font-family: inherit; width: 100%; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--info); }
+  textarea { resize: vertical; min-height: 62px; line-height: 1.5; }
+  .hint { font-size: 11px; color: var(--muted); }
+  .hint.warnish { color: var(--warn); }
+
+  .btn {
+    background: #262e36; border: 1px solid var(--panel-edge); color: var(--text);
+    padding: 7px 12px; font-size: 12px; font-weight: 600; border-radius: 5px; cursor: pointer;
+    font-family: inherit; white-space: nowrap;
+  }
+  .btn:hover { background: #313b45; }
+  .btn.primary { background: var(--ok-dim); border-color: var(--ok); color: #d8f3e3; }
+  .btn.primary:hover { background: #2c5a3f; }
+  .btn.wrap { white-space: normal; font-size: 11px; line-height: 1.25; }
+  .btn.quiet { background: transparent; color: var(--muted); }
+  .btn.quiet:hover { background: #262e36; color: var(--text); }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* A ticked box owns exactly one sentence. Nothing reaches the report that isn't
+     visible and editable in one of these. */
+  .item { border: 1px solid var(--panel-edge); border-radius: 6px; background: var(--field); }
+  .item + .item { margin-top: 6px; }
+  .item.on { border-color: #35506e; background: #141b23; }
+  .item-head { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; cursor: pointer; }
+  .item-head input[type=checkbox] { accent-color: var(--info); margin-top: 2px; flex: none; }
+  .item-head .lbl { font-size: 12.5px; }
+  .item.on .item-head .lbl { color: #fff; font-weight: 600; }
+  .item-body { padding: 0 9px 9px 28px; display: none; flex-direction: column; gap: 6px; }
+  .item.on .item-body { display: flex; }
+  .item-body textarea { min-height: 48px; font-size: 12.5px; }
+  .item-body textarea.empty { border-color: var(--warn); }
+  .ei { display: flex; gap: 12px; align-items: center; font-size: 11px; color: var(--muted); }
+  .ei label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .ei input { accent-color: var(--info); }
+
+  .grid-items { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; }
+  @media (max-width: 780px) { .grid-items { grid-template-columns: 1fr; } }
+  .grid-items .item + .item { margin-top: 0; }
+
+  .sub { font-size: 11px; color: var(--muted); margin: 2px 0 -2px; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+
+  /* Output */
+  .out { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-wrap: break-word;
+         background: var(--field); border: 1px solid var(--panel-edge); border-radius: 6px; padding: 12px; color: var(--text); }
+  .out.narrative { font-family: Georgia, "Times New Roman", serif; font-size: 14px; line-height: 1.6; }
+  .map li { margin: 3px 0 3px 16px; font-size: 12.5px; }
+  .map .grp { margin-top: 8px; font-weight: 700; color: var(--info); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .map .none { color: var(--muted); font-style: italic; }
+
+  .flag { border-left: 3px solid var(--warn); background: var(--warn-dim); border-radius: 4px; padding: 8px 10px; font-size: 12.5px; }
+  .flag + .flag { margin-top: 6px; }
+  .flag.clean { border-left-color: var(--ok); background: var(--ok-dim); }
+
+  .saved { font-size: 11px; color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+  footer { max-width: 1600px; margin: 14px auto 0; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+  /* The printed page goes on paper or into a PDF for the supervisor -- black on white,
+     questions omitted, report only. */
+  @media print {
+    body { background: #fff; color: #000; padding: 0; font-size: 11pt; }
+    .col-left, .noprint, footer { display: none !important; }
+    .wrap { display: block; max-width: none; }
+    .col-right { position: static; max-height: none; overflow: visible; }
+    .card { border: none; background: none; page-break-inside: avoid; }
+    .card > h2 { color: #000; border-bottom: 1px solid #000; padding: 0 0 4px; margin: 14px 0 8px; }
+    .card-body { padding: 0; }
+    .out { background: none; border: none; color: #000; padding: 0; }
+    .map .grp { color: #000; }
+    .flag { background: none; border-left: 3px solid #000; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+<!-- ======================= QUESTIONS ======================= -->
+<div class="col col-left">
+
+  <div class="card">
+    <h2><span><span class="n">1.</span> The incident</span><span class="saved" id="savedNote"></span></h2>
+    <div class="card-body">
+
+      <div class="row r2">
+        <div class="f">
+          <label>Form type</label>
+          <select id="formType">
+            <option value="rta">Response to Aggression (force was used)</option>
+            <option value="ir">Incident Report (no force used)</option>
+          </select>
+        </div>
+        <div class="f">
+          <label>Saved subjects</label>
+          <select id="subjectPick"><option value="">— pick a saved subject —</option></select>
+        </div>
+      </div>
+
+      <div class="row r4">
+        <div class="f"><label>Subject last name</label><input type="text" id="sLast" placeholder="ANDREWS"></div>
+        <div class="f"><label>First name</label><input type="text" id="sFirst" placeholder="DREQUAN"></div>
+        <div class="f"><label>SO / Slate #</label><input type="text" id="sSo" placeholder="0002977"></div>
+        <div class="f">
+          <label>Refer to subject as</label>
+          <select id="sPronoun"><option value="he">he / him</option><option value="she">she / her</option><option value="they">they / them</option></select>
+        </div>
+      </div>
+
+      <div class="row r3">
+        <div class="f"><label>Cell assignment</label><input type="text" id="sCell" placeholder="E5-05A"></div>
+        <div class="f"><label>Facility</label><input type="text" id="facility" value="JAK"></div>
+        <div class="f">
+          <label class="noprint">&nbsp;</label>
+          <button class="btn quiet wrap noprint" id="saveSubjectBtn" type="button">Save this subject for next time</button>
+        </div>
+      </div>
+
+      <div class="row r4">
+        <div class="f"><label>Date</label><input type="date" id="incDate"></div>
+        <div class="f"><label>Time (military)</label><input type="text" id="incTime" placeholder="1045"></div>
+        <div class="f"><label>Zone / District</label><input type="text" id="zone" value="3/33"></div>
+        <div class="f"><label>Assignment / post</label><input type="text" id="assignment" value="the E5 housing unit"></div>
+      </div>
+
+      <div class="f">
+        <label>Location (as it goes on the form)</label>
+        <input type="text" id="location" placeholder="E5 – Dayroom; E5 – Sub day-room; E5-05A">
+      </div>
+
+      <div class="row r4">
+        <div class="f"><label>Your name</label><input type="text" id="dName" value="Michael Simms"></div>
+        <div class="f"><label>Badge</label><input type="text" id="dBadge" value="1535"></div>
+        <div class="f"><label>Assignment (profile block)</label><input type="text" id="dAssign" value="JAK / A COMPANY"></div>
+        <div class="f"><label>Bureau / Offense / CAD #</label><input type="text" id="caseNums" placeholder="leave blank if unassigned"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span><span class="n">2.</span> Why you and the subject were in contact</span></h2>
+    <div class="card-body">
+      <div class="f">
+        <label>What kind of incident was this?</label>
+        <select id="scenario"></select>
+        <div class="hint" id="scenarioHint"></div>
+      </div>
+      <div class="f">
+        <label>Set the scene — what was happening before anything went wrong</label>
+        <textarea id="context" rows="4"></textarea>
+        <div class="hint">This becomes the opening paragraph after "On {date}, at approximately {time} hours, I, Deputy… was assigned to…". Say why staff and the subject were dealing with each other at all.</div>
+      </div>
+      <div class="row r2">
+        <div class="f"><label>Assisting staff (as you'd name them)</label><input type="text" id="assist" placeholder="Deputy Ty Payne #1531"></div>
+        <div class="f"><label>Supervisor on scene / notified</label><input type="text" id="supervisor" placeholder="Sgt. Stratton (S-36)"></div>
+      </div>
+      <div class="row r2">
+        <div class="f"><label>Medical staff involved</label><input type="text" id="medStaff" placeholder="Thomas, LPN"></div>
+        <div class="f"><label>Other staff present (PFM, classification…)</label><input type="text" id="otherStaff" placeholder="PFM / maintenance"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span><span class="n">3.</span> What you tried before any force</span></h2>
+    <div class="card-body">
+      <div id="preforceList"></div>
+      <div class="f">
+        <label>Anything else attempted first</label>
+        <textarea id="preforceOther" rows="2" placeholder="e.g. Sgt. Riley was notified due to the inmate's history of combativeness and came to the floor to supervise the move."></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span><span class="n">4.</span> What the subject did</span><span class="saved">Page 1 — Aggressive / Response Subject Actions</span></h2>
+    <div class="card-body">
+      <div class="hint">Tick only what you can describe. Each tick opens a sentence that goes into the narrative — the form requires everything you check to be articulated there.</div>
+      <div class="grid-items" id="actionsList"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span><span class="n">5.</span> What you and staff did</span><span class="saved">Page 1 — Level of Control</span></h2>
+    <div class="card-body">
+      <div id="controlList"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span><span class="n">6.</span> Factors and circumstances</span><span class="saved">Page 1 — must be articulated</span></h2>
+    <div class="card-body">
+      <div class="sub">Deputy-subject factors</div>
+      <div class="grid-items" id="factorsList"></div>
+      <div class="sub">Special circumstances</div>
+      <div class="grid-items" id="circumstancesList"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span><span class="n">7.</span> How it ended, and afterwards</span></h2>
+    <div class="card-body">
+      <div class="f">
+        <label>Resolution</label>
+        <textarea id="resolution" rows="2"></textarea>
+      </div>
+
+      <div class="sub">Body-worn camera</div>
+      <div class="row r2">
+        <div class="f">
+          <label>When was it activated?</label>
+          <select id="bwcWhen">
+            <option value="before">Before the contact</option>
+            <option value="during">During the incident</option>
+            <option value="after">After the event (explain why)</option>
+            <option value="none">Not activated (explain why)</option>
+            <option value="notissued">Not issued one</option>
+          </select>
+        </div>
+        <div class="f"><label>BWC ID</label><input type="text" id="bwcId" placeholder="00:1d:96:28:f6:d4-0012831464"></div>
+      </div>
+      <div class="f" id="bwcWhyWrap" style="display:none">
+        <label>Why it wasn't running from the start</label>
+        <textarea id="bwcWhy" rows="2" placeholder="Because I was actively engaged in hands-on containment, cell access, and restraint removal duties…"></textarea>
+      </div>
+
+      <div class="sub">Medical</div>
+      <div class="row r2">
+        <div class="f">
+          <label>What happened medically</label>
+          <select id="medical">
+            <option value="evaluated">Evaluated by medical staff</option>
+            <option value="referred_refused">Referral initiated — subject refused</option>
+            <option value="offered_refused">Offered — subject refused</option>
+            <option value="notified">Medical notified for post-incident evaluation</option>
+            <option value="transported">Transported / treated by EMS or hospital</option>
+            <option value="notrequired">Not required — no force used</option>
+          </select>
+        </div>
+        <div class="f"><label>Evaluated / treated for what</label><input type="text" id="medFor" placeholder="post-use-of-force evaluation"></div>
+      </div>
+
+      <div class="sub">Statement of Witness (SHR-CC-40)</div>
+      <div class="f">
+        <select id="witness">
+          <option value="offered_refused">Offered — subject refused</option>
+          <option value="provided">Requested and provided</option>
+          <option value="provided_destroyed">Provided — subject destroyed it / refused to return it</option>
+          <option value="collected">Provided and collected</option>
+          <option value="notoffered">Not offered</option>
+        </select>
+      </div>
+
+      <div class="sub">Jail violations charged</div>
+      <div class="f">
+        <input type="text" id="violations" placeholder="2.2, 3.2 — or leave blank if none were issued">
+        <div class="hint">Codes only. This app does not name them; the conduct notice in post_monitor.html holds the current 812:2 list.</div>
+      </div>
+
+      <div class="sub">Injuries</div>
+      <div class="row r2">
+        <div class="f"><label>Your injuries</label><input type="text" id="injDeputy" value="NONE"></div>
+        <div class="f"><label>Subject's injuries</label><input type="text" id="injSubject" value="NONE"></div>
+      </div>
+      <div class="f">
+        <label>Injuries from prior contact (if any)</label>
+        <input type="text" id="injPrior" placeholder="leave blank if none">
+      </div>
+    </div>
+  </div>
+
+  <div class="card noprint">
+    <h2><span>Start over</span></h2>
+    <div class="card-body">
+      <div class="btn-row">
+        <button class="btn" id="newReportBtn" type="button">New blank report</button>
+        <button class="btn" id="exportBtn" type="button">Save report to file (.json)</button>
+        <button class="btn" id="importBtn" type="button">Load report from file</button>
+        <input type="file" id="importFile" accept="application/json,.json" style="display:none">
+      </div>
+      <div class="hint">Everything you type is kept in this browser as you go, so a crash or a closed tab doesn't cost you the report. "Save to file" is for keeping a copy off this machine — it can be loaded back in.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= REPORT ======================= -->
+<div class="col col-right">
+
+  <div class="card">
+    <h2>
+      <span>Loose ends</span>
+      <button class="btn quiet noprint" id="printBtn" type="button">Print / PDF</button>
+    </h2>
+    <div class="card-body"><div id="flags"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Narrative — page 2</span>
+      <button class="btn primary noprint" data-copy="narrative" type="button">Copy narrative</button>
+    </h2>
+    <div class="card-body"><div class="out narrative" id="outNarrative"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Page 1 — checkbox map</span>
+      <button class="btn noprint" data-copy="map" type="button">Copy map</button>
+    </h2>
+    <div class="card-body"><div class="out map" id="outMap"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Page 1 / 2 — profile &amp; medical block</span>
+      <button class="btn noprint" data-copy="profile" type="button">Copy block</button>
+    </h2>
+    <div class="card-body"><div class="out" id="outProfile"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Shift log line</span>
+      <button class="btn noprint" data-copy="log" type="button">Copy log line</button>
+    </h2>
+    <div class="card-body"><div class="out" id="outLog"></div></div>
+  </div>
+</div>
+
+</div>
+
+<footer class="noprint">
+  <span>U-10.128A (5/2012) report builder — Franklin County Sheriff's Office. Offline; nothing leaves this machine.</span>
+  <span>Build 2026-08-16.1</span>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  // ============================================================
+  // The form, transcribed from U-10.128A (5/2012). The labels are the form's
+  // words, not paraphrases -- the checkbox map is only useful if it reads the
+  // same as the paper in front of you.
+  //
+  // `s` is the suggested sentence. It is a starting point the deputy edits, and
+  // it is the ONLY route from a ticked box into the narrative: nothing is
+  // asserted in the report that isn't sitting in an editable field on the left.
+  // ============================================================
+
+  var SUBJECT_ACTIONS = [
+    { id: 'cues',      t: 'Verbal or Physical Danger Cues',        s: '{S} was verbally aggressive, yelling, and animated with {his} upper body.' },
+    { id: 'nocmd',     t: 'Not Responding to Commands',            s: '{S} was given multiple direct verbal orders and did not comply with any of them.',
+      coveredBy: ['p_orders', 'p_trap', 'p_final', 'p_assist', 'p_supverb'] },
+    { id: 'passive',   t: 'Refusing to Move–Passive',              s: '{S} became passive-resistive and went dead weight.' },
+    { id: 'running',   t: 'Running From Deputy',                   s: '{S} ran from staff.' },
+    { id: 'pushing',   t: 'Pushing Deputy',                        s: '{S} pushed against staff to create distance.' },
+    { id: 'wrestling', t: 'Wrestling With Deputy',                 s: '{S} physically resisted by tensing {his} body and pulling {his} hands underneath {his} torso.' },
+    { id: 'striking',  t: 'Striking or Kicking Deputy',            s: '{S} struck at staff with {his} hands and kicked toward {his} lower body.' },
+    { id: 'thirdasslt',t: 'Assaulting Third Party',                s: '{S} assaulted another inmate.' },
+    { id: 'lifethreat',t: 'Life Threatening Weaponless Assault',   s: '' },
+    { id: 'disarm',    t: 'Attempting to Disarm Deputy',           s: '{S} reached for equipment on my duty belt.' },
+    { id: 'escape',    t: 'Attempting to Escape',                  s: '{S} attempted to leave the secured area.' },
+    { id: 'weapon',    t: 'Using Weapon Against Deputy',           s: '', extra: 'Weapon type' },
+    { id: 'thirdparty',t: 'Third Party Involvement',               s: 'Another inmate yelled and instigated {S} to resist staff.' },
+    { id: 'actother',  t: 'Other',                                 s: '', extra: 'Describe' }
+  ];
+
+  // Level of Control. `ei` marks the rows the form scores Effective / Ineffective.
+  var LEVEL_OF_CONTROL = [
+    { id: 'noforce',  t: 'Force Not Used', s: 'No force was used during this incident.' },
+    // Presence is checked on nearly every report. Where the orders are already
+    // described elsewhere, saying it a second time is padding -- so it counts as
+    // articulated by those sentences rather than demanding one of its own.
+    { id: 'presence', t: 'Deputy Presence, verbal and non-verbal commands.', s: '',
+      coveredBy: ['nocmd', 'p_orders', 'p_final', 'p_trap', 'p_supverb', 'p_assist'] },
+    { id: 'cuffs',    t: 'Handcuffs gapped and double locked.', s: 'Handcuffs were applied to {S}, then gapped and double locked.' },
+    { id: 'cuffinj',  t: 'Complaint of Injury from Handcuffing.', s: '{S} complained of injury from the handcuffs.' },
+    { id: 'taser',    t: 'Taser Sparked for compliance.', s: 'A Taser was sparked for compliance.', ei: true },
+
+    { grp: 'Empty Hand Control (pressure point / joint manipulation / pain compliance)' },
+    { id: 'ehc_joint',  t: 'PPCT: Joint Manipulation', ei: true, s: 'I took hold of {S}’s arm and wrist to prevent any striking motions and guided {him} forward.' },
+    { id: 'ehc_ground', t: 'PPCT: Grounding Technique', ei: true, s: 'Staff took {S} to the ground to regain control.' },
+    { id: 'ehc_placed', t: 'PPCT: Physically Placed on Ground/Wall', ei: true, s: 'Deputies placed {S} face-down on {his} mattress to maintain control and ensure staff safety.' },
+    { id: 'ehc_infra',  t: 'Infra-Orbital', ei: true, s: '' },
+    { id: 'ehc_twl',    t: 'Transport Wrist Lock', ei: true, s: 'I applied a transport wrist lock and guided {S} toward the cell.' },
+    { id: 'ehc_roll',   t: 'Wrist Roll', ei: true, s: '' },
+    { id: 'ehc_hypo',   t: 'Hypoglossal', ei: true, s: '' },
+    { id: 'ehc_jug',    t: 'Jugular Notch', ei: true, s: '' },
+    { id: 'ehc_push',   t: 'Empty hand guiding push (Other — explain)', ei: true, s: 'I used my right hand to push {S}’s right torso area to move {him} back into the cell so the door could be secured.' },
+
+    { grp: 'Restraint, chemical and electronic' },
+    { id: 'immob',   t: 'Use of Immobilizing Restraint', ei: true, s: 'A handcuff tether was secured to the anchor point and attached to {S}’s handcuffs so the door could be secured safely.' },
+    { id: 'oc',      t: 'Use of OC Spray', ei: true, s: '{S} was given a clear verbal warning that OC would be used if {he} did not stop resisting. {S} did not comply, and a two-second burst of OC was deployed through the food trap.' },
+    { id: 'ced',     t: 'Use of C.E.D.', ei: true, s: '' },
+
+    { grp: 'Hard empty hand, impact, K-9, less lethal, deadly force' },
+    { id: 'hard',    t: 'Hard Empty Hand Control (strike / kick / punch)', ei: true, s: '', extra: 'Technique used' },
+    { id: 'impact',  t: 'Use of Impact Weapon', ei: true, s: '', extra: 'Weapon used' },
+    { id: 'k9',      t: 'Police K-9 (Bite Only)', ei: true, s: '' },
+    { id: 'lesslethal', t: 'Less Lethal Control', ei: true, s: '', extra: '40mm / Knee Knockers / Sting Balls / Stinger Grenades / Other' },
+    { id: 'deadly',  t: 'Deadly Force', ei: true, s: '', extra: 'Primary firearm / Backup firearm / Other' }
+  ];
+
+  var FACTORS = [
+    { id: 'f_age',    t: 'Age',                s: '' },
+    { id: 'f_size',   t: 'Size',               s: '' },
+    { id: 'f_sex',    t: 'Sex',                s: '' },
+    { id: 'f_multis', t: 'Multiple Subjects',  s: '' },
+    { id: 'f_multid', t: 'Multiple Deputies',  s: 'More than one deputy was present and engaged in this contact.', coveredBy: ['p_assist'] },
+    { id: 'f_relstr', t: 'Relative Strength',  s: '' }
+  ];
+
+  var CIRCUMSTANCES = [
+    { id: 'c_weapons',  t: 'Proximity of Weapons',   s: '' },
+    { id: 'c_exhaust',  t: 'Injury or Exhaustion',   s: '' },
+    { id: 'c_ground',   t: 'Taken to Ground',        s: '' },
+    { id: 'c_prox',     t: 'Proximity of Subject',   s: '' },
+    { id: 'c_know',     t: 'Knowledge of Subject (Charges, Prior Complaints, etc.)', s: '' },
+    { id: 'c_loc',      t: 'Location of Incident (Environmental factors)', s: '' },
+    { id: 'c_cuffed',   t: 'Subject Handcuffed',     s: '{S} was handcuffed throughout this contact.', coveredBy: ['cuffs'] },
+    { id: 'c_other',    t: 'Other',                  s: '' }
+  ];
+
+  var PREFORCE = [
+    { id: 'p_orders',  t: 'I gave verbal orders',                 s: 'I gave {S} verbal orders to comply.' },
+    { id: 'p_trap',    t: 'Attempted through the food trap',      s: 'I attempted multiple verbal communications with {S} through the food trap; {he} was non-responsive.' },
+    { id: 'p_assist',  t: 'Another deputy attempted verbally',    s: '{ASSIST} also attempted verbal de-escalation with no success.' },
+    { id: 'p_supcall', t: 'Supervisor was notified',              s: '{SUP} was notified and arrived on the floor.' },
+    { id: 'p_supverb', t: 'Supervisor attempted verbally',        s: '{SUP} attempted a verbal resolution with {S} prior to any physical intervention.' },
+    { id: 'p_final',   t: 'A final order was given before force', s: 'A final verbal order for compliance was given. {S} remained non-compliant.' },
+    { id: 'p_time',    t: 'The subject was given time to comply', s: '{S} was given time to comply before staff took any physical action.' },
+    { id: 'p_none',    t: 'None — immediate action was required', s: '{S}’s actions required immediate physical intervention to prevent injury.' }
+  ];
+
+  // The seven shapes his reports actually take. A preset writes the opening
+  // context and pre-ticks the boxes that usually go with it -- all of it editable.
+  var SCENARIOS = [
+    { id: 'blank', t: '— choose one —', hint: '', ctx: '', ticks: [] },
+    {
+      id: 'escort_in', t: 'Subject escorted onto the unit and placed in a cell',
+      hint: 'Another crew brings someone in; you take custody of the placement.',
+      ctx: '{SUP} and assisting deputies entered the unit escorting {S}, who was handcuffed in front. {S} arrived without prior housing coordination, necessitating a temporary hold while an appropriate cell was designated.',
+      ticks: ['cues', 'nocmd', 'passive', 'presence', 'c_cuffed', 'f_multid']
+    },
+    {
+      id: 'cell_move', t: 'Cell move / relocation the subject refused',
+      hint: 'Maintenance, flooding, classification or safety precautions force a move.',
+      ctx: 'Maintenance (PFM) was on the floor for facility work. {S}, housed in cell ____, required relocation to cell ____ to facilitate this work.',
+      ticks: ['nocmd', 'presence', 'p_trap', 'f_multid']
+    },
+    {
+      id: 'return_restraints', t: 'Return from court or a visit — restraint removal',
+      hint: 'Subject comes back in cuffs and leg irons and won’t give them up.',
+      ctx: '{S} was returning from court. Due to {his} movement status, {he} was escorted in handcuffs and leg irons by a supervisor and at least two deputies.',
+      ticks: ['nocmd', 'presence', 'c_cuffed', 'f_multid']
+    },
+    {
+      id: 'trap', t: 'Food trap or cell door incident',
+      hint: 'Arm through the trap, trap jammed, door won’t secure.',
+      ctx: 'While conducting med pass, {S}, housed in cell ____, suddenly extended {his} arm out through the food trap.',
+      ticks: ['nocmd', 'presence']
+    },
+    {
+      id: 'dayroom', t: 'Dayroom or rec disturbance — refusal to lock down',
+      hint: 'Loud, disruptive, refuses to return to the cell.',
+      ctx: '{S} was being excessively loud during {his} recreational time in the sub-dayroom, using derogatory language and creating a disturbance that affected both other inmates and staff working nearby.',
+      ticks: ['cues', 'nocmd', 'presence']
+    },
+    {
+      id: 'code', t: 'Code Blue / Code Red response as assisting or rover',
+      hint: 'You responded to somebody else’s emergency.',
+      ctx: 'A Code Blue was radioed for the ____ dorm. I responded to the location and activated my body-worn camera.',
+      ticks: ['noforce']
+    },
+    {
+      id: 'other', t: 'Something else',
+      hint: 'Write the opening yourself.',
+      ctx: '', ticks: []
+    }
+  ];
+
+  var MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  var STORE_KEY = 'rta_report_draft';
+  var SUBJECTS_KEY = 'rta_saved_subjects';
+
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // Local date. toISOString() is UTC, which rolls the date over at 8pm here and
+  // would date a night-shift report to tomorrow.
+  function todayLocal() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function longDate(iso) {
+    if (!iso) return '____';
+    var p = iso.split('-');
+    if (p.length !== 3) return iso;
+    return MONTHS[parseInt(p[1], 10) - 1] + ' ' + parseInt(p[2], 10) + ', ' + p[0];
+  }
+  function slashDate(iso) {
+    if (!iso) return '__/__/____';
+    var p = iso.split('-');
+    if (p.length !== 3) return iso;
+    return parseInt(p[1], 10) + '/' + parseInt(p[2], 10) + '/' + p[0];
+  }
+
+  // ------------------------------------------------------------------
+  // Building the checklists
+  // ------------------------------------------------------------------
+  var ALL_ITEMS = {};   // id -> definition, for the report builder
+
+  function renderList(host, defs, opts) {
+    opts = opts || {};
+    var html = '';
+    defs.forEach(function (d) {
+      if (d.grp) { html += '<div class="sub">' + esc(d.grp) + '</div>'; return; }
+      ALL_ITEMS[d.id] = d;
+      html +=
+        '<div class="item" id="item_' + d.id + '">' +
+          '<label class="item-head">' +
+            '<input type="checkbox" id="chk_' + d.id + '">' +
+            '<span class="lbl">' + esc(d.t) + '</span>' +
+          '</label>' +
+          '<div class="item-body">' +
+            (d.ei ? '<div class="ei"><span>Result:</span>' +
+              '<label><input type="radio" name="ei_' + d.id + '" value="E" checked> Effective</label>' +
+              '<label><input type="radio" name="ei_' + d.id + '" value="I"> Ineffective</label></div>' : '') +
+            (d.extra ? '<input type="text" id="ex_' + d.id + '" placeholder="' + esc(d.extra) + '">' : '') +
+            '<textarea id="txt_' + d.id + '" rows="2" placeholder="' + esc(opts.placeholder || 'Describe this in your own words — it goes into the narrative.') + '"></textarea>' +
+          '</div>' +
+        '</div>';
+    });
+    host.innerHTML = html;
+
+    defs.forEach(function (d) {
+      if (d.grp) return;
+      var chk = $('chk_' + d.id);
+      chk.addEventListener('change', function () { onTick(d); build(); save(); });
+      $('txt_' + d.id).addEventListener('input', function () { build(); save(); });
+      if (d.extra) $('ex_' + d.id).addEventListener('input', function () { build(); save(); });
+      if (d.ei) {
+        Array.prototype.forEach.call(document.getElementsByName('ei_' + d.id), function (r) {
+          r.addEventListener('change', function () { build(); save(); });
+        });
+      }
+    });
+  }
+
+  // Ticking a box fills its sentence in, if it's still empty. Unticking never
+  // erases what was typed -- a mis-click shouldn't cost a paragraph.
+  function onTick(d) {
+    var box = $('item_' + d.id);
+    var on = $('chk_' + d.id).checked;
+    box.classList.toggle('on', on);
+    if (on) {
+      var ta = $('txt_' + d.id);
+      // Don't offer a suggested sentence for something another sentence already
+      // says -- that is how a narrative fills up with the same fact three times.
+      if (!ta.value.trim() && d.s && !articulated(d)) ta.value = fill(d.s);
+    }
+  }
+
+  // The profile block on page 1 is typed in capitals; the narrative is not. Names
+  // entered in caps get cased down for prose, but a name already typed with its own
+  // capitals (McDonald, DeSantis) is left exactly as the deputy wrote it.
+  function properCase(s) {
+    s = String(s || '').trim();
+    if (!s || s !== s.toUpperCase()) return s;
+    return s.toLowerCase().replace(/(^|[\s'\-.])([a-z])/g, function (m, sep, ch) { return sep + ch.toUpperCase(); });
+  }
+
+  function subjectRef(full) {
+    var last = properCase(($('sLast').value || '').trim());
+    var first = properCase(($('sFirst').value || '').trim());
+    var so = ($('sSo').value || '').trim();
+    if (!last && !first) return 'the subject';
+    var name = full ? ('Inmate ' + first + ' ' + last).replace(/\s+/g, ' ').trim() : 'Inmate ' + (last || first);
+    if (full && so) name += ' (' + so + ')';
+    return name;
+  }
+
+  var PRONOUNS = {
+    he:   { s: 'he',   o: 'him',  p: 'his',   was: 'was' },
+    she:  { s: 'she',  o: 'her',  p: 'her',   was: 'was' },
+    they: { s: 'they', o: 'them', p: 'their', was: 'were' }
+  };
+
+  // Token substitution for the suggested sentences.
+  function fill(tpl) {
+    var pr = PRONOUNS[$('sPronoun').value] || PRONOUNS.he;
+    return String(tpl)
+      .replace(/\{S\}/g, subjectRef(false))
+      .replace(/\{he\}/g, pr.s)
+      .replace(/\{him\}/g, pr.o)
+      .replace(/\{his\}/g, pr.p)
+      .replace(/\{was\}/g, pr.was)
+      .replace(/\{ASSIST\}/g, ($('assist').value || '').trim() || 'Assisting staff')
+      .replace(/\{SUP\}/g, ($('supervisor').value || '').trim() || 'the on-duty supervisor');
+  }
+
+  function ticked(defs) {
+    var out = [];
+    defs.forEach(function (d) {
+      if (d.grp) return;
+      var c = $('chk_' + d.id);
+      if (c && c.checked) {
+        var ei = null;
+        if (d.ei) {
+          var sel = document.querySelector('input[name="ei_' + d.id + '"]:checked');
+          ei = sel ? sel.value : 'E';
+        }
+        out.push({
+          def: d,
+          text: ($('txt_' + d.id).value || '').trim(),
+          extra: d.extra ? (($('ex_' + d.id).value || '').trim()) : '',
+          ei: ei
+        });
+      }
+    });
+    return out;
+  }
+
+  // ------------------------------------------------------------------
+  // The report
+  // ------------------------------------------------------------------
+  function sentences(list) {
+    return list.map(function (i) { return i.text; }).filter(Boolean);
+  }
+
+  function para(bits) {
+    var s = bits.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    return s;
+  }
+
+  function buildNarrative() {
+    var name = ($('dName').value || '').trim() || 'Deputy';
+    var badge = ($('dBadge').value || '').trim();
+    var iso = $('incDate').value;
+    var time = ($('incTime').value || '').trim() || '____';
+    var assignment = ($('assignment').value || '').trim() || 'my assigned post';
+
+    var head = [
+      'Deputy: ' + name + (badge ? ' #' + badge : ''),
+      'Date: ' + longDate(iso),
+      'Time: Approximately ' + time + ' hours',
+      'Location: ' + (($('location').value || '').trim() || '____'),
+      'Subject: ' + (function () {
+        var last = properCase(($('sLast').value || '').trim()), first = properCase(($('sFirst').value || '').trim());
+        var so = ($('sSo').value || '').trim();
+        if (!last && !first) return '____';
+        return (last + (first ? ', ' + first : '')) + (so ? ' #' + so : '');
+      })()
+    ];
+
+    var bwcWhen = $('bwcWhen').value;
+    var bwcId = ($('bwcId').value || '').trim();
+    if (bwcWhen === 'none') head.push('Bodycam Activated: No');
+    else if (bwcWhen === 'notissued') head.push('Bodycam Activated: Not issued');
+    else head.push('Bodycam Activated: Yes' + (bwcId ? ' ' + bwcId : ''));
+
+    var paras = [];
+
+    // Opening + context.
+    paras.push(para([
+      'On ' + longDate(iso) + ', at approximately ' + time + ' hours, I, Deputy ' + name +
+        (badge ? ' #' + badge : '') + ', was assigned to ' + assignment + '.',
+      ($('context').value || '').trim()
+    ]));
+
+    // What was attempted before force.
+    var pre = para(sentences(ticked(PREFORCE)).concat([($('preforceOther').value || '').trim()]));
+    if (pre) paras.push(pre);
+
+    // What the subject did.
+    var acts = para(sentences(ticked(SUBJECT_ACTIONS)));
+    if (acts) paras.push(acts);
+
+    // What staff did.
+    var ctrl = para(sentences(ticked(LEVEL_OF_CONTROL)));
+    if (ctrl) paras.push(ctrl);
+
+    // Factors the form says must be articulated.
+    var fac = para(sentences(ticked(FACTORS)).concat(sentences(ticked(CIRCUMSTANCES))));
+    if (fac) paras.push(fac);
+
+    // Resolution.
+    var res = ($('resolution').value || '').trim();
+    if (res) paras.push(res);
+
+    // Closing. Every sentence here comes from an answer; nothing is boilerplate.
+    var close = [];
+    if (bwcWhen === 'before' || bwcWhen === 'during') {
+      close.push('My Body-Worn Camera' + (bwcId ? ' (BWC ID: ' + bwcId + ')' : '') + ' was activated ' +
+        (bwcWhen === 'before' ? 'prior to this contact' : 'during the incident') + '.');
+    } else if (bwcWhen === 'after') {
+      var why = ($('bwcWhy').value || '').trim();
+      close.push((why ? why.replace(/\.?$/, '') + ', my' : 'My') + ' Body-Worn Camera' +
+        (bwcId ? ' (BWC ID: ' + bwcId + ')' : '') + ' was manually activated immediately following the event to document post-incident conditions.');
+    } else if (bwcWhen === 'none') {
+      close.push('A body-worn camera was not activated' + (($('bwcWhy').value || '').trim() ? '. ' + ($('bwcWhy').value || '').trim() : '.'));
+    } else if (bwcWhen === 'notissued') {
+      close.push('I did not activate a body-worn camera, as I have not yet been issued one.');
+    }
+
+    var subj = subjectRef(false);
+    var medFor = ($('medFor').value || '').trim();
+    var medStaff = ($('medStaff').value || '').trim();
+    switch ($('medical').value) {
+      case 'evaluated':
+        close.push(subj + ' was medically assessed' + (medStaff ? ' by ' + medStaff : '') + (medFor ? ' for ' + medFor : '') + '.');
+        break;
+      case 'referred_refused':
+        close.push('A medical referral was initiated for ' + (medFor || 'a post-use-of-force evaluation') + ', but ' + subj + ' refused.');
+        break;
+      case 'offered_refused':
+        close.push(subj + ' was offered a medical evaluation and refused.');
+        break;
+      case 'notified':
+        close.push('Medical staff' + (medStaff ? ' (' + medStaff + ')' : '') + ' was notified for a post-incident evaluation per Procedure 804:10.');
+        break;
+      case 'transported':
+        close.push(subj + ' was treated' + (medStaff ? ' by ' + medStaff : '') + (medFor ? ' for ' + medFor : '') + ' and transported for further care.');
+        break;
+      case 'notrequired':
+        close.push('Medical evaluation was not required, as no force was used.');
+        break;
+    }
+
+    switch ($('witness').value) {
+      case 'offered_refused':
+        close.push(subj + ' was offered a Statement of Witness (SHR-CC-40), which ' + (PRONOUNS[$('sPronoun').value] || PRONOUNS.he).s + ' refused.');
+        break;
+      case 'provided':
+        close.push(subj + ' requested a Statement of Witness (SHR-CC-40) and was provided one.');
+        break;
+      case 'provided_destroyed':
+        close.push(subj + ' was provided a Statement of Witness (SHR-CC-40). When I later attempted to collect it, ' +
+          (PRONOUNS[$('sPronoun').value] || PRONOUNS.he).s + ' refused to provide a written account of the incident.');
+        break;
+      case 'collected':
+        close.push(subj + ' was provided a Statement of Witness (SHR-CC-40), which was completed and collected.');
+        break;
+    }
+
+    var v = ($('violations').value || '').trim();
+    if (v) close.push(subj + ' was charged with jail violation' + (/[,/&]| and /.test(v) ? 's' : '') + ' ' + v + '.');
+
+    close.push('This concludes my involvement in the incident.');
+    paras.push(para(close));
+
+    return head.join('\n') + '\n\n' + paras.filter(Boolean).join('\n\n');
+  }
+
+  function buildMap() {
+    var rows = [];
+    function group(title, list, showEI) {
+      var t = ticked(list);
+      rows.push('<div class="grp">' + esc(title) + '</div>');
+      if (!t.length) { rows.push('<div class="none">nothing checked</div>'); return; }
+      t.forEach(function (i) {
+        rows.push('<li>[X] ' + esc(i.def.t) +
+          (showEI && i.ei ? '  <strong>' + i.ei + '</strong>' : '') +
+          (i.extra ? ' — ' + esc(i.extra) : '') + '</li>');
+      });
+    }
+
+    var ft = $('formType').value;
+    rows.push('<div class="grp">Header</div>');
+    rows.push('<li>[X] ' + (ft === 'rta' ? 'Response to Aggression' : 'Incident Report') + '</li>');
+    rows.push('<li>[X] Jail Incident</li>');
+    var injD = ($('injDeputy').value || '').trim().toUpperCase();
+    var injS = ($('injSubject').value || '').trim().toUpperCase();
+    var noneD = !injD || injD === 'NONE' || injD === 'N/A';
+    var noneS = !injS || injS === 'NONE' || injS === 'N/A';
+    if (noneD && noneS) rows.push('<li>[X] No Injury Reported</li>');
+    else {
+      if (!noneS) rows.push('<li>[X] Injury to Subject</li>');
+      if (!noneD) rows.push('<li>[X] Injury to Deputy</li>');
+    }
+
+    group('Aggressive / Response Subject Actions', SUBJECT_ACTIONS, false);
+    group('Level of Control', LEVEL_OF_CONTROL, true);
+    group('Deputy-Subject Factors', FACTORS, false);
+    group('Special Circumstances', CIRCUMSTANCES, false);
+    return rows.join('');
+  }
+
+  function buildProfile() {
+    var so = ($('sSo').value || '').trim();
+    var lines = [
+      'Deputy: ' + (($('dName').value || '').trim().toUpperCase()) + '   Badge: ' + ($('dBadge').value || '').trim() +
+        '   Assignment: ' + ($('dAssign').value || '').trim(),
+      'Subject: ' + (($('sLast').value || '').trim().toUpperCase()) + ', ' + (($('sFirst').value || '').trim().toUpperCase()) +
+        '   Slate #: ' + (so || '____') + '   Cell: ' + (($('sCell').value || '').trim() || '____') +
+        '   Facility: ' + (($('facility').value || '').trim() || 'JAK'),
+      'Date: ' + slashDate($('incDate').value) + '   Time: ' + (($('incTime').value || '').trim() || '____') +
+        '   Location: ' + (($('location').value || '').trim() || '____') + '   Zone/District: ' + (($('zone').value || '').trim() || '____'),
+      ''
+    ];
+    var nums = ($('caseNums').value || '').trim();
+    if (nums) { lines.splice(0, 0, 'Bureau / Offense / CAD: ' + nums); }
+
+    lines.push('REPORTED MEDICAL TREATMENT');
+    lines.push('  Deputy’s injuries:  ' + (($('injDeputy').value || '').trim() || 'NONE'));
+    lines.push('  Subject’s injuries: ' + (($('sLast').value || '').trim().toUpperCase() || 'SUBJECT') +
+      ', ' + (($('sFirst').value || '').trim().toUpperCase()) + ' - ' + (($('injSubject').value || '').trim() || 'NONE'));
+
+    var medStaff = ($('medStaff').value || '').trim();
+    var medFor = ($('medFor').value || '').trim();
+    var med = $('medical').value;
+    if (med === 'notrequired') {
+      lines.push('  Treated by Medical / EMS / Hospital: N/A — no force used');
+    } else {
+      lines.push('  Treated by Medical / EMS / Hospital: for what: ' + (medFor || '____') + '   By whom: ' + (medStaff || '____'));
+    }
+    var prior = ($('injPrior').value || '').trim();
+    lines.push('  Injuries prior contact: ' + (prior || 'None'));
+    return lines.join('\n');
+  }
+
+  function buildLog() {
+    var time = ($('incTime').value || '').trim() || '____';
+    var last = ($('sLast').value || '').trim().toUpperCase() || 'SUBJECT';
+    var so = ($('sSo').value || '').trim();
+    var loc = ($('location').value || '').trim() || ($('assignment').value || '').trim();
+    var kind = $('formType').value === 'rta' ? 'Response to Aggression' : 'Incident';
+    var sup = ($('supervisor').value || '').trim();
+    return time + ' - ' + kind + ' involving Inmate ' + last + (so ? ' #' + so : '') + ' at ' + loc + '. ' +
+      (sup ? sup + ' on scene. ' : '') + 'Form U-10.128A completed.';
+  }
+
+  // Everything the form demands but the report doesn't yet carry.
+  // A box is articulated either by its own sentence or by one it declares as
+  // covering it -- "Deputy Presence" is articulated by the sentence describing the
+  // orders that were given, and saying it twice is padding, not defensibility.
+  function articulated(def) {
+    var own = $('txt_' + def.id);
+    if (own && own.value.trim()) return true;
+    return (def.coveredBy || []).some(function (id) {
+      var c = $('chk_' + id), t = $('txt_' + id);
+      return c && c.checked && t && t.value.trim();
+    });
+  }
+
+  function buildFlags() {
+    var f = [];
+    var need = [];
+    [SUBJECT_ACTIONS, LEVEL_OF_CONTROL, FACTORS, CIRCUMSTANCES, PREFORCE].forEach(function (list) {
+      ticked(list).forEach(function (i) { if (!articulated(i.def)) need.push(i.def.t); });
+    });
+    if (need.length) {
+      f.push('<div class="flag"><strong>Checked but not articulated.</strong> The form requires every box you tick to be described in the narrative. These have no sentence yet: ' +
+        esc(need.join('; ')) + '.</div>');
+    }
+
+    if (!($('sLast').value || '').trim()) f.push('<div class="flag">No subject name yet.</div>');
+    if (!($('sSo').value || '').trim()) f.push('<div class="flag">No SO / slate number yet.</div>');
+    if (!($('incTime').value || '').trim()) f.push('<div class="flag">No time of incident yet.</div>');
+    if (!($('location').value || '').trim()) f.push('<div class="flag">No location yet.</div>');
+    if (!($('context').value || '').trim()) f.push('<div class="flag">The opening paragraph has no context — the report starts with your assignment and then jumps straight to what went wrong.</div>');
+    if (!($('resolution').value || '').trim()) f.push('<div class="flag">No resolution — the narrative doesn’t say how the incident ended.</div>');
+
+    var ft = $('formType').value;
+    var usedForce = ticked(LEVEL_OF_CONTROL).some(function (i) {
+      return i.def.id !== 'noforce' && i.def.id !== 'presence';
+    });
+    if (ft === 'ir' && usedForce) {
+      f.push('<div class="flag">This is marked <strong>Incident Report</strong>, but hands-on control is checked under Level of Control. A Response to Aggression is the form for that.</div>');
+    }
+    if (ft === 'rta' && !usedForce) {
+      f.push('<div class="flag">This is marked <strong>Response to Aggression</strong>, but nothing beyond presence and verbal commands is checked.</div>');
+    }
+    if ($('chk_noforce').checked && usedForce) {
+      f.push('<div class="flag">"Force Not Used" is checked alongside force that was used.</div>');
+    }
+
+    var bwc = $('bwcWhen').value;
+    if ((bwc === 'before' || bwc === 'during' || bwc === 'after') && !($('bwcId').value || '').trim()) {
+      f.push('<div class="flag">Body-worn camera is marked activated but has no ID.</div>');
+    }
+    if ((bwc === 'after' || bwc === 'none') && !($('bwcWhy').value || '').trim()) {
+      f.push('<div class="flag">The camera wasn’t running from the start and there’s no explanation. That gap is the first thing anyone reviewing this will ask about.</div>');
+    }
+
+    if (ticked(FACTORS).concat(ticked(CIRCUMSTANCES)).length === 0) {
+      f.push('<div class="flag">No deputy-subject factors or special circumstances are checked.</div>');
+    }
+
+    // A suggested sentence left with its blanks still in it. Easy to miss on screen,
+    // impossible to miss once it is on a supervisor's desk. Only the deputy's own
+    // writing is checked -- a blank standing in for a field he hasn't reached yet is
+    // already called out above, and saying it twice trains him to ignore both.
+    var written = [($('context').value || ''), ($('resolution').value || ''), ($('preforceOther').value || '')];
+    Object.keys(ALL_ITEMS).forEach(function (id) {
+      var c = $('chk_' + id), ta = $('txt_' + id);
+      if (c && c.checked && ta) written.push(ta.value || '');
+    });
+    if (written.some(function (s) { return /_{3,}/.test(s); })) {
+      f.push('<div class="flag">A sentence still has blanks (____) waiting to be filled in.</div>');
+    }
+
+    if (!f.length) f.push('<div class="flag clean">Nothing outstanding. Every box that is checked has a sentence behind it.</div>');
+    return f.join('');
+  }
+
+  function build() {
+    $('outNarrative').textContent = buildNarrative();
+    $('outMap').innerHTML = buildMap();
+    $('outProfile').textContent = buildProfile();
+    $('outLog').textContent = buildLog();
+    $('flags').innerHTML = buildFlags();
+
+    // A ticked box with an empty sentence gets a warm border, so the gap is
+    // visible where it has to be fixed and not only in the loose-ends panel.
+    [SUBJECT_ACTIONS, LEVEL_OF_CONTROL, FACTORS, CIRCUMSTANCES, PREFORCE].forEach(function (list) {
+      list.forEach(function (d) {
+        if (d.grp) return;
+        var ta = $('txt_' + d.id);
+        if (ta) ta.classList.toggle('empty', $('chk_' + d.id).checked && !articulated(d));
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Keeping the deputy's work
+  // ------------------------------------------------------------------
+  var FIELDS = ['formType','sLast','sFirst','sSo','sPronoun','sCell','facility','incDate','incTime','zone',
+                'assignment','location','dName','dBadge','dAssign','caseNums','scenario','context','assist',
+                'supervisor','medStaff','otherStaff','preforceOther','resolution','bwcWhen','bwcId','bwcWhy',
+                'medical','medFor','witness','violations','injDeputy','injSubject','injPrior'];
+
+  function snapshot() {
+    var d = { v: 1, fields: {}, items: {} };
+    FIELDS.forEach(function (id) { var el = $(id); if (el) d.fields[id] = el.value; });
+    Object.keys(ALL_ITEMS).forEach(function (id) {
+      var chk = $('chk_' + id);
+      if (!chk) return;
+      var sel = document.querySelector('input[name="ei_' + id + '"]:checked');
+      d.items[id] = {
+        on: chk.checked,
+        text: ($('txt_' + id).value || ''),
+        extra: $('ex_' + id) ? $('ex_' + id).value : '',
+        ei: sel ? sel.value : null
+      };
+    });
+    return d;
+  }
+
+  function restore(d) {
+    if (!d || !d.fields) return;
+    FIELDS.forEach(function (id) { var el = $(id); if (el && d.fields[id] != null) el.value = d.fields[id]; });
+    Object.keys(d.items || {}).forEach(function (id) {
+      var s = d.items[id], chk = $('chk_' + id);
+      if (!chk) return;
+      chk.checked = !!s.on;
+      $('item_' + id).classList.toggle('on', !!s.on);
+      $('txt_' + id).value = s.text || '';
+      if ($('ex_' + id)) $('ex_' + id).value = s.extra || '';
+      if (s.ei) {
+        var r = document.querySelector('input[name="ei_' + id + '"][value="' + s.ei + '"]');
+        if (r) r.checked = true;
+      }
+    });
+    syncBwcWhy();
+  }
+
+  var saveTimer = null;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(snapshot()));
+        var t = new Date();
+        $('savedNote').textContent = 'saved ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+      } catch (e) {
+        // A full or disabled store must not be silent -- the deputy is relying on this.
+        $('savedNote').textContent = 'NOT SAVED — copy your work out';
+        $('savedNote').style.color = 'var(--over)';
+      }
+    }, 400);
+  }
+
+  // ------------------------------------------------------------------
+  // Saved subjects. Kept in this browser, never written into the file, so a copy
+  // of this app passed to somebody else carries no inmate identities with it.
+  // ------------------------------------------------------------------
+  function loadSubjects() {
+    try { return JSON.parse(localStorage.getItem(SUBJECTS_KEY)) || []; } catch (e) { return []; }
+  }
+  function renderSubjects() {
+    var list = loadSubjects();
+    var sel = $('subjectPick');
+    sel.innerHTML = '<option value="">— pick a saved subject —</option>' + list.map(function (s, i) {
+      return '<option value="' + i + '">' + esc(s.last + ', ' + s.first + (s.so ? ' #' + s.so : '') + (s.cell ? ' — ' + s.cell : '')) + '</option>';
+    }).join('');
+  }
+
+  // ------------------------------------------------------------------
+  // Copy, print, file in and out
+  // ------------------------------------------------------------------
+  function textFor(which) {
+    if (which === 'narrative') return $('outNarrative').textContent;
+    if (which === 'profile') return $('outProfile').textContent;
+    if (which === 'log') return $('outLog').textContent;
+    if (which === 'map') return $('outMap').innerText.replace(/\n{3,}/g, '\n\n');
+    return '';
+  }
+
+  function copyTo(btn, which) {
+    var text = textFor(which);
+    if (!text.trim()) { btn.textContent = 'Nothing yet'; setTimeout(function () { btn.textContent = btn.dataset.label; }, 1500); return; }
+    var done = function (msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = btn.dataset.label; }, 1800); };
+    // Clipboard access is refused on some locked-down setups. A silent failure
+    // here means pasting stale text into JMS, so fall back and say so.
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done('Copied'); }, function () { manualCopy(text, done); });
+    } else {
+      manualCopy(text, done);
+    }
+  }
+
+  function manualCopy(text, done) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed'; ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    done(ok ? 'Copied' : 'Copy blocked — select and Ctrl+C');
+  }
+
+  function syncBwcWhy() {
+    var v = $('bwcWhen').value;
+    $('bwcWhyWrap').style.display = (v === 'after' || v === 'none') ? 'flex' : 'none';
+  }
+
+  function applyScenario() {
+    var sc = SCENARIOS.filter(function (s) { return s.id === $('scenario').value; })[0];
+    if (!sc) return;
+    $('scenarioHint').textContent = sc.hint;
+    if (sc.id === 'blank') return;
+    if (!($('context').value || '').trim() && sc.ctx) $('context').value = fill(sc.ctx);
+
+    // Tick a box only once everything that could articulate it has been ticked.
+    // Otherwise "not responding to commands" gets its own suggested sentence a moment
+    // before the one describing the orders that were ignored, and the narrative says
+    // the same thing twice. A one-pass sort isn't enough -- these cover each other in
+    // a chain (final order -> not responding -> deputy presence).
+    var turnOn = function (id) {
+      var chk = $('chk_' + id);
+      if (chk && !chk.checked) { chk.checked = true; onTick(ALL_ITEMS[id]); }
+    };
+    var pending = sc.ticks.slice();
+    for (var pass = 0; pending.length && pass < 12; pass++) {
+      var held = pending.filter(function (id) {
+        var waiting = ((ALL_ITEMS[id] || {}).coveredBy || []).some(function (c) {
+          return sc.ticks.indexOf(c) >= 0 && $('chk_' + c) && !$('chk_' + c).checked;
+        });
+        if (!waiting) turnOn(id);
+        return waiting;
+      });
+      if (held.length === pending.length) { held.forEach(turnOn); break; }   // a cycle
+      pending = held;
+    }
+    build(); save();
+  }
+
+  // ------------------------------------------------------------------
+  // Wiring
+  // ------------------------------------------------------------------
+  function init() {
+    renderList($('preforceList'), PREFORCE);
+    renderList($('actionsList'), SUBJECT_ACTIONS);
+    renderList($('controlList'), LEVEL_OF_CONTROL);
+    renderList($('factorsList'), FACTORS, { placeholder: 'How did this factor into what you did? The form requires it in the narrative.' });
+    renderList($('circumstancesList'), CIRCUMSTANCES, { placeholder: 'How did this factor into what you did? The form requires it in the narrative.' });
+
+    $('scenario').innerHTML = SCENARIOS.map(function (s) {
+      return '<option value="' + s.id + '">' + esc(s.t) + '</option>';
+    }).join('');
+
+    FIELDS.forEach(function (id) {
+      var el = $(id);
+      if (el) el.addEventListener('input', function () { build(); save(); });
+      if (el && el.tagName === 'SELECT') el.addEventListener('change', function () { build(); save(); });
+    });
+
+    $('scenario').addEventListener('change', applyScenario);
+    $('bwcWhen').addEventListener('change', function () { syncBwcWhy(); build(); save(); });
+
+    Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (btn) {
+      btn.dataset.label = btn.textContent;
+      btn.addEventListener('click', function () { copyTo(btn, btn.dataset.copy); });
+    });
+
+    $('printBtn').addEventListener('click', function () { window.print(); });
+
+    $('saveSubjectBtn').addEventListener('click', function () {
+      var s = {
+        last: ($('sLast').value || '').trim(),
+        first: ($('sFirst').value || '').trim(),
+        so: ($('sSo').value || '').trim(),
+        cell: ($('sCell').value || '').trim()
+      };
+      if (!s.last && !s.so) return;
+      var list = loadSubjects().filter(function (x) { return !(x.so && x.so === s.so); });
+      list.push(s);
+      list.sort(function (a, b) { return (a.last || '').localeCompare(b.last || ''); });
+      try { localStorage.setItem(SUBJECTS_KEY, JSON.stringify(list)); } catch (e) {}
+      renderSubjects();
+      $('saveSubjectBtn').textContent = 'Saved';
+      setTimeout(function () { $('saveSubjectBtn').textContent = 'Save this subject for next time'; }, 1500);
+    });
+
+    $('subjectPick').addEventListener('change', function () {
+      var i = $('subjectPick').value;
+      if (i === '') return;
+      var s = loadSubjects()[parseInt(i, 10)];
+      if (!s) return;
+      $('sLast').value = s.last || '';
+      $('sFirst').value = s.first || '';
+      $('sSo').value = s.so || '';
+      $('sCell').value = s.cell || '';
+      build(); save();
+    });
+
+    $('newReportBtn').addEventListener('click', function () {
+      if (!window.confirm('Clear this report and start a blank one? The saved subject list is kept.')) return;
+      try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+      window.location.reload();
+    });
+
+    $('exportBtn').addEventListener('click', function () {
+      var data = snapshot();
+      data.narrative = buildNarrative();
+      var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      var stamp = ($('incDate').value || todayLocal()).replace(/-/g, '') + '_' + (($('sLast').value || 'report').trim().replace(/[^A-Za-z0-9]/g, '') || 'report');
+      a.href = url; a.download = 'U-10.128A_' + stamp + '.json';
+      document.body.appendChild(a);
+      a.click();
+      // Revoking straight after click cancels the download on some browsers.
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 4000);
+    });
+
+    $('importBtn').addEventListener('click', function () { $('importFile').click(); });
+    $('importFile').addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      var r = new FileReader();
+      r.onload = function () {
+        try {
+          restore(JSON.parse(r.result));
+          build(); save();
+        } catch (err) {
+          window.alert('That file could not be read as a saved report.');
+        }
+      };
+      r.readAsText(file);
+      e.target.value = '';
+    });
+
+    // Restore whatever was in progress, or start a fresh one dated today.
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { saved = null; }
+    if (saved) restore(saved);
+    if (!$('incDate').value) $('incDate').value = todayLocal();
+
+    renderSubjects();
+    $('scenarioHint').textContent = (SCENARIOS.filter(function (s) { return s.id === $('scenario').value; })[0] || {}).hint || '';
+    syncBwcWhy();
+    build();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+
+</body>
+</html>
