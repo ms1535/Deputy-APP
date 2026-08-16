@@ -50,13 +50,18 @@ exports.run = async (base, t) => {
         { id: 'cg', name: 'C and G Units', order: 4 },
         { id: 'second', name: '2nd floor Supervisor', order: 5 },
       ];
-      record.supervisorAssignments = {
-        admin: state.deputies.find((x) => x.name === 'SGT ADMIN').id,
-        reception: state.deputies.find((x) => x.name === 'SGT RECEPTION').id,
-        first: state.deputies.find((x) => x.name === 'SGT FIRST').id,
-        cg: state.deputies.find((x) => x.name === 'SGT CG').id,
-        second: state.deputies.find((x) => x.name === 'SGT SECOND').id,
+      // Supervisor spots are keyed by shift as well as spot now, so two companies can put
+      // different sergeants in the same area on the same day.
+      current.shiftId = state.shifts[0].id;
+      const spot = (id, name) => {
+        record.supervisorAssignments[supervisorAssignmentKey(current.shiftId, id)] =
+          state.deputies.find((x) => x.name === name).id;
       };
+      spot('admin', 'SGT ADMIN');
+      spot('reception', 'SGT RECEPTION');
+      spot('first', 'SGT FIRST');
+      spot('cg', 'SGT CG');
+      spot('second', 'SGT SECOND');
       record.hospitalWatches = { [watch.id]: { hospital: 'Grant Medical Center', inmateName: 'DOE, JOHN', soNumber: '123456' } };
       const otPost = state.posts.find((item) => item.name === 'JK-B2');
       state.otLog.push(
@@ -125,6 +130,7 @@ exports.run = async (base, t) => {
         printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
         printInTodayPane: !!document.querySelector('#pane-today button[onclick="choosePrint()"]'),
         shiftNames: state.shifts.map((item) => item.name),
+        halves: overtimeHalfLabels(current.shiftId),
       };
     });
 
@@ -145,7 +151,8 @@ exports.run = async (base, t) => {
       'all five supervisor positions populate the administrative form');
     t.soft(result.printOptionCount === 3 && result.printOptionCss,
       'all three print choices share the same one-row option style');
-    t.soft(/DOE, JOHN \/ 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
+    // The SO number carries its label on the form now -- "DOE, JOHN / SO# 123456".
+    t.soft(/DOE, JOHN \/ SO# 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
       'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
     t.soft(result.hospitalPrompt.includes('watchHospital')
       && result.hospitalPrompt.includes('watchInmate') && result.hospitalPrompt.includes('watchSo'),
@@ -156,8 +163,12 @@ exports.run = async (base, t) => {
     t.soft(/OVERTIME ONE \(OT\) \(7-11\)/.test(result.text)
       && /OVERTIME TWO \(OT\) \(11-3\)/.test(result.text),
       'overtime names carry OT and their working hours on the schedule and in the right-hand box');
-    t.soft(/OT \(1\) 7-11 - \(1\) 11-3/.test(result.text),
-      'Roll Call Notes counts overtime separately for each time block');
+    // The blocks are labelled in military time now, and each shift can be given its own hours,
+    // so this asks the app what the labels are rather than pinning one spelling of them.
+    t.soft(new RegExp('OT \\(1\\) ' + result.halves[0] + ' - \\(1\\) ' + result.halves[1])
+      .test(result.text),
+      'Roll Call Notes counts overtime separately for each time block',
+      result.halves.join(' / '));
     t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
       'the three standard shifts use the Company names from the template',
       result.shiftNames.join(' | '));

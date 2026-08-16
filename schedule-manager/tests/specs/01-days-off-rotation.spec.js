@@ -53,7 +53,8 @@ exports.run = async (base, t) => {
 
     // ---- the headcount line off the bottom of the paper ---------------------------------
     const duty = await page.evaluate(() => {
-      const d = onDutyByWeekday();
+      // The headcount is per shift now, because the realignment sheet is per company.
+      const d = onDutyByWeekday(state.shifts[0].id);
       return { Mon: d[1].onDuty, Tue: d[2].onDuty, Wed: d[3].onDuty, Sun: d[0].onDuty, total: d[1].onDuty + d[1].off };
     });
     t.soft(duty.total === 4, 'the headcount counts everybody on the books', 'got ' + duty.total);

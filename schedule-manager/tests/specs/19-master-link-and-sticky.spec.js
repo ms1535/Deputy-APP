@@ -64,7 +64,8 @@ exports.run = async (base, t) => {
       const top = rosterStyle.top;
       const rosterPosition = rosterStyle.position;
       showTab('posts');
-      const posts = document.querySelector('#postsTable thead th');
+      // Posts are grouped into sections now, one table each, so it is a class not an id.
+      const posts = document.querySelector('.postsTable thead th');
       const postsStyle = getComputedStyle(posts);
       return {
         rosterPosition,
