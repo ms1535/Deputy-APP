@@ -1,22 +1,27 @@
 'use strict';
 // Overtime, and the rules it has to keep.
 //
-// **The policy changed.** Overtime is now never offered on a deputy's own days off: the only
-// candidates are the companies either side, who can hold over or come in early, plus anybody
-// carried in the overtime pool. An earlier build offered days-off deputies first, and this
-// spec used to pin that. If the contract changes back, this spec changes with it -- but it is
-// pinned either way, because "who gets called" is the thing people file grievances about.
+// **The policy changed, twice.** This is the part of the app people file grievances about, so
+// each change is written down rather than quietly re-sorted.
+//
+// 1. Overtime is never offered on a deputy's own days off. The only candidates are the companies
+//    either side, who can hold over or come in early, plus anybody carried in the overtime pool.
+// 2. **The app no longer puts anybody ahead of anybody else.** It used to rank the list by fewest
+//    times asked, then longest since last asked. The union does not allow overtime to be handed
+//    out on a record of who has worked more or been asked more, so ranking by those counts was
+//    the app picking favourites on the office's behalf. What is left is everybody who can be
+//    asked, by name.
 //
 // What has not changed:
 //   * The one-slot-per-day lock. A body already spoken for cannot be offered again.
-//   * No favoritism. Fewest times asked, then longest since last asked, then alphabetical.
-//     The counts behind the order stay on the row, so the list defends itself.
 //   * Somebody who cannot be asked stays on the list *with the reason showing*, rather than
 //     being dropped off it -- "why wasn't I called" has to have an answer.
+//   * The counts are still kept and still shown. They are a record of who was asked and what
+//     they said, and they decide nothing.
 
 const { withApp, seed } = require('../lib');
 
-exports.name = 'overtime is offered in a fixed order, and never to a body already used up';
+exports.name = 'overtime ranks nobody, and is never offered to a body already used up';
 
 const WED = '2026-08-12';
 const SHIFTS = ['A-Co', 'B-Co', 'C-Co'];
@@ -30,9 +35,12 @@ const candidates = (page, date, postName, shiftIndex) => page.evaluate(([d, pn, 
 }, [date, postName, shiftIndex]);
 
 exports.run = async (base, t) => {
-  // ---- the order among the shifts either side ---------------------------------------------
+  // ---- the app puts nobody ahead of anybody ------------------------------------------------
   // Everyone below works a group that is ON duty on the Wednesday, so nobody is excluded for
   // being on their days off. A-Co is short; B-Co and C-Co are the shifts either side.
+  //
+  // ASKED_TWICE has been asked twice and NEVER_ASKED not at all. Under the old rule that decided
+  // the order. It must not now.
   await withApp(base, {
     init: seed({
       shifts: SHIFTS,
@@ -53,16 +61,20 @@ exports.run = async (base, t) => {
     const list = await candidates(page, WED, 'E5');
     const eligible = list.filter((c) => !c.blocked).map((c) => c.name);
 
-    t.soft(eligible[0] === 'NEVER_ASKED', 'the person never asked is first',
-      'order was ' + eligible.join(' > '));
-    t.soft(eligible[1] === 'ASKED_ONCE', 'then the one asked once', 'order was ' + eligible.join(' > '));
-    t.soft(eligible[2] === 'ASKED_TWICE', 'then the one asked twice', 'order was ' + eligible.join(' > '));
+    t.softEq(eligible.join(','), 'ASKED_ONCE,ASKED_TWICE,NEVER_ASKED',
+      'everybody who can be asked is listed by name, with nobody moved up for having been asked less',
+      eligible.join(' > '));
+    t.soft(eligible.indexOf('NEVER_ASKED') > eligible.indexOf('ASKED_TWICE'),
+      'the person never asked is not promoted above the person asked twice -- that is the union rule',
+      eligible.join(' > '));
     t.soft(!eligible.includes('OWN_SHIFT'),
       'somebody already working the short shift is not on its overtime list',
       eligible.join(','));
 
+    // Kept and shown, because "asked and took it" and "asked and turned it down" is a record the
+    // office needs. It just does not decide anything.
     const twice = list.find((c) => c.name === 'ASKED_TWICE');
-    t.soft(!!twice && twice.offers === 2, 'the number of times asked is carried on the row',
+    t.soft(!!twice && twice.offers === 2, 'the number of times asked is still carried on the row',
       JSON.stringify(twice));
     t.soft(!!twice && twice.last === '2026-07-02', 'along with when they were last asked',
       JSON.stringify(twice));
@@ -155,7 +167,9 @@ exports.run = async (base, t) => {
       'a deputy on leave is blocked with the leave named', row && row.blocked);
   });
 
-  // ---- being asked moves you down next time ------------------------------------------------
+  // ---- being asked does not move anybody -----------------------------------------------------
+  // This used to assert the opposite: asking somebody pushed them down the list. That was the
+  // ranking the union objects to, so the same scenario now pins that nothing moves.
   await withApp(base, {
     init: seed({
       shifts: SHIFTS,
@@ -168,14 +182,19 @@ exports.run = async (base, t) => {
   }, async (page) => {
     await page.evaluate((d) => { current.date = d; current.shiftId = state.shifts[0].id; }, WED);
     const before = (await candidates(page, WED, 'E5')).filter((c) => !c.blocked).map((c) => c.name);
-    t.soft(before[0] === 'ALPHA', 'alphabetical while nobody has been asked', before.join(' > '));
+    t.soft(before[0] === 'ALPHA', 'listed by name', before.join(' > '));
 
     await page.evaluate(() => {
       const p = state.posts.find((x) => x.name === 'E5');
       logOT(state.deputies.find((x) => x.name === 'ALPHA').id, p.id, 'declined');
     });
     const after = (await candidates(page, WED, 'E5')).filter((c) => !c.blocked).map((c) => c.name);
-    t.soft(after[0] === 'BRAVO', 'once asked, they go behind the person who has not been',
-      after.join(' > '));
+    t.softEq(after.join(','), 'ALPHA,BRAVO',
+      'asking somebody does not push them down the list -- the order is the same as before',
+      before.join(' > ') + '  ->  ' + after.join(' > '));
+
+    // The asking is still on the record, which is the whole reason it is logged.
+    const alpha = (await candidates(page, WED, 'E5')).find((c) => c.name === 'ALPHA');
+    t.soft(alpha && alpha.offers === 1, 'but it is recorded against them', JSON.stringify(alpha));
   });
 };

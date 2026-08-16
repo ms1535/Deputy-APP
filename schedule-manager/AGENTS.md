@@ -64,10 +64,20 @@ Put new logic there rather than working it out again in a renderer.
   nearly everything. The importer reads whatever the leave book writes, including the odd
   `SK1.5`, but the mark-off dialog offers 8, 4 and 2 — a longer list only makes the common
   choice take longer to find.
-- **Overtime order is not a judgement call.** Fewest times asked, then longest since last asked,
-  then alphabetical. The counts behind the order stay on screen. Somebody who cannot be asked is
-  shown *with the reason*, not dropped off the list — "why wasn't I called" has to have an
-  answer, and it has to be one you can put in front of the person asking.
+- **The app does not decide who gets overtime, and must never look as though it does.** It lists
+  everybody who can be asked, by name. That is a list, not a running order.
+
+  It used to rank them: fewest times asked, then longest since last asked. **The union does not
+  allow overtime to be handed out on a record of who has worked more or been asked more**, so
+  ranking by those counts was the app picking favourites on the office's behalf — in the one
+  screen that gets read back in a grievance. Confirmed by the office, not inferred.
+
+  The counts are still kept and still shown, labelled *record only*: who was asked and what they
+  said, asked and took it or asked and turned it down. They decide nothing. **Do not sort the
+  overtime list by them, or by anything else somebody could call a preference.**
+
+  Somebody who cannot be asked is still shown *with the reason*, not dropped off the list —
+  "why wasn't I called" has to have an answer you can put in front of the person asking.
 - **A name is never guessed.** An import that cannot match a name to exactly one deputy reports
   it back. The wrong person marked off is worse than a name placed by hand.
 
