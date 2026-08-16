@@ -330,7 +330,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.12.05';
+const BUILD = 'Build 2026-08-16.12.06';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -4061,10 +4061,19 @@ function otCandidates(dateStr, shiftId, postId) {
       return { dep: d, hist, blocked, source, homeShift, allowedHours };
     })
     .filter(Boolean)
+    /* The app does not put anybody ahead of anybody else. The union does not allow overtime to
+       be handed out on a record of who has worked more or been asked more, so ordering the list
+       by those counts was the app quietly picking favourites -- and doing it in the one place
+       that gets read back in a grievance.
+
+       What is left is everybody who can be asked, by name, which is a list rather than a running
+       order. Whoever cannot be asked goes to the bottom with the reason showing, because that is
+       still an answer somebody is owed.
+
+       The counts are still kept and still shown. They are a record of who was asked and what
+       they said -- asked and took it, asked and turned it down -- and they decide nothing. */
     .sort((a, b) => {
       if (!a.blocked !== !b.blocked) return a.blocked ? 1 : -1;
-      if (a.hist.offers !== b.hist.offers) return a.hist.offers - b.hist.offers;
-      if (a.hist.last !== b.hist.last) return a.hist.last < b.hist.last ? -1 : 1;
       return a.dep.name.localeCompare(b.dep.name);
     });
 }
@@ -4077,7 +4086,7 @@ function renderOTLegacy() {
   h += '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
      + esc(prettyDate(current.date)) + '</h2>';
   h += '<p class="hint">One list per gap. Deputies on their regular days off and deputies assigned to this shift are excluded. '
-     + 'Eligible deputies come from the shift either side or the saved B-Co/C-Co overtime pool. Fewest times asked comes first, then longest since last asked. Nobody is '
+     + 'Eligible deputies come from the shift either side or the saved B-Co/C-Co overtime pool. This is not an order of preference &mdash; it is everybody who can be asked, by name. Nobody is '
      + 'moved up or down by hand.</p>';
   h += '<div class="row noprint"><button class="btn primary small" type="button" '
      + 'onclick="addOvertimeDeputy()">Add Deputy</button>'
@@ -4094,7 +4103,7 @@ function renderOTLegacy() {
        + (postRequirement(g.post) ? '. Requires ' + postRequirement(g.post).slice(2, -1) : '')
        + (g.away.length ? '. ' + esc(g.away.join('; ')) : '') + '</p>';
     h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Home shift</th><th>Why they are free</th>'
-       + '<th>Times asked</th><th>Last asked</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
+       + '<th>Times asked<br><span class="certs">record only</span></th><th>Last asked<br><span class="certs">record only</span></th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
     if (!cands.length) {
       h += '<tr><td colspan="8" style="color:var(--ink-soft)">Nobody is free. Everyone is either '
          + 'working, on leave, or has no days-off group set on the Roster.</td></tr>';
@@ -4148,8 +4157,9 @@ function renderOTGroupedLegacy() {
   const targetShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'Selected shift';
   let h = '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
     + esc(prettyDate(current.date)) + '</h2>';
-  h += '<p class="hint">Candidates are separated by their home shift. Fewest times asked comes first, '
-    + 'then longest since last asked.</p>';
+  h += '<p class="hint">Candidates are separated by their home shift, and listed by name. This is '
+    + 'not an order of preference: the app does not put anybody ahead of anybody else. Times asked '
+    + 'and last asked are a record of who was asked and what they said, and decide nothing.</p>';
   h += '<div class="row noprint"><input id="otNameSearch" type="search" '
     + 'placeholder="Start typing a deputy name" aria-label="Search overtime deputies" '
     + 'oninput="filterOTNames(this.value)" style="min-width:260px;flex:1">'
@@ -4182,7 +4192,7 @@ function renderOTGroupedLegacy() {
       h += '<section class="ot-shift-group" data-ot-group><h3>' + esc(homeShift)
         + ' <span class="tag">' + list.length + '</span></h3>';
       h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Why they are free</th>'
-        + '<th>Times asked</th><th>Last asked</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
+        + '<th>Times asked<br><span class="certs">record only</span></th><th>Last asked<br><span class="certs">record only</span></th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
       let number = 0;
       list.forEach((candidate) => {
         if (!candidate.blocked) number++;
@@ -4242,7 +4252,8 @@ function renderOT() {
   let h = '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
     + esc(prettyDate(current.date)) + '</h2>';
   h += '<p class="hint">Choose one shortage. Candidates are separated by their home shift. '
-    + 'Fewest times asked comes first, then longest since last asked.</p>';
+    + 'Listed by name. This is not an order of preference &mdash; the app does not put anybody '
+    + 'ahead of anybody else. Times asked and last asked are a record only.</p>';
   if (day.gaps.length) {
     h += '<div class="row noprint"><label for="otPostChoice"><strong>Shortage to cover</strong></label>'
       + '<select id="otPostChoice" onchange="selectOTPost(this.value)" style="min-width:260px">'
@@ -4277,7 +4288,7 @@ function renderOT() {
     byShift.forEach((list, homeShift) => {
       h += '<section data-ot-group><h3>' + esc(homeShift) + ' <span class="tag">'
         + list.length + '</span></h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th>'
-        + '<th>Why they are free</th><th>Times asked</th><th>Last asked</th><th>Status</th>'
+        + '<th>Why they are free</th><th>Times asked<br><span class="certs">record only</span></th><th>Last asked<br><span class="certs">record only</span></th><th>Status</th>'
         + '<th class="noprint"></th></tr></thead><tbody>';
       let number = 0;
       list.forEach((candidate) => {
