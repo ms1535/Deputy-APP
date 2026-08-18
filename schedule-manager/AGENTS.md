@@ -134,6 +134,39 @@ Several supervisors, one file. Two rules, and spec `23` holds both:
 If you add another way out of `saveStateToMaster()`, it saves locally first. The banner is a
 promise the code has to keep.
 
+**And the folder backup runs whether the master save worked or not.** `saveState()` used to chain
+`saveStateToMaster()` into `queueAutoBackup()`, so a rejection skipped the backup on the way to
+the catch. The days the share was unreachable were exactly the days the folder copy was the only
+one off that machine, and it was the days it did not get written. A safety net may not fail
+quietly along with the thing it is catching. Spec `25` holds it.
+
+### What the three companies share, and what they do not
+
+`state.groups` — the days-off rotations — is **shared by every company**. The per-shift numbers
+hang off it in `slotsByShift`, keyed by shift id, and `groupCapacity(g, shiftId)` falls back to
+`g.slots` when a shift has no entry of its own.
+
+So anything that writes a group writes one shift's key, never the whole map. The realignment
+import used to clear `slotsByShift` outright and set `g.slots` to the importing company's figure,
+which meant A Company pasting its quarterly sheet re-capped B and C through the fallback, with
+nothing on any screen to say it had happened. Spec `25` pins it.
+
+### A realignment that has come due
+
+An effective date in the future is the point of the realignment: it is finalized weeks out. Until
+that date the deputy keeps their current `groupId` and the new one waits in `daysOffHistory`.
+
+`buildDay` reads the history through `daysOffGroupId(dep, dateStr)`, so the daily lineup turns
+over on the day by itself. **The setup screens do not** — the Roster dropdown, the realignment
+tables, the weekly totals and the printed roster all read `dep.groupId` raw, and nothing moved it
+when the date arrived. The quarter turned over, Today was right, and the Roster went on showing
+last quarter for good.
+
+`catchUpDaysOff(s)` runs at the end of `validate()`, so every load — local or master — writes the
+group down once its date has passed, and renumbers `groupSlot` for any shift that moved. If you
+add a screen that shows somebody's days off, read `daysOffGroupId` for a dated view and
+`dep.groupId` for "now"; they are the same thing once the catch-up has run. Spec `25`.
+
 ### The Control Center
 
 The office calls it the **Control Center**; older paperwork says Master Control, and the admin

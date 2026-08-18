@@ -330,7 +330,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.12.06';
+const BUILD = 'Build 2026-08-16.13.01';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -658,12 +658,18 @@ function saveState() {
     return Promise.resolve();
   }
 
+  /* The backup is queued whatever the master did. saveStateToMaster throws when the share is
+     unreachable, when another supervisor got there first, or when the browser has dropped its
+     permission -- and it calls saveLocal() before it throws, so the work itself is safe on this
+     computer. But a rejection used to skip straight past the backup to the catch, which meant
+     the folder backup stopped updating exactly on the days it was the only copy off this
+     machine. The one thing a safety net may not do is fail quietly with the fall. */
   saveQueue = saveQueue
     .then(() => saveStateToMaster())
-    .then(() => queueAutoBackup())
     .catch((error) => {
       console.error('Queued save failed:', error);
-    });
+    })
+    .then(() => queueAutoBackup());
 
   return saveQueue;
 }
@@ -1454,6 +1460,8 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
     startedAt: String(rd.startedAt || new Date().toISOString()),
   } : null;
   s.build = BUILD;
+  /* Last, because it reads the deputies and the groups this function has just settled. */
+  catchUpDaysOff(s);
   return s;
 }
 
@@ -1622,6 +1630,34 @@ function daysOffGroupId(dep, dateStr) {
     if (isDate(x.effectiveDate) && x.effectiveDate <= dateStr && group(x.groupId)) id = x.groupId;
   });
   return id;
+}
+
+/* A realignment is finalized weeks before it starts, which is the point of the effective date.
+   Until that date arrives the deputy keeps their current days-off group and the dated history
+   holds the new one; buildDay reads the history, so the daily lineup turns over on its own.
+
+   The setup screens do not read the history -- the Roster dropdown, the realignment tables, the
+   weekly totals and the printed roster all read dep.groupId, and nothing ever moved it. So the
+   quarter turned over, Today was right, and the Roster went on showing last quarter's days off
+   for good. Two screens in the same app disagreeing about who is off on a Tuesday is the kind of
+   thing that stops a supervisor trusting either of them.
+
+   This is the catch-up. Once the effective date has passed the new group is simply the deputy's
+   group, so it is written down as one. It runs on every load, from local storage or the shared
+   master, and only touches somebody whose group is genuinely out of date. */
+function catchUpDaysOff(s) {
+  const today = todayStr();
+  const moved = new Set();
+  (s.deputies || []).forEach((dep) => {
+    const due = daysOffGroupId(dep, today);
+    if (due && due !== dep.groupId) { dep.groupId = due; moved.add(dep.shiftId); }
+  });
+  // Seniority within a group decides who picks first, so a group that gained or lost people
+  // has to be renumbered exactly as finalizing a same-day realignment does.
+  moved.forEach((shiftId) => {
+    (s.groups || []).forEach((g) => normalizeGroupSlots(shiftId, g.id));
+  });
+  return moved.size;
 }
 
 function requiresCertified(p) {
@@ -5097,8 +5133,15 @@ function applyAlignment(parsed, replace, quarter) {
   parsed.cols.forEach((colName) => {
     const g = colGroup(colName);
     if (g) {
-      g.slots = parsed.maxSlot;
-      g.slotsByShift = {};
+      /* The days-off groups are shared by all three companies. Only the capacity for the shift
+         this sheet belongs to is being imported, so only that one may be written.
+
+         Clearing the whole map took B and C Company's numbers with it, and groupCapacity() then
+         fell back to g.slots -- which this same loop had just set to the importing company's
+         figure. A Company pasting its quarterly sheet quietly re-capped the other two, with
+         nothing on any screen to say so. */
+      if (!g.slotsByShift || typeof g.slotsByShift !== 'object') g.slotsByShift = {};
+      g.slotsByShift[current.shiftId] = parsed.maxSlot;
     }
   });
   normalizeShiftSeniority(current.shiftId);
