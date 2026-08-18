@@ -167,6 +167,26 @@ group down once its date has passed, and renumbers `groupSlot` for any shift tha
 add a screen that shows somebody's days off, read `daysOffGroupId` for a dated view and
 `dep.groupId` for "now"; they are the same thing once the catch-up has run. Spec `25`.
 
+**Nothing called from `validate()` may touch the global `state`.** Look at where it is called
+from:
+
+```js
+state = validate(raw) || seedState();   // the right-hand side runs first
+```
+
+While `validate()` is running, `state` is either `null` — a cold start, the very first load on a
+machine — or the **previous** schedule, on a master reload or a restore. The first version of
+`catchUpDaysOff` went through `daysOffGroupId()` and `normalizeGroupSlots()`, which both reach for
+the global. A saved roster with any realignment history threw on the way up and the supervisor got
+a blank page; where it did not throw, it resolved group ids against the old schedule's groups and
+renumbered the old roster while the incoming one went through untouched. Neither showed up in the
+suite, because the spec called `validate()` from a page that had already booted.
+
+So a helper in `validate()` reads and writes its argument, and `bySeniority`, `isDate`, `todayStr`
+and the like — pure functions — and nothing else. If you need `group(id)`, build the lookup off
+`s.groups` yourself. Spec `25` boots the app with history already in storage, which is the only
+way to catch this.
+
 ### The Control Center
 
 The office calls it the **Control Center**; older paperwork says Master Control, and the admin

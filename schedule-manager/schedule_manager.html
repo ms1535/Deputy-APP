@@ -330,7 +330,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.13.01';
+const BUILD = 'Build 2026-08-16.13.02';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -1644,19 +1644,51 @@ function daysOffGroupId(dep, dateStr) {
 
    This is the catch-up. Once the effective date has passed the new group is simply the deputy's
    group, so it is written down as one. It runs on every load, from local storage or the shared
-   master, and only touches somebody whose group is genuinely out of date. */
+   master, and only touches somebody whose group is genuinely out of date.
+
+   It reads and writes `s` and nothing else. That is not tidiness -- it is the whole contract.
+   This is called from validate(), which runs BEFORE the validated schedule is assigned to the
+   global `state`:
+
+     state = validate(raw) || seedState();   <- the right-hand side runs first
+
+   The first version called daysOffGroupId() and normalizeGroupSlots(), both of which reach for
+   the global `state`. On a cold start `state` is still null, so a saved schedule with any
+   realignment history threw out of validate(), out of loadState(), out of boot() -- and the
+   supervisor got a blank page, on the machine where their roster already lived. Worse in a way
+   was the case that did not throw: on a master reload `state` holds the OLD schedule, so the
+   group ids were resolved against the old groups and the seniority renumbering was applied to
+   the old roster while the incoming one went through untouched.
+
+   So: no global reads in here. Everything comes off `s`. */
 function catchUpDaysOff(s) {
   const today = todayStr();
+  const groupIds = new Set((s.groups || []).map((g) => g.id));
+  const deputies = s.deputies || [];
   const moved = new Set();
-  (s.deputies || []).forEach((dep) => {
-    const due = daysOffGroupId(dep, today);
+
+  deputies.forEach((dep) => {
+    // The same rule daysOffGroupId applies, read off `s`: the latest entry whose date has come.
+    let due = dep.groupId || '';
+    (dep.daysOffHistory || []).forEach((x) => {
+      if (isDate(x.effectiveDate) && x.effectiveDate <= today && groupIds.has(x.groupId)) {
+        due = x.groupId;
+      }
+    });
     if (due && due !== dep.groupId) { dep.groupId = due; moved.add(dep.shiftId); }
   });
-  // Seniority within a group decides who picks first, so a group that gained or lost people
-  // has to be renumbered exactly as finalizing a same-day realignment does.
+
+  // Seniority within a group decides who picks first, so a group that gained or lost people has
+  // to be renumbered exactly as finalizing a same-day realignment does -- on `s`, which is why
+  // this is written out rather than calling normalizeGroupSlots().
   moved.forEach((shiftId) => {
-    (s.groups || []).forEach((g) => normalizeGroupSlots(shiftId, g.id));
+    (s.groups || []).forEach((g) => {
+      deputies.filter((d) => d.active && !d.supervisor && !d.overtimeOnly && !d.trainerId
+        && d.shiftId === shiftId && d.groupId === g.id).sort(bySeniority)
+        .forEach((d, i) => { d.groupSlot = i + 1; });
+    });
   });
+
   return moved.size;
 }
 

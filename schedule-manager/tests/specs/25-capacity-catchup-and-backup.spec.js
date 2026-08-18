@@ -23,6 +23,18 @@ const twoShifts = (extra) => seed(Object.assign({
   ],
 }, extra || {}));
 
+// Puts realignment history into storage before any app script runs, which is the only way to
+// exercise the cold start -- the load that happens while the global `state` is still null.
+const withHistory = (desc, depName, groupId, dayOffset) => twoShifts(desc) + `;(function () {
+  const s = JSON.parse(localStorage.getItem('sm_state'));
+  const d = new Date(); d.setDate(d.getDate() + (${dayOffset}));
+  const when = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+    + '-' + String(d.getDate()).padStart(2, '0');
+  s.deputies.find((x) => x.name === ${JSON.stringify(depName)})
+    .daysOffHistory = [{ effectiveDate: when, groupId: ${JSON.stringify(groupId)} }];
+  localStorage.setItem('sm_state', JSON.stringify(s));
+})();`;
+
 exports.name = 'one company\'s sheet leaves the others alone, a due realignment moves the roster, '
   + 'and the backup runs whatever the master did';
 
@@ -117,6 +129,66 @@ exports.run = async (base, t) => {
     t.softEq(out.rosterShows, out.wasGroup,
       'a realignment three weeks out does not move anybody yet');
     t.softEq(out.onTheDay, out.toGroup, 'but it is waiting for the day it starts');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- the catch-up may not reach for the global state ----------------------------------------
+  // validate() runs on the right-hand side of `state = validate(raw) || seedState()`, so while it
+  // is running the global `state` is either null (cold start) or the PREVIOUS schedule (master
+  // reload, restore). The first version of catchUpDaysOff went through daysOffGroupId() and
+  // normalizeGroupSlots(), both of which read the global. A supervisor whose saved roster held any
+  // realignment history opened the app to a blank page.
+  //
+  // This is the case the first version of this spec missed: it called validate() from a page that
+  // had already booted, so the global was populated and the cold start was never exercised.
+  await withApp(base, { init: withHistory({}, 'ALPHA', 'grp_RF', -1), waitForApp: false },
+    async (page, pageErrors) => {
+      await page.waitForTimeout(1200);
+      const out = await page.evaluate(() => ({
+        booted: typeof state === 'object' && state !== null,
+        roster: (state.deputies.find((d) => d.name === 'ALPHA') || {}).groupId,
+        rendered: document.body.textContent.replace(/\s+/g, ' ').trim().length,
+      })).catch((e) => ({ evalError: e.message }));
+
+      t.soft(pageErrors.length === 0,
+        'a saved roster with realignment history opens instead of throwing on the way up',
+        pageErrors[0]);
+      t.soft(out.booted, 'the schedule is loaded');
+      t.softEq(out.roster, 'grp_RF', 'and the group whose date has passed is written down');
+      t.soft(out.rendered > 1000, 'the page has something on it', String(out.rendered));
+    });
+
+  // ---- and it works on the schedule it was handed, not the one already loaded ------------------
+  await withApp(base, { init: twoShifts() }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const yesterday = addDays(todayStr(), -1);
+      const mine = state.deputies.find((d) => d.name === 'ALPHA');
+      const before = mine.groupId;
+
+      // An entirely separate schedule, as a master reload or a restore hands one over. Its group
+      // ids are its own -- resolving them against the loaded state's groups is the bug.
+      const incoming = JSON.parse(JSON.stringify(state));
+      incoming.groups = incoming.groups.map((g) => ({ ...g, id: 'other_' + g.id }));
+      incoming.deputies = incoming.deputies.map((d) => ({
+        ...d, groupId: 'other_' + d.groupId, groupSlot: 99,
+      }));
+      incoming.deputies.find((d) => d.name === 'ALPHA').daysOffHistory =
+        [{ effectiveDate: yesterday, groupId: 'other_grp_RF' }];
+
+      const validated = validate(incoming);
+      return {
+        incomingMoved: validated.deputies.find((d) => d.name === 'ALPHA').groupId,
+        incomingRenumbered: validated.deputies.find((d) => d.name === 'ALPHA').groupSlot,
+        loadedUntouched: state.deputies.find((d) => d.name === 'ALPHA').groupId === before,
+        loadedSlotUntouched: state.deputies.find((d) => d.name === 'ALPHA').groupSlot !== 99,
+      };
+    });
+
+    t.softEq(out.incomingMoved, 'other_grp_RF',
+      'the incoming schedule is caught up against its own groups');
+    t.softEq(out.incomingRenumbered, 1, 'and its seniority inside the group is renumbered');
+    t.soft(out.loadedUntouched, 'the schedule already loaded is not altered on the way past');
+    t.soft(out.loadedSlotUntouched, 'nor is its seniority renumbered by somebody else\'s reload');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
