@@ -161,6 +161,50 @@ exports.run = async (base, t) => {
       t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
     });
 
+  // ---- a long name does not run into the post it is standing in -------------------------------
+  // K HENLEY-HOLTMAN plus the cert marker outgrows the name column, and the post used to start
+  // hard against it: "certJK-B5", which reads as one word on a sheet somebody is calling out.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'JK-B5', min: 1 }],
+      deputies: [
+        { name: 'K HENLEY-HOLTMAN', group: 'M/T', post: 'JK-B5', certified: true },
+        { name: 'ALPHA', group: 'M/T', post: 'JK-B5' },
+      ],
+    }),
+  }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; renderAll(); }, DAY);
+
+    const gaps = await page.evaluate(() => {
+      document.body.classList.add('mode-rollcall');
+      const el = document.querySelector('.rollcall');
+      el.style.display = 'block';
+      const out = Array.from(el.querySelectorAll('.rc-list li')).map((li) => {
+        const name = li.querySelector('.rc-name');
+        const post = li.querySelector('.rc-post');
+        if (!name || !post) return null;
+        // Where the ink ends, not where the box does: box-sizing is border-box, so the padding
+        // that makes the gap sits inside the element's rect and measuring the box reads zero.
+        const ink = document.createRange();
+        ink.selectNodeContents(name);
+        return {
+          who: name.textContent.replace(/\s+/g, ' ').trim(),
+          gap: Math.round(post.getBoundingClientRect().left - ink.getBoundingClientRect().right),
+        };
+      }).filter(Boolean);
+      el.style.display = '';
+      return out;
+    });
+
+    const long = gaps.find((g) => /HENLEY/.test(g.who));
+    t.soft(long && long.gap >= 2,
+      'a long name keeps a gap before the post, so cert and the post are not read as one word',
+      JSON.stringify(long));
+    t.soft(gaps.every((g) => g.gap >= 2),
+      'and so does every other line', JSON.stringify(gaps));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- the post tiles read the same way -------------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     await page.evaluate((d) => { current.date = d; renderAll(); }, DAY);

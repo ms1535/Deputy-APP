@@ -249,7 +249,11 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rollcall{display:none}
 .rc-list{margin:0; padding:0 0 0 2.2em; columns:2; column-gap:22pt}
 .rc-list li{break-inside:avoid; page-break-inside:avoid; padding:1pt 0; font-size:9pt}
-.rc-name{display:inline-block; min-width:11em; font-weight:700}
+/* The padding is what keeps a gap when the name runs past its column. A long one -- K
+   HENLEY-HOLTMAN, plus the cert marker -- outgrows the 11em and the post used to start hard
+   against it: "certJK-B5", read as one word. box-sizing is border-box, so for every name that
+   does fit the post still starts at 11em and the column stays straight. */
+.rc-name{display:inline-block; min-width:11em; padding-right:.5em; font-weight:700}
 .rc-post{display:inline-block}
 .rc-post,.rc-note{white-space:normal;overflow-wrap:anywhere;word-break:normal}
 .rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
@@ -334,7 +338,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.13.04';
+const BUILD = 'Build 2026-08-16.13.05';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
