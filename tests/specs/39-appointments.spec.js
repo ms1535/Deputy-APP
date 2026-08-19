@@ -535,7 +535,9 @@ exports.run = async (base, t) => {
   await withApp(base, { init: seeded() }, async (page) => {
     const dated = await page.evaluate((roster) => {
       eval(roster);
-      const d = new Date(Date.now() + 20 * 3600000);
+      // More than a whole day out, so it lands on another date whatever the hour the suite is
+      // run at. Twenty hours does not: at half three in the morning, now + 20h is still today.
+      const d = new Date(Date.now() + 30 * 3600000);
       appointments = [{ id: 1, cell: '4B', name: 'X, Y', where: 'Court', dueMs: d.getTime() }];
       renderAppointments();
       return document.getElementById('apptList').textContent.replace(/\s+/g, ' ').trim();
