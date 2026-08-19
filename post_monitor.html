@@ -996,6 +996,21 @@
         <input type="text" id="soSupOther" placeholder="Optional -- somebody not on the list">
       </div>
       <div class="vio-note">Last shift's picks come back ticked, so most days this is one press.</div>
+      <!-- Here, and ticked by default, because it is not a preference -- it is the one alarm
+           channel that reaches the deputy with the app buried behind three windows, and the
+           whole point of it is to work on the day you have forgotten it exists. It lived in
+           Post Settings, off, and the deputy it protects went a shift without it and nearly
+           missed a round. Nobody goes looking through settings for a safety net.
+           Still a tick box, not a decision made for them, and Windows is only asked once they
+           press Start -- which is why it is not on the first-open path, where a permission box
+           nobody went looking for lands on top of the folder one. -->
+      <div class="cs-field" style="margin-top:2px;">
+        <label class="vio-cb" style="margin:0;">
+          <input type="checkbox" id="soNotify">
+          Windows alert if a round goes overdue
+        </label>
+        <div class="sub-text" id="soNotifyHint" style="margin-top:2px;">Pops up over whatever else you're working in, so it still reaches you when the app is behind another window.</div>
+      </div>
       <div class="cs-actions">
         <button class="modal-btn" onclick="closeShiftStart()">Cancel</button>
         <button class="modal-btn primary" onclick="submitShiftStart()">Save Start &amp; Open Post Inventory</button>
@@ -1249,7 +1264,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.195 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.196 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1540,7 +1555,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.195</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.196</div>
 
 </div>
 
@@ -2224,6 +2239,7 @@
   };
 
   function notifyEnabled() { return storageGet('jail_notify_overdue') === 'on'; }
+  let shiftNotifyNote = '';   // written into the shift-start block of the log
 
   function loadNotifySetting() {
     const box = document.getElementById('notifyToggle');
@@ -13517,7 +13533,34 @@
     document.getElementById('soCount').value = String(shiftStartRosterCount ?? currentRoster.length ?? '');
     document.getElementById('soSupOther').value = '';
     document.getElementById('soSups').innerHTML = shiftSupChecks(remembered, document.getElementById('soShift').value);
+    setShiftNotifyBox();
     document.getElementById('shiftOpenOverlay').classList.add('open');
+  }
+
+  // Ticked unless somebody has deliberately turned it off, or Windows has refused it. Never
+  // having touched it is not the same as having said no -- and "never touched it" is every
+  // deputy who has not been told the switch exists.
+  function setShiftNotifyBox() {
+    const box = document.getElementById('soNotify');
+    const hint = document.getElementById('soNotifyHint');
+    if (!box) return;
+    if (typeof Notification === 'undefined') {
+      box.checked = false; box.disabled = true;
+      if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      box.checked = false; box.disabled = true;
+      if (hint) hint.textContent = 'Windows is blocking alerts for this app. It has to be turned '
+        + 'back on in the browser\'s own site settings before this will work.';
+      return;
+    }
+    box.disabled = false;
+    const setting = storageGet('jail_notify_overdue');
+    box.checked = setting !== 'off';        // absent counts as yes
+    if (hint && setting === 'on' && Notification.permission === 'granted') {
+      hint.textContent = 'Already on. Leave it ticked and nothing will be asked.';
+    }
   }
 
   window.closeShiftStart = function() {
@@ -13533,6 +13576,31 @@
     if (!who) { await appAlert('Put your name and badge in first -- it goes on the line.'); return; }
     const countRaw = document.getElementById('soCount').value.trim();
     if (!/^\d+$/.test(countRaw)) { await appAlert('Beginning count has to be a number.'); return; }
+
+    // Asked for here rather than on the first-open path: the deputy is already in a dialog they
+    // opened on purpose, so one Windows permission box is expected rather than sprung -- and it
+    // is not landing on top of the folder permission, which is the one that matters more.
+    // Awaited, so a deputy who says no to Windows finds out now and not at the first overdue
+    // round.
+    const notifyBox = document.getElementById('soNotify');
+    if (notifyBox && !notifyBox.disabled) {
+      await toggleOverdueNotifications(notifyBox.checked);
+      loadNotifySetting();     // keep the Post Settings switch showing the same thing
+      // Asked for it and did not get it. Saying nothing here is the whole failure again in a
+      // different costume: the deputy walks away believing they are covered.
+      if (notifyBox.checked && !notifyEnabled()) {
+        await appAlert(
+          'Windows would not allow the alert, so it is OFF.\n\n'
+          + 'The alarm and the flashing clock still work exactly as they did -- but nothing will '
+          + 'reach you with the app behind another window.\n\n'
+          + 'It has to be turned back on in the browser\'s own site settings.');
+      }
+    }
+    // On the record either way. If a round is ever missed, the first question is whether the
+    // alert that was supposed to catch it was live, and this is the line that answers it.
+    shiftNotifyNote = notifyEnabled()
+      ? 'WINDOWS ALERTS: ON for this shift'
+      : 'WINDOWS ALERTS: OFF for this shift -- the alarm is sound and screen only';
 
     const sups = shiftSupsPicked();
     const other = document.getElementById('soSupOther').value.trim();
@@ -13560,6 +13628,7 @@
                + `BEGINNING COUNT: ${countRaw}. `
                + `SUPERVISORS ON DUTY: ${sups.length ? sups.join(', ') : 'NONE LISTED'}.`;
     log.push({ type: 'event', text, time: now });
+    if (shiftNotifyNote) { log.push({ type: 'event', text: shiftNotifyNote, time: now }); shiftNotifyNote = ''; }
     closeShiftStart();
     renderLog();
     saveState();
