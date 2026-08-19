@@ -604,6 +604,16 @@
   .list-item.vio-voided .vio-cls { opacity: 0.45; }
   .vio-void-tag { display: block; margin-top: 2px; font-size: 9px; font-weight: 800;
     letter-spacing: 0.05em; color: var(--over); }
+  /* One block per man on the keep separate review. Readable as a stack of forms rather than
+     a settings page: who it is for, then the words that will be on his. */
+  .ks-form { border: 1px solid var(--panel-edge); background: rgba(0,0,0,0.16); border-radius: 8px;
+    padding: 8px 10px; margin-bottom: 8px; }
+  .ks-form-who { font-size: 11px; font-weight: 800; color: var(--text); margin-bottom: 5px; }
+  .ks-form-who span { font-weight: 600; color: var(--muted); font-size: 10px; }
+  .ks-form textarea { width: 100%; min-height: 52px; background: #12161a; border: 1px solid var(--panel-edge);
+    color: var(--text); border-radius: 6px; padding: 6px 8px; font-family: inherit; font-size: 12px;
+    line-height: 1.4; resize: vertical; }
+  .ks-form-note { font-size: 9px; color: var(--muted); margin-top: 3px; font-family: 'JetBrains Mono', monospace; }
   .vio-chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .vio-chip { background: #12161a; border: 1px solid var(--panel-edge); color: var(--muted); border-radius: 5px; font-size: 10px; font-weight: 700; padding: 4px 7px; cursor: pointer; font-family: inherit; }
   .vio-chip.on { background: var(--info-dim); color: var(--info); border-color: var(--info); }
@@ -1216,7 +1226,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.191 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.192 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1504,7 +1514,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.191</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.192</div>
 
 </div>
 
@@ -1650,13 +1660,16 @@
         <div class="vio-chips">
           <button type="button" class="vio-chip" onclick="muPreset('move')">Cell Move</button>
           <button type="button" class="vio-chip" onclick="muPreset('violation')">Jail Violation</button>
-          <button type="button" class="vio-chip" id="muKeepSeparateBtn" onclick="muPreset('keepsep')">Keep Separate</button>
+          <!-- The ellipsis is doing real work. The other two chips drop a sentence into the box
+               below for the deputy to edit; this one leaves the form and runs the whole keep
+               separate flow. Three buttons that look identical and do two different kinds of
+               thing is how somebody presses the wrong one. -->
+          <button type="button" class="vio-chip" id="muKeepSeparateBtn" onclick="muPreset('keepsep')">Keep Separate&hellip;</button>
         </div>
       </div>
       <div class="cs-field"><label>Field to be Updated</label><input type="text" id="muField" placeholder="Remarks"></div>
       <div class="cs-field"><label>Information</label>
         <textarea id="muInfo" style="min-height:96px;" oninput="updateMiscNote()"></textarea>
-        <div class="vio-note" id="muQueueNote" style="display:none; color:var(--warn);"></div>
         <div class="vio-note" id="muNote"></div>
       </div>
       <div class="cs-grid">
@@ -1672,7 +1685,11 @@
   </div>
 </div>
 
-<div class="cs-overlay" id="ksPickerOverlay">
+<!-- Both of these can open over the Misc Update form, which is a cs-overlay too. They sit
+     later in the document so they would paint on top anyway, but "it works because of the
+     order somebody happened to write the markup in" is how the sergeant list ended up behind
+     the move list. Said out loud instead. -->
+<div class="cs-overlay stacked" id="ksPickerOverlay">
   <div class="cs-panel" style="max-width:620px;">
     <div class="cs-head">🔒 Choose Keep Separates</div>
     <div class="cs-body">
@@ -1686,6 +1703,28 @@
     <div class="cs-actions">
       <button class="modal-btn" onclick="finishKsPicker(false)">Cancel</button>
       <button class="modal-btn primary" id="ksPickerContinue" onclick="finishKsPicker(true)" disabled>Continue with 0 Selected</button>
+    </div>
+  </div>
+</div>
+
+<!-- Every update the order needs, on one screen, before any of them is written. The deputy
+     types nothing into these -- every word is worked out from the picker -- so opening them
+     one at a time to press SAVE on unchanged text was ceremony. They are still editable,
+     because sometimes there is a sergeant or a date to add. -->
+<div class="cs-overlay stacked" id="ksReviewOverlay">
+  <div class="cs-panel" style="max-width:700px;">
+    <div class="cs-head">🔒 Keep Separate &mdash; Updates for Slating</div>
+    <div class="cs-body">
+      <div class="vio-note" id="ksReviewLead" style="margin-bottom:10px;"></div>
+      <div id="ksReviewList"></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
+        <div class="cs-field"><label>Originator</label><input type="text" id="ksReviewOriginator"></div>
+        <div class="cs-field"><label>Date</label><input type="date" id="ksReviewDate"></div>
+      </div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="closeKsReview()">Not now</button>
+      <button class="modal-btn primary" id="ksReviewSave" onclick="saveAllKsForms()">Save them all</button>
     </div>
   </div>
 </div>
@@ -8607,44 +8646,143 @@
       with: everyone.filter(x => x !== r && ksList(r).some(k => k.key === ksKey(x))),
     })).filter(f => f.with.length);
 
-    if (await appConfirm(
-        forms.length === 1
-          ? 'Send a Miscellaneous Update to Slating for this keep separate?'
-          : `Slating wants one for each inmate named. Open ${forms.length} Miscellaneous Updates, `
-            + `one after another? Each names that man's own keep separates.`,
-        'Update Slating', false, 'Open the forms', 'Not now')) {
-      ksFormQueue = forms.slice();
-      openNextKsForm();
-    }
+    openKsReview(forms);
     return true;
   }
 
-  // The forms go out one at a time -- the deputy fills and saves each, and the next opens
-  // behind it. Closing one without saving asks rather than quietly dropping the rest, because
-  // the whole point is that none of them gets forgotten.
-  let ksFormQueue = [];
-  function openNextKsForm() {
-    const next = ksFormQueue.shift();
-    if (!next) return;
-    const names = next.with.map(o => o.name + slateOf(o)).join(', ');
-    openMiscUpdate({ inmate: next.inmate, field: 'Remarks',
-      info: `Inmate is to be kept separate from ${names}.`,
-      ksRemaining: ksFormQueue.length });
+  // ---- Every form the order needs, on one screen ---------------------------------------------
+  // These used to go out one at a time: open a form, press SAVE, answer the email question,
+  // and the next opens behind it. Measured on a three-man order that was twelve things to do,
+  // and six of them were pressing SAVE and answering an email question on forms where the
+  // deputy had typed nothing -- the name, the slate number, the field and the whole sentence
+  // are all worked out from the picker.
+  //
+  // So they are shown together instead, before any of them is written, and go out in one
+  // action. Still editable, because sometimes there is a sergeant or a date to add, and still
+  // one form per man, because that is what Slating wants. What has gone is pressing SAVE three
+  // times on words nobody typed.
+  let ksReviewForms = [];
+
+  function ksReviewSentence(f) {
+    return `Inmate is to be kept separate from ${f.with.map(o => o.name + slateOf(o)).join(', ')}.`;
   }
-  async function ksQueueAfterClose(saved) {
-    if (!ksFormQueue.length) return;
-    if (saved) { openNextKsForm(); return; }
-    const go = await appConfirm(
-      `That one wasn't saved. ${ksFormQueue.length} more keep separate `
-      + `${ksFormQueue.length === 1 ? 'form is' : 'forms are'} still to do.\n\n`
-      , 'Keep Separate Forms', true, 'Carry on with the next', 'Stop here');
-    if (go) openNextKsForm();
-    else {
-      log.push({ type: 'event', time: new Date(),
-        text: `KEEP SEPARATE FORMS NOT COMPLETED: ${ksFormQueue.length} still owed to Slating` });
-      ksFormQueue = [];
-      renderLog(); saveState();
+
+  function openKsReview(forms) {
+    ksReviewForms = forms.map(f => ({ inmate: f.inmate, with: f.with, info: ksReviewSentence(f) }));
+    document.getElementById('ksReviewLead').textContent =
+      `Slating wants one update for each inmate named, and each names only his own side of the `
+      + `order. ${ksReviewForms.length} to go out. Read them over -- they are already written.`;
+    document.getElementById('ksReviewList').innerHTML = ksReviewForms.map((f, i) => {
+      const slate = slateOf(f.inmate).trim();
+      return '<div class="ks-form">'
+        + '<div class="ks-form-who">' + escapeHTML(f.inmate.name)
+        + ' <span>' + escapeHTML(f.inmate.cell) + (slate ? ' &middot; ' + escapeHTML(slate.replace(/[()]/g, '')) : '') + '</span></div>'
+        + '<textarea id="ksReviewInfo' + i + '" oninput="updateKsReviewNote(' + i + ')">'
+        + escapeHTML(f.info) + '</textarea>'
+        + '<div class="ks-form-note" id="ksReviewNote' + i + '"></div></div>';
+    }).join('');
+    document.getElementById('ksReviewOriginator').value = officerInput.value || onDutyNames()[0] || '';
+    const now = new Date();
+    document.getElementById('ksReviewDate').value =
+      `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+    ksReviewForms.forEach((f, i) => updateKsReviewNote(i));
+    document.getElementById('ksReviewSave').disabled = false;
+    document.getElementById('ksReviewSave').textContent =
+      'Save ' + (ksReviewForms.length === 1 ? 'it' : 'all ' + ksReviewForms.length);
+    document.getElementById('ksReviewOverlay').classList.add('open');
+  }
+
+  // The form has seven lines and no more. Said per form, because it is one form that would be
+  // clipped, not the set.
+  window.updateKsReviewNote = function(i) {
+    const box = document.getElementById('ksReviewInfo' + i);
+    const note = document.getElementById('ksReviewNote' + i);
+    if (!box || !note) return;
+    const lines = wrapMiscInfo(box.value);
+    note.textContent = lines.length > MU_LINES
+      ? `${lines.length} lines — the form only has ${MU_LINES}, so the rest would be dropped.`
+      : `${lines.length} of ${MU_LINES} lines used.`;
+    note.style.color = lines.length > MU_LINES ? 'var(--over)' : 'var(--muted)';
+  };
+
+  // Walking away from the forms does not undo the keep separate -- the men are already linked
+  // and that order stands. But what Slating has not been told is a real debt, so it is written
+  // down rather than forgotten.
+  window.closeKsReview = async function() {
+    const owed = ksReviewForms.length;
+    document.getElementById('ksReviewOverlay').classList.remove('open');
+    ksReviewForms = [];
+    if (!owed) return;
+    log.push({ type: 'event', time: new Date(),
+      text: `KEEP SEPARATE FORMS NOT COMPLETED: ${owed} still owed to Slating` });
+    renderLog(); saveState();
+  };
+
+  window.saveAllKsForms = async function() {
+    if (!ksReviewForms.length) return;
+    const btn = document.getElementById('ksReviewSave');
+    const originator = document.getElementById('ksReviewOriginator').value.trim();
+    const dateVal = document.getElementById('ksReviewDate').value;
+
+    ksReviewForms.forEach((f, i) => {
+      const box = document.getElementById('ksReviewInfo' + i);
+      if (box) f.info = box.value.trim();
+    });
+    const blank = ksReviewForms.filter(f => !f.info);
+    if (blank.length) {
+      await appAlert(`Nothing to tell Slating on ${blank.map(f => f.inmate.name).join(', ')}.`);
+      return;
     }
+    const tooLong = ksReviewForms.filter(f => wrapMiscInfo(f.info).length > MU_LINES);
+    if (tooLong.length && !await appConfirm(
+        `${tooLong.map(f => f.inmate.name).join(', ')} ${tooLong.length === 1 ? 'runs' : 'run'} past `
+        + `the ${MU_LINES} lines the form has. Save anyway and lose the rest?`,
+        'Too Long for the Form', true, 'Save and lose the rest', 'Go back and shorten it')) return;
+
+    btn.disabled = true;
+    const saved = [];
+    for (const f of ksReviewForms) {
+      btn.textContent = `Saving ${saved.length + 1} of ${ksReviewForms.length}...`;
+      let built;
+      try {
+        built = await fillMiscUpdatePdf({ name: f.inmate.name, slate: slateNumberOf(f.inmate),
+                                          field: 'Remarks', info: f.info, originator, dateVal });
+      } catch (e) {
+        await appAlert(`Couldn't fill the update form for ${f.inmate.name}: `
+                       + (e && e.message ? e.message : e));
+        btn.disabled = false; btn.textContent = 'Save all ' + ksReviewForms.length;
+        return;
+      }
+      // The blank could not be found. Nothing has been written; leave the screen up so the
+      // set is not silently half-done.
+      if (!built) { btn.disabled = false; btn.textContent = 'Save all ' + ksReviewForms.length; return; }
+      const out = await saveFormFile(built.bytes, built.fileName);
+      saved.push({ name: f.inmate.name, slate: slateNumberOf(f.inmate),
+                   file: built.fileName, where: out.where, note: out.note || '' });
+    }
+
+    document.getElementById('ksReviewOverlay').classList.remove('open');
+    ksReviewForms = [];
+    log.push({ type: 'event', time: new Date(),
+      text: `MISC UPDATES TO SLATING -- KEEP SEPARATE: ${saved.map(s => s.name).join(', ')} `
+            + `(${saved.length} form${saved.length === 1 ? '' : 's'})` });
+    renderLog(); saveState();
+
+    // One email for the order, not one per form. Three separate emails about one keep separate
+    // is three things for Slating to reconcile, and the deputy attaching one PDF three times.
+    if (await appConfirm(
+        `${saved.length} update${saved.length === 1 ? '' : 's'} saved to ${saved[0].where}:\n\n`
+        + saved.map(s => `  • ${s.file}`).join('\n') + (saved[0].note || '') + `\n\n`
+        + `Open one email to Slating for the lot? It comes up addressed with the subject filled `
+        + `in -- attach ${saved.length === 1 ? 'the file' : `all ${saved.length} files`} and send. `
+        + `A page can't attach a file to an email for you.`,
+        'Email Slating', false, 'Open the email', 'Not now')) {
+      emailSlatingSet(saved);
+    }
+  };
+
+  function slateNumberOf(r) {
+    return (r && r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? String(r.id) : '';
   }
 
   window.addTagToInmate = async function(index, tagValue) {
@@ -12218,12 +12356,25 @@
       // Send this button through the same roster picker and form queue as the K/S roster tag.
       const selectedRaw = document.getElementById('muInmate').value;
       const selected = Number(selectedRaw);
-      const inmate = selectedRaw !== '' && Number.isInteger(selected) && currentRoster[selected]
+      let inmate = selectedRaw !== '' && Number.isInteger(selected) && currentRoster[selected]
         ? currentRoster[selected]
         : currentRoster.find(r => r.name === document.getElementById('muName').value.trim());
+      // Nobody picked yet. This used to be a dead end -- "select the inmate from the roster
+      // first" and no way on from the box saying it. Ask the question instead of refusing:
+      // it is the same question the flow was about to ask anyway.
       if (!inmate) {
-        await appAlert('Select the inmate from the roster first, then press Keep Separate.');
-        return;
+        if (!currentRoster.length) {
+          await appAlert('There is nobody on the roster to keep separate.');
+          return;
+        }
+        const pick = await appSelect('Who is this keep separate for?',
+          currentRoster.map((r, i) => ({ value: String(i), label: `${r.cell} -- ${r.name}` })),
+          'Keep Separate');
+        if (pick === null) return;
+        inmate = currentRoster[Number(pick)];
+        // Put it back on the form as well, so the two do not disagree behind the flow.
+        document.getElementById('muInmate').value = pick;
+        muInmatePicked();
       }
       await promptKeepSeparate(inmate);
       return;
@@ -12254,14 +12405,6 @@
       }
     }
     if (ctx && ctx.field) document.getElementById('muField').value = ctx.field;
-    // Say which one of the set this is, so a stack of forms doesn't feel like the app is stuck.
-    const queueNote = document.getElementById('muQueueNote');
-    if (queueNote) {
-      const left = ctx && ctx.ksRemaining ? ctx.ksRemaining : 0;
-      queueNote.textContent = left
-        ? `Keep separate: this is one of a set -- ${left} more after this one.` : '';
-      queueNote.style.display = left ? 'block' : 'none';
-    }
     if (ctx && ctx.info) document.getElementById('muInfo').value = ctx.info;
 
     updateMiscNote();
@@ -12271,14 +12414,49 @@
   window.closeMiscUpdate = function() {
     document.getElementById('miscOverlay').classList.remove('open');
     muPending = null;
-    // Cancelled by hand. A saved form closes through submitMiscUpdate, which sets this first.
-    if (!muClosingAfterSave) ksQueueAfterClose(false);
     muClosingAfterSave = false;
   }
   let muClosingAfterSave = false;
 
   async function getBlankMiscPdf() {
     return getBlankPdf('misc', 'SHR-CC-56 Miscellaneous Update PDF');
+  }
+
+  // Filling SHR-CC-56 is the same job whether one form is open on the screen or four are being
+  // written in a row for a keep separate, so it does not live inside the screen's submit any
+  // more. Returns the bytes and the filename, or null if the blank could not be found -- which
+  // getBlankMiscPdf has already said out loud.
+  async function fillMiscUpdatePdf({ name, slate, field, info, originator, dateVal }) {
+    if (!ensurePdfLib()) throw new Error('PDF engine failed to start. Please reload and try again.');
+    const blank = await getBlankMiscPdf();
+    if (!blank) return null;
+    const lines = wrapMiscInfo(info);
+    const usDate = (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-US') : '';
+    const doc = await PDFLib.PDFDocument.load(blank);
+    const form = doc.getForm();
+    // The blank's fields are auto-size, which varies line to line; pin a size instead.
+    // The date boxes are only ~43pt wide, so 11pt clips "7/29/2026" to "7/29/202".
+    const setText = (n, v, size) => {
+      try {
+        const f = form.getTextField(n);
+        f.setText(String(v || ''));
+        f.setFontSize(size || 11);
+      } catch (e) {}
+    };
+    form.getFields().forEach(f => { try { if (typeof f.setText === 'function') f.setText(''); } catch (e) {} });
+
+    setText('Inmates Name', name);
+    setText('Slate Number', slate);
+    setText('Field to be Updated', field);
+    for (let i = 0; i < MU_LINES; i++) setText('Information ' + (i + 1), lines[i] || '');
+    setText('Originator', originator);
+    setText('Date', usDate(dateVal), 8);
+    // "Updated By" / "Date_2" belong to Slating -- deliberately left blank.
+
+    const bytes = await doc.save();
+    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+    const safeName = String(name || 'Inmate').replace(/[^a-zA-Z0-9]+/g, '_');
+    return { bytes, fileName: `MiscUpdate_${safeName}_${stamp}.pdf` };
   }
 
   window.submitMiscUpdate = async function() {
@@ -12296,46 +12474,19 @@
           'Too Long for the Form', true, 'Save and lose the rest', 'Go back and shorten it')) return;
     }
 
-    const blank = await getBlankMiscPdf();
-    if (!blank) return;
-
     const dateVal = val('muDate');
-    const usDate = (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-US') : '';
-
-    let bytes;
+    let built;
     try {
-      const doc = await PDFLib.PDFDocument.load(blank);
-      const form = doc.getForm();
-      // The blank's fields are auto-size, which varies line to line; pin a size instead.
-      // The date boxes are only ~43pt wide, so 11pt clips "7/29/2026" to "7/29/202".
-      const setText = (n, v, size) => {
-        try {
-          const f = form.getTextField(n);
-          f.setText(String(v || ''));
-          f.setFontSize(size || 11);
-        } catch (e) {}
-      };
-      form.getFields().forEach(f => { try { if (typeof f.setText === 'function') f.setText(''); } catch (e) {} });
-
-      setText('Inmates Name', name);
-      setText('Slate Number', val('muSlate'));
-      setText('Field to be Updated', field);
-      for (let i = 0; i < MU_LINES; i++) setText('Information ' + (i + 1), lines[i] || '');
-      setText('Originator', val('muOriginator'));
-      setText('Date', usDate(dateVal), 8);
-      // "Updated By" / "Date_2" belong to Slating -- deliberately left blank.
-
-      bytes = await doc.save();
+      built = await fillMiscUpdatePdf({ name, slate, field, info: infoText,
+                                        originator: val('muOriginator'), dateVal });
     } catch (e) {
       await appAlert("Couldn't fill the update form: " + (e && e.message ? e.message : e));
       return;
     }
+    if (!built) return;
+    const fileName = built.fileName;
 
-    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
-    const safeName = name.replace(/[^a-zA-Z0-9]+/g, '_');
-    const fileName = `MiscUpdate_${safeName}_${stamp}.pdf`;
-
-    const saved = await saveFormFile(bytes, fileName);
+    const saved = await saveFormFile(built.bytes, fileName);
     const savedTo = saved.where;
 
     log.push({ type: 'event', time: new Date(),
@@ -12351,8 +12502,6 @@
         'Open the email', 'Not now')) {
       emailSlating({ name, slate });
     }
-    // One down; if this was part of a keep separate, the next man's form opens behind it.
-    await ksQueueAfterClose(true);
   }
 
   // Slating takes these by email. The address is the JAK slating desk; anything else about
@@ -12369,6 +12518,22 @@
     a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     log.push({ type: 'event', time: new Date(), text: `EMAIL TO SLATING STARTED: ${name}` });
+    renderLog(); saveState();
+  }
+
+  // A keep separate is one order, so it is one email however many forms it took. Subject only,
+  // for the same reason as above -- the deputy's Outlook signature is already there, and text
+  // written from here would sit over it reading like somebody else typed it. The filenames are
+  // in the dialog that offered this and in the log line, which is where they can be looked up.
+  function emailSlatingSet(list) {
+    const names = list.map(s => s.name).join(', ');
+    const subject = `Miscellaneous Update - Keep Separate - ${names}`.slice(0, 240);
+    const a = document.createElement('a');
+    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    log.push({ type: 'event', time: new Date(),
+      text: `EMAIL TO SLATING STARTED -- KEEP SEPARATE: ${names} `
+            + `(attach ${list.map(s => s.file).join(', ')})` });
     renderLog(); saveState();
   }
 
