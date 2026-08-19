@@ -213,11 +213,21 @@ against every one of them, sixteen on a normal day, so the two rows that mattere
 out of a column of noise saying nothing. Same on the post tiles. If you add a state to that column,
 ask first whether its absence already says it.
 
-**Certification sits by the name, not in Status.** It is true of the deputy every day rather than
-a thing that happened today, Status shows one value at a time (a certified deputy on overtime would
-have shown `overtime` and nothing else — exactly the person being looked for when a run comes up),
-and it prints. The **Outside run** button does not print, so on the sheet carried out of the office
-this marker is the only thing that answers "who can take this hospital watch".
+**Certification is on the roll call sheet and not on the screen.** On screen the **Outside run**
+button already answers it — it only appears for a certified deputy — so a word beside the name was
+a filter made visible for its own sake, landing at a different spot on every row depending on how
+long the name was. Buttons do not print, and the sheet read out in front of the shift is the one
+place with no button, so the marker lives on the roll call line, inside `.rc-name` — a fixed-width
+column, so it lands in the same place on every line and the post column does not shuffle along for
+the people who have it.
+
+**Know which sheet you are adding to.** Two come off the Today screen and they print from different
+markup: the wall sheet is the `.posts` tiles, and `#pane-today .tablewrap` is `display:none` in
+print — so anything added to the day table never reaches paper at all. The roll call sheet is built
+separately in its own `.rollcall` block, which is `display:none` on screen and revealed by
+`body.mode-rollcall`. A marker was once put on the day table and a spec passed it, because a span's
+own computed `display` still reads `inline` inside a hidden ancestor. Assert on the block that
+prints, not on a style property that does not inherit.
 
 A name and its tags are one thing: the cell is `.namecell` and it is `white-space:nowrap`. They
 used to be separated by a plain space, so the cell broke between them whenever the column got

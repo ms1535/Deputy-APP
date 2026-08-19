@@ -55,11 +55,49 @@ exports.run = async (base, t) => {
       'the word regular is not printed against anybody',
       JSON.stringify(rows.map((r) => r.status)));
 
-    // ---- certification is a property of the deputy, not of today -----------------------------
-    t.soft(bravo && /cert/i.test(bravo.name),
-      'a certified deputy is marked as one beside their name', bravo && bravo.name);
-    t.soft(alpha && !/cert/i.test(alpha.name),
-      'and a deputy who is not certified is not', alpha && alpha.name);
+    // ---- certification stays off the screen ---------------------------------------------------
+    // The Outside run button already says who can take one -- it only appears for a certified
+    // deputy -- so a word beside the name was a filter made visible for its own sake.
+    const onScreen = await page.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll('#dayTable tbody tr td:first-child'));
+      return cells.map((td) => Array.from(td.querySelectorAll('span'))
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => el.textContent.trim()).join(' '));
+    });
+    t.soft(!onScreen.some((c) => /cert/i.test(c)),
+      'no certification marker on screen', JSON.stringify(onScreen));
+    t.soft(bravo && /BRAVO/.test(bravo.name), 'the certified deputy is on the board all the same');
+
+    // ---- and is on the sheet, where the button cannot follow ----------------------------------
+    // The sheet is the roll call list, not this table: `#pane-today .tablewrap` is display:none
+    // in print, so a marker put on the day table would never reach paper at all. Checking a
+    // span's own computed display does not catch that -- display does not inherit, so a span
+    // inside a hidden ancestor still reports `inline`. Read the roll call list itself.
+    const onPaper = await page.evaluate(() => {
+      const lines = Array.from(document.querySelectorAll('.rollcall .rc-list li'));
+      const seen = {};
+      lines.forEach((li) => {
+        const name = li.querySelector('.rc-name');
+        const cert = li.querySelector('.rc-cert');
+        if (name) seen[name.firstChild.textContent.trim()] = !!cert;
+      });
+      return seen;
+    });
+
+    t.soft(onPaper.BRAVO === true,
+      'the roll call sheet says who can be sent out of the building', JSON.stringify(onPaper));
+    t.soft(onPaper.ALPHA === false,
+      'and does not say it of a deputy who is not certified', JSON.stringify(onPaper));
+
+    // The sheet has to be the one that actually prints.
+    const sheetPrints = await page.evaluate(async () => {
+      document.body.classList.add('mode-rollcall');
+      const el = document.querySelector('.rollcall');
+      const visible = () => el.getClientRects().length > 0;
+      return { screen: visible() };
+    });
+    t.soft(sheetPrints.screen === false,
+      'the roll call sheet stays off the screen, where the button already answers it');
 
     // It has to survive the row being an exception, because that is the row it is wanted on.
     await page.evaluate(() => {
@@ -70,8 +108,18 @@ exports.run = async (base, t) => {
     const moved = (await rowsOf(page)).find((r) => /BRAVO/.test(r.name));
     t.soft(moved && /moved/i.test(moved.status), 'a moved deputy says so in Status',
       moved && moved.status);
-    t.soft(moved && /cert/i.test(moved.name),
-      'and is still shown as certified -- the exception does not hide it', moved && moved.name);
+
+    const movedOnPaper = await page.evaluate(() => {
+      const li = Array.from(document.querySelectorAll('.rollcall .rc-list li'))
+        .find((x) => /BRAVO/.test(x.textContent));
+      return li ? { cert: !!li.querySelector('.rc-cert'),
+                    note: (li.querySelector('.rc-note') || {}).textContent || '' } : null;
+    });
+    t.soft(movedOnPaper && movedOnPaper.cert,
+      'a certified deputy who was moved still prints as certified -- what happened today does not '
+      + 'crowd out the one thing the sheet is asked', JSON.stringify(movedOnPaper));
+    t.soft(movedOnPaper && /moved/i.test(movedOnPaper.note),
+      'and the sheet says they were moved as well', JSON.stringify(movedOnPaper));
 
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
@@ -91,7 +139,9 @@ exports.run = async (base, t) => {
           const range = document.createRange();
           range.selectNodeContents(td.firstChild);
           const nameTop = Math.round(range.getBoundingClientRect().top);
+          // Only the ones actually on screen -- a print-only marker has no box to compare.
           const tagTops = Array.from(td.querySelectorAll('span'))
+            .filter((el) => getComputedStyle(el).display !== 'none')
             .map((el) => Math.round(el.getBoundingClientRect().top));
           return {
             text: td.textContent.replace(/\s+/g, ' ').trim(),

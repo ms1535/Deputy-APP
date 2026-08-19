@@ -91,6 +91,7 @@ td input,td select{width:100%; padding:6px 7px; border:1px solid var(--line); bo
 /* A name and the tags that belong to it are one thing and do not come apart across two lines. */
 .namecell{white-space:nowrap}
 
+
 .tray{border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:12px 0 0; background:#fbfcfd}
 .picklist{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
 .pick{background:var(--paper); border:1px solid var(--line); border-radius:999px; padding:6px 12px;
@@ -252,6 +253,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rc-post{display:inline-block}
 .rc-post,.rc-note{white-space:normal;overflow-wrap:anywhere;word-break:normal}
 .rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
+.rc-cert{font-weight:400; color:#555; font-size:7pt; margin-left:.45em}
 .rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
 .rc-head{font-size:12pt; margin:0 0 6pt}
 
@@ -332,7 +334,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.13.03';
+const BUILD = 'Build 2026-08-16.13.04';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -3120,14 +3122,11 @@ function renderToday() {
        space, so the cell broke between the name and the tag whenever the column got tight and
        one deputy in the list wore their tag underneath while everybody else wore it beside.
 
-       The certification is here rather than in Status because it is true of the deputy every
-       day, not a thing that happened today, and because Status shows one thing at a time: a
-       certified deputy who came in on overtime would have shown "overtime" and nothing else,
-       and they are exactly the person being looked for when a run comes up. It also prints,
-       which the Outside run button does not -- on the sheet carried out of the office this is
-       the only thing that says who can take a hospital watch. */
+       Certification is deliberately not here. The Outside run button already says who can take
+       one -- it only appears for a certified deputy -- so a word beside the name was a filter
+       made visible for its own sake, sitting at a different spot on every row depending on how
+       long the name was. It is on the roll call sheet instead, where there is no button. */
     h += '<td class="namecell">' + esc(x.dep.name)
-       + (x.dep.certified ? ' <span class="certs">cert</span>' : '')
        + (x.postId ? ' <span class="tag ok">assigned</span>' : '') + '</td>';
     h += '<td>' + esc(groupName(x.dep.groupId)) + '</td>';
     h += '<td>' + esc(x.dep.standingPostId ? postName(x.dep.standingPostId) : '—') + '</td>';
@@ -3228,7 +3227,14 @@ function renderToday() {
       const hospitalWatch = hospitalPrintLabel(todayHospitalWatches[x.dep.id]);
       if (hospitalWatch) bits.push(hospitalWatch);
       (x.partLeave || []).forEach((l) => bits.push(l.type + ' ' + leaveHours(l) + 'h'));
-      return '<li><span class="rc-name">' + esc(x.dep.name) + '</span>'
+      /* Who can be sent out of the building. On screen the Outside run button answers this and
+         only appears for a certified deputy; buttons do not print, so on the sheet read out in
+         front of the shift -- and carried around after it -- this is the only thing that does.
+
+         It sits inside the name, which is a fixed-width column, so it lands at the same place on
+         every line and the post column does not shuffle along for the people who have it. */
+      return '<li><span class="rc-name">' + esc(x.dep.name)
+        + (x.dep.certified ? '<span class="rc-cert">cert</span>' : '') + '</span>'
         + '<span class="rc-post">' + esc(x.postId ? postName(x.postId) : '— no post —') + '</span>'
         + (bits.length ? '<span class="rc-note">' + esc(bits.join(', ')) + '</span>' : '')
         + '</li>';
