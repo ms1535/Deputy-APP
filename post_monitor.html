@@ -1209,7 +1209,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.189 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.190 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1497,7 +1497,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.189</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.190</div>
 
 </div>
 
@@ -1643,7 +1643,7 @@
         <div class="vio-chips">
           <button type="button" class="vio-chip" onclick="muPreset('move')">Cell Move</button>
           <button type="button" class="vio-chip" onclick="muPreset('violation')">Jail Violation</button>
-          <button type="button" class="vio-chip" onclick="muPreset('keepsep')">Keep Separate</button>
+          <button type="button" class="vio-chip" id="muKeepSeparateBtn" onclick="muPreset('keepsep')">Keep Separate</button>
         </div>
       </div>
       <div class="cs-field"><label>Field to be Updated</label><input type="text" id="muField" placeholder="Remarks"></div>
@@ -12096,7 +12096,7 @@
   }
 
   // Starting points, not finished sentences -- the deputy edits before saving.
-  window.muPreset = function(kind) {
+  window.muPreset = async function(kind) {
     const post = postInput.value || 'E5';
     const name = document.getElementById('muName').value || 'the inmate';
     const field = document.getElementById('muField'), info = document.getElementById('muInfo');
@@ -12107,8 +12107,20 @@
       field.value = 'Remarks';
       info.value = 'Inmate charged with jail violation(s) X.X.';
     } else if (kind === 'keepsep') {
-      field.value = 'Remarks';
-      info.value = `${name} is to be kept separate from NAME (Slate #XXXXXXX).`;
+      // A keep separate is not a sentence template. It is a relationship involving at least
+      // two roster entries, and Slating requires a separate update in every inmate's slate.
+      // Send this button through the same roster picker and form queue as the K/S roster tag.
+      const selectedRaw = document.getElementById('muInmate').value;
+      const selected = Number(selectedRaw);
+      const inmate = selectedRaw !== '' && Number.isInteger(selected) && currentRoster[selected]
+        ? currentRoster[selected]
+        : currentRoster.find(r => r.name === document.getElementById('muName').value.trim());
+      if (!inmate) {
+        await appAlert('Select the inmate from the roster first, then press Keep Separate.');
+        return;
+      }
+      await promptKeepSeparate(inmate);
+      return;
     }
     updateMiscNote();
   }
