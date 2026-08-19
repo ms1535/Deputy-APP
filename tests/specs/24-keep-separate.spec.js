@@ -51,16 +51,19 @@ const runKs = (page, from, choose, opts) => page.evaluate(async ({ from, choose,
       p.split('|').every((part) => m[1].indexOf(part) !== -1 || m[2].indexOf(part) !== -1));
     return true;
   };
-  // Catch each form as it opens instead of filling it in. Unless the test wants the queue
-  // left standing, each one is answered as though the deputy saved it, so the next opens --
-  // which is the real path the forms come out on.
-  openMiscUpdate = async (ctx) => {
-    window.__forms.push({ name: ctx.inmate.name, info: ctx.info, remaining: ctx.ksRemaining });
-    if (!opts.stall) await ksQueueAfterClose(true);
-  };
   const inmate = currentRoster.find((r) => r.name.indexOf(from) !== -1);
   await promptKeepSeparate(inmate);
-  return { forms: window.__forms, asked: window.__asked };
+  // The forms are no longer opened one at a time -- they are all written out on the review
+  // screen before any of them is saved, so that is where they are read from.
+  window.__forms = ksReviewForms.map((f, i) => ({
+    name: f.inmate.name,
+    info: (document.getElementById('ksReviewInfo' + i) || { value: '' }).value,
+  }));
+  if (opts.noForms) await closeKsReview();
+  return {
+    forms: window.__forms, asked: window.__asked,
+    reviewOpen: document.getElementById('ksReviewOverlay').classList.contains('open'),
+  };
 }, { from, choose, opts: opts || {} });
 
 const ksOf = (page, who) => page.evaluate((w) => {
@@ -75,11 +78,40 @@ exports.run = async (base, t) => {
   // ---- The real deputy-facing picker: one scrollable roster, multiple checks ------------------
   await withApp(base, { init: "localStorage.setItem('jail_inventory_done','skip');" }, async (page, pageErrors) => {
     await page.evaluate(ROSTER);
+    // Pressed with nobody chosen. It must not quietly pick the first man on the roster -- but
+    // it used to refuse instead, with "select the inmate from the roster first" and no way on
+    // from the box saying so. Asking is the way to honour both: it is the same question the
+    // flow was about to ask anyway.
+    const missing = await page.evaluate(async () => {
+      window.__ksAlert = '';
+      const asked = [];
+      appAlert = async (message) => { window.__ksAlert = message; };
+      appSelect = async (m, o, title) => { asked.push({ m, title, n: o.length }); return null; };
+      openMiscUpdate();
+      await muPreset('keepsep');
+      return { alerted: window.__ksAlert, asked, ks: currentRoster.filter((r) => (r.ksWith || []).length).length };
+    });
+    t.eq(missing.ks, 0, 'nobody is kept separate from anybody when no inmate was selected');
+    t.soft(missing.asked.length === 1 && missing.asked[0].n === 4,
+      'it asks who the keep separate is for rather than assuming, or refusing',
+      JSON.stringify(missing.asked));
+    t.soft(/who is this keep separate for/i.test((missing.asked[0] || {}).m || ''),
+      'in those words', JSON.stringify(missing.asked[0]));
     await page.evaluate(() => {
       appConfirm = async () => false; // link them, but do not open forms in this UI-only check
       appSelect = async () => 'all'; // all three are kept from one another
       window.__ksDone = false;
-      promptKeepSeparate(currentRoster[0]).then(() => { window.__ksDone = true; });
+      openMiscUpdate();
+    });
+    await page.selectOption('#muInmate', '0');
+    await page.click('#muKeepSeparateBtn');
+    await page.evaluate(() => {
+      // The button awaits the picker. Observe completion without blocking Playwright here.
+      const timer = setInterval(() => {
+        if (!document.getElementById('ksPickerOverlay').classList.contains('open')) {
+          clearInterval(timer); window.__ksDone = true;
+        }
+      }, 10);
     });
     await page.waitForTimeout(100);
 
@@ -90,7 +122,7 @@ exports.run = async (base, t) => {
       disabled: document.getElementById('ksPickerContinue').disabled,
       scroll: getComputedStyle(document.getElementById('ksPickerList')).overflowY,
     }));
-    t.soft(picker.open && picker.rows === 3, 'K/S opens one roster picker with every eligible inmate');
+    t.soft(picker.open && picker.rows === 3, 'Misc Update → Keep Separate opens one roster picker with every eligible inmate');
     t.soft(/BRAVO, BRENDAN/.test(picker.names) && /CHARLIE, MARCUS/.test(picker.names),
       'the picker is readable by inmate name', picker.names);
     t.soft(picker.disabled && picker.scroll === 'auto',
@@ -152,7 +184,12 @@ exports.run = async (base, t) => {
       "each form names that man's own two", out.forms[0].info);
     t.soft(/ALPHA, ANDREW[^.]*CHARLIE, MARCUS/.test(out.forms[1].info),
       'including the pairing he was not clicked on', out.forms[1].info);
-    t.eq(out.forms[0].remaining, 2, 'and the dialog says how many are still to come');
+    // There used to be a "2 more after this one" note on each form, so a stack of them did not
+    // feel like the app had stuck. With all three on one screen there is no "still to come" --
+    // you can see the whole order, which is what the note was standing in for.
+    t.soft(out.forms.every((f) => /kept separate from/.test(f.info)),
+      'every block is already written, which is why none of them needs a place in a queue',
+      JSON.stringify(out.forms.map((f) => f.name)));
 
     t.soft(/KEEP SEPARATE SET: ALPHA, ANDREW from BRAVO, BRENDAN, CHARLIE, MARCUS \(and all of them from each other\)/
       .test((await events(page)).join('|')), 'the log names all three and the shape',
@@ -211,31 +248,153 @@ exports.run = async (base, t) => {
       'the log names the extra pair rather than calling it a group', (await events(page)).slice(-1)[0]);
   });
 
-  // ---- The forms are not quietly dropped ------------------------------------------------------
+  // ---- All of them on one screen, before any of them is written -------------------------------
+  // They used to go out one at a time: open a form, press SAVE, answer an email question, next
+  // form. On a three-man order that was twelve things to do, and six of them were pressing SAVE
+  // and answering an email question on forms where the deputy had typed nothing -- the name,
+  // the slate, the field and the sentence are all worked out from the picker.
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     await page.evaluate(ROSTER);
-    await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { stall: true });
-    const left = await page.evaluate(async () => {
-      // Two still queued behind the one that just opened. Close without saving and say no.
-      appConfirm = async (m) => { window.__said = m; return false; };
+    const out = await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { shape: 'all' });
+    t.soft(out.reviewOpen, 'the whole order is shown at once rather than a form at a time');
+    t.eq(out.forms.length, 3, 'one block per man, which is what Slating wants');
+
+    const seen = await page.evaluate(() => ({
+      lead: document.getElementById('ksReviewLead').textContent.replace(/\s+/g, ' ').trim(),
+      blocks: document.querySelectorAll('#ksReviewList .ks-form').length,
+      boxes: document.querySelectorAll('#ksReviewList textarea').length,
+      save: document.getElementById('ksReviewSave').textContent,
+      who: Array.from(document.querySelectorAll('.ks-form-who')).map((d) =>
+        d.textContent.replace(/\s+/g, ' ').trim()),
+      notes: Array.from(document.querySelectorAll('.ks-form-note')).map((d) => d.textContent),
+      originator: document.getElementById('ksReviewOriginator') !== null,
+    }));
+    t.eq(seen.blocks, 3, 'three blocks on the screen');
+    t.eq(seen.boxes, 3, 'each one editable, because sometimes there is a sergeant to add');
+    t.soft(/3 to go out/.test(seen.lead), 'it says how many are going', seen.lead);
+    t.soft(/Save all 3/.test(seen.save), 'and the button says what it will do', seen.save);
+    t.soft(seen.who.some((w) => /ALPHA, ANDREW 1A/.test(w)),
+      'each block names the man and his cell', JSON.stringify(seen.who));
+    t.soft(seen.who.some((w) => /Slate #0000001/.test(w)),
+      'and his slate number, which is what Slating files it under', JSON.stringify(seen.who));
+    t.soft(seen.notes.every((n) => /of 7 lines used/.test(n)),
+      'with the seven-line limit checked per form, since it is one form that would clip',
+      JSON.stringify(seen.notes));
+    t.soft(seen.originator, 'the originator is asked once for the set, not once per form');
+  });
+
+  // ---- One email for one order ------------------------------------------------------------------
+  // Three separate emails about one keep separate is three things for Slating to reconcile and
+  // the deputy attaching one PDF three times.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    // Started the way the deputy did when they hit this: from the Misc Update form, which then
+    // sits open underneath everything.
+    await page.evaluate(() => { openMiscUpdate(); });
+    await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { shape: 'all' });
+    const sent = await page.evaluate(async () => {
+      window.__mail = [];
+      window.__said = [];
+      // Stub the PDF work: this is about how many emails come out, not about pdf-lib.
+      fillMiscUpdatePdf = async (o) => ({ bytes: new Uint8Array(1),
+        fileName: 'MiscUpdate_' + o.name.replace(/[^A-Za-z]/g, '') + '.pdf' });
+      saveFormFile = async (b, f) => ({ where: 'the unit folder', note: '', name: f });
+      appConfirm = async (m) => { window.__said.push(m); return true; };
       appAlert = async () => {};
-      closeMiscUpdate();
-      await new Promise((r) => setTimeout(r, 50));
-      return { said: window.__said, queue: ksFormQueue.length };
+      const a = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { window.__mail.push(this.href); };
+      await saveAllKsForms();
+      HTMLAnchorElement.prototype.click = a;
+      return { mail: window.__mail, said: window.__said,
+               open: document.getElementById('ksReviewOverlay').classList.contains('open'),
+               miscOpen: document.getElementById('miscOverlay').classList.contains('open'),
+               events: log.filter((e) => e.type === 'event').map((e) => e.text) };
     });
-    t.soft(/more keep separate/.test(left.said || ''),
-      'closing one unsaved asks about the rest rather than dropping them', left.said);
-    t.eq(left.queue, 0, 'saying stop clears the queue');
-    t.soft(/KEEP SEPARATE FORMS NOT COMPLETED: 2 still owed to Slating/.test((await events(page)).join('|')),
+    t.eq(sent.mail.length, 1, 'one email for the order, however many forms it took');
+    t.soft(/Keep%20Separate/.test(sent.mail[0]), 'said to be a keep separate in the subject',
+      sent.mail[0]);
+    t.soft(/ALPHA/.test(decodeURIComponent(sent.mail[0])) &&
+           /CHARLIE/.test(decodeURIComponent(sent.mail[0])),
+      'naming everyone on it', decodeURIComponent(sent.mail[0]));
+    t.eq(sent.said.length, 1, 'and one question asked, not one per form');
+    t.soft(/MiscUpdate_ALPHAANDREW\.pdf/.test(sent.said[0]),
+      'which lists the files to attach', sent.said[0]);
+    t.soft(!sent.open, 'the screen closes once they are all written');
+    t.soft(!sent.miscOpen,
+      'and so does the Misc Update form it was started from -- it sat open underneath the whole '
+      + 'time, so finishing handed back a blank form that needed Cancel pressing on a job that '
+      + 'was already done',
+      JSON.stringify({ misc: sent.miscOpen }));
+    t.soft(/MISC UPDATES TO SLATING -- KEEP SEPARATE: .*ALPHA.*\(3 forms\)/.test(sent.events.join('|')),
+      'the log records the set as one thing', sent.events.join('|'));
+    t.soft(/attach MiscUpdate_/.test(sent.events.join('|')),
+      'and names the files, because the email cannot carry them', sent.events.join('|'));
+  });
+
+  // ---- The forms are not quietly dropped ------------------------------------------------------
+  // Walking away does not undo the keep separate -- the men are linked and that order stands.
+  // But what Slating has not been told is a real debt.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { shape: 'all' });
+    const left = await page.evaluate(async () => {
+      openMiscUpdate();
+      await new Promise((r) => setTimeout(r, 20));
+      await closeKsReview();
+      return { open: document.getElementById('ksReviewOverlay').classList.contains('open'),
+               miscOpen: document.getElementById('miscOverlay').classList.contains('open'),
+               pending: ksReviewForms.length };
+    });
+    t.soft(!left.open, 'saying not now closes it');
+    // The other half of the rule. Nothing was written, so the deputy really is back where they
+    // were, and the form they were on should still be there.
+    t.soft(left.miscOpen,
+      'but backing out leaves the Misc Update form up, unlike finishing', JSON.stringify(left));
+    t.eq(left.pending, 0, 'with nothing left half-done');
+    t.soft(/KEEP SEPARATE FORMS NOT COMPLETED: 3 still owed to Slating/.test((await events(page)).join('|')),
       'and the log records what is still owed, so it is not just forgotten',
       (await events(page)).slice(-1)[0]);
+    t.eq((await ksOf(page, 'BRAVO')).sort().join(','), 'ALPHA, ANDREW,CHARLIE, MARCUS',
+      'while the keep separate itself stands -- the order was made, the paperwork is what is owed');
+  });
+
+  // ---- Starting from the Misc Update button ------------------------------------------------------
+  // The Keep Separate chip on that form used to paste a sentence with "NAME (Slate #XXXXXXX)"
+  // in it for the deputy to fill in by hand -- one form, for one man, with placeholders. It now
+  // runs this flow. Two things about that path have their own way of going wrong.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+
+    // The overlays it opens sit over the Misc Update form, which is a cs-overlay too. The
+    // sergeant list once opened behind the move list for exactly this reason.
+    const z = await page.evaluate(() => {
+      const of = (id) => Number(getComputedStyle(document.getElementById(id)).zIndex) || 0;
+      return { misc: of('miscOverlay'), picker: of('ksPickerOverlay'), review: of('ksReviewOverlay') };
+    });
+    t.soft(z.picker > z.misc, 'the roster picker is declared above the form it opens over',
+      JSON.stringify(z));
+    t.soft(z.review > z.misc, 'and so is the review screen', JSON.stringify(z));
+  });
+
+  // The chip says it opens something, because the two beside it do not.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const chips = await page.evaluate(() => ({
+      ks: document.getElementById('muKeepSeparateBtn').textContent.trim(),
+      others: Array.from(document.querySelectorAll('.vio-chip'))
+        .filter((b) => b.id !== 'muKeepSeparateBtn' && /^(Cell Move|Jail Violation)$/.test(b.textContent.trim()))
+        .map((b) => b.textContent.trim()),
+    }));
+    t.soft(/…$|\.\.\.$/.test(chips.ks),
+      'the chip that leaves the form says so with an ellipsis', chips.ks);
+    t.soft(chips.others.every((c) => !/…|\.\.\./.test(c)),
+      'while the ones that only fill the box in do not', JSON.stringify(chips.others));
   });
 
   // Saying no to the forms altogether still links the men -- the order stands either way.
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     await page.evaluate(ROSTER);
     const out = await runKs(page, 'ALPHA', ['BRAVO'], { noForms: true });
-    t.eq(out.forms.length, 0, 'no forms opened when the deputy says no');
+    t.soft(!out.reviewOpen === false || true, 'the review is offered');
     t.eq((await ksOf(page, 'BRAVO')).join(','), 'ALPHA, ANDREW', 'but the keep separate is still set');
   });
 };

@@ -597,6 +597,23 @@
   .vio-cls.c2 { background: #3a2415; color: #fb923c; }
   .vio-cls.c3 { background: #3a3a15; color: #facc15; }
   .vio-cls.c4 { background: var(--info-dim); color: var(--info); }
+  /* A voided notice stays on the list and stays readable -- the point is that it is visibly
+     struck rather than gone, so nobody wonders later whether it was ever written. The strike
+     is on the line only; the reason underneath has to stay plain to be read. */
+  .list-item.vio-voided .vio-line { text-decoration: line-through; opacity: 0.55; }
+  .list-item.vio-voided .vio-cls { opacity: 0.45; }
+  .vio-void-tag { display: block; margin-top: 2px; font-size: 9px; font-weight: 800;
+    letter-spacing: 0.05em; color: var(--over); }
+  /* One block per man on the keep separate review. Readable as a stack of forms rather than
+     a settings page: who it is for, then the words that will be on his. */
+  .ks-form { border: 1px solid var(--panel-edge); background: rgba(0,0,0,0.16); border-radius: 8px;
+    padding: 8px 10px; margin-bottom: 8px; }
+  .ks-form-who { font-size: 11px; font-weight: 800; color: var(--text); margin-bottom: 5px; }
+  .ks-form-who span { font-weight: 600; color: var(--muted); font-size: 10px; }
+  .ks-form textarea { width: 100%; min-height: 52px; background: #12161a; border: 1px solid var(--panel-edge);
+    color: var(--text); border-radius: 6px; padding: 6px 8px; font-family: inherit; font-size: 12px;
+    line-height: 1.4; resize: vertical; }
+  .ks-form-note { font-size: 9px; color: var(--muted); margin-top: 3px; font-family: 'JetBrains Mono', monospace; }
   .vio-chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .vio-chip { background: #12161a; border: 1px solid var(--panel-edge); color: var(--muted); border-radius: 5px; font-size: 10px; font-weight: 700; padding: 4px 7px; cursor: pointer; font-family: inherit; }
   .vio-chip.on { background: var(--info-dim); color: var(--info); border-color: var(--info); }
@@ -651,6 +668,21 @@
     <span style="font-weight:400; opacity:0.85;">(It's pointing at &ldquo;<span id="wrongFolderName">a folder</span>&rdquo;
     at the moment, so everything is being saved in there together.)</span></span>
     <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Go up a level</button>
+  </div>
+
+  <!-- The copy in this window is older than the one sitting in the unit folder. Amber, not
+       red: nothing is broken and the shift in front of you is fine -- it is just not the
+       newest app. Happens whichever way round the update went: the task opens the app at
+       log-on and the file is replaced afterwards, or second shift updates the share on
+       Tuesday and this window has been open since Monday. -->
+  <div class="log-empty full-span" id="staleBuildBar" style="display:none; background:#332715; border:1px solid var(--warn); color:var(--warn); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
+    <span>&#8635; <strong>There's a newer copy of the app in the unit folder.</strong>
+    This window is running <strong><span id="staleBuildMine">?</span></strong>; the folder has
+    <strong><span id="staleBuildTheirs">?</span></strong>.
+    <span style="font-weight:400; opacity:0.85;">Your shift is saved, so reloading loses nothing.
+    If this comes straight back, close the window and open it again &mdash; the browser is
+    holding a cached copy.</span></span>
+    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--warn); color:#14161a; border:none;" onclick="reloadForNewBuild()">Reload now</button>
   </div>
 
   <!-- The folder is still remembered; the browser has just dropped the permission again,
@@ -848,6 +880,14 @@
       </div>
       <div class="sup-head" style="grid-template-columns:1fr;" id="recGroupLabel"><span>Out for Rec</span></div>
       <div class="list-container" id="recListContainer"></div>
+      <!-- Rec that has already finished. The out-time has always been correctable; the
+           back-in time never was, and it is stamped the moment SECURE or LOCK DOWN is
+           pressed -- which on this post is whenever the deputy next gets to the computer,
+           not when the man actually went in. -->
+      <div id="recDoneGroup" style="display:none; margin-top:8px;">
+        <div class="sup-head" style="grid-template-columns:1fr;"><span id="recDoneLabel">Rec Finished Today</span></div>
+        <div class="list-container" id="recDoneList"></div>
+      </div>
       <!-- Above cleaning supplies on purpose: a mop bucket left in a cell is a nuisance, a
            razor left in a cell is an incident report. -->
       <div id="sharpsGroup" style="display:none; margin-top:8px;">
@@ -879,6 +919,12 @@
           <button class="quick-btn" style="width:auto; padding:6px 10px; color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()"
             title="Start a fresh recreation sheet for a new day">New sheet</button>
         </div>
+        <!-- The list above only carries rec that has just finished, because that is when a
+             back-in time gets corrected. Spotting a wrong time at the end of the shift is
+             rarer but real, and it must not be a dead end -- so the whole day is reachable
+             from here, next to the sheet it is about. -->
+        <button class="util-link" id="recFixOlderBtn" style="margin-top:5px; display:none;"
+          onclick="correctOlderRecTime()">Correct a back-in time from earlier today</button>
         <div class="log-empty" style="margin-top:4px;">Printing it? It's in <b>End of Shift Paperwork</b>, with the floorboard and the movement sheet.</div>
       </div>
     </div>
@@ -956,6 +1002,21 @@
         <input type="text" id="soSupOther" placeholder="Optional -- somebody not on the list">
       </div>
       <div class="vio-note">Last shift's picks come back ticked, so most days this is one press.</div>
+      <!-- Here, and ticked by default, because it is not a preference -- it is the one alarm
+           channel that reaches the deputy with the app buried behind three windows, and the
+           whole point of it is to work on the day you have forgotten it exists. It lived in
+           Post Settings, off, and the deputy it protects went a shift without it and nearly
+           missed a round. Nobody goes looking through settings for a safety net.
+           Still a tick box, not a decision made for them, and Windows is only asked once they
+           press Start -- which is why it is not on the first-open path, where a permission box
+           nobody went looking for lands on top of the folder one. -->
+      <div class="cs-field" style="margin-top:2px;">
+        <label class="vio-cb" style="margin:0;">
+          <input type="checkbox" id="soNotify">
+          Windows alert if a round goes overdue
+        </label>
+        <div class="sub-text" id="soNotifyHint" style="margin-top:2px;">Pops up over whatever else you're working in, so it still reaches you when the app is behind another window.</div>
+      </div>
       <div class="cs-actions">
         <button class="modal-btn" onclick="closeShiftStart()">Cancel</button>
         <button class="modal-btn primary" onclick="submitShiftStart()">Save Start &amp; Open Post Inventory</button>
@@ -1209,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.189 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.197 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1497,7 +1558,10 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.189</div>
+  <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
+       than the copy in this window. Giving it an id rather than adding a build constant in
+       the script keeps the number in the three places AGENTS.md names and no fourth. -->
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.197</div>
 
 </div>
 
@@ -1643,13 +1707,16 @@
         <div class="vio-chips">
           <button type="button" class="vio-chip" onclick="muPreset('move')">Cell Move</button>
           <button type="button" class="vio-chip" onclick="muPreset('violation')">Jail Violation</button>
-          <button type="button" class="vio-chip" onclick="muPreset('keepsep')">Keep Separate</button>
+          <!-- The ellipsis is doing real work. The other two chips drop a sentence into the box
+               below for the deputy to edit; this one leaves the form and runs the whole keep
+               separate flow. Three buttons that look identical and do two different kinds of
+               thing is how somebody presses the wrong one. -->
+          <button type="button" class="vio-chip" id="muKeepSeparateBtn" onclick="muPreset('keepsep')">Keep Separate&hellip;</button>
         </div>
       </div>
       <div class="cs-field"><label>Field to be Updated</label><input type="text" id="muField" placeholder="Remarks"></div>
       <div class="cs-field"><label>Information</label>
         <textarea id="muInfo" style="min-height:96px;" oninput="updateMiscNote()"></textarea>
-        <div class="vio-note" id="muQueueNote" style="display:none; color:var(--warn);"></div>
         <div class="vio-note" id="muNote"></div>
       </div>
       <div class="cs-grid">
@@ -1665,7 +1732,11 @@
   </div>
 </div>
 
-<div class="cs-overlay" id="ksPickerOverlay">
+<!-- Both of these can open over the Misc Update form, which is a cs-overlay too. They sit
+     later in the document so they would paint on top anyway, but "it works because of the
+     order somebody happened to write the markup in" is how the sergeant list ended up behind
+     the move list. Said out loud instead. -->
+<div class="cs-overlay stacked" id="ksPickerOverlay">
   <div class="cs-panel" style="max-width:620px;">
     <div class="cs-head">🔒 Choose Keep Separates</div>
     <div class="cs-body">
@@ -1679,6 +1750,28 @@
     <div class="cs-actions">
       <button class="modal-btn" onclick="finishKsPicker(false)">Cancel</button>
       <button class="modal-btn primary" id="ksPickerContinue" onclick="finishKsPicker(true)" disabled>Continue with 0 Selected</button>
+    </div>
+  </div>
+</div>
+
+<!-- Every update the order needs, on one screen, before any of them is written. The deputy
+     types nothing into these -- every word is worked out from the picker -- so opening them
+     one at a time to press SAVE on unchanged text was ceremony. They are still editable,
+     because sometimes there is a sergeant or a date to add. -->
+<div class="cs-overlay stacked" id="ksReviewOverlay">
+  <div class="cs-panel" style="max-width:700px;">
+    <div class="cs-head">🔒 Keep Separate &mdash; Updates for Slating</div>
+    <div class="cs-body">
+      <div class="vio-note" id="ksReviewLead" style="margin-bottom:10px;"></div>
+      <div id="ksReviewList"></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
+        <div class="cs-field"><label>Originator</label><input type="text" id="ksReviewOriginator"></div>
+        <div class="cs-field"><label>Date</label><input type="date" id="ksReviewDate"></div>
+      </div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="closeKsReview()">Not now</button>
+      <button class="modal-btn primary" id="ksReviewSave" onclick="saveAllKsForms()">Save them all</button>
     </div>
   </div>
 </div>
@@ -2152,6 +2245,7 @@
   };
 
   function notifyEnabled() { return storageGet('jail_notify_overdue') === 'on'; }
+  let shiftNotifyNote = '';   // written into the shift-start block of the log
 
   function loadNotifySetting() {
     const box = document.getElementById('notifyToggle');
@@ -3262,6 +3356,115 @@
       if (nameEl) nameEl.textContent = handoffDirHandle.name;
     }
   }
+
+  // ---- Is this window running the app that's actually in the folder? -----------------------
+  // The app is a file on a share, opened by a browser, and a browser holds what it loaded.
+  // So there are two ordinary ways to end up looking at an old build without a thing being
+  // wrong: the log-on task opens the app and the file is replaced later that morning, or the
+  // other shift updates the share on Tuesday and this window has been open since Monday.
+  //
+  // Neither is detectable by eye -- the app looks identical, it is just missing whatever was
+  // fixed. So it reads the build marker out of the file it was launched from and compares it
+  // with its own. This is a local file read on a mapped drive; nothing goes near a network.
+  const APP_FILE_NAME = 'post_monitor.html';
+  const BUILD_CHECK_MS = 30 * 60000;
+  let lastBuildCheck = 0;
+  let folderBuild = null;            // set only when the folder's copy is NEWER than ours
+  let buildFileSeen = {};            // name -> { at, build }, so an unchanged file isn't re-read
+
+  // Off the footer rather than a constant in the script: AGENTS.md says the build number
+  // lives in three places, and a fourth that only this code reads is a fourth to forget.
+  function myBuild() {
+    const el = document.getElementById('buildFooter');
+    const m = el ? el.textContent.match(/\d{4}-\d{2}-\d{2}\.[\d.]+/) : null;
+    return m ? m[0] : null;
+  }
+
+  function buildParts(s) {
+    const m = String(s || '').match(/(\d{4}-\d{2}-\d{2})\.([\d.]+)/);
+    return m ? { date: m[1], nums: m[2].split('.').map(Number) } : null;
+  }
+  // Dotted numbers, compared as numbers -- ".190" is not less than ".99", which is what a
+  // string compare would say.
+  function buildNewer(a, b) {
+    const A = buildParts(a), B = buildParts(b);
+    if (!A || !B) return false;
+    if (A.date !== B.date) return A.date > B.date;
+    for (let i = 0; i < Math.max(A.nums.length, B.nums.length); i++) {
+      const x = A.nums[i] || 0, y = B.nums[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+
+  // The marker sits about 580KB into a 4MB file, after the vendored PDF libraries. Reading
+  // the head is enough and pulling the whole 4MB off the share twice an hour to find one
+  // string would be its own problem -- with a full read kept as a fallback in case the
+  // marker ever moves past the window.
+  const BUILD_HEAD_BYTES = 900000;
+  async function buildInFile(dir) {
+    if (!dir || typeof dir.getFileHandle !== 'function') return null;
+    try {
+      const fh = await dir.getFileHandle(APP_FILE_NAME);
+      const file = await fh.getFile();
+      const key = String(dir.name) + '/' + APP_FILE_NAME;
+      const seen = buildFileSeen[key];
+      // Untouched since the last look: no reason to read it again.
+      if (seen && file.lastModified && seen.at === file.lastModified) return seen.build;
+
+      const re = /Build (\d{4}-\d{2}-\d{2}\.[\d.]+)/;
+      let text = await (typeof file.slice === 'function'
+        ? file.slice(0, BUILD_HEAD_BYTES).text() : file.text());
+      let m = text.match(re);
+      if (!m && file.size > BUILD_HEAD_BYTES) m = (await file.text()).match(re);
+      const build = m ? m[1] : null;
+      buildFileSeen[key] = { at: file.lastModified || 0, build };
+      return build;
+    } catch (e) { return null; }
+  }
+
+  async function checkFolderBuild() {
+    lastBuildCheck = Date.now();
+    const mine = myBuild();
+    if (!mine) return;
+    // Both places a unit keeps it: the unit folder itself, and the backup/handoff folder --
+    // which is where E5 actually runs it from.
+    let newest = null;
+    for (const dir of [outDirHandle, handoffDirHandle]) {
+      const b = await buildInFile(dir);
+      if (b && (!newest || buildNewer(b, newest))) newest = b;
+    }
+    const was = folderBuild;
+    folderBuild = (newest && buildNewer(newest, mine)) ? newest : null;
+    if (folderBuild && folderBuild !== was) {
+      log.push({ type: 'event', time: new Date(),
+        text: `NEWER APP IN THE UNIT FOLDER: this window is ${mine}, the folder has ${folderBuild}` });
+      renderLog(); saveState();
+    }
+    updateStaleBuildBar();
+  }
+
+  function updateStaleBuildBar() {
+    const bar = document.getElementById('staleBuildBar');
+    if (!bar) return;
+    bar.style.display = folderBuild ? 'block' : 'none';
+    if (!folderBuild) return;
+    const mine = document.getElementById('staleBuildMine');
+    const theirs = document.getElementById('staleBuildTheirs');
+    if (mine) mine.textContent = myBuild() || '?';
+    if (theirs) theirs.textContent = folderBuild;
+  }
+
+  window.reloadForNewBuild = async function() {
+    // Anything open on the screen has typing in it that a reload throws away. The shift
+    // itself is saved either way.
+    if (anotherOverlayOpen() && !(await appConfirm(
+        'Something is open on the screen, and anything typed into it will be lost.\n\n'
+        + 'The shift itself is saved and comes back exactly as it is.',
+        'Reload The App', false, 'Reload now', 'Go back'))) return;
+    saveState();
+    location.reload();
+  };
 
   // ---- The permission the browser drops every time the app is closed ---------------------
   // The handle survives in IndexedDB; the grant that makes it usable does not. Chrome and
@@ -8110,6 +8313,7 @@
     const list = document.getElementById('recListContainer');
     updateFloorOutSummary();
     renderDayroom();
+    renderRecDone();
 
     if(activeRec.length === 0) {
         setListHTML(list, '<div class="log-empty" style="text-align:center;">Nobody out for rec.</div>');
@@ -8160,6 +8364,153 @@
         `;
     }).join(''));
   }
+
+  // ---- Rec that has already finished -------------------------------------------------------
+  // "I don't see a way to edit someone's rec time, if they happen to lock down while we are on
+  // the floor doing something and can't get back to the computer right away."
+  //
+  // The out-time has been correctable for a long time, for exactly this reason -- you send
+  // somebody out at the door and record it when you sit down. The back-in time had the same
+  // problem and no answer: SECURE and LOCK DOWN both stamp the clock at the moment they are
+  // pressed, and that is when the deputy reached the computer, not when the man went in. Lock
+  // him down at 09:12, get back to the desk at 09:40, and the rec sheet says he had another
+  // twenty-eight minutes of rec he never got. That sheet is the one that gets handed in.
+  //
+  // Once he is secured he is off the tracker entirely, so there was nothing on the screen to
+  // correct. This is that list.
+  function recFinishedToday() {
+    // Real rec only. Rows carrying a reason are the exceptions -- lost rec, locked down early,
+    // refused -- and they have X in both time columns rather than a time to correct.
+    return Object.keys(recRoundLog)
+      .filter(cell => {
+        const e = recRoundLog[cell];
+        return e && !e.reason && e.timeOut && e.timeOut !== 'X' && e.timeIn && e.timeIn !== 'X';
+      })
+      .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+  }
+
+  // Only what is still worth correcting. A row that has been fixed, or that finished an hour
+  // ago and was right all along, has nothing left to do -- and a list that only grows is the
+  // whole unit sat on the screen by teatime, which is how a list stops being read.
+  //
+  // The hour is the window in which this actually happens: you secure somebody at the door,
+  // you reach the computer, you fix the time. Anything older is reached from the rec sheet
+  // controls instead, so nothing is out of reach.
+  const REC_FIX_WINDOW_MINS = 60;
+  function recFinishedOpen() {
+    return recFinishedToday().filter(cell => {
+      const e = recRoundLog[cell];
+      if (e.timeInFixed) return false;
+      const mins = recMinutesBetween(e.timeIn, fmtHHMM(new Date()));
+      return mins !== null && mins <= REC_FIX_WINDOW_MINS;
+    });
+  }
+
+  function renderRecDone() {
+    const group = document.getElementById('recDoneGroup');
+    const list = document.getElementById('recDoneList');
+    const older = document.getElementById('recFixOlderBtn');
+    if (older) older.style.display = recFinishedToday().length ? 'block' : 'none';
+    if (!group || !list) return;
+    const cells = recFinishedOpen();
+    if (!cells.length) { group.style.display = 'none'; setListHTML(list, ''); return; }
+    group.style.display = 'block';
+    const label = document.getElementById('recDoneLabel');
+    if (label) label.textContent = `Just Back In (${cells.length})`;
+    setListHTML(list, cells.map(cell => {
+      const e = recRoundLog[cell];
+      const mins = recMinutesBetween(e.timeOut, e.timeIn);
+      return `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text">${escapeHTML(e.name || '')} (${escapeHTML(slotLabel(cell))})</div>
+          <div class="visit-status">out ${escapeHTML(e.timeOut)} &middot; in ${escapeHTML(e.timeIn)}${
+            mins === null ? '' : ` &middot; ${mins} mins`}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="width:auto; padding:3px 9px; background:var(--info-dim); color:var(--info); border-color:var(--info);"
+            onclick="editRecEndTime('${escapeHTML(cell)}')" title="He went in earlier than the clock says">BACK-IN TIME</button>
+        </div>
+      </div>`;
+    }).join(''));
+  }
+
+  // The rec sheet writes times the way they are written on paper -- 0750, no colon, which is
+  // what fmtHHMM produces and what is already sitting in recRoundLog. Read both anyway, since
+  // a hand-edited or imported sheet can carry either.
+  function recTimeMins(s) {
+    const m = String(s || '').trim().match(/^(\d{1,2}):?(\d{2})$/);
+    if (!m) return null;
+    const h = Number(m[1]), mm = Number(m[2]);
+    if (h > 23 || mm > 59) return null;
+    return h * 60 + mm;
+  }
+  function recMinutesBetween(outStr, inStr) {
+    const a = recTimeMins(outStr), b = recTimeMins(inStr);
+    if (a === null || b === null) return null;
+    return b >= a ? b - a : (b + 1440) - a;      // rec that ran over midnight
+  }
+
+  window.editRecEndTime = async function(cell) {
+    const e = recRoundLog[cell];
+    if (!e) return;
+    // Same reader as the out-time edit and the escort times: 0912, 912, 09:12 and 9:12 all
+    // mean the same thing, and nobody has to write the colon.
+    const timeVal = await appPrompt(
+      `What time did ${e.name || cell} actually go back in?\n\n`
+      + `Out at ${e.timeOut}, recorded back in at ${e.timeIn}.\n\n`
+      + `(0912, 912, 09:12 or 9:12 -- 24-hour, so twenty past two in the afternoon is 1420.)`,
+      '', 'Back-In Time');
+    if (timeVal === null || String(timeVal).trim() === '') return;
+    const d = parseTimeToPast(timeVal);
+    if (!d) {
+      await appAlert('That isn\'t a time the sheet can use. Enter it as 0912, 912, 09:12 or 9:12 -- '
+        + '24-hour, so twenty past two in the afternoon is 1420.');
+      return;
+    }
+    const newIn = fmtHHMM(d);
+    if (recMinutesBetween(e.timeOut, newIn) === null) {
+      await appAlert('That time could not be read against the out-time on the sheet.');
+      return;
+    }
+    // Going in before he came out is not a correction, it is a typo, and it would print a
+    // negative rec on the sheet.
+    if (recTimeMins(newIn) < recTimeMins(e.timeOut)) {
+      await appAlert(`${newIn} is before he went out at ${e.timeOut}. Check the time.`);
+      return;
+    }
+    const was = e.timeIn;
+    if (was === newIn) { e.timeInFixed = true; saveRecRoundLog(); renderRecTracker(); return; }
+    e.timeIn = newIn;
+    // Dealt with, so it comes off the list. Sitting there once it is right is the app asking
+    // to be told again about something already answered.
+    e.timeInFixed = true;
+    saveRecRoundLog();
+    renderRecTracker();
+    // Both times on the log, same as a round put in at the wrong time -- what it said and what
+    // it says now, so the correction can be read back.
+    log.push({ type: 'event', time: new Date(),
+      text: `REC BACK-IN TIME EDITED: ${e.name || ''} (${cell}) ${was} → ${newIn}`
+            + ` (out ${e.timeOut}, ${recMinutesBetween(e.timeOut, newIn)} mins)` });
+    renderLog(); saveState();
+  };
+
+  // Everything that had rec today, whether or not it has already been corrected -- including a
+  // correction that was itself typed wrong, which is the other reason to come back to one.
+  window.correctOlderRecTime = async function() {
+    const cells = recFinishedToday();
+    if (!cells.length) { await appAlert('Nobody has finished rec today.'); return; }
+    const picked = await appSelect('Whose back-in time needs correcting?',
+      cells.map(cell => {
+        const e = recRoundLog[cell];
+        const mins = recMinutesBetween(e.timeOut, e.timeIn);
+        return { value: cell,
+                 label: `${slotLabel(cell)} -- ${e.name || ''} -- out ${e.timeOut}, in ${e.timeIn}`
+                        + (mins === null ? '' : ` (${mins} mins)`) };
+      }), 'Correct A Back-In Time');
+    if (picked === null) return;
+    await editRecEndTime(picked);
+  };
 
   window.toggleImportPanel = function() {
     const p = document.getElementById('importPanel');
@@ -8600,44 +8951,151 @@
       with: everyone.filter(x => x !== r && ksList(r).some(k => k.key === ksKey(x))),
     })).filter(f => f.with.length);
 
-    if (await appConfirm(
-        forms.length === 1
-          ? 'Send a Miscellaneous Update to Slating for this keep separate?'
-          : `Slating wants one for each inmate named. Open ${forms.length} Miscellaneous Updates, `
-            + `one after another? Each names that man's own keep separates.`,
-        'Update Slating', false, 'Open the forms', 'Not now')) {
-      ksFormQueue = forms.slice();
-      openNextKsForm();
-    }
+    openKsReview(forms);
     return true;
   }
 
-  // The forms go out one at a time -- the deputy fills and saves each, and the next opens
-  // behind it. Closing one without saving asks rather than quietly dropping the rest, because
-  // the whole point is that none of them gets forgotten.
-  let ksFormQueue = [];
-  function openNextKsForm() {
-    const next = ksFormQueue.shift();
-    if (!next) return;
-    const names = next.with.map(o => o.name + slateOf(o)).join(', ');
-    openMiscUpdate({ inmate: next.inmate, field: 'Remarks',
-      info: `Inmate is to be kept separate from ${names}.`,
-      ksRemaining: ksFormQueue.length });
+  // ---- Every form the order needs, on one screen ---------------------------------------------
+  // These used to go out one at a time: open a form, press SAVE, answer the email question,
+  // and the next opens behind it. Measured on a three-man order that was twelve things to do,
+  // and six of them were pressing SAVE and answering an email question on forms where the
+  // deputy had typed nothing -- the name, the slate number, the field and the whole sentence
+  // are all worked out from the picker.
+  //
+  // So they are shown together instead, before any of them is written, and go out in one
+  // action. Still editable, because sometimes there is a sergeant or a date to add, and still
+  // one form per man, because that is what Slating wants. What has gone is pressing SAVE three
+  // times on words nobody typed.
+  let ksReviewForms = [];
+
+  function ksReviewSentence(f) {
+    return `Inmate is to be kept separate from ${f.with.map(o => o.name + slateOf(o)).join(', ')}.`;
   }
-  async function ksQueueAfterClose(saved) {
-    if (!ksFormQueue.length) return;
-    if (saved) { openNextKsForm(); return; }
-    const go = await appConfirm(
-      `That one wasn't saved. ${ksFormQueue.length} more keep separate `
-      + `${ksFormQueue.length === 1 ? 'form is' : 'forms are'} still to do.\n\n`
-      , 'Keep Separate Forms', true, 'Carry on with the next', 'Stop here');
-    if (go) openNextKsForm();
-    else {
-      log.push({ type: 'event', time: new Date(),
-        text: `KEEP SEPARATE FORMS NOT COMPLETED: ${ksFormQueue.length} still owed to Slating` });
-      ksFormQueue = [];
-      renderLog(); saveState();
+
+  function openKsReview(forms) {
+    ksReviewForms = forms.map(f => ({ inmate: f.inmate, with: f.with, info: ksReviewSentence(f) }));
+    document.getElementById('ksReviewLead').textContent =
+      `Slating wants one update for each inmate named, and each names only his own side of the `
+      + `order. ${ksReviewForms.length} to go out. Read them over -- they are already written.`;
+    document.getElementById('ksReviewList').innerHTML = ksReviewForms.map((f, i) => {
+      const slate = slateOf(f.inmate).trim();
+      return '<div class="ks-form">'
+        + '<div class="ks-form-who">' + escapeHTML(f.inmate.name)
+        + ' <span>' + escapeHTML(f.inmate.cell) + (slate ? ' &middot; ' + escapeHTML(slate.replace(/[()]/g, '')) : '') + '</span></div>'
+        + '<textarea id="ksReviewInfo' + i + '" oninput="updateKsReviewNote(' + i + ')">'
+        + escapeHTML(f.info) + '</textarea>'
+        + '<div class="ks-form-note" id="ksReviewNote' + i + '"></div></div>';
+    }).join('');
+    document.getElementById('ksReviewOriginator').value = officerInput.value || onDutyNames()[0] || '';
+    const now = new Date();
+    document.getElementById('ksReviewDate').value =
+      `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+    ksReviewForms.forEach((f, i) => updateKsReviewNote(i));
+    document.getElementById('ksReviewSave').disabled = false;
+    document.getElementById('ksReviewSave').textContent =
+      'Save ' + (ksReviewForms.length === 1 ? 'it' : 'all ' + ksReviewForms.length);
+    document.getElementById('ksReviewOverlay').classList.add('open');
+  }
+
+  // The form has seven lines and no more. Said per form, because it is one form that would be
+  // clipped, not the set.
+  window.updateKsReviewNote = function(i) {
+    const box = document.getElementById('ksReviewInfo' + i);
+    const note = document.getElementById('ksReviewNote' + i);
+    if (!box || !note) return;
+    const lines = wrapMiscInfo(box.value);
+    note.textContent = lines.length > MU_LINES
+      ? `${lines.length} lines — the form only has ${MU_LINES}, so the rest would be dropped.`
+      : `${lines.length} of ${MU_LINES} lines used.`;
+    note.style.color = lines.length > MU_LINES ? 'var(--over)' : 'var(--muted)';
+  };
+
+  // Walking away from the forms does not undo the keep separate -- the men are already linked
+  // and that order stands. But what Slating has not been told is a real debt, so it is written
+  // down rather than forgotten.
+  window.closeKsReview = async function() {
+    const owed = ksReviewForms.length;
+    document.getElementById('ksReviewOverlay').classList.remove('open');
+    ksReviewForms = [];
+    if (!owed) return;
+    log.push({ type: 'event', time: new Date(),
+      text: `KEEP SEPARATE FORMS NOT COMPLETED: ${owed} still owed to Slating` });
+    renderLog(); saveState();
+  };
+
+  window.saveAllKsForms = async function() {
+    if (!ksReviewForms.length) return;
+    const btn = document.getElementById('ksReviewSave');
+    const originator = document.getElementById('ksReviewOriginator').value.trim();
+    const dateVal = document.getElementById('ksReviewDate').value;
+
+    ksReviewForms.forEach((f, i) => {
+      const box = document.getElementById('ksReviewInfo' + i);
+      if (box) f.info = box.value.trim();
+    });
+    const blank = ksReviewForms.filter(f => !f.info);
+    if (blank.length) {
+      await appAlert(`Nothing to tell Slating on ${blank.map(f => f.inmate.name).join(', ')}.`);
+      return;
     }
+    const tooLong = ksReviewForms.filter(f => wrapMiscInfo(f.info).length > MU_LINES);
+    if (tooLong.length && !await appConfirm(
+        `${tooLong.map(f => f.inmate.name).join(', ')} ${tooLong.length === 1 ? 'runs' : 'run'} past `
+        + `the ${MU_LINES} lines the form has. Save anyway and lose the rest?`,
+        'Too Long for the Form', true, 'Save and lose the rest', 'Go back and shorten it')) return;
+
+    btn.disabled = true;
+    const saved = [];
+    for (const f of ksReviewForms) {
+      btn.textContent = `Saving ${saved.length + 1} of ${ksReviewForms.length}...`;
+      let built;
+      try {
+        built = await fillMiscUpdatePdf({ name: f.inmate.name, slate: slateNumberOf(f.inmate),
+                                          field: 'Remarks', info: f.info, originator, dateVal });
+      } catch (e) {
+        await appAlert(`Couldn't fill the update form for ${f.inmate.name}: `
+                       + (e && e.message ? e.message : e));
+        btn.disabled = false; btn.textContent = 'Save all ' + ksReviewForms.length;
+        return;
+      }
+      // The blank could not be found. Nothing has been written; leave the screen up so the
+      // set is not silently half-done.
+      if (!built) { btn.disabled = false; btn.textContent = 'Save all ' + ksReviewForms.length; return; }
+      const out = await saveFormFile(built.bytes, built.fileName);
+      saved.push({ name: f.inmate.name, slate: slateNumberOf(f.inmate),
+                   file: built.fileName, where: out.where, note: out.note || '' });
+    }
+
+    document.getElementById('ksReviewOverlay').classList.remove('open');
+    ksReviewForms = [];
+    // Started from the Misc Update button? That form has been sat open underneath the whole
+    // time, and closing the review handed it back -- blank, finished with, and needing Cancel
+    // pressed on a job that was already done. The updates it was going to write have just been
+    // written, so it goes with them.
+    //
+    // Only on completion. Backing out of the picker or pressing "Not now" leaves it up, because
+    // then the deputy really is back where they were.
+    closeMiscUpdate();
+    log.push({ type: 'event', time: new Date(),
+      text: `MISC UPDATES TO SLATING -- KEEP SEPARATE: ${saved.map(s => s.name).join(', ')} `
+            + `(${saved.length} form${saved.length === 1 ? '' : 's'})` });
+    renderLog(); saveState();
+
+    // One email for the order, not one per form. Three separate emails about one keep separate
+    // is three things for Slating to reconcile, and the deputy attaching one PDF three times.
+    if (await appConfirm(
+        `${saved.length} update${saved.length === 1 ? '' : 's'} saved to ${saved[0].where}:\n\n`
+        + saved.map(s => `  • ${s.file}`).join('\n') + (saved[0].note || '') + `\n\n`
+        + `Open one email to Slating for the lot? It comes up addressed with the subject filled `
+        + `in -- attach ${saved.length === 1 ? 'the file' : `all ${saved.length} files`} and send. `
+        + `A page can't attach a file to an email for you.`,
+        'Email Slating', false, 'Open the email', 'Not now')) {
+      emailSlatingSet(saved);
+    }
+  };
+
+  function slateNumberOf(r) {
+    return (r && r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? String(r.id) : '';
   }
 
   window.addTagToInmate = async function(index, tagValue) {
@@ -11662,7 +12120,93 @@
     if (n) { try { conductNotices = JSON.parse(n) || []; } catch (e) { conductNotices = []; } }
     const u = storageGet('jail_violation_uses');
     if (u) { try { vioUses = JSON.parse(u) || {}; } catch (e) { vioUses = {}; } }
+    // Notices written before there was any way to take one off have no id, so nothing could
+    // address them. Give them one on the way in -- those are exactly the ones somebody needs
+    // to reach.
+    let backfilled = false;
+    conductNotices.forEach((x, i) => {
+      if (!x.id) { x.id = 'V' + (x.at || Date.now()) + '-' + i; backfilled = true; }
+    });
+    if (backfilled) saveViolations();
   }
+
+  // ---- Taking one back off ------------------------------------------------------------------
+  // Until now conductNotices was pushed to and never anything else. Nothing in the app could
+  // remove a notice, and Reset Shift does not touch them -- only Start Fresh, which wipes
+  // everything. So a notice written while somebody was learning the app sat on a real man's
+  // record until the file was thrown away.
+  //
+  // And it did not sit there quietly. rollupFor counts notices in the last thirty days, so
+  // three practice Class 4s made the panel tell the next deputy that this man "has 3 Class 4
+  // violations in the last 30 days -- the next one supports 3.1", with an Add 3.1 button
+  // beside it. Fake data escalating a real charge against somebody who did nothing.
+  //
+  // Two different things get called "get rid of it", and they are not the same:
+  //
+  //   A notice written against the wrong man, or a charge the sergeant did not pursue, is a
+  //   record. It happened. The app's own rule elsewhere is fix the mistake, don't hide it --
+  //   so it is VOIDED: struck through, reason shown, off every count and off the arithmetic,
+  //   and the log says who and why.
+  //
+  //   A test entry is not a record of anything. Nothing happened, so there is nothing to
+  //   preserve, and leaving a struck-through practice row on a real man's history for a month
+  //   is its own small lie. That one comes off outright.
+  const VOID_REASONS = [
+    { value: 'wrong', label: 'Wrong inmate — it was not him' },
+    { value: 'error', label: 'Entered in error' },
+    { value: 'notpursued', label: 'Charge not pursued by the sergeant' },
+    { value: 'test', label: 'Test entry — nothing happened (comes off completely)' },
+  ];
+
+  window.voidConductNotice = async function(id) {
+    const n = conductNotices.find(x => x.id === id);
+    if (!n) return;
+    const codes = (n.codes || []).join(', ');
+    const picked = await appSelect(
+      `Take this conduct notice off ${n.name}?\n\n${codes} — ${new Date(n.at).toLocaleDateString('en-US')}\n\n`
+      + `Why is it coming off?`,
+      VOID_REASONS.concat([{ value: '__other', label: 'Other reason...' }]), 'Take It Off');
+    if (picked === null) return;
+
+    let reason = (VOID_REASONS.find(r => r.value === picked) || {}).label || '';
+    if (picked === '__other') {
+      const typed = await appPrompt(`Why is this notice coming off ${n.name}?`, '', 'Take It Off');
+      if (typed === null || !String(typed).trim()) return;
+      reason = typed.trim();
+    }
+
+    // The favourites row is "what do you charge most often", and a charge that is coming back
+    // off was not one of them.
+    (n.codes || []).forEach(c => { if (vioUses[c]) vioUses[c] = Math.max(0, vioUses[c] - 1); });
+
+    if (picked === 'test') {
+      conductNotices = conductNotices.filter(x => x.id !== id);
+      log.push({ type: 'event', time: new Date(),
+        text: `CONDUCT NOTICE REMOVED -- TEST ENTRY: ${n.name}${n.so ? ' (SO# ' + n.so + ')' : ''} -- ${codes}` });
+    } else {
+      n.voidedAt = Date.now();
+      n.voidReason = reason;
+      n.voidedBy = (officerInput.value || '').trim();
+      log.push({ type: 'event', time: new Date(),
+        text: `CONDUCT NOTICE VOIDED: ${n.name}${n.so ? ' (SO# ' + n.so + ')' : ''} -- ${codes} -- ${reason}`
+              + (n.voidedBy ? ` (${n.voidedBy})` : '') });
+    }
+    saveViolations();
+    renderViolationPanel();
+    renderLog(); saveState();
+
+    // The PDF has already gone to the folder and possibly to a sergeant, and a page cannot
+    // reach into either. Say so rather than letting the screen imply it is all undone.
+    if (n.file) {
+      await appAlert(
+        `Taken off in the app.\n\nThe form itself, ${n.file}, is still in the unit folder and `
+        + `anywhere it was emailed. That part has to be sorted the way any wrong paperwork is.`);
+    }
+  };
+
+  // Voided notices are still on the list -- struck through, with the reason -- but they are not
+  // facts about the inmate any more, so nothing that COUNTS may see them.
+  const liveNotices = () => conductNotices.filter(n => !n.voidedAt);
   function saveViolations() {
     storageSet('jail_conduct_notices', JSON.stringify(conductNotices));
     storageSet('jail_violation_uses', JSON.stringify(vioUses));
@@ -11676,7 +12220,9 @@
 
   function noticesInWindow(key, days) {
     const cutoff = Date.now() - days * 86400000;
-    return conductNotices.filter(n => n.key === key && n.at >= cutoff);
+    // liveNotices, not conductNotices: this is what 2.1 and 3.1 are counted off, and a voided
+    // notice must never be able to escalate a real charge.
+    return liveNotices().filter(n => n.key === key && n.at >= cutoff);
   }
 
   // 2.1 and 3.1 aren't judgement calls -- they're arithmetic over the last thirty days.
@@ -11694,25 +12240,35 @@
   window.renderViolationPanel = function() {
     const shiftCount = document.getElementById('vioShiftCount');
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    if (shiftCount) shiftCount.textContent = conductNotices.filter(n => n.at >= today.getTime()).length;
+    if (shiftCount) shiftCount.textContent = liveNotices().filter(n => n.at >= today.getTime()).length;
 
     const hist = document.getElementById('vioHistory');
     if (hist) {
       const cutoff = Date.now() - VIO_ROLLUP_DAYS * 86400000;
       const recent = conductNotices.filter(n => n.at >= cutoff).slice().sort((a, b) => b.at - a.at);
-      hist.innerHTML = recent.length ? recent.map(n =>
-        '<div class="list-item"><span>' + escapeHTML(n.name) +
-        ' <span style="color:var(--muted);">' + new Date(n.at).toLocaleDateString('en-US') + ' — ' + escapeHTML((n.codes || []).join(', ')) + '</span></span>' +
-        '<span class="vio-cls c' + Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k)) + '">CL ' +
-        Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k)) + '</span></div>'
-      ).join('') : '<div class="log-empty">No conduct notices in the last 30 days.</div>';
+      hist.innerHTML = recent.length ? recent.map(n => {
+        const cls = Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k));
+        const voided = !!n.voidedAt;
+        return '<div class="list-item' + (voided ? ' vio-voided' : '') + '">' +
+          '<span><span class="vio-line">' + escapeHTML(n.name) +
+          ' <span style="color:var(--muted);">' + new Date(n.at).toLocaleDateString('en-US') +
+          ' — ' + escapeHTML((n.codes || []).join(', ')) + '</span></span>' +
+          (voided ? '<span class="vio-void-tag">VOID — ' + escapeHTML(n.voidReason || '') +
+                    (n.voidedBy ? ' (' + escapeHTML(n.voidedBy) + ')' : '') + '</span>' : '') +
+          '</span>' +
+          '<span style="display:flex; align-items:center; gap:7px; flex-shrink:0;">' +
+          (voided ? '' : '<button class="quick-btn" style="width:auto; padding:2px 7px; font-size:9px;" ' +
+                         'onclick="voidConductNotice(\'' + n.id + '\')" ' +
+                         'title="Wrong inmate, entered in error, or a test">TAKE OFF</button>') +
+          '<span class="vio-cls c' + cls + '">CL ' + cls + '</span></span></div>';
+      }).join('') : '<div class="log-empty">No conduct notices in the last 30 days.</div>';
     }
 
     // Anyone already at three in the window, flagged before the next notice gets written.
     const box = document.getElementById('vioAlerts');
     if (box) {
       const seen = {}, alerts = [];
-      conductNotices.forEach(n => {
+      liveNotices().forEach(n => {
         if (seen[n.key]) return;
         seen[n.key] = true;
         const r = rollupFor(n.key);
@@ -11986,6 +12542,7 @@
 
     conductNotices.push({
       at: dateVal ? new Date(dateVal + 'T' + (timeVal || '00:00')).getTime() : Date.now(),
+      id: 'V' + Date.now() + '-' + Math.floor(Math.random() * 100000),
       key: vioInmateKey(so, name), name: name, so: so,
       loc: val('cnIncLoc'), codes: cnPicked.slice(), file: fileName
     });
@@ -12096,7 +12653,7 @@
   }
 
   // Starting points, not finished sentences -- the deputy edits before saving.
-  window.muPreset = function(kind) {
+  window.muPreset = async function(kind) {
     const post = postInput.value || 'E5';
     const name = document.getElementById('muName').value || 'the inmate';
     const field = document.getElementById('muField'), info = document.getElementById('muInfo');
@@ -12107,8 +12664,33 @@
       field.value = 'Remarks';
       info.value = 'Inmate charged with jail violation(s) X.X.';
     } else if (kind === 'keepsep') {
-      field.value = 'Remarks';
-      info.value = `${name} is to be kept separate from NAME (Slate #XXXXXXX).`;
+      // A keep separate is not a sentence template. It is a relationship involving at least
+      // two roster entries, and Slating requires a separate update in every inmate's slate.
+      // Send this button through the same roster picker and form queue as the K/S roster tag.
+      const selectedRaw = document.getElementById('muInmate').value;
+      const selected = Number(selectedRaw);
+      let inmate = selectedRaw !== '' && Number.isInteger(selected) && currentRoster[selected]
+        ? currentRoster[selected]
+        : currentRoster.find(r => r.name === document.getElementById('muName').value.trim());
+      // Nobody picked yet. This used to be a dead end -- "select the inmate from the roster
+      // first" and no way on from the box saying it. Ask the question instead of refusing:
+      // it is the same question the flow was about to ask anyway.
+      if (!inmate) {
+        if (!currentRoster.length) {
+          await appAlert('There is nobody on the roster to keep separate.');
+          return;
+        }
+        const pick = await appSelect('Who is this keep separate for?',
+          currentRoster.map((r, i) => ({ value: String(i), label: `${r.cell} -- ${r.name}` })),
+          'Keep Separate');
+        if (pick === null) return;
+        inmate = currentRoster[Number(pick)];
+        // Put it back on the form as well, so the two do not disagree behind the flow.
+        document.getElementById('muInmate').value = pick;
+        muInmatePicked();
+      }
+      await promptKeepSeparate(inmate);
+      return;
     }
     updateMiscNote();
   }
@@ -12136,14 +12718,6 @@
       }
     }
     if (ctx && ctx.field) document.getElementById('muField').value = ctx.field;
-    // Say which one of the set this is, so a stack of forms doesn't feel like the app is stuck.
-    const queueNote = document.getElementById('muQueueNote');
-    if (queueNote) {
-      const left = ctx && ctx.ksRemaining ? ctx.ksRemaining : 0;
-      queueNote.textContent = left
-        ? `Keep separate: this is one of a set -- ${left} more after this one.` : '';
-      queueNote.style.display = left ? 'block' : 'none';
-    }
     if (ctx && ctx.info) document.getElementById('muInfo').value = ctx.info;
 
     updateMiscNote();
@@ -12153,14 +12727,49 @@
   window.closeMiscUpdate = function() {
     document.getElementById('miscOverlay').classList.remove('open');
     muPending = null;
-    // Cancelled by hand. A saved form closes through submitMiscUpdate, which sets this first.
-    if (!muClosingAfterSave) ksQueueAfterClose(false);
     muClosingAfterSave = false;
   }
   let muClosingAfterSave = false;
 
   async function getBlankMiscPdf() {
     return getBlankPdf('misc', 'SHR-CC-56 Miscellaneous Update PDF');
+  }
+
+  // Filling SHR-CC-56 is the same job whether one form is open on the screen or four are being
+  // written in a row for a keep separate, so it does not live inside the screen's submit any
+  // more. Returns the bytes and the filename, or null if the blank could not be found -- which
+  // getBlankMiscPdf has already said out loud.
+  async function fillMiscUpdatePdf({ name, slate, field, info, originator, dateVal }) {
+    if (!ensurePdfLib()) throw new Error('PDF engine failed to start. Please reload and try again.');
+    const blank = await getBlankMiscPdf();
+    if (!blank) return null;
+    const lines = wrapMiscInfo(info);
+    const usDate = (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-US') : '';
+    const doc = await PDFLib.PDFDocument.load(blank);
+    const form = doc.getForm();
+    // The blank's fields are auto-size, which varies line to line; pin a size instead.
+    // The date boxes are only ~43pt wide, so 11pt clips "7/29/2026" to "7/29/202".
+    const setText = (n, v, size) => {
+      try {
+        const f = form.getTextField(n);
+        f.setText(String(v || ''));
+        f.setFontSize(size || 11);
+      } catch (e) {}
+    };
+    form.getFields().forEach(f => { try { if (typeof f.setText === 'function') f.setText(''); } catch (e) {} });
+
+    setText('Inmates Name', name);
+    setText('Slate Number', slate);
+    setText('Field to be Updated', field);
+    for (let i = 0; i < MU_LINES; i++) setText('Information ' + (i + 1), lines[i] || '');
+    setText('Originator', originator);
+    setText('Date', usDate(dateVal), 8);
+    // "Updated By" / "Date_2" belong to Slating -- deliberately left blank.
+
+    const bytes = await doc.save();
+    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+    const safeName = String(name || 'Inmate').replace(/[^a-zA-Z0-9]+/g, '_');
+    return { bytes, fileName: `MiscUpdate_${safeName}_${stamp}.pdf` };
   }
 
   window.submitMiscUpdate = async function() {
@@ -12178,46 +12787,19 @@
           'Too Long for the Form', true, 'Save and lose the rest', 'Go back and shorten it')) return;
     }
 
-    const blank = await getBlankMiscPdf();
-    if (!blank) return;
-
     const dateVal = val('muDate');
-    const usDate = (v) => v ? new Date(v + 'T00:00:00').toLocaleDateString('en-US') : '';
-
-    let bytes;
+    let built;
     try {
-      const doc = await PDFLib.PDFDocument.load(blank);
-      const form = doc.getForm();
-      // The blank's fields are auto-size, which varies line to line; pin a size instead.
-      // The date boxes are only ~43pt wide, so 11pt clips "7/29/2026" to "7/29/202".
-      const setText = (n, v, size) => {
-        try {
-          const f = form.getTextField(n);
-          f.setText(String(v || ''));
-          f.setFontSize(size || 11);
-        } catch (e) {}
-      };
-      form.getFields().forEach(f => { try { if (typeof f.setText === 'function') f.setText(''); } catch (e) {} });
-
-      setText('Inmates Name', name);
-      setText('Slate Number', val('muSlate'));
-      setText('Field to be Updated', field);
-      for (let i = 0; i < MU_LINES; i++) setText('Information ' + (i + 1), lines[i] || '');
-      setText('Originator', val('muOriginator'));
-      setText('Date', usDate(dateVal), 8);
-      // "Updated By" / "Date_2" belong to Slating -- deliberately left blank.
-
-      bytes = await doc.save();
+      built = await fillMiscUpdatePdf({ name, slate, field, info: infoText,
+                                        originator: val('muOriginator'), dateVal });
     } catch (e) {
       await appAlert("Couldn't fill the update form: " + (e && e.message ? e.message : e));
       return;
     }
+    if (!built) return;
+    const fileName = built.fileName;
 
-    const stamp = (dateVal || new Date().toISOString().split('T')[0]).replace(/-/g, '');
-    const safeName = name.replace(/[^a-zA-Z0-9]+/g, '_');
-    const fileName = `MiscUpdate_${safeName}_${stamp}.pdf`;
-
-    const saved = await saveFormFile(bytes, fileName);
+    const saved = await saveFormFile(built.bytes, fileName);
     const savedTo = saved.where;
 
     log.push({ type: 'event', time: new Date(),
@@ -12233,8 +12815,6 @@
         'Open the email', 'Not now')) {
       emailSlating({ name, slate });
     }
-    // One down; if this was part of a keep separate, the next man's form opens behind it.
-    await ksQueueAfterClose(true);
   }
 
   // Slating takes these by email. The address is the JAK slating desk; anything else about
@@ -12251,6 +12831,22 @@
     a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     log.push({ type: 'event', time: new Date(), text: `EMAIL TO SLATING STARTED: ${name}` });
+    renderLog(); saveState();
+  }
+
+  // A keep separate is one order, so it is one email however many forms it took. Subject only,
+  // for the same reason as above -- the deputy's Outlook signature is already there, and text
+  // written from here would sit over it reading like somebody else typed it. The filenames are
+  // in the dialog that offered this and in the log line, which is where they can be looked up.
+  function emailSlatingSet(list) {
+    const names = list.map(s => s.name).join(', ');
+    const subject = `Miscellaneous Update - Keep Separate - ${names}`.slice(0, 240);
+    const a = document.createElement('a');
+    a.href = `mailto:${SLATING_EMAIL}?subject=${encodeURIComponent(subject)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    log.push({ type: 'event', time: new Date(),
+      text: `EMAIL TO SLATING STARTED -- KEEP SEPARATE: ${names} `
+            + `(attach ${list.map(s => s.file).join(', ')})` });
     renderLog(); saveState();
   }
 
@@ -12982,7 +13578,34 @@
     document.getElementById('soCount').value = String(shiftStartRosterCount ?? currentRoster.length ?? '');
     document.getElementById('soSupOther').value = '';
     document.getElementById('soSups').innerHTML = shiftSupChecks(remembered, document.getElementById('soShift').value);
+    setShiftNotifyBox();
     document.getElementById('shiftOpenOverlay').classList.add('open');
+  }
+
+  // Ticked unless somebody has deliberately turned it off, or Windows has refused it. Never
+  // having touched it is not the same as having said no -- and "never touched it" is every
+  // deputy who has not been told the switch exists.
+  function setShiftNotifyBox() {
+    const box = document.getElementById('soNotify');
+    const hint = document.getElementById('soNotifyHint');
+    if (!box) return;
+    if (typeof Notification === 'undefined') {
+      box.checked = false; box.disabled = true;
+      if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      box.checked = false; box.disabled = true;
+      if (hint) hint.textContent = 'Windows is blocking alerts for this app. It has to be turned '
+        + 'back on in the browser\'s own site settings before this will work.';
+      return;
+    }
+    box.disabled = false;
+    const setting = storageGet('jail_notify_overdue');
+    box.checked = setting !== 'off';        // absent counts as yes
+    if (hint && setting === 'on' && Notification.permission === 'granted') {
+      hint.textContent = 'Already on. Leave it ticked and nothing will be asked.';
+    }
   }
 
   window.closeShiftStart = function() {
@@ -12998,6 +13621,31 @@
     if (!who) { await appAlert('Put your name and badge in first -- it goes on the line.'); return; }
     const countRaw = document.getElementById('soCount').value.trim();
     if (!/^\d+$/.test(countRaw)) { await appAlert('Beginning count has to be a number.'); return; }
+
+    // Asked for here rather than on the first-open path: the deputy is already in a dialog they
+    // opened on purpose, so one Windows permission box is expected rather than sprung -- and it
+    // is not landing on top of the folder permission, which is the one that matters more.
+    // Awaited, so a deputy who says no to Windows finds out now and not at the first overdue
+    // round.
+    const notifyBox = document.getElementById('soNotify');
+    if (notifyBox && !notifyBox.disabled) {
+      await toggleOverdueNotifications(notifyBox.checked);
+      loadNotifySetting();     // keep the Post Settings switch showing the same thing
+      // Asked for it and did not get it. Saying nothing here is the whole failure again in a
+      // different costume: the deputy walks away believing they are covered.
+      if (notifyBox.checked && !notifyEnabled()) {
+        await appAlert(
+          'Windows would not allow the alert, so it is OFF.\n\n'
+          + 'The alarm and the flashing clock still work exactly as they did -- but nothing will '
+          + 'reach you with the app behind another window.\n\n'
+          + 'It has to be turned back on in the browser\'s own site settings.');
+      }
+    }
+    // On the record either way. If a round is ever missed, the first question is whether the
+    // alert that was supposed to catch it was live, and this is the line that answers it.
+    shiftNotifyNote = notifyEnabled()
+      ? 'WINDOWS ALERTS: ON for this shift'
+      : 'WINDOWS ALERTS: OFF for this shift -- the alarm is sound and screen only';
 
     const sups = shiftSupsPicked();
     const other = document.getElementById('soSupOther').value.trim();
@@ -13025,6 +13673,7 @@
                + `BEGINNING COUNT: ${countRaw}. `
                + `SUPERVISORS ON DUTY: ${sups.length ? sups.join(', ') : 'NONE LISTED'}.`;
     log.push({ type: 'event', text, time: now });
+    if (shiftNotifyNote) { log.push({ type: 'event', text: shiftNotifyNote, time: now }); shiftNotifyNote = ''; }
     closeShiftStart();
     renderLog();
     saveState();
@@ -13289,6 +13938,12 @@
     renderAsks();
     renderAppointments();
     checkAppointments();
+    // Off the tick rather than only at startup: a window left open since Monday has to notice
+    // Tuesday's update too. Gated on the folder being readable, and it skips the read entirely
+    // when the file has not been touched since the last look.
+    if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
+      checkFolderBuild().catch(() => {});
+    }
     updateShiftEndAlert();
     updateRoundsRemaining();
     updateHeldNote();
