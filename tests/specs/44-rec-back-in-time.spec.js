@@ -159,7 +159,9 @@ exports.run = async (base, t) => {
   await withApp(base, { init: seeded }, async (page) => {
     await page.evaluate(ROSTER);
     await page.evaluate(() => {
-      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750', timeIn: '0940' };
+      // Just back in, so it is inside the correction window and genuinely on the list.
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750',
+                            timeIn: fmtHHMM(new Date(Date.now() - 5 * 60000)) };
       recRoundLog['2B'] = { name: 'ROE, RICHARD', reason: 'Inmate in Disciplinary Segregation',
                             timeOut: 'X', timeIn: 'X' };
     });
@@ -186,6 +188,92 @@ exports.run = async (base, t) => {
     await page.evaluate(ROSTER);
     const p = await panel(page);
     t.soft(!p.shown, 'and with no rec finished it takes up no room', JSON.stringify(p));
+  });
+
+  // ---- It does not turn into the whole unit sat on the screen ----------------------------------
+  // "It seems silly to sit there after it's been corrected." A list that only grows is the
+  // whole unit by teatime, and a list nobody can finish reading is a list nobody reads. So it
+  // carries what is still worth correcting and nothing else.
+  await withApp(base, { init: seeded }, async (page) => {
+    await page.evaluate(ROSTER);
+    const now = await page.evaluate(() => fmtHHMM(new Date()));
+    const ago = (mins) => page.evaluate((m) => {
+      const d = new Date(Date.now() - m * 60000);
+      return fmtHHMM(d);
+    }, mins);
+
+    // One that has just come in, one from three hours ago.
+    await page.evaluate(async (t) => {
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750', timeIn: t.fresh };
+      recRoundLog['2B'] = { name: 'ROE, RICHARD', reason: null, timeOut: '0600', timeIn: t.old };
+    }, { fresh: await ago(5), old: await ago(180) });
+
+    const p = await panel(page);
+    t.eq(p.rows, 1, 'only the one that just came in is listed');
+    t.soft(/DOE, JOHN/.test(p.text) && !/ROE, RICHARD/.test(p.text),
+      'three hours later there is nothing left to correct in the moment', p.text);
+    t.soft(/Just Back In/.test(p.label),
+      'and it is named for what it is rather than a running list of the day', p.label);
+
+    // Correcting one takes it off, which is the bit that was asked for.
+    await edit(page, '1A', '0912');
+    const after = await panel(page);
+    t.soft(!after.shown, 'a corrected row comes off, and the section goes with it',
+      JSON.stringify(after));
+    t.soft(await page.evaluate(() => recRoundLog['1A'].timeIn === '0912'),
+      'while the correction itself stands');
+    t.soft(String(now).length === 4, 'sanity: times are HHMM', now);
+  });
+
+  // Setting it to the time it already said still counts as dealt with -- you looked, it was
+  // right, and being asked again is the app forgetting you answered.
+  await withApp(base, { init: seeded }, async (page) => {
+    await page.evaluate(ROSTER);
+    await page.evaluate(async () => {
+      const d = new Date(Date.now() - 5 * 60000);
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750', timeIn: fmtHHMM(d) };
+    });
+    const same = await page.evaluate(() => recRoundLog['1A'].timeIn);
+    await edit(page, '1A', same);
+    const after = await panel(page);
+    t.soft(!after.shown, 'confirming the time it already had takes it off too',
+      JSON.stringify(after));
+    t.eq(await page.evaluate(() => recRoundLog['1A'].timeIn), same, 'and changes nothing');
+  });
+
+  // ---- Nothing is a dead end -----------------------------------------------------------------
+  // Spotting a wrong time at the end of the shift is rarer but real, and it used to be
+  // impossible. The whole day is reachable from the rec sheet controls it is about.
+  await withApp(base, { init: seeded }, async (page) => {
+    await page.evaluate(ROSTER);
+    const hidden = await page.evaluate(() => {
+      renderRecTracker();
+      return document.getElementById('recFixOlderBtn').style.display;
+    });
+    t.eq(hidden, 'none', 'with no rec finished, no way in is offered either');
+
+    await page.evaluate(() => {
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0600', timeIn: '0700',
+                            timeInFixed: true };
+      renderRecTracker();
+    });
+    const shown = await page.evaluate(() =>
+      document.getElementById('recFixOlderBtn').style.display);
+    t.soft(shown !== 'none',
+      'but an already-corrected row from this morning is still reachable -- a correction can '
+      + 'itself be typed wrong', shown);
+
+    const out = await page.evaluate(async () => {
+      const seen = [];
+      appSelect = async (m, o, title) => { seen.push({ title, labels: o.map((x) => x.label) }); return o[0].value; };
+      appPrompt = async () => '0645';
+      appAlert = async () => {};
+      await correctOlderRecTime();
+      return { seen, timeIn: recRoundLog['1A'].timeIn };
+    });
+    t.soft(/out 0600, in 0700/.test((out.seen[0] || { labels: [] }).labels.join('|')),
+      'the picker shows both times so the right row can be found', JSON.stringify(out.seen));
+    t.eq(out.timeIn, '0645', 'and it corrects the one picked');
   });
 
   // ---- It reaches the sheet, which is the entire point ----------------------------------------------

@@ -919,6 +919,12 @@
           <button class="quick-btn" style="width:auto; padding:6px 10px; color:var(--over); border-color:var(--over);" onclick="resetRecRoundLog()"
             title="Start a fresh recreation sheet for a new day">New sheet</button>
         </div>
+        <!-- The list above only carries rec that has just finished, because that is when a
+             back-in time gets corrected. Spotting a wrong time at the end of the shift is
+             rarer but real, and it must not be a dead end -- so the whole day is reachable
+             from here, next to the sheet it is about. -->
+        <button class="util-link" id="recFixOlderBtn" style="margin-top:5px; display:none;"
+          onclick="correctOlderRecTime()">Correct a back-in time from earlier today</button>
         <div class="log-empty" style="margin-top:4px;">Printing it? It's in <b>End of Shift Paperwork</b>, with the floorboard and the movement sheet.</div>
       </div>
     </div>
@@ -1264,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.196 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.197 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1555,7 +1561,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.196</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.197</div>
 
 </div>
 
@@ -8383,15 +8389,34 @@
       .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
   }
 
+  // Only what is still worth correcting. A row that has been fixed, or that finished an hour
+  // ago and was right all along, has nothing left to do -- and a list that only grows is the
+  // whole unit sat on the screen by teatime, which is how a list stops being read.
+  //
+  // The hour is the window in which this actually happens: you secure somebody at the door,
+  // you reach the computer, you fix the time. Anything older is reached from the rec sheet
+  // controls instead, so nothing is out of reach.
+  const REC_FIX_WINDOW_MINS = 60;
+  function recFinishedOpen() {
+    return recFinishedToday().filter(cell => {
+      const e = recRoundLog[cell];
+      if (e.timeInFixed) return false;
+      const mins = recMinutesBetween(e.timeIn, fmtHHMM(new Date()));
+      return mins !== null && mins <= REC_FIX_WINDOW_MINS;
+    });
+  }
+
   function renderRecDone() {
     const group = document.getElementById('recDoneGroup');
     const list = document.getElementById('recDoneList');
+    const older = document.getElementById('recFixOlderBtn');
+    if (older) older.style.display = recFinishedToday().length ? 'block' : 'none';
     if (!group || !list) return;
-    const cells = recFinishedToday();
+    const cells = recFinishedOpen();
     if (!cells.length) { group.style.display = 'none'; setListHTML(list, ''); return; }
     group.style.display = 'block';
     const label = document.getElementById('recDoneLabel');
-    if (label) label.textContent = `Rec Finished Today (${cells.length})`;
+    if (label) label.textContent = `Just Back In (${cells.length})`;
     setListHTML(list, cells.map(cell => {
       const e = recRoundLog[cell];
       const mins = recMinutesBetween(e.timeOut, e.timeIn);
@@ -8455,8 +8480,11 @@
       return;
     }
     const was = e.timeIn;
-    if (was === newIn) return;
+    if (was === newIn) { e.timeInFixed = true; saveRecRoundLog(); renderRecTracker(); return; }
     e.timeIn = newIn;
+    // Dealt with, so it comes off the list. Sitting there once it is right is the app asking
+    // to be told again about something already answered.
+    e.timeInFixed = true;
     saveRecRoundLog();
     renderRecTracker();
     // Both times on the log, same as a round put in at the wrong time -- what it said and what
@@ -8465,6 +8493,23 @@
       text: `REC BACK-IN TIME EDITED: ${e.name || ''} (${cell}) ${was} → ${newIn}`
             + ` (out ${e.timeOut}, ${recMinutesBetween(e.timeOut, newIn)} mins)` });
     renderLog(); saveState();
+  };
+
+  // Everything that had rec today, whether or not it has already been corrected -- including a
+  // correction that was itself typed wrong, which is the other reason to come back to one.
+  window.correctOlderRecTime = async function() {
+    const cells = recFinishedToday();
+    if (!cells.length) { await appAlert('Nobody has finished rec today.'); return; }
+    const picked = await appSelect('Whose back-in time needs correcting?',
+      cells.map(cell => {
+        const e = recRoundLog[cell];
+        const mins = recMinutesBetween(e.timeOut, e.timeIn);
+        return { value: cell,
+                 label: `${slotLabel(cell)} -- ${e.name || ''} -- out ${e.timeOut}, in ${e.timeIn}`
+                        + (mins === null ? '' : ` (${mins} mins)`) };
+      }), 'Correct A Back-In Time');
+    if (picked === null) return;
+    await editRecEndTime(picked);
   };
 
   window.toggleImportPanel = function() {
