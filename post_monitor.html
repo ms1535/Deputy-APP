@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.198 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.199 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1561,7 +1561,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.198</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.199</div>
 
 </div>
 
@@ -1749,6 +1749,10 @@
     </div>
     <div class="cs-actions">
       <button class="modal-btn" onclick="finishKsPicker(false)">Cancel</button>
+      <!-- E5 is a mental health unit, so men leave it when they improve -- and the keep
+           separate goes with them. The order stands whichever pod they are in, and Slating
+           still wants an update naming him, so he has to be nameable from here. -->
+      <button class="modal-btn" onclick="addOffUnitKeepSeparate()">Somebody not on this unit&hellip;</button>
       <button class="modal-btn primary" id="ksPickerContinue" onclick="finishKsPicker(true)" disabled>Continue with 0 Selected</button>
     </div>
   </div>
@@ -8862,7 +8866,13 @@
   function linkKeepSeparate(a, b) {
     [[a, b], [b, a]].forEach(([x, y]) => {
       if (!x.ksWith) x.ksWith = [];
-      if (!x.ksWith.some(k => k.key === ksKey(y))) x.ksWith.push({ key: ksKey(y), name: y.name, id: y.id });
+      if (!x.ksWith.some(k => k.key === ksKey(y))) {
+        const entry = { key: ksKey(y), name: y.name, id: y.id };
+        // Where he is, when he is not here. Without it the roster row says "K/S FROM: DOE,
+        // JOHN" about a man nobody on this post can find, and the next deputy goes looking.
+        if (y.offUnit) { entry.offUnit = true; entry.unit = y.cell || ''; }
+        x.ksWith.push(entry);
+      }
       if (!x.tags) x.tags = [];
       if (!x.tags.includes(KS_TAG)) x.tags.push(KS_TAG);
     });
@@ -8904,29 +8914,70 @@
     button.textContent = 'Continue with ' + checked + ' Selected';
   }
 
+  // Men named on the order who are not on this roster -- typed in rather than picked, and held
+  // only for the length of the flow. Deliberately NOT put on currentRoster: he is another
+  // unit's inmate and must never touch this post's count.
+  let ksPickerExtra = [];
+
+  function renderKsPickerList(inmate, others) {
+    const row = (r, value) => {
+      const slate = (r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? ' · Slate #' + r.id : '';
+      return '<label class="vio-cb" style="display:flex; gap:9px; align-items:flex-start; padding:8px 5px;">'
+        + '<input type="checkbox" value="' + value + '"' + (r.offUnit ? ' checked' : '')
+        + ' onchange="updateKsPickerCount()">'
+        + '<span><b>' + escapeHTML(r.cell) + ' — ' + escapeHTML(r.name) + '</b>' + escapeHTML(slate)
+        + (r.offUnit ? '<span style="color:var(--warn); font-size:10px; font-weight:700;"> · not on this unit</span>' : '')
+        + '</span></label>';
+    };
+    document.getElementById('ksPickerList').innerHTML =
+      others.map(r => row(r, String(currentRoster.indexOf(r)))).join('')
+      + ksPickerExtra.map((r, i) => row(r, 'x' + i)).join('');
+  }
+
   function pickKeepSeparateRoster(inmate, others) {
     return new Promise(resolve => {
       ksPickerResolve = resolve;
+      ksPickerExtra = [];
       document.getElementById('ksPickerLead').textContent =
         'Keep ' + inmate.name + ' (' + inmate.cell + ') separate from whom? Scroll through the roster and select everyone involved.';
-      document.getElementById('ksPickerList').innerHTML = others.map(r => {
-        const index = currentRoster.indexOf(r);
-        const slate = (r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? ' · Slate #' + r.id : '';
-        return '<label class="vio-cb" style="display:flex; gap:9px; align-items:flex-start; padding:8px 5px;">'
-          + '<input type="checkbox" value="' + index + '" onchange="updateKsPickerCount()">'
-          + '<span><b>' + escapeHTML(r.cell) + ' — ' + escapeHTML(r.name) + '</b>' + escapeHTML(slate) + '</span></label>';
-      }).join('');
+      renderKsPickerList(inmate, others);
+      window.__ksPickerOthers = others;
       updateKsPickerCount();
       document.getElementById('ksPickerOverlay').classList.add('open');
     });
   }
+
+  window.addOffUnitKeepSeparate = async function() {
+    const name = await appPrompt(
+      'Who is he, and which unit is he on?\n\nHis name as it is written on the paperwork.',
+      '', 'Not On This Unit');
+    if (name === null || !String(name).trim()) return;
+    const unit = await appPrompt(`Which unit is ${name.trim()} on?`, '', 'Not On This Unit');
+    if (unit === null) return;
+    // Asked for, not optional-looking: Slating files the update against his slate number, and a
+    // form that names a man without one is a form somebody has to chase.
+    const slate = await appPrompt(
+      `${name.trim()}'s slate number, so Slating can file the update against him.\n\n`
+      + `Leave it blank if you genuinely cannot get it.`, '', 'Not On This Unit');
+    if (slate === null) return;
+    ksPickerExtra.push({
+      id: String(slate || '').replace(/[^0-9]/g, ''),
+      name: name.trim().toUpperCase(),
+      cell: String(unit || '').trim().toUpperCase() || 'ANOTHER UNIT',
+      offUnit: true,
+    });
+    renderKsPickerList(null, window.__ksPickerOthers || []);
+    updateKsPickerCount();
+  };
 
   window.updateKsPickerCount = updateKsPickerCount;
   window.finishKsPicker = function(accept) {
     if (!ksPickerResolve) return;
     const picked = accept
       ? Array.from(document.querySelectorAll('#ksPickerList input:checked'))
-          .map(cb => currentRoster[Number(cb.value)]).filter(Boolean)
+          .map(cb => String(cb.value).charAt(0) === 'x'
+            ? ksPickerExtra[Number(String(cb.value).slice(1))]
+            : currentRoster[Number(cb.value)]).filter(Boolean)
       : null;
     if (accept && !picked.length) return;
     document.getElementById('ksPickerOverlay').classList.remove('open');
@@ -8956,21 +9007,26 @@
 
     let shape = 'first';
     const extra = [];      // the pairs among the others, whichever way they were chosen
-    if (picked.length >= 2) {
-      const names = picked.map(r => r.name).join(', ');
+    // Only men this post holds can be paired with each other. A link between two inmates on
+    // other units has nowhere on this roster to live and would vanish at the next import --
+    // and it is not this post's order to make. They are each kept from the man in E5, which is
+    // what was actually asked for.
+    const pairable = picked.filter(r => !r.offUnit);
+    if (pairable.length >= 2) {
+      const names = pairable.map(r => r.name).join(', ');
       shape = await appSelect(
         `${inmate.name} is now kept separate from ${names}.\n\n`
-        + `What about those ${picked.length} among themselves?`,
+        + `What about those ${pairable.length} among themselves?`,
         [
-          { value: 'all', label: `All of them — none of these ${everyone.length} can be put together` },
+          { value: 'all', label: `All of them — none of these ${pairable.length + 1} can be put together` },
           { value: 'first', label: `Only from ${inmate.name} — the others are fine together` },
           { value: 'pick', label: 'Let me pick which of them' },
         ], 'Keep Separate');
       if (shape === null) shape = 'first';
 
-      for (let i = 0; i < picked.length; i++) {
-        for (let j = i + 1; j < picked.length; j++) {
-          const a = picked[i], b = picked[j];
+      for (let i = 0; i < pairable.length; i++) {
+        for (let j = i + 1; j < pairable.length; j++) {
+          const a = pairable[i], b = pairable[j];
           let yes = shape === 'all';
           if (shape === 'pick') {
             yes = await appConfirm(`Keep ${a.name} and ${b.name} separate from each other as well?`,
@@ -8982,7 +9038,9 @@
     }
 
     saveRosterData();
-    everyone.forEach(rememberInmateTags);
+    // Only our own. rememberInmateTags is how a tag survives the next roster import, and an
+    // inmate on another unit will never be in one.
+    everyone.filter(r => !r.offUnit).forEach(rememberInmateTags);
     filterRoster();
     // Named, and so is the shape of it -- "three men, all from each other" and "three men, all
     // from Doe" are different orders and the log has to be able to tell them apart later.
@@ -9366,7 +9424,11 @@
       if (medsFor(r)) medString = ` | MEDS: ${MED_PASS_LABEL[r.meds] || r.meds}`;
       let ksString = '';
       if (ksList(r).length) {
-          ksString = ` | K/S FROM: ${escapeHTML(ksList(r).map(k => k.name).join(', '))}`;
+          // Off-unit men carry where they are. "K/S FROM: DOE, JOHN" about somebody nobody on
+          // this post can find sends the next deputy looking through a roster he is not on.
+          ksString = ` | K/S FROM: ${escapeHTML(ksList(r)
+            .map(k => k.name + (k.offUnit ? ' (' + (k.unit || 'another unit') + ')' : ''))
+            .join(', '))}`;
       }
       // What they're holding, and whether they're locked down -- both belong on the row you
       // are looking at when you're deciding what to do with somebody.
