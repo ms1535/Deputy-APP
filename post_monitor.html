@@ -597,6 +597,13 @@
   .vio-cls.c2 { background: #3a2415; color: #fb923c; }
   .vio-cls.c3 { background: #3a3a15; color: #facc15; }
   .vio-cls.c4 { background: var(--info-dim); color: var(--info); }
+  /* A voided notice stays on the list and stays readable -- the point is that it is visibly
+     struck rather than gone, so nobody wonders later whether it was ever written. The strike
+     is on the line only; the reason underneath has to stay plain to be read. */
+  .list-item.vio-voided .vio-line { text-decoration: line-through; opacity: 0.55; }
+  .list-item.vio-voided .vio-cls { opacity: 0.45; }
+  .vio-void-tag { display: block; margin-top: 2px; font-size: 9px; font-weight: 800;
+    letter-spacing: 0.05em; color: var(--over); }
   .vio-chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .vio-chip { background: #12161a; border: 1px solid var(--panel-edge); color: var(--muted); border-radius: 5px; font-size: 10px; font-weight: 700; padding: 4px 7px; cursor: pointer; font-family: inherit; }
   .vio-chip.on { background: var(--info-dim); color: var(--info); border-color: var(--info); }
@@ -1209,7 +1216,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.190 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.191 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1497,7 +1504,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.190</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.191</div>
 
 </div>
 
@@ -11662,7 +11669,93 @@
     if (n) { try { conductNotices = JSON.parse(n) || []; } catch (e) { conductNotices = []; } }
     const u = storageGet('jail_violation_uses');
     if (u) { try { vioUses = JSON.parse(u) || {}; } catch (e) { vioUses = {}; } }
+    // Notices written before there was any way to take one off have no id, so nothing could
+    // address them. Give them one on the way in -- those are exactly the ones somebody needs
+    // to reach.
+    let backfilled = false;
+    conductNotices.forEach((x, i) => {
+      if (!x.id) { x.id = 'V' + (x.at || Date.now()) + '-' + i; backfilled = true; }
+    });
+    if (backfilled) saveViolations();
   }
+
+  // ---- Taking one back off ------------------------------------------------------------------
+  // Until now conductNotices was pushed to and never anything else. Nothing in the app could
+  // remove a notice, and Reset Shift does not touch them -- only Start Fresh, which wipes
+  // everything. So a notice written while somebody was learning the app sat on a real man's
+  // record until the file was thrown away.
+  //
+  // And it did not sit there quietly. rollupFor counts notices in the last thirty days, so
+  // three practice Class 4s made the panel tell the next deputy that this man "has 3 Class 4
+  // violations in the last 30 days -- the next one supports 3.1", with an Add 3.1 button
+  // beside it. Fake data escalating a real charge against somebody who did nothing.
+  //
+  // Two different things get called "get rid of it", and they are not the same:
+  //
+  //   A notice written against the wrong man, or a charge the sergeant did not pursue, is a
+  //   record. It happened. The app's own rule elsewhere is fix the mistake, don't hide it --
+  //   so it is VOIDED: struck through, reason shown, off every count and off the arithmetic,
+  //   and the log says who and why.
+  //
+  //   A test entry is not a record of anything. Nothing happened, so there is nothing to
+  //   preserve, and leaving a struck-through practice row on a real man's history for a month
+  //   is its own small lie. That one comes off outright.
+  const VOID_REASONS = [
+    { value: 'wrong', label: 'Wrong inmate — it was not him' },
+    { value: 'error', label: 'Entered in error' },
+    { value: 'notpursued', label: 'Charge not pursued by the sergeant' },
+    { value: 'test', label: 'Test entry — nothing happened (comes off completely)' },
+  ];
+
+  window.voidConductNotice = async function(id) {
+    const n = conductNotices.find(x => x.id === id);
+    if (!n) return;
+    const codes = (n.codes || []).join(', ');
+    const picked = await appSelect(
+      `Take this conduct notice off ${n.name}?\n\n${codes} — ${new Date(n.at).toLocaleDateString('en-US')}\n\n`
+      + `Why is it coming off?`,
+      VOID_REASONS.concat([{ value: '__other', label: 'Other reason...' }]), 'Take It Off');
+    if (picked === null) return;
+
+    let reason = (VOID_REASONS.find(r => r.value === picked) || {}).label || '';
+    if (picked === '__other') {
+      const typed = await appPrompt(`Why is this notice coming off ${n.name}?`, '', 'Take It Off');
+      if (typed === null || !String(typed).trim()) return;
+      reason = typed.trim();
+    }
+
+    // The favourites row is "what do you charge most often", and a charge that is coming back
+    // off was not one of them.
+    (n.codes || []).forEach(c => { if (vioUses[c]) vioUses[c] = Math.max(0, vioUses[c] - 1); });
+
+    if (picked === 'test') {
+      conductNotices = conductNotices.filter(x => x.id !== id);
+      log.push({ type: 'event', time: new Date(),
+        text: `CONDUCT NOTICE REMOVED -- TEST ENTRY: ${n.name}${n.so ? ' (SO# ' + n.so + ')' : ''} -- ${codes}` });
+    } else {
+      n.voidedAt = Date.now();
+      n.voidReason = reason;
+      n.voidedBy = (officerInput.value || '').trim();
+      log.push({ type: 'event', time: new Date(),
+        text: `CONDUCT NOTICE VOIDED: ${n.name}${n.so ? ' (SO# ' + n.so + ')' : ''} -- ${codes} -- ${reason}`
+              + (n.voidedBy ? ` (${n.voidedBy})` : '') });
+    }
+    saveViolations();
+    renderViolationPanel();
+    renderLog(); saveState();
+
+    // The PDF has already gone to the folder and possibly to a sergeant, and a page cannot
+    // reach into either. Say so rather than letting the screen imply it is all undone.
+    if (n.file) {
+      await appAlert(
+        `Taken off in the app.\n\nThe form itself, ${n.file}, is still in the unit folder and `
+        + `anywhere it was emailed. That part has to be sorted the way any wrong paperwork is.`);
+    }
+  };
+
+  // Voided notices are still on the list -- struck through, with the reason -- but they are not
+  // facts about the inmate any more, so nothing that COUNTS may see them.
+  const liveNotices = () => conductNotices.filter(n => !n.voidedAt);
   function saveViolations() {
     storageSet('jail_conduct_notices', JSON.stringify(conductNotices));
     storageSet('jail_violation_uses', JSON.stringify(vioUses));
@@ -11676,7 +11769,9 @@
 
   function noticesInWindow(key, days) {
     const cutoff = Date.now() - days * 86400000;
-    return conductNotices.filter(n => n.key === key && n.at >= cutoff);
+    // liveNotices, not conductNotices: this is what 2.1 and 3.1 are counted off, and a voided
+    // notice must never be able to escalate a real charge.
+    return liveNotices().filter(n => n.key === key && n.at >= cutoff);
   }
 
   // 2.1 and 3.1 aren't judgement calls -- they're arithmetic over the last thirty days.
@@ -11694,25 +11789,35 @@
   window.renderViolationPanel = function() {
     const shiftCount = document.getElementById('vioShiftCount');
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    if (shiftCount) shiftCount.textContent = conductNotices.filter(n => n.at >= today.getTime()).length;
+    if (shiftCount) shiftCount.textContent = liveNotices().filter(n => n.at >= today.getTime()).length;
 
     const hist = document.getElementById('vioHistory');
     if (hist) {
       const cutoff = Date.now() - VIO_ROLLUP_DAYS * 86400000;
       const recent = conductNotices.filter(n => n.at >= cutoff).slice().sort((a, b) => b.at - a.at);
-      hist.innerHTML = recent.length ? recent.map(n =>
-        '<div class="list-item"><span>' + escapeHTML(n.name) +
-        ' <span style="color:var(--muted);">' + new Date(n.at).toLocaleDateString('en-US') + ' — ' + escapeHTML((n.codes || []).join(', ')) + '</span></span>' +
-        '<span class="vio-cls c' + Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k)) + '">CL ' +
-        Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k)) + '</span></div>'
-      ).join('') : '<div class="log-empty">No conduct notices in the last 30 days.</div>';
+      hist.innerHTML = recent.length ? recent.map(n => {
+        const cls = Math.min(...(n.codes || ['4.1']).map(c => (VIO_BY_CODE[c] || { k: 4 }).k));
+        const voided = !!n.voidedAt;
+        return '<div class="list-item' + (voided ? ' vio-voided' : '') + '">' +
+          '<span><span class="vio-line">' + escapeHTML(n.name) +
+          ' <span style="color:var(--muted);">' + new Date(n.at).toLocaleDateString('en-US') +
+          ' — ' + escapeHTML((n.codes || []).join(', ')) + '</span></span>' +
+          (voided ? '<span class="vio-void-tag">VOID — ' + escapeHTML(n.voidReason || '') +
+                    (n.voidedBy ? ' (' + escapeHTML(n.voidedBy) + ')' : '') + '</span>' : '') +
+          '</span>' +
+          '<span style="display:flex; align-items:center; gap:7px; flex-shrink:0;">' +
+          (voided ? '' : '<button class="quick-btn" style="width:auto; padding:2px 7px; font-size:9px;" ' +
+                         'onclick="voidConductNotice(\'' + n.id + '\')" ' +
+                         'title="Wrong inmate, entered in error, or a test">TAKE OFF</button>') +
+          '<span class="vio-cls c' + cls + '">CL ' + cls + '</span></span></div>';
+      }).join('') : '<div class="log-empty">No conduct notices in the last 30 days.</div>';
     }
 
     // Anyone already at three in the window, flagged before the next notice gets written.
     const box = document.getElementById('vioAlerts');
     if (box) {
       const seen = {}, alerts = [];
-      conductNotices.forEach(n => {
+      liveNotices().forEach(n => {
         if (seen[n.key]) return;
         seen[n.key] = true;
         const r = rollupFor(n.key);
@@ -11986,6 +12091,7 @@
 
     conductNotices.push({
       at: dateVal ? new Date(dateVal + 'T' + (timeVal || '00:00')).getTime() : Date.now(),
+      id: 'V' + Date.now() + '-' + Math.floor(Math.random() * 100000),
       key: vioInmateKey(so, name), name: name, so: so,
       loc: val('cnIncLoc'), codes: cnPicked.slice(), file: fileName
     });
