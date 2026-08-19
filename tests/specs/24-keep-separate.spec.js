@@ -75,11 +75,30 @@ exports.run = async (base, t) => {
   // ---- The real deputy-facing picker: one scrollable roster, multiple checks ------------------
   await withApp(base, { init: "localStorage.setItem('jail_inventory_done','skip');" }, async (page, pageErrors) => {
     await page.evaluate(ROSTER);
+    const missing = await page.evaluate(async () => {
+      window.__ksAlert = '';
+      appAlert = async (message) => { window.__ksAlert = message; };
+      openMiscUpdate();
+      await muPreset('keepsep');
+      return window.__ksAlert;
+    });
+    t.soft(/Select the inmate from the roster first/.test(missing),
+      'the Misc Update button cannot silently choose the first inmate when none was selected', missing);
     await page.evaluate(() => {
       appConfirm = async () => false; // link them, but do not open forms in this UI-only check
       appSelect = async () => 'all'; // all three are kept from one another
       window.__ksDone = false;
-      promptKeepSeparate(currentRoster[0]).then(() => { window.__ksDone = true; });
+      openMiscUpdate();
+    });
+    await page.selectOption('#muInmate', '0');
+    await page.click('#muKeepSeparateBtn');
+    await page.evaluate(() => {
+      // The button awaits the picker. Observe completion without blocking Playwright here.
+      const timer = setInterval(() => {
+        if (!document.getElementById('ksPickerOverlay').classList.contains('open')) {
+          clearInterval(timer); window.__ksDone = true;
+        }
+      }, 10);
     });
     await page.waitForTimeout(100);
 
@@ -90,7 +109,7 @@ exports.run = async (base, t) => {
       disabled: document.getElementById('ksPickerContinue').disabled,
       scroll: getComputedStyle(document.getElementById('ksPickerList')).overflowY,
     }));
-    t.soft(picker.open && picker.rows === 3, 'K/S opens one roster picker with every eligible inmate');
+    t.soft(picker.open && picker.rows === 3, 'Misc Update → Keep Separate opens one roster picker with every eligible inmate');
     t.soft(/BRAVO, BRENDAN/.test(picker.names) && /CHARLIE, MARCUS/.test(picker.names),
       'the picker is readable by inmate name', picker.names);
     t.soft(picker.disabled && picker.scroll === 'auto',
