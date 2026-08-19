@@ -1226,7 +1226,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.192 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.193 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1514,7 +1514,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.192</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.193</div>
 
 </div>
 
@@ -8763,6 +8763,14 @@
 
     document.getElementById('ksReviewOverlay').classList.remove('open');
     ksReviewForms = [];
+    // Started from the Misc Update button? That form has been sat open underneath the whole
+    // time, and closing the review handed it back -- blank, finished with, and needing Cancel
+    // pressed on a job that was already done. The updates it was going to write have just been
+    // written, so it goes with them.
+    //
+    // Only on completion. Backing out of the picker or pressing "Not now" leaves it up, because
+    // then the deputy really is back where they were.
+    closeMiscUpdate();
     log.push({ type: 'event', time: new Date(),
       text: `MISC UPDATES TO SLATING -- KEEP SEPARATE: ${saved.map(s => s.name).join(', ')} `
             + `(${saved.length} form${saved.length === 1 ? '' : 's'})` });

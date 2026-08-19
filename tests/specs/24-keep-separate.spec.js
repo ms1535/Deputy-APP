@@ -288,6 +288,9 @@ exports.run = async (base, t) => {
   // the deputy attaching one PDF three times.
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     await page.evaluate(ROSTER);
+    // Started the way the deputy did when they hit this: from the Misc Update form, which then
+    // sits open underneath everything.
+    await page.evaluate(() => { openMiscUpdate(); });
     await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { shape: 'all' });
     const sent = await page.evaluate(async () => {
       window.__mail = [];
@@ -304,6 +307,7 @@ exports.run = async (base, t) => {
       HTMLAnchorElement.prototype.click = a;
       return { mail: window.__mail, said: window.__said,
                open: document.getElementById('ksReviewOverlay').classList.contains('open'),
+               miscOpen: document.getElementById('miscOverlay').classList.contains('open'),
                events: log.filter((e) => e.type === 'event').map((e) => e.text) };
     });
     t.eq(sent.mail.length, 1, 'one email for the order, however many forms it took');
@@ -316,6 +320,11 @@ exports.run = async (base, t) => {
     t.soft(/MiscUpdate_ALPHAANDREW\.pdf/.test(sent.said[0]),
       'which lists the files to attach', sent.said[0]);
     t.soft(!sent.open, 'the screen closes once they are all written');
+    t.soft(!sent.miscOpen,
+      'and so does the Misc Update form it was started from -- it sat open underneath the whole '
+      + 'time, so finishing handed back a blank form that needed Cancel pressing on a job that '
+      + 'was already done',
+      JSON.stringify({ misc: sent.miscOpen }));
     t.soft(/MISC UPDATES TO SLATING -- KEEP SEPARATE: .*ALPHA.*\(3 forms\)/.test(sent.events.join('|')),
       'the log records the set as one thing', sent.events.join('|'));
     t.soft(/attach MiscUpdate_/.test(sent.events.join('|')),
@@ -329,11 +338,18 @@ exports.run = async (base, t) => {
     await page.evaluate(ROSTER);
     await runKs(page, 'ALPHA', ['BRAVO', 'CHARLIE'], { shape: 'all' });
     const left = await page.evaluate(async () => {
+      openMiscUpdate();
+      await new Promise((r) => setTimeout(r, 20));
       await closeKsReview();
       return { open: document.getElementById('ksReviewOverlay').classList.contains('open'),
+               miscOpen: document.getElementById('miscOverlay').classList.contains('open'),
                pending: ksReviewForms.length };
     });
     t.soft(!left.open, 'saying not now closes it');
+    // The other half of the rule. Nothing was written, so the deputy really is back where they
+    // were, and the form they were on should still be there.
+    t.soft(left.miscOpen,
+      'but backing out leaves the Misc Update form up, unlike finishing', JSON.stringify(left));
     t.eq(left.pending, 0, 'with nothing left half-done');
     t.soft(/KEEP SEPARATE FORMS NOT COMPLETED: 3 still owed to Slating/.test((await events(page)).join('|')),
       'and the log records what is still owed, so it is not just forgotten',
