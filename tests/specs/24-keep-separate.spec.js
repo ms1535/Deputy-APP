@@ -31,6 +31,8 @@ const runKs = (page, from, choose, opts) => page.evaluate(async ({ from, choose,
   window.__forms = [];
   window.__asked = [];
   appAlert = async () => {};
+  pickKeepSeparateRoster = async () => choose.map(want =>
+    currentRoster.find(r => r.name.indexOf(want) !== -1)).filter(Boolean);
   appSelect = async (msg, options) => {
     window.__asked.push(msg);
     // The three-way question about the men among themselves.
@@ -70,6 +72,46 @@ const events = (page) => page.evaluate(() => log.filter((e) => e.type === 'event
 exports.name = 'keep separate: who from whom, and a form for each of them';
 
 exports.run = async (base, t) => {
+  // ---- The real deputy-facing picker: one scrollable roster, multiple checks ------------------
+  await withApp(base, { init: "localStorage.setItem('jail_inventory_done','skip');" }, async (page, pageErrors) => {
+    await page.evaluate(ROSTER);
+    await page.evaluate(() => {
+      appConfirm = async () => false; // link them, but do not open forms in this UI-only check
+      appSelect = async () => 'all'; // all three are kept from one another
+      window.__ksDone = false;
+      promptKeepSeparate(currentRoster[0]).then(() => { window.__ksDone = true; });
+    });
+    await page.waitForTimeout(100);
+
+    const picker = await page.evaluate(() => ({
+      open: document.getElementById('ksPickerOverlay').classList.contains('open'),
+      names: document.getElementById('ksPickerList').textContent,
+      rows: document.querySelectorAll('#ksPickerList input[type=checkbox]').length,
+      disabled: document.getElementById('ksPickerContinue').disabled,
+      scroll: getComputedStyle(document.getElementById('ksPickerList')).overflowY,
+    }));
+    t.soft(picker.open && picker.rows === 3, 'K/S opens one roster picker with every eligible inmate');
+    t.soft(/BRAVO, BRENDAN/.test(picker.names) && /CHARLIE, MARCUS/.test(picker.names),
+      'the picker is readable by inmate name', picker.names);
+    t.soft(picker.disabled && picker.scroll === 'auto',
+      'Continue waits for a selection and the roster can scroll', JSON.stringify(picker));
+
+    await page.check('#ksPickerList input[value="1"]');
+    await page.check('#ksPickerList input[value="2"]');
+    const selected = await page.evaluate(() => ({
+      text: document.getElementById('ksPickerCount').textContent,
+      button: document.getElementById('ksPickerContinue').textContent,
+      disabled: document.getElementById('ksPickerContinue').disabled,
+    }));
+    t.soft(/2 inmates selected/.test(selected.text) && /2 Selected/.test(selected.button) && !selected.disabled,
+      'the picker confirms how many people will receive updates', JSON.stringify(selected));
+
+    await page.click('#ksPickerContinue');
+    await page.waitForFunction(() => window.__ksDone === true);
+    t.eq((await ksOf(page, 'ALPHA')).join(' | '), 'BRAVO, BRENDAN | CHARLIE, MARCUS',
+      'one Continue applies every checked inmate');
+    t.soft(pageErrors.length === 0, 'the roster picker raises no page errors', pageErrors[0]);
+  });
   // ---- Two men: unchanged, and no question that has no meaning --------------------------------
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page, pageErrors) => {
     await page.evaluate(ROSTER);
