@@ -670,6 +670,21 @@
     <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--over); color:#fff; border:none;" onclick="changeHandoffFolder()">Go up a level</button>
   </div>
 
+  <!-- The copy in this window is older than the one sitting in the unit folder. Amber, not
+       red: nothing is broken and the shift in front of you is fine -- it is just not the
+       newest app. Happens whichever way round the update went: the task opens the app at
+       log-on and the file is replaced afterwards, or second shift updates the share on
+       Tuesday and this window has been open since Monday. -->
+  <div class="log-empty full-span" id="staleBuildBar" style="display:none; background:#332715; border:1px solid var(--warn); color:var(--warn); padding:10px 12px; border-radius:8px; font-weight:700; font-style:normal; font-size:13px; line-height:1.5; margin-bottom:12px;">
+    <span>&#8635; <strong>There's a newer copy of the app in the unit folder.</strong>
+    This window is running <strong><span id="staleBuildMine">?</span></strong>; the folder has
+    <strong><span id="staleBuildTheirs">?</span></strong>.
+    <span style="font-weight:400; opacity:0.85;">Your shift is saved, so reloading loses nothing.
+    If this comes straight back, close the window and open it again &mdash; the browser is
+    holding a cached copy.</span></span>
+    <button class="quick-btn" style="width:auto; padding:6px 12px; margin-left:8px; background:var(--warn); color:#14161a; border:none;" onclick="reloadForNewBuild()">Reload now</button>
+  </div>
+
   <!-- The folder is still remembered; the browser has just dropped the permission again,
        which it does every time the app is closed. Everything downstream of that reads as a
        folder-structure fault, so it gets said plainly here instead, with the one click that
@@ -865,6 +880,14 @@
       </div>
       <div class="sup-head" style="grid-template-columns:1fr;" id="recGroupLabel"><span>Out for Rec</span></div>
       <div class="list-container" id="recListContainer"></div>
+      <!-- Rec that has already finished. The out-time has always been correctable; the
+           back-in time never was, and it is stamped the moment SECURE or LOCK DOWN is
+           pressed -- which on this post is whenever the deputy next gets to the computer,
+           not when the man actually went in. -->
+      <div id="recDoneGroup" style="display:none; margin-top:8px;">
+        <div class="sup-head" style="grid-template-columns:1fr;"><span id="recDoneLabel">Rec Finished Today</span></div>
+        <div class="list-container" id="recDoneList"></div>
+      </div>
       <!-- Above cleaning supplies on purpose: a mop bucket left in a cell is a nuisance, a
            razor left in a cell is an incident report. -->
       <div id="sharpsGroup" style="display:none; margin-top:8px;">
@@ -1226,7 +1249,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.193 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.195 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1514,7 +1537,10 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.193</div>
+  <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
+       than the copy in this window. Giving it an id rather than adding a build constant in
+       the script keeps the number in the three places AGENTS.md names and no fourth. -->
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.195</div>
 
 </div>
 
@@ -3308,6 +3334,115 @@
       if (nameEl) nameEl.textContent = handoffDirHandle.name;
     }
   }
+
+  // ---- Is this window running the app that's actually in the folder? -----------------------
+  // The app is a file on a share, opened by a browser, and a browser holds what it loaded.
+  // So there are two ordinary ways to end up looking at an old build without a thing being
+  // wrong: the log-on task opens the app and the file is replaced later that morning, or the
+  // other shift updates the share on Tuesday and this window has been open since Monday.
+  //
+  // Neither is detectable by eye -- the app looks identical, it is just missing whatever was
+  // fixed. So it reads the build marker out of the file it was launched from and compares it
+  // with its own. This is a local file read on a mapped drive; nothing goes near a network.
+  const APP_FILE_NAME = 'post_monitor.html';
+  const BUILD_CHECK_MS = 30 * 60000;
+  let lastBuildCheck = 0;
+  let folderBuild = null;            // set only when the folder's copy is NEWER than ours
+  let buildFileSeen = {};            // name -> { at, build }, so an unchanged file isn't re-read
+
+  // Off the footer rather than a constant in the script: AGENTS.md says the build number
+  // lives in three places, and a fourth that only this code reads is a fourth to forget.
+  function myBuild() {
+    const el = document.getElementById('buildFooter');
+    const m = el ? el.textContent.match(/\d{4}-\d{2}-\d{2}\.[\d.]+/) : null;
+    return m ? m[0] : null;
+  }
+
+  function buildParts(s) {
+    const m = String(s || '').match(/(\d{4}-\d{2}-\d{2})\.([\d.]+)/);
+    return m ? { date: m[1], nums: m[2].split('.').map(Number) } : null;
+  }
+  // Dotted numbers, compared as numbers -- ".190" is not less than ".99", which is what a
+  // string compare would say.
+  function buildNewer(a, b) {
+    const A = buildParts(a), B = buildParts(b);
+    if (!A || !B) return false;
+    if (A.date !== B.date) return A.date > B.date;
+    for (let i = 0; i < Math.max(A.nums.length, B.nums.length); i++) {
+      const x = A.nums[i] || 0, y = B.nums[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+
+  // The marker sits about 580KB into a 4MB file, after the vendored PDF libraries. Reading
+  // the head is enough and pulling the whole 4MB off the share twice an hour to find one
+  // string would be its own problem -- with a full read kept as a fallback in case the
+  // marker ever moves past the window.
+  const BUILD_HEAD_BYTES = 900000;
+  async function buildInFile(dir) {
+    if (!dir || typeof dir.getFileHandle !== 'function') return null;
+    try {
+      const fh = await dir.getFileHandle(APP_FILE_NAME);
+      const file = await fh.getFile();
+      const key = String(dir.name) + '/' + APP_FILE_NAME;
+      const seen = buildFileSeen[key];
+      // Untouched since the last look: no reason to read it again.
+      if (seen && file.lastModified && seen.at === file.lastModified) return seen.build;
+
+      const re = /Build (\d{4}-\d{2}-\d{2}\.[\d.]+)/;
+      let text = await (typeof file.slice === 'function'
+        ? file.slice(0, BUILD_HEAD_BYTES).text() : file.text());
+      let m = text.match(re);
+      if (!m && file.size > BUILD_HEAD_BYTES) m = (await file.text()).match(re);
+      const build = m ? m[1] : null;
+      buildFileSeen[key] = { at: file.lastModified || 0, build };
+      return build;
+    } catch (e) { return null; }
+  }
+
+  async function checkFolderBuild() {
+    lastBuildCheck = Date.now();
+    const mine = myBuild();
+    if (!mine) return;
+    // Both places a unit keeps it: the unit folder itself, and the backup/handoff folder --
+    // which is where E5 actually runs it from.
+    let newest = null;
+    for (const dir of [outDirHandle, handoffDirHandle]) {
+      const b = await buildInFile(dir);
+      if (b && (!newest || buildNewer(b, newest))) newest = b;
+    }
+    const was = folderBuild;
+    folderBuild = (newest && buildNewer(newest, mine)) ? newest : null;
+    if (folderBuild && folderBuild !== was) {
+      log.push({ type: 'event', time: new Date(),
+        text: `NEWER APP IN THE UNIT FOLDER: this window is ${mine}, the folder has ${folderBuild}` });
+      renderLog(); saveState();
+    }
+    updateStaleBuildBar();
+  }
+
+  function updateStaleBuildBar() {
+    const bar = document.getElementById('staleBuildBar');
+    if (!bar) return;
+    bar.style.display = folderBuild ? 'block' : 'none';
+    if (!folderBuild) return;
+    const mine = document.getElementById('staleBuildMine');
+    const theirs = document.getElementById('staleBuildTheirs');
+    if (mine) mine.textContent = myBuild() || '?';
+    if (theirs) theirs.textContent = folderBuild;
+  }
+
+  window.reloadForNewBuild = async function() {
+    // Anything open on the screen has typing in it that a reload throws away. The shift
+    // itself is saved either way.
+    if (anotherOverlayOpen() && !(await appConfirm(
+        'Something is open on the screen, and anything typed into it will be lost.\n\n'
+        + 'The shift itself is saved and comes back exactly as it is.',
+        'Reload The App', false, 'Reload now', 'Go back'))) return;
+    saveState();
+    location.reload();
+  };
 
   // ---- The permission the browser drops every time the app is closed ---------------------
   // The handle survives in IndexedDB; the grant that makes it usable does not. Chrome and
@@ -8156,6 +8291,7 @@
     const list = document.getElementById('recListContainer');
     updateFloorOutSummary();
     renderDayroom();
+    renderRecDone();
 
     if(activeRec.length === 0) {
         setListHTML(list, '<div class="log-empty" style="text-align:center;">Nobody out for rec.</div>');
@@ -8206,6 +8342,114 @@
         `;
     }).join(''));
   }
+
+  // ---- Rec that has already finished -------------------------------------------------------
+  // "I don't see a way to edit someone's rec time, if they happen to lock down while we are on
+  // the floor doing something and can't get back to the computer right away."
+  //
+  // The out-time has been correctable for a long time, for exactly this reason -- you send
+  // somebody out at the door and record it when you sit down. The back-in time had the same
+  // problem and no answer: SECURE and LOCK DOWN both stamp the clock at the moment they are
+  // pressed, and that is when the deputy reached the computer, not when the man went in. Lock
+  // him down at 09:12, get back to the desk at 09:40, and the rec sheet says he had another
+  // twenty-eight minutes of rec he never got. That sheet is the one that gets handed in.
+  //
+  // Once he is secured he is off the tracker entirely, so there was nothing on the screen to
+  // correct. This is that list.
+  function recFinishedToday() {
+    // Real rec only. Rows carrying a reason are the exceptions -- lost rec, locked down early,
+    // refused -- and they have X in both time columns rather than a time to correct.
+    return Object.keys(recRoundLog)
+      .filter(cell => {
+        const e = recRoundLog[cell];
+        return e && !e.reason && e.timeOut && e.timeOut !== 'X' && e.timeIn && e.timeIn !== 'X';
+      })
+      .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+  }
+
+  function renderRecDone() {
+    const group = document.getElementById('recDoneGroup');
+    const list = document.getElementById('recDoneList');
+    if (!group || !list) return;
+    const cells = recFinishedToday();
+    if (!cells.length) { group.style.display = 'none'; setListHTML(list, ''); return; }
+    group.style.display = 'block';
+    const label = document.getElementById('recDoneLabel');
+    if (label) label.textContent = `Rec Finished Today (${cells.length})`;
+    setListHTML(list, cells.map(cell => {
+      const e = recRoundLog[cell];
+      const mins = recMinutesBetween(e.timeOut, e.timeIn);
+      return `
+      <div class="item-row">
+        <div class="item-content">
+          <div class="title-text">${escapeHTML(e.name || '')} (${escapeHTML(slotLabel(cell))})</div>
+          <div class="visit-status">out ${escapeHTML(e.timeOut)} &middot; in ${escapeHTML(e.timeIn)}${
+            mins === null ? '' : ` &middot; ${mins} mins`}</div>
+        </div>
+        <div class="item-actions">
+          <button class="quick-btn" style="width:auto; padding:3px 9px; background:var(--info-dim); color:var(--info); border-color:var(--info);"
+            onclick="editRecEndTime('${escapeHTML(cell)}')" title="He went in earlier than the clock says">BACK-IN TIME</button>
+        </div>
+      </div>`;
+    }).join(''));
+  }
+
+  // The rec sheet writes times the way they are written on paper -- 0750, no colon, which is
+  // what fmtHHMM produces and what is already sitting in recRoundLog. Read both anyway, since
+  // a hand-edited or imported sheet can carry either.
+  function recTimeMins(s) {
+    const m = String(s || '').trim().match(/^(\d{1,2}):?(\d{2})$/);
+    if (!m) return null;
+    const h = Number(m[1]), mm = Number(m[2]);
+    if (h > 23 || mm > 59) return null;
+    return h * 60 + mm;
+  }
+  function recMinutesBetween(outStr, inStr) {
+    const a = recTimeMins(outStr), b = recTimeMins(inStr);
+    if (a === null || b === null) return null;
+    return b >= a ? b - a : (b + 1440) - a;      // rec that ran over midnight
+  }
+
+  window.editRecEndTime = async function(cell) {
+    const e = recRoundLog[cell];
+    if (!e) return;
+    // Same reader as the out-time edit and the escort times: 0912, 912, 09:12 and 9:12 all
+    // mean the same thing, and nobody has to write the colon.
+    const timeVal = await appPrompt(
+      `What time did ${e.name || cell} actually go back in?\n\n`
+      + `Out at ${e.timeOut}, recorded back in at ${e.timeIn}.\n\n`
+      + `(0912, 912, 09:12 or 9:12 -- 24-hour, so twenty past two in the afternoon is 1420.)`,
+      '', 'Back-In Time');
+    if (timeVal === null || String(timeVal).trim() === '') return;
+    const d = parseTimeToPast(timeVal);
+    if (!d) {
+      await appAlert('That isn\'t a time the sheet can use. Enter it as 0912, 912, 09:12 or 9:12 -- '
+        + '24-hour, so twenty past two in the afternoon is 1420.');
+      return;
+    }
+    const newIn = fmtHHMM(d);
+    if (recMinutesBetween(e.timeOut, newIn) === null) {
+      await appAlert('That time could not be read against the out-time on the sheet.');
+      return;
+    }
+    // Going in before he came out is not a correction, it is a typo, and it would print a
+    // negative rec on the sheet.
+    if (recTimeMins(newIn) < recTimeMins(e.timeOut)) {
+      await appAlert(`${newIn} is before he went out at ${e.timeOut}. Check the time.`);
+      return;
+    }
+    const was = e.timeIn;
+    if (was === newIn) return;
+    e.timeIn = newIn;
+    saveRecRoundLog();
+    renderRecTracker();
+    // Both times on the log, same as a round put in at the wrong time -- what it said and what
+    // it says now, so the correction can be read back.
+    log.push({ type: 'event', time: new Date(),
+      text: `REC BACK-IN TIME EDITED: ${e.name || ''} (${cell}) ${was} → ${newIn}`
+            + ` (out ${e.timeOut}, ${recMinutesBetween(e.timeOut, newIn)} mins)` });
+    renderLog(); saveState();
+  };
 
   window.toggleImportPanel = function() {
     const p = document.getElementById('importPanel');
@@ -13580,6 +13824,12 @@
     renderAsks();
     renderAppointments();
     checkAppointments();
+    // Off the tick rather than only at startup: a window left open since Monday has to notice
+    // Tuesday's update too. Gated on the folder being readable, and it skips the read entirely
+    // when the file has not been touched since the last look.
+    if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
+      checkFolderBuild().catch(() => {});
+    }
     updateShiftEndAlert();
     updateRoundsRemaining();
     updateHeldNote();
