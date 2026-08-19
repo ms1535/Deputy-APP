@@ -1209,7 +1209,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.188 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.189 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1497,7 +1497,7 @@
   <input type="file" id="backupFileInput" accept=".json" style="display:none;" onchange="handleBackupFileSelect(event)">
   <input type="file" id="mergeFileInput" accept=".json" style="display:none;" onchange="handleMergeFileSelect(event)">
 
-  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.188</div>
+  <div class="full-span" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.189</div>
 
 </div>
 
@@ -1665,6 +1665,23 @@
   </div>
 </div>
 
+<div class="cs-overlay" id="ksPickerOverlay">
+  <div class="cs-panel" style="max-width:620px;">
+    <div class="cs-head">🔒 Choose Keep Separates</div>
+    <div class="cs-body">
+      <div class="vio-note" id="ksPickerLead" style="margin-bottom:8px;"></div>
+      <div class="cs-field">
+        <label>Select every inmate involved</label>
+        <div class="vio-check" id="ksPickerList" style="max-height:360px; overflow-y:auto;"></div>
+      </div>
+      <div class="vio-note" id="ksPickerCount" style="margin-top:7px; color:var(--warn);">None selected.</div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="finishKsPicker(false)">Cancel</button>
+      <button class="modal-btn primary" id="ksPickerContinue" onclick="finishKsPicker(true)" disabled>Continue with 0 Selected</button>
+    </div>
+  </div>
+</div>
 <div class="cs-overlay" id="conductOverlay">
   <div class="cs-panel">
     <div class="cs-head">⚖️ Inmate Conduct Notice <span style="color:var(--muted); font-weight:400; text-transform:none; letter-spacing:0;">— SHR-CC-155</span></div>
@@ -8469,29 +8486,59 @@
   // men there is no difference between the two.
   function slateOf(r) { return (r && r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? ` (Slate #${r.id})` : ''; }
 
+  let ksPickerResolve = null;
+
+  function updateKsPickerCount() {
+    const checked = Array.from(document.querySelectorAll('#ksPickerList input:checked')).length;
+    const count = document.getElementById('ksPickerCount');
+    const button = document.getElementById('ksPickerContinue');
+    count.textContent = checked
+      ? checked + ' inmate' + (checked === 1 ? '' : 's') + ' selected. A separate Slating update will be prepared for every inmate involved.'
+      : 'None selected. Choose at least one inmate.';
+    count.style.color = checked ? 'var(--ok)' : 'var(--warn)';
+    button.disabled = checked === 0;
+    button.textContent = 'Continue with ' + checked + ' Selected';
+  }
+
+  function pickKeepSeparateRoster(inmate, others) {
+    return new Promise(resolve => {
+      ksPickerResolve = resolve;
+      document.getElementById('ksPickerLead').textContent =
+        'Keep ' + inmate.name + ' (' + inmate.cell + ') separate from whom? Scroll through the roster and select everyone involved.';
+      document.getElementById('ksPickerList').innerHTML = others.map(r => {
+        const index = currentRoster.indexOf(r);
+        const slate = (r.id && r.id !== 'N/A' && r.id !== 'IMPORTED') ? ' · Slate #' + r.id : '';
+        return '<label class="vio-cb" style="display:flex; gap:9px; align-items:flex-start; padding:8px 5px;">'
+          + '<input type="checkbox" value="' + index + '" onchange="updateKsPickerCount()">'
+          + '<span><b>' + escapeHTML(r.cell) + ' — ' + escapeHTML(r.name) + '</b>' + escapeHTML(slate) + '</span></label>';
+      }).join('');
+      updateKsPickerCount();
+      document.getElementById('ksPickerOverlay').classList.add('open');
+    });
+  }
+
+  window.updateKsPickerCount = updateKsPickerCount;
+  window.finishKsPicker = function(accept) {
+    if (!ksPickerResolve) return;
+    const picked = accept
+      ? Array.from(document.querySelectorAll('#ksPickerList input:checked'))
+          .map(cb => currentRoster[Number(cb.value)]).filter(Boolean)
+      : null;
+    if (accept && !picked.length) return;
+    document.getElementById('ksPickerOverlay').classList.remove('open');
+    const resolve = ksPickerResolve;
+    ksPickerResolve = null;
+    resolve(picked);
+  };
   async function promptKeepSeparate(inmate) {
-    const picked = [];
-    for (;;) {
-      const taken = picked.concat([inmate]);
-      const others = currentRoster.filter(r =>
-        !taken.includes(r) && !ksList(inmate).some(k => k.key === ksKey(r)));
-      if (!others.length) {
-        if (!picked.length) { await appAlert('Nobody else on the roster to keep separate from.'); return false; }
-        break;
-      }
-      const pick = await appSelect(
-        picked.length ? `Anyone else in this keep separate? (${picked.length} so far)`
-                      : `Keep ${inmate.name} separate from:`,
-        others.map(r => ({ value: String(currentRoster.indexOf(r)), label: `${r.cell} - ${r.name}` }))
-          .concat(picked.length ? [{ value: '__done', label: "That's everyone" }] : []),
-        'Keep Separate');
-      if (pick === null) { if (picked.length) break; return false; }
-      if (pick === '__done') break;
-      const other = currentRoster[Number(pick)];
-      if (!other) break;
-      picked.push(other);
+    const others = currentRoster.filter(r =>
+      r !== inmate && !ksList(inmate).some(k => k.key === ksKey(r)));
+    if (!others.length) {
+      await appAlert('Nobody else on the roster to keep separate from.');
+      return false;
     }
-    if (!picked.length) return false;
+    const picked = await pickKeepSeparateRoster(inmate, others);
+    if (!picked || !picked.length) return false;
 
     // Everyone the order touches. The ones just picked are kept from him by definition -- the
     // open question is the men among themselves, and it is a real question: three co-defendants
