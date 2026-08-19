@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.197 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.198 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1561,7 +1561,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.197</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.198</div>
 
 </div>
 
@@ -2244,26 +2244,79 @@
     if (hint) hint.textContent = 'On. An overdue round will pop up over whatever you are working in.';
   };
 
-  function notifyEnabled() { return storageGet('jail_notify_overdue') === 'on'; }
+  // Two different facts, and running them together is what caused the setting to be wiped on
+  // every reopen. The wish is the deputy's, and only they change it. Whether it can actually
+  // happen right now is the browser's, and it changes on its own.
+  function notifyWanted() { return storageGet('jail_notify_overdue') === 'on'; }
+  function notifyEnabled() {
+    return notifyWanted() && typeof Notification !== 'undefined'
+      && Notification.permission === 'granted';
+  }
   let shiftNotifyNote = '';   // written into the shift-start block of the log
 
   function loadNotifySetting() {
     const box = document.getElementById('notifyToggle');
     const hint = document.getElementById('notifyHint');
     if (!box) return;
-    const on = notifyEnabled();
+    // The wish, not whether it is armed this second -- this switch is what the deputy asked
+    // for, and it must not flicker off because the browser has not been asked yet.
+    const on = notifyWanted();
     box.checked = on;
     if (typeof Notification === 'undefined') {
       box.disabled = true;
       if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
-    } else if (on && Notification.permission !== 'granted') {
-      // Granted once, revoked since. Say so rather than looking switched on and doing nothing.
+    } else if (on && Notification.permission === 'denied') {
+      // Really blocked. Shown unticked because a ticked box says "you are covered" and this is
+      // not covered -- but the setting itself is left alone, so fixing it in site settings
+      // brings the alert straight back without anybody having to remember to switch it on.
       box.checked = false;
-      storageSet('jail_notify_overdue', 'off');
-      if (hint) hint.textContent = 'Turned off: the browser has withdrawn permission for alerts.';
+      if (hint) hint.textContent = 'Blocked by the browser. The setting is kept -- turn alerts '
+        + 'back on for this app in the browser\'s own site settings and it will work again.';
+    } else if (on && Notification.permission !== 'granted') {
+      // NOT revoked. This is what a fresh open looks like: the page is a file:// page and the
+      // grant does not survive the app being closed, exactly like the unit folder's.
+      //
+      // This branch used to read that as "revoked", untick the box AND write 'off' to storage,
+      // which destroyed the deputy's setting every single time the app was reopened -- and then
+      // the shift-start box came up unticked because 'off' reads as a deliberate no. A
+      // preference must never be overwritten because of a permission state that changes on its
+      // own.
+      if (hint) hint.textContent = 'On. Windows has not been asked again since this app opened -- '
+        + 'touch anything on the page and press Allow.';
     } else if (on) {
       if (hint) hint.textContent = 'On. An overdue round will pop up over whatever you are working in.';
     }
+  }
+
+  // Same shape as the unit folder: the grant does not survive a close, the browser will only
+  // hand it back after a user gesture, and the first touch anywhere counts. Only ever for
+  // somebody who has already asked for this -- it restores their own setting rather than
+  // springing a new question.
+  function armNotifyRegrant() {
+    if (typeof Notification === 'undefined') return;
+    if (storageGet('jail_notify_overdue') !== 'on') return;
+    if (Notification.permission !== 'default') return;
+    let used = false;
+    const go = async () => {
+      if (used) return;
+      // The folder gets the screen to itself first. Two browser permission boxes off one click
+      // is how both of them get dismissed, and the folder is the one that matters more. No
+      // flag is set here, so the next click tries again -- by which time the folder is sorted.
+      if (handoffNeedsReallow) return;
+      used = true;
+      document.removeEventListener('click', go, true);
+      document.removeEventListener('keydown', go, true);
+      try { await Notification.requestPermission(); } catch (e) { /* nothing to do */ }
+      loadNotifySetting();
+      if (Notification.permission !== 'granted') {
+        log.push({ type: 'event', time: new Date(),
+          text: 'WINDOWS ALERTS NOT AVAILABLE: the browser did not allow them this time -- '
+                + 'the alarm is sound and screen only' });
+        renderLog(); saveState();
+      }
+    };
+    document.addEventListener('click', go, true);
+    document.addEventListener('keydown', go, true);
   }
   function notifyOverdue(mins) {
     try {
@@ -14756,6 +14809,7 @@
     loadAlertStyle();
     loadAlarmVolume();
     loadNotifySetting();
+    armNotifyRegrant();      // put it back on the first touch, like the folder
     loadAutoBackupPref();
     loadSupply();
     loadViolations();

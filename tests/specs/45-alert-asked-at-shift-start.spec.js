@@ -184,4 +184,96 @@ exports.run = async (base, t) => {
     t.eq(out.setting, 'on', 'Post Settings still turns it on mid-shift');
     t.eq(out.asked, 1, 'asking Windows once');
   });
+
+  // ---- Closed and reopened mid-shift ------------------------------------------------------------
+  // "Whenever post monitor closes and is reopened in the middle of a shift, it doesn't retick
+  //  the box."
+  //
+  // Worse than not re-ticking: it was ERASING the setting. This is a file:// page, so the
+  // notification grant does not survive the app being closed -- exactly like the unit folder's.
+  // On reopen the permission read back as "default", the app took that for "revoked", unticked
+  // the box AND wrote 'off' to storage. The deputy's own choice was destroyed every single time
+  // they closed the app, and then the shift-start box came up unticked because 'off' reads as a
+  // deliberate no.
+  await withApp(base, {
+    init: seeded(fakeNotify('default', 'granted') + `localStorage.setItem('jail_notify_overdue','on');`),
+  }, async (page) => {
+    const onLoad = await page.evaluate(() => ({
+      setting: localStorage.getItem('jail_notify_overdue'),
+      ticked: document.getElementById('notifyToggle').checked,
+      hint: document.getElementById('notifyHint').textContent.replace(/\s+/g, ' ').trim(),
+      live: notifyEnabled(),
+      wanted: notifyWanted(),
+    }));
+    t.eq(onLoad.setting, 'on',
+      'reopening does NOT overwrite the setting -- a permission that changes on its own must '
+      + 'never rewrite a choice the deputy made');
+    t.soft(onLoad.ticked, 'the switch still reads as on', JSON.stringify(onLoad));
+    t.soft(onLoad.wanted && !onLoad.live,
+      'while the app knows perfectly well it is not armed yet -- two facts, not one',
+      JSON.stringify(onLoad));
+    t.soft(/touch anything on the page/.test(onLoad.hint),
+      'and says how it comes back, in the same terms as the folder', onLoad.hint);
+
+    // The first touch anywhere puts it back, exactly like the unit folder.
+    const after = await page.evaluate(async () => {
+      handoffNeedsReallow = false;
+      document.body.click();
+      await new Promise((r) => setTimeout(r, 30));
+      return { asked: window.__asked, live: notifyEnabled(),
+               setting: localStorage.getItem('jail_notify_overdue') };
+    });
+    t.eq(after.asked, 1, 'the first click asks Windows to allow it again');
+    t.soft(after.live, 'and it is armed', JSON.stringify(after));
+    t.eq(after.setting, 'on', 'with the setting still on');
+  });
+
+  // And having survived the reopen, the next shift start comes up ticked -- which is the thing
+  // that was actually reported.
+  await withApp(base, {
+    init: seeded(fakeNotify('default', 'granted') + `localStorage.setItem('jail_notify_overdue','on');`),
+  }, async (page) => {
+    await page.evaluate(() => openShiftStart({ skipFolderGate: true }));
+    const b = await box(page);
+    t.soft(b.checked,
+      'the shift-start box is ticked after a close and reopen, because the setting survived it',
+      JSON.stringify(b));
+  });
+
+  // The folder gets the screen to itself. Two browser permission boxes off one click is how
+  // both get dismissed, and the folder is the one that matters more.
+  await withApp(base, {
+    init: seeded(fakeNotify('default', 'granted') + `localStorage.setItem('jail_notify_overdue','on');`),
+  }, async (page) => {
+    const out = await page.evaluate(async () => {
+      handoffNeedsReallow = true;
+      document.body.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const whileFolderPending = window.__asked;
+      handoffNeedsReallow = false;      // folder sorted
+      document.body.click();
+      await new Promise((r) => setTimeout(r, 30));
+      return { whileFolderPending, after: window.__asked };
+    });
+    t.eq(out.whileFolderPending, 0, 'nothing is asked while the folder is still waiting');
+    t.eq(out.after, 1, 'and the next touch asks, once the folder has had its turn');
+  });
+
+  // Genuinely blocked at browser level: shown unticked, because a ticked box says "covered".
+  // But the setting is kept, so fixing it in site settings brings it back without anybody
+  // having to remember to switch it on again.
+  await withApp(base, {
+    init: seeded(fakeNotify('denied') + `localStorage.setItem('jail_notify_overdue','on');`),
+  }, async (page) => {
+    const out = await page.evaluate(() => ({
+      setting: localStorage.getItem('jail_notify_overdue'),
+      ticked: document.getElementById('notifyToggle').checked,
+      hint: document.getElementById('notifyHint').textContent.replace(/\s+/g, ' ').trim(),
+      asked: window.__asked,
+    }));
+    t.eq(out.setting, 'on', 'a block does not erase the setting either');
+    t.soft(!out.ticked, 'but the box does not claim to be covering them', JSON.stringify(out));
+    t.soft(/setting is kept/.test(out.hint), 'and says the setting is being held', out.hint);
+    t.eq(out.asked, 0, 'nothing is asked of a browser that has already refused');
+  });
 };

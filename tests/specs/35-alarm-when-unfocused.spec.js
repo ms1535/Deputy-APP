@@ -394,7 +394,12 @@ exports.run = async (base, t) => {
       t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
     });
 
-  // Granted once and revoked since: the switch tells the truth on the next open.
+  // Genuinely blocked by the browser: the switch tells the truth on the next open.
+  //
+  // What it must NOT do is write that back over the setting. It used to, and because a file://
+  // page loses the grant every time the app is closed, that wiped the deputy's own choice on
+  // every reopen -- and then the shift-start box came up unticked, reading 'off' as a decision
+  // they never made. The display is the browser's business; the setting is theirs.
   await withApp(base, { init: `localStorage.setItem('jail_notify_overdue','on');` }, async (page) => {
     const out = await page.evaluate(() => {
       window.Notification = function () {};
@@ -402,11 +407,17 @@ exports.run = async (base, t) => {
       loadNotifySetting();
       return { box: document.getElementById('notifyToggle').checked,
                hint: document.getElementById('notifyHint').textContent,
-               enabled: notifyEnabled() };
+               enabled: notifyEnabled(),
+               stored: localStorage.getItem('jail_notify_overdue'),
+               wanted: notifyWanted() };
     });
     t.soft(!out.box && !out.enabled,
-      'a permission the browser has withdrawn turns the switch off', JSON.stringify(out));
-    t.soft(/withdrawn permission/.test(out.hint),
+      'a blocked permission stops the switch claiming to cover them', JSON.stringify(out));
+    t.eq(out.stored, 'on',
+      'but the setting itself is kept -- fixing it in site settings brings the alert back '
+      + 'without anybody having to remember to switch it on again');
+    t.soft(out.wanted, 'and the app still knows it was asked for', JSON.stringify(out));
+    t.soft(/setting is kept/.test(out.hint),
       'and says why, rather than looking on and doing nothing', out.hint);
   });
 
