@@ -1,0 +1,123 @@
+'use strict';
+// The Today board is read standing up, in a hurry, by somebody who wants two things off it: who
+// is not where they should be, and who can be sent out of the building. Everything else on the
+// row is background.
+//
+// It used to print the word "regular" beside every deputy who was exactly where the schedule put
+// them -- sixteen of them on a normal day -- so the two rows that mattered had to be picked out
+// from a column of noise saying nothing. The Status column is for the exceptions. Being where you
+// belong is not one.
+//
+// Certification went the other way. It was visible only as a button, and buttons do not print, so
+// the roll call sheet carried out of the office could not answer "who can take this hospital
+// watch". It now sits by the name, where it is true every day and cannot be crowded out by
+// whatever happened today.
+
+const { withApp, seed } = require('../lib');
+
+const roster = seed({
+  posts: [{ name: 'E5', min: 1 }, { name: 'Booking', min: 1 }],
+  deputies: [
+    { name: 'ALPHA', group: 'M/T', post: 'E5' },
+    { name: 'BRAVO', group: 'M/T', post: 'Booking', certified: true },
+    { name: 'CHARLIE', group: 'M/T' },
+  ],
+});
+
+// Wednesday: M/T is off Monday and Tuesday, so all three are in.
+const DAY = '2026-08-19';
+
+const rowsOf = (page) => page.evaluate(() =>
+  Array.from(document.querySelectorAll('#dayTable tbody tr')).map((tr) => {
+    const td = tr.querySelectorAll('td');
+    return {
+      name: td[0].textContent.replace(/\s+/g, ' ').trim(),
+      // Status is second from the end; the buttons are last, and a print-only cell sits in
+      // between Today and Status, so counting from the front gets the wrong column.
+      status: td[td.length - 2].textContent.replace(/\s+/g, ' ').trim(),
+    };
+  }));
+
+exports.name = 'the board shows the exceptions and who can go out, and stays quiet about the rest';
+
+exports.run = async (base, t) => {
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; renderAll(); }, DAY);
+
+    const rows = await rowsOf(page);
+    const alpha = rows.find((r) => /ALPHA/.test(r.name));
+    const bravo = rows.find((r) => /BRAVO/.test(r.name));
+
+    // ---- the quiet majority ------------------------------------------------------------------
+    t.softEq(alpha && alpha.status, '',
+      'a deputy standing in their own post has nothing in Status');
+    t.soft(!rows.some((r) => /regular/i.test(r.status)),
+      'the word regular is not printed against anybody',
+      JSON.stringify(rows.map((r) => r.status)));
+
+    // ---- certification is a property of the deputy, not of today -----------------------------
+    t.soft(bravo && /cert/i.test(bravo.name),
+      'a certified deputy is marked as one beside their name', bravo && bravo.name);
+    t.soft(alpha && !/cert/i.test(alpha.name),
+      'and a deputy who is not certified is not', alpha && alpha.name);
+
+    // It has to survive the row being an exception, because that is the row it is wanted on.
+    await page.evaluate(() => {
+      const bravo = state.deputies.find((d) => d.name === 'BRAVO');
+      dayRecord(current.date, true).moves[bravo.id] = state.posts.find((p) => p.name === 'E5').id;
+      renderAll();
+    });
+    const moved = (await rowsOf(page)).find((r) => /BRAVO/.test(r.name));
+    t.soft(moved && /moved/i.test(moved.status), 'a moved deputy says so in Status',
+      moved && moved.status);
+    t.soft(moved && /cert/i.test(moved.name),
+      'and is still shown as certified -- the exception does not hide it', moved && moved.name);
+
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- the name and its tags do not come apart across two lines ------------------------------
+  // One deputy wearing the assigned tag underneath their name while everybody else wore it
+  // alongside was the whole complaint. It is one cell and it stays on one line.
+  await withApp(base, { init: roster, viewport: { width: 900, height: 900 } },
+    async (page, pageErrors) => {
+      await page.evaluate((d) => { current.date = d; renderAll(); }, DAY);
+
+      const out = await page.evaluate(() => {
+        const cells = Array.from(document.querySelectorAll('#dayTable tbody tr td:first-child'));
+        return cells.map((td) => {
+          // Where the name itself sits, and where each tag sits. On one line they share a top
+          // edge; a tag that has dropped underneath does not.
+          const range = document.createRange();
+          range.selectNodeContents(td.firstChild);
+          const nameTop = Math.round(range.getBoundingClientRect().top);
+          const tagTops = Array.from(td.querySelectorAll('span'))
+            .map((el) => Math.round(el.getBoundingClientRect().top));
+          return {
+            text: td.textContent.replace(/\s+/g, ' ').trim(),
+            nowrap: getComputedStyle(td).whiteSpace === 'nowrap',
+            dropped: tagTops.filter((top) => Math.abs(top - nameTop) > 6).length,
+            tags: tagTops.length,
+          };
+        });
+      });
+
+      t.soft(out.every((c) => c.nowrap), 'every name cell keeps its tags on the line with the name');
+      t.soft(out.some((c) => c.tags > 0), 'there are tags to keep there',
+        JSON.stringify(out.map((c) => c.text)));
+      t.soft(out.every((c) => c.dropped === 0),
+        'and not one of them has dropped underneath the name',
+        JSON.stringify(out.filter((c) => c.dropped).map((c) => c.text)));
+      t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+    });
+
+  // ---- the post tiles read the same way -------------------------------------------------------
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; renderAll(); }, DAY);
+    const tiles = await page.evaluate(() =>
+      document.querySelector('.posts') ? document.querySelector('.posts').textContent : '');
+    t.soft(!/regular/i.test(tiles),
+      'a deputy standing in their own post is not labelled on the tile either');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+};

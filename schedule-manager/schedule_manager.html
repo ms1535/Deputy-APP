@@ -88,6 +88,8 @@ td input,td select{width:100%; padding:6px 7px; border:1px solid var(--line); bo
 .tag.ok{background:var(--ok-soft); color:var(--ok)}
 .tag.rdo{background:#e6e9ee; color:#3f4650}
 .certs{font-size:.78rem; color:var(--ink-soft)}
+/* A name and the tags that belong to it are one thing and do not come apart across two lines. */
+.namecell{white-space:nowrap}
 
 .tray{border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:12px 0 0; background:#fbfcfd}
 .picklist{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
@@ -330,7 +332,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.13.02';
+const BUILD = 'Build 2026-08-16.13.03';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -3059,7 +3061,7 @@ function renderToday() {
         + (x.otPrintProjectCode && x.otProjectCode ? ' &mdash; ' + esc(x.otProjectCode) : '') + '</span>';
       else if (x.calledIn) h += '<span class="tag ot">called in</span>';
       else if (x.moved) h += '<span class="tag moved">moved here</span>';
-      else h += '<span class="tag standing">regular</span>';
+      // Nothing for somebody standing in their own post. The tags here are the exceptions.
       // A part day is not an absence, but the post is only covered for part of the shift.
       if (x.dueAt) h += '<span class="tag due">' + esc(dueAtLabel(x)) + '</span>';
       const transportNote = transportPrintLabel(todayTransports[x.dep.id]);
@@ -3114,7 +3116,19 @@ function renderToday() {
   if (!deputiesWorking.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nobody.</td></tr>';
   deputiesWorking.slice().sort((a, b) => a.dep.name.localeCompare(b.dep.name)).forEach((x) => {
     h += '<tr class="' + (x.postId ? 'assigned-row' : '') + '" data-dep="' + esc(x.dep.id) + '">';
-    h += '<td>' + esc(x.dep.name) + (x.postId ? ' <span class="tag ok">assigned</span>' : '') + '</td>';
+    /* Name, certification, assigned -- kept on one line. The tag used to sit after a plain
+       space, so the cell broke between the name and the tag whenever the column got tight and
+       one deputy in the list wore their tag underneath while everybody else wore it beside.
+
+       The certification is here rather than in Status because it is true of the deputy every
+       day, not a thing that happened today, and because Status shows one thing at a time: a
+       certified deputy who came in on overtime would have shown "overtime" and nothing else,
+       and they are exactly the person being looked for when a run comes up. It also prints,
+       which the Outside run button does not -- on the sheet carried out of the office this is
+       the only thing that says who can take a hospital watch. */
+    h += '<td class="namecell">' + esc(x.dep.name)
+       + (x.dep.certified ? ' <span class="certs">cert</span>' : '')
+       + (x.postId ? ' <span class="tag ok">assigned</span>' : '') + '</td>';
     h += '<td>' + esc(groupName(x.dep.groupId)) + '</td>';
     h += '<td>' + esc(x.dep.standingPostId ? postName(x.dep.standingPostId) : '—') + '</td>';
     const availablePosts = orderedPosts(current.shiftId).filter((p) =>
@@ -3136,12 +3150,16 @@ function renderToday() {
     }
     h += '<td class="printonly" style="display:none">' + esc(x.postId ? postName(x.postId)
                     : (x.dep.supervisor ? 'runs the shift' : 'no post')) + '</td>';
+    /* Nothing at all for a deputy who is where the schedule says they should be. This column
+       exists for the five exceptions; "regular" was the sixteen rows of noise they had to be
+       picked out from. Supervisor stays, because it answers why that row has no post rather
+       than looking like somebody forgot to fill it in. */
     h += '<td>' + (x.trainee ? '<span class="tag ot">trainee</span>'
                 : x.ot ? '<span class="tag ot">overtime</span>'
                 : x.calledIn ? '<span class="tag ot">called in</span>'
                 : x.moved ? '<span class="tag moved">moved</span>'
                 : x.dep.supervisor ? '<span class="tag ot">supervisor</span>'
-                : '<span class="tag standing">regular</span>')
+                : '')
        + (x.dueAt ? ' <span class="tag due">' + esc(dueAtLabel(x)) + '</span>' : '') + '</td>';
     h += '<td class="noprint"><div class="row">'
        + '<button class="btn small danger" type="button" onclick="askMarkOff(\'' + x.dep.id + '\')">Mark Off</button>'

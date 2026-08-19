@@ -202,6 +202,28 @@ that quietly stopped applying is not.
 **Do not infer a rule from a name a user can edit.** If a post has to behave a certain way, that
 belongs on the post where somebody can see it and change it.
 
+### What the Today board says, and what it stays quiet about
+
+The board is read standing up by somebody after two things: **who is not where they should be**,
+and **who can be sent out of the building**. Everything else on the row is background.
+
+So the **Status** column carries the exceptions only — trainee, overtime, called in, moved,
+supervisor — and is **empty** for a deputy standing in their own post. It used to print `regular`
+against every one of them, sixteen on a normal day, so the two rows that mattered had to be picked
+out of a column of noise saying nothing. Same on the post tiles. If you add a state to that column,
+ask first whether its absence already says it.
+
+**Certification sits by the name, not in Status.** It is true of the deputy every day rather than
+a thing that happened today, Status shows one value at a time (a certified deputy on overtime would
+have shown `overtime` and nothing else — exactly the person being looked for when a run comes up),
+and it prints. The **Outside run** button does not print, so on the sheet carried out of the office
+this marker is the only thing that answers "who can take this hospital watch".
+
+A name and its tags are one thing: the cell is `.namecell` and it is `white-space:nowrap`. They
+used to be separated by a plain space, so the cell broke between them whenever the column got
+tight and one deputy in the list wore their tag underneath while everybody else wore it alongside.
+Spec `26`.
+
 ### Print order
 
 The number beside a post is a **position**, not a label. Setting one inserts the post there and
