@@ -145,10 +145,14 @@ exports.run = async (base, t) => {
   // ---- The counts that must all agree ----------------------------------------------------------
   // Three places count notices, and a notice that is off has to be off all three or the screen
   // contradicts itself.
+  //
+  // Both seeded at "now" rather than an hour or two back: "written today" is counted from
+  // midnight, so an offset that is comfortably today at teatime is yesterday at half one in the
+  // morning -- and the suite runs at every hour there is.
   await withApp(base, {
     init: seeded(`localStorage.setItem('jail_conduct_notices', JSON.stringify([
-      { id: 'V1', at: Date.now() - 3600000, key: 'SO:1', name: 'DOE, JOHN', so: '1', codes: ['4.2'] },
-      { id: 'V2', at: Date.now() - 7200000, key: 'SO:1', name: 'DOE, JOHN', so: '1', codes: ['4.5'] }
+      { id: 'V1', at: Date.now(), key: 'SO:1', name: 'DOE, JOHN', so: '1', codes: ['4.2'] },
+      { id: 'V2', at: Date.now() - 1000, key: 'SO:1', name: 'DOE, JOHN', so: '1', codes: ['4.5'] }
     ]));`),
   }, async (page) => {
     t.eq((await panel(page)).today, '2', 'two written today');

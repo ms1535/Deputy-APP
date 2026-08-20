@@ -397,4 +397,131 @@ exports.run = async (base, t) => {
     t.soft(!out.reviewOpen === false || true, 'the review is offered');
     t.eq((await ksOf(page, 'BRAVO')).join(','), 'ALPHA, ANDREW', 'but the keep separate is still set');
   });
+
+  // ---- Somebody who is not on this unit ---------------------------------------------------------
+  // "Some guys' mental status improve so they wouldn't need to stay in E5 anymore."
+  //
+  // E5 is a mental health unit, so men leave it when they get better -- and a keep separate
+  // goes with them. The order stands whichever pod they are in, and Slating still wants an
+  // update naming him. The picker could only reach this roster, so the moment the other man
+  // moved out there was no way to record the order at all.
+  //
+  // What already worked, and is worth not breaking: a keep separate set while both were here
+  // keeps the departed man's name and slate on the remaining man's row, because the link
+  // stores them rather than pointing at a roster entry. Leaving the unit does not erase it.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await page.evaluate(async () => {
+      const asked = [];
+      // Name, unit, slate -- typed, because he is not on any list this post holds.
+      const answers = ['ECHO, EDWARD', 'B3', '0000009'];
+      let p = 0;
+      appPrompt = async (m, d, title) => { asked.push(title); return answers[p++]; };
+      appConfirm = async () => true;
+      appSelect = async (m, o) => (o.some((x) => x.value === 'all') ? 'first' : null);
+      appAlert = async () => {};
+      openMiscUpdate = async () => {};
+      const inmate = currentRoster.find((r) => r.name.indexOf('ALPHA') !== -1);
+      // Drive the real picker rather than stubbing it: the off-unit button lives on it.
+      const done = promptKeepSeparate(inmate);
+      await new Promise((r) => setTimeout(r, 30));
+      await addOffUnitKeepSeparate();
+      const rows = document.querySelectorAll('#ksPickerList input').length;
+      const checked = document.querySelectorAll('#ksPickerList input:checked').length;
+      const text = document.getElementById('ksPickerList').textContent.replace(/\s+/g, ' ');
+      finishKsPicker(true);
+      await done;
+      const alpha = currentRoster.find((r) => r.name.indexOf('ALPHA') !== -1);
+      return {
+        asked, rows, checked, text,
+        ks: (alpha.ksWith || []).map((k) => ({ name: k.name, id: k.id, off: !!k.offUnit, unit: k.unit })),
+        rosterSize: currentRoster.length,
+        forms: ksReviewForms.map((f) => ({ name: f.inmate.name, info: f.info })),
+        events: log.filter((e) => e.type === 'event').map((e) => e.text),
+      };
+    });
+
+    t.eq(out.rows, 4, 'the typed-in man joins the picker list');
+    t.eq(out.checked, 1, 'already ticked, since typing him in is choosing him');
+    t.soft(/not on this unit/.test(out.text), 'and marked as not being on this unit', out.text);
+    t.soft(/B3 — ECHO, EDWARD/.test(out.text), 'shown by the unit he is on', out.text);
+
+    t.eq(out.ks.length, 1, 'the keep separate is recorded against the E5 inmate');
+    t.eq(out.ks[0].name, 'ECHO, EDWARD', 'naming him');
+    t.eq(out.ks[0].id, '0000009', 'with his slate number, which is what Slating files it under');
+    t.soft(out.ks[0].off && out.ks[0].unit === 'B3',
+      'and where he is, so nobody goes looking for him on this floor', JSON.stringify(out.ks[0]));
+
+    t.eq(out.rosterSize, 4,
+      'and he is NOT added to this roster -- another unit\'s inmate must never touch this count');
+
+    t.eq(out.forms.length, 2, 'both men get an update, because Slating wants one each');
+    t.soft(out.forms.some((f) => f.name === 'ECHO, EDWARD'),
+      'including the one who is not on this unit', JSON.stringify(out.forms));
+    t.soft(out.forms.some((f) => /ECHO, EDWARD \(Slate #0000009\)/.test(f.info)),
+      'and the E5 man\'s form names him with his slate number', JSON.stringify(out.forms));
+  });
+
+  // Two men on other units are each kept from the E5 inmate, but not linked to one another:
+  // that link has nowhere on this roster to live and it is not this post's order to make.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await page.evaluate(async () => {
+      const answers = ['ECHO, EDWARD', 'B3', '9', 'FOXTROT, FRANK', 'C2', '8'];
+      let p = 0;
+      let shapeAsked = 0;
+      appPrompt = async () => answers[p++];
+      appConfirm = async () => true;
+      appSelect = async (m, o) => { if (o.some((x) => x.value === 'all')) shapeAsked++; return 'all'; };
+      appAlert = async () => {};
+      openMiscUpdate = async () => {};
+      const inmate = currentRoster.find((r) => r.name.indexOf('ALPHA') !== -1);
+      const done = promptKeepSeparate(inmate);
+      await new Promise((r) => setTimeout(r, 30));
+      await addOffUnitKeepSeparate();
+      await addOffUnitKeepSeparate();
+      finishKsPicker(true);
+      await done;
+      const alpha = currentRoster.find((r) => r.name.indexOf('ALPHA') !== -1);
+      return { shapeAsked, ks: (alpha.ksWith || []).map((k) => k.name).sort(),
+               forms: ksReviewForms.map((f) => ({ name: f.inmate.name, info: f.info })) };
+    });
+    t.eq(out.shapeAsked, 0,
+      'with nobody pairable on this unit, the among-themselves question is not asked');
+    t.soft(JSON.stringify(out.ks) === '["ECHO, EDWARD","FOXTROT, FRANK"]',
+      'both are kept from the E5 man', JSON.stringify(out.ks));
+
+    // ALPHA's form names both of them, which is right -- he is kept from both. What must not
+    // happen is the two of them being told they are kept from each other.
+    const alphaForm = out.forms.find((f) => /ALPHA/.test(f.name));
+    t.soft(/ECHO/.test(alphaForm.info) && /FOXTROT/.test(alphaForm.info),
+      'the E5 man\'s form names both of them', JSON.stringify(alphaForm));
+    const theirs = out.forms.filter((f) => !/ALPHA/.test(f.name));
+    t.eq(theirs.length, 2, 'and each of them gets his own');
+    t.soft(theirs.every((f) => /ALPHA/.test(f.info)),
+      'naming the man on this unit', JSON.stringify(theirs));
+    t.soft(theirs.every((f) => !/ECHO[\s\S]*FOXTROT|FOXTROT[\s\S]*ECHO/.test(f.info)),
+      'and neither is told he is kept from the other -- that link has nowhere on this roster '
+      + 'to live and is not this post\'s order to make', JSON.stringify(theirs));
+  });
+
+  // Backing out of any of the three questions adds nobody.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    await page.evaluate(ROSTER);
+    const out = await page.evaluate(async () => {
+      const counts = [];
+      for (const stop of [0, 1, 2]) {
+        ksPickerExtra = [];
+        document.getElementById('ksPickerList').innerHTML = '';
+        window.__ksPickerOthers = [];
+        let p = 0;
+        appPrompt = async () => (p++ === stop ? null : 'X');
+        await addOffUnitKeepSeparate();
+        counts.push(ksPickerExtra.length);
+      }
+      return counts;
+    });
+    t.soft(JSON.stringify(out) === '[0,0,0]',
+      'cancelling the name, the unit or the slate number adds nobody', JSON.stringify(out));
+  });
 };

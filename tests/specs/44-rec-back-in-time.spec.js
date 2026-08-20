@@ -160,7 +160,8 @@ exports.run = async (base, t) => {
     await page.evaluate(ROSTER);
     await page.evaluate(() => {
       // Just back in, so it is inside the correction window and genuinely on the list.
-      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750',
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null,
+                            timeOut: fmtHHMM(new Date(Date.now() - 65 * 60000)),
                             timeIn: fmtHHMM(new Date(Date.now() - 5 * 60000)) };
       recRoundLog['2B'] = { name: 'ROE, RICHARD', reason: 'Inmate in Disciplinary Segregation',
                             timeOut: 'X', timeIn: 'X' };
@@ -204,9 +205,10 @@ exports.run = async (base, t) => {
 
     // One that has just come in, one from three hours ago.
     await page.evaluate(async (t) => {
-      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750', timeIn: t.fresh };
-      recRoundLog['2B'] = { name: 'ROE, RICHARD', reason: null, timeOut: '0600', timeIn: t.old };
-    }, { fresh: await ago(5), old: await ago(180) });
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: t.freshOut, timeIn: t.fresh };
+      recRoundLog['2B'] = { name: 'ROE, RICHARD', reason: null, timeOut: t.oldOut, timeIn: t.old };
+    }, { fresh: await ago(5), freshOut: await ago(65),
+         old: await ago(180), oldOut: await ago(240) });
 
     const p = await panel(page);
     t.eq(p.rows, 1, 'only the one that just came in is listed');
@@ -215,13 +217,15 @@ exports.run = async (base, t) => {
     t.soft(/Just Back In/.test(p.label),
       'and it is named for what it is rather than a running list of the day', p.label);
 
-    // Correcting one takes it off, which is the bit that was asked for.
-    await edit(page, '1A', '0912');
+    // Correcting one takes it off, which is the bit that was asked for. The corrected time is
+    // relative too, so it stays a sane length against the out-time at any hour.
+    await edit(page, '1A', await ago(35));
     const after = await panel(page);
     t.soft(!after.shown, 'a corrected row comes off, and the section goes with it',
       JSON.stringify(after));
-    t.soft(await page.evaluate(() => recRoundLog['1A'].timeIn === '0912'),
-      'while the correction itself stands');
+    const want = await ago(35);
+    t.soft(await page.evaluate((w) => recRoundLog['1A'].timeIn === w, want),
+      'while the correction itself stands', want);
     t.soft(String(now).length === 4, 'sanity: times are HHMM', now);
   });
 
@@ -229,9 +233,13 @@ exports.run = async (base, t) => {
   // right, and being asked again is the app forgetting you answered.
   await withApp(base, { init: seeded }, async (page) => {
     await page.evaluate(ROSTER);
+    // Both times relative to now, so the pair stays a plausible hour of rec whatever time of
+    // day the suite runs at -- a fixed 0750 against a back-in time near midnight is twelve
+    // hours of rec and gets refused, which is right but is not what this check is about.
     await page.evaluate(async () => {
-      const d = new Date(Date.now() - 5 * 60000);
-      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null, timeOut: '0750', timeIn: fmtHHMM(d) };
+      recRoundLog['1A'] = { name: 'DOE, JOHN', reason: null,
+                            timeOut: fmtHHMM(new Date(Date.now() - 65 * 60000)),
+                            timeIn: fmtHHMM(new Date(Date.now() - 5 * 60000)) };
     });
     const same = await page.evaluate(() => recRoundLog['1A'].timeIn);
     await edit(page, '1A', same);

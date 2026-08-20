@@ -135,4 +135,43 @@ exports.run = async (base, t) => {
       document.querySelector('.actions-grid button').getBoundingClientRect().height));
     t.soft(h < 44, 'desktop buttons stay compact', `${h}px`);
   });
+
+  // ---- The quick actions have to be reachable without scrolling --------------------------------
+  // This block grew a row at a time -- nine of its eleven buttons were full width -- until the
+  // last one sat below the bottom of the screen on a post computer. Twice a deputy said "I don't
+  // see it" about a button that was right there, and both times it was this.
+  //
+  // Measured at a real post window rather than the suite's roomier default, because the default
+  // had it just inside the fold and would have gone green on this forever.
+  await withApp(base, {
+    init: `localStorage.setItem('jail_inventory_done','skip');`,
+    viewport: { width: 930, height: 880 },
+  }, async (page) => {
+    const seen = await page.evaluate(() => {
+      const fold = window.innerHeight;
+      const btns = Array.from(document.querySelectorAll('.actions-grid button'));
+      return {
+        fold,
+        n: btns.length,
+        below: btns.filter((b) => b.getBoundingClientRect().bottom > fold)
+                   .map((b) => b.textContent.trim()),
+        clipped: btns.filter((b) => b.scrollWidth > b.clientWidth + 1)
+                     .map((b) => b.textContent.trim()),
+        tall: (() => {
+          // A label that wraps makes its button taller than the ones beside it, which reads as
+          // a mistake even when nothing is wrong.
+          const h = btns.map((b) => Math.round(b.getBoundingClientRect().height));
+          return Math.max(...h) - Math.min(...h);
+        })(),
+      };
+    });
+    t.soft(seen.n >= 10, 'the quick actions are found', String(seen.n));
+    t.eq(seen.below.length, 0,
+      `every quick action is on the screen at ${seen.fold}px tall -- off the bottom: ${JSON.stringify(seen.below)}`);
+    t.eq(seen.clipped.length, 0,
+      `and none of them has its label cut off -- ${JSON.stringify(seen.clipped)}`);
+    t.soft(seen.tall <= 8,
+      'and they are the same height as each other, so a wrapped label does not read as a fault',
+      String(seen.tall));
+  });
 };
