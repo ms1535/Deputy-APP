@@ -493,24 +493,129 @@ exports.run = async (base, t) => {
       t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
     });
 
-  // The title is written once per change, not once per second -- it repaints the taskbar.
+  // Every title write repaints the taskbar, so a state that is merely true does not write one
+  // per second. OVERDUE is the deliberate exception -- that write IS the blink, and a round
+  // nobody has walked is the one state worth spending a repaint a second on. Everything else
+  // is written once, when it changes, and then left alone.
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
-    const writes = await page.evaluate(async () => {
+    const counted = await page.evaluate(async () => {
+      const count = (fn) => {
+        let n = 0;
+        const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
+        Object.defineProperty(document, 'title', {
+          configurable: true,
+          get() { return desc.get.call(document); },
+          set(v) { n++; desc.set.call(document, v); },
+        });
+        fn();
+        Object.defineProperty(document, 'title', desc);
+        return n;
+      };
       isOnRound = false;
       deadline = Date.now() - 5 * 60000;
       document.getElementById('shiftEndInput').value = '';
       tick();                                        // settles on OVERDUE
-      let n = 0;
-      const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
-      Object.defineProperty(document, 'title', {
-        configurable: true,
-        get() { return desc.get.call(document); },
-        set(v) { n++; desc.set.call(document, v); },
-      });
-      for (let i = 0; i < 20; i++) tick();
-      Object.defineProperty(document, 'title', desc);
-      return n;
+      const overdue = count(() => { for (let i = 0; i < 20; i++) tick(); });
+
+      // A round that is merely coming up: written once, then quiet.
+      deadline = Date.now() + 60 * 1000;
+      document.getElementById('warningSelect').value = '5';
+      tick();
+      const soon = count(() => { for (let i = 0; i < 20; i++) tick(); });
+      return { overdue, soon };
     });
-    t.eq(writes, 0, `twenty ticks in the same state write the title ${writes} times, not 20`);
+    t.eq(counted.overdue, 20,
+      `an overdue round writes the title on every tick, because that write is the blink -- got ${counted.overdue}`);
+    t.eq(counted.soon, 0,
+      `while a round merely coming due writes it once and leaves it -- got ${counted.soon} in 20 ticks`);
+  });
+
+  // ---- The taskbar button --------------------------------------------------------------------
+  // "Can the app have the ability to make the entire task bar flash?"
+  //
+  // Not the button itself: no web page can ask Windows to flash a taskbar button, and the only
+  // thing that comes near it is asking to be brought to the front -- which would pull the deputy
+  // out of whatever they were typing in, usually eDocs or a report. Wrong trade.
+  //
+  // The text ON the button is the page's though, and text that changes is movement. A static
+  // "ROUND OVERDUE" is easy to look past; a marker alternating once a second is something the
+  // eye catches, and it shows in Alt-Tab too.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const seen = await page.evaluate(() => {
+      const titles = [];
+      for (let i = 0; i < 4; i++) { setTitleState('OVERDUE'); titles.push(document.title); }
+      setTitleState('');
+      const cleared = document.title;
+      setTitleState('due soon');
+      const soon = document.title;
+      const soonAgain = (() => { setTitleState('due soon'); return document.title; })();
+      return { titles, cleared, soon, soonAgain, base: BASE_TITLE };
+    });
+
+    t.soft(seen.titles.every((x) => /ROUND OVERDUE/.test(x)),
+      'the taskbar button says what is wrong the whole time it is wrong',
+      JSON.stringify(seen.titles));
+    t.soft(seen.titles[0] !== seen.titles[1] && seen.titles[1] !== seen.titles[2],
+      'and it changes every second, because movement is what the eye catches on a taskbar',
+      JSON.stringify(seen.titles));
+    t.soft(seen.titles[0] === seen.titles[2] && seen.titles[1] === seen.titles[3],
+      'alternating between two, not scrolling through many', JSON.stringify(seen.titles));
+    t.soft(seen.titles.every((x) => x.indexOf(seen.base) !== -1),
+      'with the app still named, so the button is still identifiable',
+      JSON.stringify(seen.titles));
+
+    t.eq(seen.cleared, seen.base, 'a round no longer overdue puts the title back');
+    t.soft(/Round due/.test(seen.soon), 'the warning state has its own title', seen.soon);
+    t.eq(seen.soon, seen.soonAgain,
+      'and does NOT blink -- every title write repaints the taskbar, so only the state worth '
+      + 'interrupting somebody for is allowed to do it once a second');
+  });
+
+  // ---- Asking for the permission is not something to do on a loop ------------------------------
+  // The re-arm added when reopening stopped erasing the setting asked on the first click of
+  // every app open. That looks helpful and is how an origin gets blocked for good: Chrome counts
+  // dismissals, so a prompt that reappears two or three times a day is a machine for burning the
+  // permission it is trying to restore. It gets one go, ever.
+  await withApp(base, {
+    init: `localStorage.setItem('jail_notify_overdue','on');
+           window.__asked = 0;
+           window.Notification = function () {};
+           window.Notification.permission = 'default';
+           window.Notification.requestPermission = async () => { window.__asked++; return 'default'; };`,
+  }, async (page) => {
+    const first = await page.evaluate(async () => {
+      handoffNeedsReallow = false;
+      document.body.click();
+      await new Promise((r) => setTimeout(r, 30));
+      return { asked: window.__asked, flag: localStorage.getItem('jail_notify_auto_asked') };
+    });
+    t.eq(first.asked, 1, 'it asks once');
+    t.eq(first.flag, 'yes', 'and remembers that it has');
+
+    // A second open: dismissed once already, so it does not ask again on its own.
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => typeof armNotifyRegrant === 'function');
+    const second = await page.evaluate(async () => {
+      window.__asked = 0;
+      window.Notification.permission = 'default';
+      window.Notification.requestPermission = async () => { window.__asked++; return 'default'; };
+      handoffNeedsReallow = false;
+      document.body.click();
+      await new Promise((r) => setTimeout(r, 30));
+      return window.__asked;
+    });
+    t.eq(second, 0,
+      'and never again on its own -- repeated dismissals are what get an origin blocked');
+
+    // A deliberate press is the deputy saying "ask me", and clears the guard.
+    const deliberate = await page.evaluate(async () => {
+      window.__asked = 0;
+      window.Notification.requestPermission = async () => { window.__asked++; return 'granted'; };
+      await toggleOverdueNotifications(true);
+      return { asked: window.__asked, flag: localStorage.getItem('jail_notify_auto_asked') };
+    });
+    t.eq(deliberate.asked, 1, 'pressing the switch still asks');
+    t.soft(!deliberate.flag, 'and lets the app try again on its own next time',
+      String(deliberate.flag));
   });
 };

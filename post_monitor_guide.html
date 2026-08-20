@@ -28,7 +28,7 @@
 </style></head><body>
 
 <h1>Corrections Post Monitor — Quick Reference</h1>
-<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-07-26.201</div>
+<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-07-26.202</div>
 
 <section>
 <h2>1. Before your first round</h2>
@@ -399,9 +399,13 @@ It used to be a switch in Post Settings that was off until you found it, which m
 <br><br>
 <b>If the box is greyed out and won't tick, that's the browser, not you.</b> It means Windows alerts are refused for this app. That may be a browser setting, or it may be because the app is opened straight from a file on the drive rather than from a web address &mdash; a page opened that way isn't always allowed to send them, and nothing in the app can change either. Don't go hunting through settings on my say-so; the app no longer claims that will fix it.
 <br><br>
-<b>What still reaches you with the app behind other windows:</b> the alarm sound, the flashing clock, and &mdash; the one people miss &mdash; the <b>taskbar</b>. An overdue round puts <i>&#9679; ROUND OVERDUE</i> at the front of the window title, and Windows shows that on the taskbar button. If you're working in another window, that's the one to glance at.
+<b>What still reaches you with the app behind other windows:</b> the alarm sound, the flashing clock, and &mdash; the one people miss &mdash; the <b>taskbar</b>. An overdue round puts <i>&#9679; ROUND OVERDUE</i> at the front of the window title, and the marker at the front <b>blinks once a second</b> while it's overdue, so the taskbar button is moving rather than just sitting there. It shows in Alt-Tab too.
+<br><br>
+That's as close to a flashing taskbar as a web page can get. Nothing on a page can ask Windows to flash the button itself, and the one thing that comes near it &mdash; asking to be brought to the front &mdash; would pull you out of whatever you were typing in, which on this post is usually eDocs or a report. Not worth it. The text is ours, so the text moves.
 <br><br>
 If you tick it and Windows refuses, the app tells you so on the spot rather than letting you think you're covered. Either way a line goes in the shift log saying whether the alert was live &mdash; <i>WINDOWS ALERTS: ON for this shift</i> &mdash; because that's the first question anyone asks after a round gets missed.
+<br><br>
+<b>The app asks Windows for the alert at most once on its own.</b> If that one ask isn't allowed, it never asks again by itself &mdash; because a permission box that reappears every time you open the app is how a browser decides to block it for good, and then the tick box goes grey and stays grey. After that it takes a deliberate press: the switch in <b>Post Settings</b>, or the box on the shift-start dialog. Both count as you saying "ask me", and both let the app try quietly again next time.
 <br><br>
 <b>Closing and reopening the app mid-shift doesn't turn it off.</b> The browser drops the alert permission every time the app closes, exactly as it does with the unit folder &mdash; so on reopen the switch still reads <i>on</i> and the hint says Windows hasn't been asked yet. <b>Touch anything on the page and press Allow</b>, same as the folder. If the folder is also waiting, that one is asked first and the alert comes on your next click, so you never get two permission boxes at once. Your setting is never rewritten by any of this; only you turn it off.
 <br><br>

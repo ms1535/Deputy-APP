@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.201 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.202 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1562,7 +1562,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.201</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.202</div>
 
 </div>
 
@@ -2232,6 +2232,9 @@
     // Asked for, so it is recorded as asked for. Whether the browser will honour it is a
     // separate question, asked below, and its answer is never written back over this.
     storageSet('jail_notify_overdue', 'on');
+    // A deliberate press is a deputy saying "ask me", so the once-ever automatic guard is
+    // cleared: the next reopen may quietly try again on their behalf.
+    try { localStorage.removeItem('jail_notify_auto_asked'); } catch (e) {}
     if (typeof Notification === 'undefined') {
       if (box) box.checked = false;
       if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
@@ -2319,6 +2322,18 @@
     if (typeof Notification === 'undefined') return;
     if (storageGet('jail_notify_overdue') !== 'on') return;
     if (Notification.permission !== 'default') return;
+    // Once, ever -- and this guard is the whole point of it.
+    //
+    // The first cut of this asked on the first click of EVERY app open. That looks helpful and
+    // is actively harmful: Chrome counts dismissals, and an origin whose prompt gets waved away
+    // a few times is blocked for good. So a well-meant re-arm, running two or three times a
+    // day, is a machine for burning the very permission it is trying to restore -- and that is
+    // almost certainly what turned the tick box grey on this post.
+    //
+    // If one automatic ask does not get a grant, nothing here asks again. After that it takes a
+    // deliberate press -- the Post Settings switch, or the shift-start box -- which is a deputy
+    // saying "yes, ask me", not the app helping itself to another go.
+    if (storageGet('jail_notify_auto_asked') === 'yes') return;
     let used = false;
     const go = async () => {
       if (used) return;
@@ -2329,6 +2344,7 @@
       used = true;
       document.removeEventListener('click', go, true);
       document.removeEventListener('keydown', go, true);
+      storageSet('jail_notify_auto_asked', 'yes');
       try { await Notification.requestPermission(); } catch (e) { /* nothing to do */ }
       loadNotifySetting();
       if (Notification.permission !== 'granted') {
@@ -2366,12 +2382,34 @@
   // taskbar, so it only moves when the state does.
   const BASE_TITLE = document.title;
   let lastTitleState = null;
+  let overdueBlinkOn = false;
+
+  // "Can the app have the ability to make the entire task bar flash?"
+  //
+  // Not the button itself -- there is no way for a web page to ask Windows to flash a taskbar
+  // button, and the only thing that comes close is asking to be brought to the front, which
+  // would yank the deputy out of whatever they were typing in. Wrong trade on a post where the
+  // other window is usually eDocs or a report.
+  //
+  // What the page DOES own is the text on that button, and text that changes is movement.
+  // Static "ROUND OVERDUE" is easy to look past; a marker that alternates once a second turns
+  // the taskbar button into something that moves in the corner of the eye, and it shows in
+  // Alt-Tab as well. Same words either way, so a glance still reads it.
+  //
+  // Every title write repaints the taskbar, which is why the other states are written once and
+  // then left alone. This one is a repaint on purpose, once a second, and only while a round
+  // is actually overdue.
   function setTitleState(s) {
+    if (s === 'OVERDUE') {
+      lastTitleState = s;
+      overdueBlinkOn = !overdueBlinkOn;
+      document.title = (overdueBlinkOn ? '\u25cf' : '\u25cb') + ' ROUND OVERDUE \u2014 ' + BASE_TITLE;
+      return;
+    }
     if (s === lastTitleState) return;
     lastTitleState = s;
-    document.title = s === 'OVERDUE' ? '\u25cf ROUND OVERDUE \u2014 ' + BASE_TITLE
-                   : s === 'due soon' ? '\u25cb Round due \u2014 ' + BASE_TITLE
-                   : BASE_TITLE;
+    overdueBlinkOn = false;
+    document.title = s === 'due soon' ? '\u25cb Round due \u2014 ' + BASE_TITLE : BASE_TITLE;
   }
 
   // A second way to make a noise, because the first one has a history of going quiet.
