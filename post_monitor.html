@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.199 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.200 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1561,7 +1561,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.199</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.200</div>
 
 </div>
 
@@ -2228,6 +2228,9 @@
       if (hint) hint.textContent = 'Off. The alarm and the flashing clock still work as they always did.';
       return;
     }
+    // Asked for, so it is recorded as asked for. Whether the browser will honour it is a
+    // separate question, asked below, and its answer is never written back over this.
+    storageSet('jail_notify_overdue', 'on');
     if (typeof Notification === 'undefined') {
       if (box) box.checked = false;
       if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
@@ -2238,15 +2241,31 @@
       try { state = await Notification.requestPermission(); } catch (e) { state = 'denied'; }
     }
     if (state !== 'granted') {
+      // The box goes back to unticked because it is not covering them, but the SETTING is kept:
+      // they just asked for this, and the same wipe in loadNotifySetting is what erased it on
+      // every reopen. If the block is ever lifted it comes back on its own.
       if (box) box.checked = false;
-      storageSet('jail_notify_overdue', 'off');
-      if (hint) hint.textContent = 'Windows would not allow it. It has to be turned back on in the '
-        + 'browser\'s own site settings before this switch will work.';
+      if (hint) hint.textContent = notifyBlockedText();
       return;
     }
-    storageSet('jail_notify_overdue', 'on');
     if (hint) hint.textContent = 'On. An overdue round will pop up over whatever you are working in.';
   };
+
+  // One message for "the browser will not do this", used by both the Post Settings switch and
+  // the shift-start box, because a deputy who reads it needs the same two things in both
+  // places: it is not something they did, and here is what still reaches them.
+  //
+  // Deliberately does not promise that site settings will fix it. The app is opened from a
+  // file, and a page opened that way may not be allowed notifications at all no matter what is
+  // set -- so sending somebody hunting through browser settings, telling them it will work
+  // afterwards, is a promise this code cannot keep.
+  function notifyBlockedText() {
+    return 'The browser will not allow Windows alerts for this app. That may be a setting, or it '
+      + 'may be because the app is opened straight from a file rather than a web address -- '
+      + 'nothing here can change either. The alarm, the flashing clock and the taskbar still '
+      + 'work: an overdue round puts "ROUND OVERDUE" in the window title, which shows on the '
+      + 'taskbar button with the app behind other windows.';
+  }
 
   // Two different facts, and running them together is what caused the setting to be wiped on
   // every reopen. The wish is the deputy's, and only they change it. Whether it can actually
@@ -2271,11 +2290,10 @@
       if (hint) hint.textContent = 'This browser cannot show Windows alerts.';
     } else if (on && Notification.permission === 'denied') {
       // Really blocked. Shown unticked because a ticked box says "you are covered" and this is
-      // not covered -- but the setting itself is left alone, so fixing it in site settings
-      // brings the alert straight back without anybody having to remember to switch it on.
+      // not covered -- but the setting itself is left alone, so if the block is ever lifted the
+      // alert comes back without anybody having to remember to switch it on.
       box.checked = false;
-      if (hint) hint.textContent = 'Blocked by the browser. The setting is kept -- turn alerts '
-        + 'back on for this app in the browser\'s own site settings and it will work again.';
+      if (hint) hint.textContent = notifyBlockedText();
     } else if (on && Notification.permission !== 'granted') {
       // NOT revoked. This is what a fresh open looks like: the page is a file:// page and the
       // grant does not survive the app being closed, exactly like the unit folder's.
@@ -8454,6 +8472,8 @@
   // you reach the computer, you fix the time. Anything older is reached from the rec sheet
   // controls instead, so nothing is out of reach.
   const REC_FIX_WINDOW_MINS = 60;
+  // Longer than any rec anybody gets. Past this the times have been read the wrong way round.
+  const REC_MAX_PLAUSIBLE_MINS = 8 * 60;
   function recFinishedOpen() {
     return recFinishedToday().filter(cell => {
       const e = recRoundLog[cell];
@@ -8530,9 +8550,12 @@
       await appAlert('That time could not be read against the out-time on the sheet.');
       return;
     }
-    // Going in before he came out is not a correction, it is a typo, and it would print a
-    // negative rec on the sheet.
-    if (recTimeMins(newIn) < recTimeMins(e.timeOut)) {
+    // Going in before he came out is a typo, not a correction. Judged on the LENGTH it would
+    // produce rather than on which reading is the smaller number: the two times can legitimately
+    // straddle midnight, and comparing 0020 against 2330 as plain numbers would refuse a real
+    // correction on the one night it mattered. An impossible length is the thing to catch.
+    const wouldBe = recMinutesBetween(e.timeOut, newIn);
+    if (wouldBe === null || wouldBe > REC_MAX_PLAUSIBLE_MINS) {
       await appAlert(`${newIn} is before he went out at ${e.timeOut}. Check the time.`);
       return;
     }
@@ -13711,8 +13734,7 @@
     }
     if (Notification.permission === 'denied') {
       box.checked = false; box.disabled = true;
-      if (hint) hint.textContent = 'Windows is blocking alerts for this app. It has to be turned '
-        + 'back on in the browser\'s own site settings before this will work.';
+      if (hint) hint.textContent = notifyBlockedText();
       return;
     }
     box.disabled = false;
@@ -13749,11 +13771,7 @@
       // Asked for it and did not get it. Saying nothing here is the whole failure again in a
       // different costume: the deputy walks away believing they are covered.
       if (notifyBox.checked && !notifyEnabled()) {
-        await appAlert(
-          'Windows would not allow the alert, so it is OFF.\n\n'
-          + 'The alarm and the flashing clock still work exactly as they did -- but nothing will '
-          + 'reach you with the app behind another window.\n\n'
-          + 'It has to be turned back on in the browser\'s own site settings.');
+        await appAlert('The Windows alert could not be turned on.\n\n' + notifyBlockedText());
       }
     }
     // On the record either way. If a round is ever missed, the first question is whether the

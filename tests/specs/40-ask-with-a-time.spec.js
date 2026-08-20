@@ -122,11 +122,20 @@ exports.run = async (base, t) => {
       const now = new Date();
       return { hour: now.getHours(), loose: hh('1C court 2:30'), tight: hh('1C court 0230') };
     });
-    const wantLoose = both.hour < 14 || (both.hour === 14 && new Date().getMinutes() < 28)
-      ? '14:30' : '02:30';
+    // Worked out the same way a person would rather than with a hand-written cutoff: of the two
+    // readings, whichever comes round next. At half one in the morning that is 02:30, which a
+    // "before 14:28 means 14:30" rule got wrong -- and the suite runs at every hour there is.
+    const wantLoose = await page.evaluate(() => {
+      const now = new Date();
+      const at = (h) => { const d = new Date(now); d.setHours(h, 30, 0, 0); return d.getTime(); };
+      const floor = now.getTime() - 2 * 60000;
+      const pick = [at(2), at(14)].map((t) => (t >= floor ? t : t + 86400000)).sort((a, b) => a - b)[0];
+      const d = new Date(pick);
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    });
     t.soft(both.loose === wantLoose,
       'a bare 2:30 is the next 2:30 there is, morning or afternoon',
-      JSON.stringify(both));
+      JSON.stringify({ got: both.loose, want: wantLoose, hour: both.hour }));
     t.soft(both.tight === '02:30',
       'while 0230 is half two in the morning, because that is what it says',
       JSON.stringify(both));

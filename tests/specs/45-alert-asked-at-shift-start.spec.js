@@ -57,6 +57,7 @@ const start = (page, tick) => page.evaluate(async (want) => {
     setting: localStorage.getItem('jail_notify_overdue'),
     asked: window.__asked,
     settingsBox: document.getElementById('notifyToggle').checked,
+    live: notifyEnabled(),
     events: log.filter((e) => e.type === 'event').map((e) => e.text),
   };
 }, tick);
@@ -135,11 +136,16 @@ exports.run = async (base, t) => {
   // different costume: the deputy walks away believing they are covered.
   await withApp(base, { init: seeded(fakeNotify('default', 'denied')) }, async (page) => {
     const out = await start(page, true);
-    t.eq(out.setting, 'off', 'a refusal leaves the alert off rather than pretending');
-    t.soft(out.said.some((m) => /Windows would not allow/.test(m)),
+    t.soft(!out.live, 'a refusal leaves the alert genuinely off rather than pretending',
+      JSON.stringify(out));
+    t.eq(out.setting, 'on',
+      'but what they asked for is recorded as asked for -- the browser refusing is not them '
+      + 'changing their mind, and if the block lifts it works without being switched on again');
+    t.soft(!out.settingsBox, 'the switch does not claim to be covering them', JSON.stringify(out));
+    t.soft(out.said.some((m) => /could not be turned on/.test(m)),
       'and the deputy is told, because they just asked for it', JSON.stringify(out.said));
-    t.soft(out.said.some((m) => /nothing will reach you with the app behind another window/.test(m)),
-      'in terms of what it actually costs them', JSON.stringify(out.said));
+    t.soft(out.said.some((m) => /taskbar/.test(m)),
+      'in terms of what still reaches them instead', JSON.stringify(out.said));
     t.soft(/WINDOWS ALERTS: OFF for this shift/.test(out.events.join('|')),
       'and the log records the channel was not live', out.events.join('|'));
   });
@@ -151,7 +157,9 @@ exports.run = async (base, t) => {
     const b = await box(page);
     t.soft(b.disabled && !b.checked, 'a blocked browser gets a dead tick box, not a false promise',
       JSON.stringify(b));
-    t.soft(/site settings/.test(b.hint), 'and is told where it has to be turned back on', b.hint);
+    t.soft(/taskbar/.test(b.hint),
+      'and is told what still reaches them instead of being sent to hunt through settings for a '
+      + 'fix this code cannot promise', b.hint);
     const out = await start(page, null);
     t.eq(out.asked, 0, 'nothing is asked of a browser that has already refused');
   });
@@ -273,7 +281,8 @@ exports.run = async (base, t) => {
     }));
     t.eq(out.setting, 'on', 'a block does not erase the setting either');
     t.soft(!out.ticked, 'but the box does not claim to be covering them', JSON.stringify(out));
-    t.soft(/setting is kept/.test(out.hint), 'and says the setting is being held', out.hint);
+    t.soft(/will not allow Windows alerts/.test(out.hint),
+      'and says plainly that it is the browser refusing, not something they did', out.hint);
     t.eq(out.asked, 0, 'nothing is asked of a browser that has already refused');
   });
 };

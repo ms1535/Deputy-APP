@@ -388,8 +388,16 @@ exports.run = async (base, t) => {
       t.soft(!refused.enabled && !refused.box,
         'a refused permission puts the switch back rather than leaving it on and silent',
         JSON.stringify(refused));
-      t.soft(/site settings/.test(refused.hint),
-        'and says where it has to be undone, since the browser will not ask twice', refused.hint);
+      // It used to say the fix was in site settings. It cannot promise that: this app is opened
+      // straight from a file, and a page opened that way may not be allowed notifications at
+      // all whatever is set. Sending a deputy hunting through browser settings and telling them
+      // it will work afterwards is a promise this code has no way to keep -- so it says what it
+      // knows, and names the channel that does still reach them.
+      t.soft(/will not allow Windows alerts/.test(refused.hint),
+        'and says the browser is refusing rather than blaming the deputy', refused.hint);
+      t.soft(/taskbar/.test(refused.hint),
+        'and points at what still works instead of promising a fix it cannot deliver',
+        refused.hint);
 
       t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
     });
@@ -417,8 +425,10 @@ exports.run = async (base, t) => {
       'but the setting itself is kept -- fixing it in site settings brings the alert back '
       + 'without anybody having to remember to switch it on again');
     t.soft(out.wanted, 'and the app still knows it was asked for', JSON.stringify(out));
-    t.soft(/setting is kept/.test(out.hint),
+    t.soft(/will not allow Windows alerts/.test(out.hint),
       'and says why, rather than looking on and doing nothing', out.hint);
+    t.soft(/taskbar/.test(out.hint),
+      'naming the channel that still reaches them with the app behind other windows', out.hint);
   });
 
   // And with the switch off, an overdue round sends nothing however late it gets.
