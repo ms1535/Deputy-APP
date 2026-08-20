@@ -216,8 +216,12 @@ exports.run = async (base, t) => {
   await withApp(base, { init: seed }, async (page, pageErrors) => {
     await page.evaluate(ROSTER);
 
-    await page.evaluate(() => { handleLockdownClick(); });
-    await answerModal(page, 'prompt', '1C');
+    // Locking down early means ending his rec early, so it is driven from the man who is out on
+    // the floor -- the LOCK DOWN button on his rec row. The detached "who is being locked down?"
+    // button was taken out on purpose (spec 37: the control lives where the event happens), and
+    // the function behind it was deleted once it had been reachable from nothing for months.
+    await page.evaluate(() => { sendToRec('1C', "O'BRIEN, CHARLES"); });
+    await page.evaluate(() => { lockDownFromRec(0); });
     await answerModal(page, 'select', 'Refusing orders / failure to comply');
     await answerModal(page, 'confirm', 'ok');                  // the "tell your supervisor" note
     await page.waitForTimeout(400);

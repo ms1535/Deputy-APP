@@ -183,26 +183,41 @@ exports.run = async (base, t) => {
 
   // ---- the cooldown has to see searches done by hand ---------------------------------------
   // The generator excludes anything searched in the last ten days. It only knows what went into
-  // the history, and the ad-hoc path stored the cell raw where the form and the roster both
+  // the history, and the typed path stored the cell raw where the form and the roster both
   // normalise -- so "01c" was filed as "01C", never matched "1C", and the cell could come back
   // up the next day.
+  //
+  // The typed path is the Cell Search checklist now: Ad-Hoc Search was replaced by it, and the
+  // function behind that button was deleted once the suite noticed it had been reachable from
+  // nothing for months. Same risk, same check, driven through the form that survived.
   await withApp(base, { init: seed }, async (page) => {
     const v = await page.evaluate(async () => {
       currentRoster = [{ id: '1', cell: '1C', name: 'X', tags: [] }, { id: '2', cell: '2A', name: 'Y', tags: [] }];
       searchHistory = []; saveSearches();
-      // typed sloppily, the way somebody would at the desk
-      const p1 = handleAdHocSearchClick();
-      await new Promise((r) => setTimeout(r, 200));
-      document.getElementById('modalInput').value = ' 01c ';
-      const bs = document.getElementById('modalActions').querySelectorAll('button');
-      bs[bs.length - 1].click();
-      await new Promise((r) => setTimeout(r, 300));
-      const ov = document.getElementById('modalOverlay');
-      if (ov.classList.contains('open')) document.getElementById('modalActions').querySelectorAll('button')[0].click();
-      await p1.catch(() => {});
+      appAlert = async () => {};
+      appConfirm = async () => false;      // not retroactive to the current round
+      // Filling the real SHR-CC-41 and writing it to the share is covered elsewhere and is not
+      // what this is about -- what matters here is the cell that gets filed afterwards.
+      getBlankCellSearchPdf = async () => new Uint8Array(1);
+      ensurePdfLib = () => true;   // pdf-lib is evaluated on demand; it is not needed here
+      window.PDFLib = { PDFDocument: { load: async () => ({
+        getForm: () => ({
+          getTextField: () => ({ setText() {} }),
+          getCheckBox: () => ({ check() {}, uncheck() {} }),
+          getFields: () => [],
+        }),
+        embedPng: async () => ({ width: 1, height: 1 }),
+        getPage: () => ({ drawImage() {} }),
+        save: async () => new Uint8Array(1),
+      }) } };
+      saveFormFile = async (b, f) => ({ where: 'the unit folder', note: '', name: f });
+      await openCellSearch('1C');
+      // Typed sloppily, the way somebody would at the desk.
+      document.getElementById('csLocation').value = ' 01c ';
+      await submitCellSearch().catch(() => {});
       return { stored: searchHistory.map((h) => h.cell), recent: [...getRecentSearchedCells()] };
     });
-    t.soft(v.stored.includes('1C'), 'an ad-hoc search typed as "01c" is filed as 1C', JSON.stringify(v.stored));
+    t.soft(v.stored.includes('1C'), 'a search typed as "01c" is filed as 1C', JSON.stringify(v.stored));
     t.soft(v.recent.includes('1C'), 'so the ten-day cooldown actually sees it', JSON.stringify(v.recent));
   });
 

@@ -153,9 +153,26 @@ exports.run = async (base, t) => {
     t.soft(new Set(targets).size === targets.length, 'and never the same cell twice in one draw', JSON.stringify(targets));
 
     // Doing cell 13 by hand has to take 13 out of the draw -- otherwise it comes up tomorrow.
+    // By hand means the Cell Search checklist, which is what replaced Ad-Hoc Search.
     await page.evaluate(async () => {
-      appPrompt = async () => '13B';        // "which cell was searched?"
-      await handleAdHocSearchClick();
+      appAlert = async () => {};
+      appConfirm = async () => false;
+      getBlankCellSearchPdf = async () => new Uint8Array(1);
+      ensurePdfLib = () => true;
+      window.PDFLib = { PDFDocument: { load: async () => ({
+        getForm: () => ({
+          getTextField: () => ({ setText() {} }),
+          getCheckBox: () => ({ check() {}, uncheck() {} }),
+          getFields: () => [],
+        }),
+        embedPng: async () => ({ width: 1, height: 1 }),
+        getPage: () => ({ drawImage() {} }),
+        save: async () => new Uint8Array(1),
+      }) } };
+      saveFormFile = async (b, f) => ({ where: 'the unit folder', note: '', name: f });
+      await openCellSearch('13B');
+      document.getElementById('csLocation').value = '13B';   // the bed, as it would be typed
+      await submitCellSearch();
     });
     await page.waitForTimeout(200);
     const hist = await page.evaluate(() => searchHistory.map((h) => h.cell));
@@ -163,8 +180,11 @@ exports.run = async (base, t) => {
       JSON.stringify(hist));
     t.soft(hist.indexOf('13B') === -1, 'not against the bed, which nobody searches on its own',
       JSON.stringify(hist));
-    t.soft(/RANDOM SHAKEDOWN CONDUCTED: cell |AD-HOC SEARCH CONDUCTED: Cell 13\b/.test((await events(page)).join('|')),
-      'and the log line says which cell', (await events(page)).slice(-1)[0]);
+    // The log line carries the location as it was written on the form -- the SHR-CC-41 says 13B,
+    // so the shift log saying 13B is the two agreeing. The bed-to-cell collapse is the ten-day
+    // memory's job, checked above, and that is the only place it changes anything.
+    t.soft(/RANDOM SHAKEDOWN CONDUCTED: cell |CELL SEARCH CONDUCTED: 13B\b/.test((await events(page)).join('|')),
+      'and the log line matches what went on the form', (await events(page)).slice(-1)[0]);
 
     t.soft(pageErrors.length === 0, 'no page errors', pageErrors[0]);
   });
