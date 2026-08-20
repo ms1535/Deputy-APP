@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.206 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.208 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1573,7 +1573,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.206</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.208</div>
 
 </div>
 
@@ -2525,7 +2525,18 @@
   // ==========================================
   // 3. LOCAL STORAGE HELPERS
   // ==========================================
-  function storageGet(key) { return localStorage.getItem(key); }
+  // Reads can throw too (for example when a browser policy blocks storage for file:// pages).
+  // Treat that exactly like an empty store so one denied read cannot strand the app behind the
+  // loading screen. Log only the first failure; dozens of loaders call this during startup.
+  let storageReadFailed = false;
+  function storageGet(key) {
+    try { return localStorage.getItem(key); }
+    catch (e) {
+      if (!storageReadFailed) console.error('Browser storage could not be read', e);
+      storageReadFailed = true;
+      return null;
+    }
+  }
 
   // Browser storage is finite and setItem throws once it's full. Unguarded, a full quota
   // would silently stop saves mid-shift, so surface it loudly and once.
@@ -4473,7 +4484,10 @@
                       + 'Use Backup here, then Merge Device on the post computer.';
     }
     updateSettingsHint();
-    checkForHandoff();
+    checkForHandoff().catch(e => {
+      console.error('Handoff startup check failed', e);
+      setHandoffStatus('Handoff check failed -- use RECONNECT or LINK in Post Settings');
+    });
   }
 
   // ==========================================
@@ -7421,7 +7435,12 @@
 
   function loadAppointments() {
     const saved = storageGet('jail_appointments');
-    if (saved) { try { appointments = JSON.parse(saved) || []; } catch (e) { appointments = []; } }
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        appointments = Array.isArray(parsed) ? parsed : [];
+      } catch (e) { appointments = []; }
+    }
     appointments = appointments.filter(a => a && typeof a.dueMs === 'number');
     // Yesterday's 14:30 has either happened or been chased by somebody else. Leaving it on
     // makes the list a thing people scroll past, which is the one thing it cannot become.
@@ -8889,7 +8908,18 @@
   let knownInmates = {};
   function loadKnownInmates() {
     const saved = storageGet('jail_known_inmates');
-    if (saved) { try { knownInmates = JSON.parse(saved); } catch(e) { knownInmates = {}; } }
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        knownInmates = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch(e) { knownInmates = {}; }
+    }
+    // Tags remembered for a man who has been off the roster and comes back carry keep separate
+    // entries too, so the same rebuild has to reach them or the order returns with him wrong.
+    Object.keys(knownInmates).forEach(k => {
+      const e = knownInmates[k];
+      if (e && Array.isArray(e.ksWith)) ksFixKeys(e.ksWith);
+    });
   }
   function saveKnownInmates() { storageSet('jail_known_inmates', JSON.stringify(knownInmates)); }
 
@@ -8921,7 +8951,8 @@
     const saved = storageGet('jail_universal_roster');
     if (saved) {
       try {
-        let tempRoster = JSON.parse(saved);
+        const parsedRoster = JSON.parse(saved);
+        let tempRoster = Array.isArray(parsedRoster) ? parsedRoster : [];
         let hasMigrated = false;
         const badStarts = ["TOTAL", "PAGE", "USER", "DATE", "TIME", "FRANKLIN", "POD", "CELL", "INMATE", "STATUS", "CUSTODY", "SIGNATURE"];
         
@@ -8954,6 +8985,7 @@
                 r.cell = normalizedCell;
                 hasMigrated = true;
             }
+            if (ksFixKeys(r.ksWith)) hasMigrated = true;
             return r;
         });
 
@@ -8983,7 +9015,29 @@
   // and each side remembers who the tag is about.
   const KS_TAG = 'KS';
   function ksList(r) { return Array.isArray(r.ksWith) ? r.ksWith : []; }
-  function ksKey(r) { return (r.id && r.id !== 'N/A') ? 'SO:' + r.id : 'NM:' + String(r.name || '').toUpperCase(); }
+  function ksKey(r) {
+    const id = String((r && r.id) || '').trim().toUpperCase();
+    // IMPORTED is a placeholder shared by every roster row without a captured SO number. It
+    // must never become an identity key or unrelated inmates collapse into one relationship.
+    return (id && id !== 'N/A' && id !== 'IMPORTED')
+      ? 'SO:' + id
+      : 'NM:' + String((r && r.name) || '').trim().toUpperCase();
+  }
+
+  // Orders written down before that placeholder was excluded carry key 'SO:IMPORTED', which
+  // every inmate with an unread SO number answered to. Left alone they stay wrong for as long
+  // as that roster lives -- taking a tag off clears the wrong man's side of it, and the picker
+  // hides men who were never on the order. Each entry already stores the name and number it was
+  // made from, so the key can be rebuilt from the entry itself. Returns true if anything moved.
+  function ksFixKeys(list) {
+    let changed = false;
+    if (Array.isArray(list)) list.forEach(k => {
+      if (!k) return;
+      const fixed = ksKey(k);
+      if (k.key !== fixed) { k.key = fixed; changed = true; }
+    });
+    return changed;
+  }
 
   function linkKeepSeparate(a, b) {
     [[a, b], [b, a]].forEach(([x, y]) => {
@@ -9051,9 +9105,14 @@
         + (r.offUnit ? '<span style="color:var(--warn); font-size:10px; font-weight:700;"> · not on this unit</span>' : '')
         + '</span></label>';
     };
-    document.getElementById('ksPickerList').innerHTML =
-      others.map(r => row(r, String(currentRoster.indexOf(r)))).join('')
+    const rows = others.map(r => row(r, String(currentRoster.indexOf(r)))).join('')
       + ksPickerExtra.map((r, i) => row(r, 'x' + i)).join('');
+    // A blank box under "select every inmate involved" reads as a broken screen, and the only
+    // way on from here is a button down in the actions row -- which is not where somebody looks
+    // when what they were promised was a roster.
+    document.getElementById('ksPickerList').innerHTML = rows ||
+      '<div class="log-empty" style="padding:10px 5px;">Nobody else on this unit\'s roster. '
+      + 'If the man on the order is on another unit, use <b>Somebody not on this unit…</b> below.</div>';
   }
 
   function pickKeepSeparateRoster(inmate, others) {
@@ -9110,10 +9169,8 @@
   async function promptKeepSeparate(inmate) {
     const others = currentRoster.filter(r =>
       r !== inmate && !ksList(inmate).some(k => k.key === ksKey(r)));
-    if (!others.length) {
-      await appAlert('Nobody else on the roster to keep separate from.');
-      return false;
-    }
+    // An empty local list is still a valid start: the other inmate may be on another unit.
+    // The picker carries that explicit path, so do not close the flow before it can be used.
     const picked = await pickKeepSeparateRoster(inmate, others);
     if (!picked || !picked.length) return false;
 
@@ -9278,8 +9335,12 @@
         'Too Long for the Form', true, 'Save and lose the rest', 'Go back and shorten it')) return;
 
     btn.disabled = true;
-    const saved = [];
+    // Keep successful work on the in-memory form entry. If form three fails after forms one
+    // and two were written, pressing Save again resumes at three instead of downloading or
+    // overwriting the first two a second time.
+    const saved = ksReviewForms.filter(f => f.saved).map(f => f.saved);
     for (const f of ksReviewForms) {
+      if (f.saved) continue;
       btn.textContent = `Saving ${saved.length + 1} of ${ksReviewForms.length}...`;
       let built;
       try {
@@ -9287,7 +9348,8 @@
                                           field: 'Remarks', info: f.info, originator, dateVal });
       } catch (e) {
         await appAlert(`Couldn't fill the update form for ${f.inmate.name}: `
-                       + (e && e.message ? e.message : e));
+                       + (e && e.message ? e.message : e)
+                       + (saved.length ? `\n\n${saved.length} earlier form${saved.length === 1 ? ' was' : 's were'} already saved. Press Save again to resume with this one.` : ''));
         btn.disabled = false; btn.textContent = 'Save all ' + ksReviewForms.length;
         return;
       }
@@ -9295,8 +9357,9 @@
       // set is not silently half-done.
       if (!built) { btn.disabled = false; btn.textContent = 'Save all ' + ksReviewForms.length; return; }
       const out = await saveFormFile(built.bytes, built.fileName);
-      saved.push({ name: f.inmate.name, slate: slateNumberOf(f.inmate),
-                   file: built.fileName, where: out.where, note: out.note || '' });
+      f.saved = { name: f.inmate.name, slate: slateNumberOf(f.inmate),
+                  file: built.fileName, where: out.where, note: out.note || '' };
+      saved.push(f.saved);
     }
 
     document.getElementById('ksReviewOverlay').classList.remove('open');
@@ -10728,10 +10791,20 @@
 
   function loadSearches() {
     const saved = storageGet('jail_search_targets');
-    if (saved) { try { dailySearchTargets = JSON.parse(saved); } catch(e) { dailySearchTargets = []; } }
+    if (saved) {
+      try {
+        const parsedTargets = JSON.parse(saved);
+        dailySearchTargets = Array.isArray(parsedTargets) ? parsedTargets : [];
+      } catch(e) { dailySearchTargets = []; }
+    }
     
     const savedHistory = storageGet('jail_search_history');
-    if (savedHistory) { try { searchHistory = JSON.parse(savedHistory); } catch(e) { searchHistory = []; } }
+    if (savedHistory) {
+      try {
+        const parsedHistory = JSON.parse(savedHistory);
+        searchHistory = Array.isArray(parsedHistory) ? parsedHistory : [];
+      } catch(e) { searchHistory = []; }
+    }
     // History written before the ad-hoc path normalised can hold "01C" where the roster says
     // "1C". Left alone those entries never match and the cooldown quietly ignores them.
     searchHistory = searchHistory.map(h => ({ ...h, cell: normalizeCellId(h.cell) }));
@@ -12427,9 +12500,20 @@
 
   function loadViolations() {
     const n = storageGet('jail_conduct_notices');
-    if (n) { try { conductNotices = JSON.parse(n) || []; } catch (e) { conductNotices = []; } }
+    if (n) {
+      try {
+        const parsedNotices = JSON.parse(n);
+        conductNotices = Array.isArray(parsedNotices) ? parsedNotices : [];
+      } catch (e) { conductNotices = []; }
+    }
     const u = storageGet('jail_violation_uses');
-    if (u) { try { vioUses = JSON.parse(u) || {}; } catch (e) { vioUses = {}; } }
+    if (u) {
+      try {
+        const parsedUses = JSON.parse(u);
+        vioUses = parsedUses && typeof parsedUses === 'object' && !Array.isArray(parsedUses)
+          ? parsedUses : {};
+      } catch (e) { vioUses = {}; }
+    }
     // Notices written before there was any way to take one off have no id, so nothing could
     // address them. Give them one on the way in -- those are exactly the ones somebody needs
     // to reach.
@@ -15244,7 +15328,24 @@
     btn.textContent = isFull ? '⤢' : '⛶';
   });
 
-  init();
+  // A single damaged saved value or unexpected browser restriction must never leave a deputy
+  // staring at a permanent loading veil with no explanation. Keep the failure visible and put
+  // the underlying error in the console for support.
+  function showStartupFailure(e) {
+    console.error('Post Monitor failed to start', e);
+    const overlay = document.getElementById('loadingOverlay');
+    if (!overlay) return;
+    overlay.style.display = 'flex';
+    overlay.style.opacity = '1';
+    overlay.textContent = 'POST MONITOR COULD NOT START -- saved data or browser storage could not be read. Download a backup if available, then contact app support. Details are in the browser console.';
+  }
+  window.showStartupFailure = showStartupFailure;
+
+  try {
+    init();
+  } catch (e) {
+    showStartupFailure(e);
+  }
 </script>
 
 <!-- ExcelJS 4.4.0 (bundled, evaluated on demand) -->
