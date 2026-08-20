@@ -25,6 +25,11 @@
 //
 // The rule is the same for all three, and it is the honest one: if the flow is real, it needs a
 // way in. If it is not, delete it. Left in between is the state that costs a shift.
+//
+// Med Pass was then settled the other way, on the deputy's call: "the meds button in the button
+// group is sufficient." So the per-inmate TOOK/REFUSED screen, its storage and the MEDS DUE
+// counter it fed are gone rather than rehomed. What stays is the MEDS tag on an inmate, the
+// morning/night schedule it carries, and the 💊 Meds toggle that marks a round as a med pass.
 
 const { withApp } = require('../lib');
 
@@ -56,7 +61,6 @@ exports.run = async (base, t) => {
   // well when the button that went missing is replaced by an unrelated new one.
   const MUST_BE_CLICKABLE = [
     ['handleRecLossClick', 'loss of rec'],
-    ['openMedPass', 'med pass'],
     ['openSharpsOut', 'razors and clippers out'],
     ['openCleanOut', 'cleaning supplies out'],
     ['addAsk', 'somebody asked for something'],
@@ -99,5 +103,47 @@ exports.run = async (base, t) => {
     t.soft(start.wired, 'but it is still wired to something');
     t.eq(start.label, 'Start Your Shift',
       'and the control that runs it says so in the words somebody would look for');
+  });
+
+  // ---- Med pass: taken out whole, not left half-removed ------------------------------------------
+  // Deleting a feature is where dead references get left behind, and this one had threads into
+  // the roster tag, the floor tracker header and startup. A leftover call to a function that no
+  // longer exists throws where it is called, which here would be the moment somebody tags an
+  // inmate MEDS -- the tag is the part being kept.
+  await withApp(base, {}, async (page, pageErrors) => {
+    const gone = await page.evaluate(() => {
+      const html = document.documentElement.innerHTML;
+      const dead = ['openMedPass', 'renderMedPass', 'setMedStatus', 'medOverlay', 'medDue',
+                    'medOutstanding', 'loadMedPass', 'jail_med_pass']
+        .filter((n) => new RegExp('\\b' + n + '\\b').test(html));
+      return { dead, overlay: !!document.getElementById('medOverlay') };
+    });
+    t.eq(gone.dead.join(', '), '', 'nothing of the med pass screen is left behind');
+    t.soft(!gone.overlay, 'and its overlay is not still in the page');
+
+    // The half that stays. Tagging a man MEDS asks which pass he is on and writes it to his row.
+    const tag = await page.evaluate(async () => {
+      currentRoster = [{ id: '0000001', cell: '1A', name: 'ALPHA, ANDREW', tags: [] }];
+      saveRosterData(); filterRoster();
+      appSelect = async () => 'BOTH';
+      await promptMedSchedule(currentRoster[0]);
+      return { meds: currentRoster[0].meds, tags: currentRoster[0].tags,
+               shown: document.getElementById('rosterList').textContent };
+    });
+    t.eq(tag.meds, 'BOTH', 'an inmate can still be put on a med schedule');
+    t.soft(tag.tags.includes('MEDS'), 'and carries the MEDS tag', JSON.stringify(tag.tags));
+    t.soft(/Morning \+ Night/.test(tag.shown),
+      'with the pass written out on his row', tag.shown.slice(0, 120));
+
+    // The header used to carry "n MEDS DUE" off the deleted screen's records. With the screen
+    // gone the count has no way to come down, so it goes too rather than nagging forever.
+    const header = await page.evaluate(() => {
+      updateFloorOutSummary();
+      return (document.getElementById('floorOutSummary') || { textContent: '' }).textContent;
+    });
+    t.soft(!/MEDS DUE/.test(header),
+      'and the floor tracker header does not report a med count nothing can clear', header);
+
+    t.soft(pageErrors.length === 0, 'no page errors from what was left behind', pageErrors[0]);
   });
 };
