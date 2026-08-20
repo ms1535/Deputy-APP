@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.200 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.201 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1510,6 +1510,7 @@
          somewhere that's always there. -->
     <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
     <button class="quick-btn" id="btnAsk" onclick="addAsk()" style="grid-column: span 3;">📝 Someone Asked For Something</button>
+    <button class="quick-btn" id="btnCommissary" onclick="handleCommissaryPinClick()" style="grid-column: span 3;">🛒 Commissary PIN Change</button>
   </div>
 
   <div class="paper-helper-box sidebar-col">
@@ -1561,7 +1562,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.200</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.201</div>
 
 </div>
 
@@ -11583,6 +11584,79 @@
     log.push({ type: 'event', time: new Date(), text: 'SUPPLY REQUEST EMAIL STARTED' });
     renderLog(); saveState();
   }
+
+  // ---- Commissary PIN resets ---------------------------------------------------------------
+  // A man comes to the door and says he cannot get into the commissary app. The deputy writes
+  // the same email every time -- same four people, same sentence, only the name, the SO number
+  // and the new PIN change. It is short enough that nobody thought to automate it and frequent
+  // enough that everybody does it slightly differently, which is how a wrong SO number gets
+  // sent to Commissary and reset on the wrong man's account.
+  //
+  // Everything but the PIN comes off the roster, so the number that has to be right is read
+  // rather than typed.
+  const COMMISSARY_EMAIL = [
+    'vavolpe@franklincountyohio.gov',
+    'cxdevoe@franklincountyohio.gov',
+    'christina.kirk@franklincountyohio.gov',
+    'kasey.coreno@franklincountyohio.gov',
+  ];
+
+  window.handleCommissaryPinClick = async function() {
+    const typed = await appPrompt('Whose commissary PIN is being changed?\n\nCell or name.',
+                                  '', 'Commissary PIN');
+    if (typed === null || !String(typed).trim()) return;
+    const hit = await pickRosterInmate(typed);
+    if (hit.cancelled) return;
+    if (hit.none) {
+      await appAlert(`Nobody on the roster matches "${String(typed).trim()}".\n\n`
+        + 'Commissary file this against the SO number, so it has to be somebody the app knows.');
+      return;
+    }
+    const inmate = hit.inmate;
+    const so = (inmate.id && inmate.id !== 'N/A' && inmate.id !== 'IMPORTED') ? String(inmate.id) : '';
+    if (!so) {
+      await appAlert(`${inmate.name} has no SO number on the roster.\n\n`
+        + 'Commissary reset the PIN against that number, so sending this without one would '
+        + 'have somebody guessing which inmate it is. Import the roster again, or add his '
+        + 'number to his row first.');
+      return;
+    }
+
+    const pinRaw = await appPrompt(`What does ${inmate.name} want the PIN reset to?`,
+                                   '', 'Commissary PIN');
+    if (pinRaw === null || !String(pinRaw).trim()) return;
+    const pin = String(pinRaw).replace(/[^0-9]/g, '');
+    if (!pin) {
+      await appAlert('A PIN is numbers only. Nothing was sent.');
+      return;
+    }
+
+    const subject = `Commissary App Pin Change Inmate - ${inmate.name}`;
+    // No sign-off and no address block: Outlook already puts the deputy's signature under
+    // this, and text written from here would sit above it reading like somebody else typed it.
+    // Same reason the Slating emails are subject-only.
+    const body = `Inmate ${inmate.name} #${so} - would like their pin reset to ${pin}\n\nThank you!`;
+
+    // Read back before it goes. The PIN is the one thing here that was typed rather than read
+    // off the roster, and it is the one thing nobody downstream can sanity-check.
+    if (!await appConfirm(
+        `To: ${COMMISSARY_EMAIL.join('; ')}\n\n${subject}\n\n${body}\n\n`
+        + `Open the email? Check the PIN -- it is the only part the app cannot check for you.`,
+        'Email Commissary', false, 'Open the email', "Don't send it")) return;
+
+    const a = document.createElement('a');
+    a.href = `mailto:${encodeURIComponent(COMMISSARY_EMAIL[0])}`
+           + `?cc=${encodeURIComponent(COMMISSARY_EMAIL.slice(1).join(','))}`
+           + `&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+
+    // The PIN itself is deliberately NOT logged. The shift log is exported, printed, and
+    // carried on the share; a working PIN sitting in it is a way into a man's commissary
+    // account for anybody who reads it.
+    log.push({ type: 'event', time: new Date(),
+      text: `COMMISSARY PIN CHANGE EMAILED: ${inmate.name} (${inmate.cell}) SO# ${so}` });
+    renderLog(); saveState();
+  };
 
   // ---- Emailing the cell searches ---------------------------------------------------------
   // Each shift sends theirs to a different supervisor, so one hard-coded address would be
