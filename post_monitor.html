@@ -1159,6 +1159,7 @@
     <div class="accordion-content" id="cellTrackerContent">
       <div class="log-empty" style="margin-bottom:4px; font-size:10px;">Track cells that are open, need a wipe-down, are closed for a deep clean, or are hard down for PFM maintenance.</div>
       <div class="list-container" id="offlineCellList"></div>
+      <button class="quick-btn" style="width:100%; margin:7px 0 2px;" onclick="printOpenCellList()">🖨️ Print Open / Dirty Cell List</button>
       <div class="add-form cell">
         <input type="text" id="newOfflineCell" placeholder="Cell #">
         <select id="newOfflineStatus" onchange="toggleNewOfflineArchibus()">
@@ -1270,7 +1271,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.208 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.209 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1498,13 +1499,17 @@
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
   <div class="actions-grid sidebar-col">
-    <!-- Two full-width rows and then everything else three-up. This block had grown to eleven
+    <!-- One full-width row and then everything else three-up. This block had grown to eleven
          rows, nine of them full width, and ran off the bottom of a post computer's screen --
          measured, the last button sat below the fold at 930x880, which is how a deputy ends up
-         unable to find a button that is right there. The two that stay wide are the two that
-         are pressed once a shift and must not be hunted for.
-         The short labels carry a title with the long name and the form number on it. -->
-    <button class="quick-btn" id="btnShiftOpen" onclick="openShiftStart()" style="grid-column: span 3; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);">🟢 Start Your Shift (guided setup)</button>
+         unable to find a button that is right there. The one that stays wide is pressed once a
+         shift and must not be hunted for.
+         The short labels carry a title with the long name and the form number on it.
+
+         Start Your Shift used to sit here too. It was a word-for-word duplicate: the big round
+         control reads "Start Your Shift" and runs the same guided setup whenever no shift is
+         underway, so this was a second button with the same label doing the same thing, costing
+         a full row of a grid that had already been measured off the bottom of the screen. -->
     <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
          somewhere that's always there. -->
     <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
@@ -1573,7 +1578,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.208</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.209</div>
 
 </div>
 
@@ -3709,7 +3714,7 @@
       // Start Your Shift owns this permission request because it cannot open until the folder
       // is live. Letting the global first-touch helper ask as well produces two overlapping
       // browser prompts from one click.
-      if (event && event.target && event.target.closest && event.target.closest('#masterBtn, #btnShiftOpen')) return;
+      if (event && event.target && event.target.closest && event.target.closest('#masterBtn')) return;
       if (used) return;
       used = true;
       document.removeEventListener('click', go, true);
@@ -4566,7 +4571,12 @@
 
   function loadOfflineCells() {
     const saved = storageGet('jail_offline_cells');
-    if (saved) { try { offlineCells = JSON.parse(saved); } catch(e) { offlineCells = []; } }
+    if (saved) {
+      try {
+        const parsedCells = JSON.parse(saved);
+        offlineCells = Array.isArray(parsedCells) ? parsedCells : [];
+      } catch(e) { offlineCells = []; }
+    }
     let hasMigrated = false;
     offlineCells.forEach(c => {
         const normalizedCell = normalizeCellId(c.cell);
@@ -4746,6 +4756,48 @@
         `;
     }).join('');
   }
+
+  // A paper handoff for a relief who does not use the app. Print every cell carried by the
+  // tracker, not only the ready ones: NEEDS CLEANING is the distinction the next shift needs,
+  // and a maintenance/deep-clean row prevents a closed cell being mistaken for available.
+  window.printOpenCellList = function() {
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    const now = new Date();
+    const esc = escapeHTML;
+    const statusLabel = (status) => status === 'EMPTY' ? 'OPEN / EMPTY'
+      : status === 'CLEANING' ? 'NEEDS CLEANING'
+      : status === 'DEEPCLEAN' ? 'DEEP CLEAN — CLOSED'
+      : status === 'MAINTENANCE' ? 'MAINTENANCE — DOWN'
+      : String(status || 'UNKNOWN');
+    const sorted = offlineCells.slice().sort((a, b) =>
+      String(a.cell).localeCompare(String(b.cell), undefined, { numeric: true }));
+    const rows = sorted.map(c => {
+      const details = c.status === 'CLEANING' ? 'Clean before assigning'
+        : c.status === 'MAINTENANCE' ? (c.archibus ? 'Archibus #' + c.archibus : 'No work-order number recorded')
+        : c.status === 'DEEPCLEAN' ? (c.archibus || 'Deep clean required')
+        : 'Ready to assign';
+      const since = isClosedStatus(c.status) ? closedSince(c) : '';
+      return `<tr${c.status === 'CLEANING' || isClosedStatus(c.status) ? ' class="old"' : ''}>`
+        + `<td>${esc(c.cell)}</td><td>${esc(statusLabel(c.status))}</td>`
+        + `<td>${esc([details, since].filter(Boolean).join(' — '))}</td><td>☐</td></tr>`;
+    }).join('');
+    const ready = sorted.filter(c => c.status === 'EMPTY').length;
+    const dirty = sorted.filter(c => c.status === 'CLEANING').length;
+    const closed = sorted.filter(c => isClosedStatus(c.status)).length;
+    document.getElementById('printSheet').innerHTML =
+      `<h1>${esc(unit)} — Open / Dirty Cell List</h1>`
+      + `<div class="ps-sub">Printed ${esc(now.toLocaleString())}`
+      + `${(officerInput.value || '').trim() ? ' by ' + esc(officerInput.value.trim()) : ''}`
+      + ` · ${ready} ready · ${dirty} need cleaning · ${closed} closed/down</div>`
+      + (rows ? `<table><thead><tr><th>Cell</th><th>Status</th><th>Details</th><th>Checked</th></tr></thead><tbody>${rows}</tbody></table>`
+              : '<div class="ps-none">No open, dirty, or out-of-service cells are currently recorded.</div>')
+      + `<div class="ps-foot">Update the Cell Tracker when a cell is cleaned, assigned, closed, or returned to service. `
+      + `Handed to <span class="ps-write"></span> at <span class="ps-write"></span></div>`;
+    log.push({ type: 'event', time: now,
+      text: `OPEN / DIRTY CELL LIST PRINTED: ${ready} ready, ${dirty} need cleaning, ${closed} closed/down` });
+    renderLog(); saveState();
+    window.print();
+  };
 
   // ==========================================
   // 5b. PHONE / VIDEO VISIT REPAIRS (VIAPATH / GTL)
@@ -7849,14 +7901,11 @@
     if (changed) { saveLockdowns(); renderLog(); saveState(); filterRoster(); }
   }
 
-  window.handleLockdownClick = async function() {
-    const typed = await appPrompt('Who is being locked down? (cell, or any part of their name)', '', 'Lock Down');
-    if (typed === null || !typed.trim()) return;
-    const hit = await pickRosterInmate(typed);
-    if (hit.cancelled) return;
-    if (hit.none) { await appAlert(`Nobody on the roster matches "${typed.trim()}".`); return; }
-    await lockDownInmate(hit.inmate);
-  }
+  // A detached "who is being locked down?" button used to live in the quick actions. It was
+  // taken out on purpose -- the control belongs where the event happens, which is the LOCK DOWN
+  // button on the row of the man who is out for rec, since locking down early is ending his rec
+  // early. The function outlived the button by several builds, reachable from nothing. Gone now
+  // rather than left for a later hand to wire back up and undo that decision by accident.
 
   async function lockDownInmate(inmate) {
 
@@ -13616,29 +13665,11 @@
     saveState();
   }
 
-  window.handleAdHocSearchClick = async function() {
-    const cell = await appPrompt("Which cell was searched?");
-    if (cell === null || cell.trim() === "") return;
-    // normalizeCellId, not just upper-case: the search FORM normalises, the roster normalises,
-    // and this one didn't -- so "01c" went into the history as "01C", never matched "1C", and
-    // the generator could hand back a cell searched yesterday.
-    // On a dorm post the room is what gets searched, so that is what the ten-day memory
-    // holds -- otherwise doing cell 13 by hand leaves 13 eligible to be drawn tomorrow.
-    const cellClean = cellOf(normalizeCellId(cell));
-    const now = new Date();
-    let finalLogTime = now;
-    if (isOnRound && await appConfirm("Log this search retroactively for the current active floor round?",
-        'Confirm', false, 'Log it on the round', 'Log it at the time now')) {
-      finalLogTime = roundStartTime;
-    }
-    log.push({ type: 'event', text: `AD-HOC SEARCH CONDUCTED: Cell ${cellClean}`, time: finalLogTime });
-
-    searchHistory.push({ cell: cellClean, timestamp: Date.now() });
-    saveSearches();
-
-    renderLog();
-    saveState();
-  }
+  // Ad-Hoc Search was replaced by the Cell Search checklist that fills the real SHR-CC-41, and
+  // its button went with it -- but the function was left behind, reachable from nothing and
+  // still being maintained. It is gone now: a dead flow is a thing a later hand re-wires by
+  // mistake, and this one wrote a search into the ten-day memory without the form that has to
+  // go with it.
 
   // ==========================================
   // SUPERVISOR LIST
