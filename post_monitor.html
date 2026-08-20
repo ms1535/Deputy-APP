@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.204 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.205 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1573,7 +1573,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.204</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.205</div>
 
 </div>
 
@@ -2275,11 +2275,13 @@
   // set -- so sending somebody hunting through browser settings, telling them it will work
   // afterwards, is a promise this code cannot keep.
   function notifyBlockedText() {
-    return 'The browser will not allow Windows alerts for this app. That may be a setting, or it '
-      + 'may be because the app is opened straight from a file rather than a web address -- '
-      + 'nothing here can change either. The alarm, the flashing clock and the taskbar still '
-      + 'work: an overdue round puts "ROUND OVERDUE" in the window title, which shows on the '
-      + 'taskbar button with the app behind other windows.';
+    return 'The browser will not allow Windows alerts for this app. It usually gets that way from '
+      + 'a permission box being dismissed a few times -- the browser counts those and stops '
+      + 'asking. It can be put back: click the padlock at the left of the address bar, or open '
+      + 'the browser\'s Settings > Cookies and site permissions > Notifications, find this app '
+      + 'under Block and set it to Ask. Then press this switch again. Meanwhile the alarm, the '
+      + 'flashing clock and the taskbar still work: an overdue round puts "ROUND OVERDUE" in the '
+      + 'window title, which shows on the taskbar button with the app behind other windows.';
   }
 
   // Two different facts, and running them together is what caused the setting to be wiped on
