@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.205 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.206 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1573,7 +1573,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.205</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.206</div>
 
 </div>
 
@@ -1899,6 +1899,10 @@
     <div class="modal-title" id="modalTitle">Notice</div>
     <div class="modal-message" id="modalMessage"></div>
     <input type="text" class="modal-input" id="modalInput" style="display:none;">
+    <!-- The same prompt, but able to hold a list. A single-line input silently eats the
+         newlines out of anything pasted into it, so a list copied off a phone or a to-do app
+         arrived as one run-on request. -->
+    <textarea class="modal-input" id="modalText" rows="6" style="display:none; resize:vertical; font-family:inherit; line-height:1.4;"></textarea>
     <select class="modal-input custom-select" id="modalSelect" style="display:none;"></select>
     <input type="datetime-local" class="modal-input" id="modalWhen" style="display:none;">
     <div class="modal-actions" id="modalActions"></div>
@@ -1964,6 +1968,7 @@
   const modalTitleEl = document.getElementById('modalTitle');
   const modalMessageEl = document.getElementById('modalMessage');
   const modalInputEl = document.getElementById('modalInput');
+  const modalTextEl = document.getElementById('modalText');
   const modalSelectEl = document.getElementById('modalSelect');
   const modalWhenEl = document.getElementById('modalWhen');
   const modalActionsEl = document.getElementById('modalActions');
@@ -1979,13 +1984,15 @@
     if (r) r(value);
   }
 
-  function openModal({ title, message, showInput = false, showSelect = false, showWhen = false, options = [], defaultValue = '', okText = 'OK', cancelText = 'Cancel', showCancel = true, danger = false }) {
+  function openModal({ title, message, showInput = false, showText = false, showSelect = false, showWhen = false, options = [], defaultValue = '', okText = 'OK', cancelText = 'Cancel', showCancel = true, danger = false }) {
     return new Promise(resolve => {
       modalResolve = resolve;
       modalTitleEl.textContent = title;
       modalMessageEl.textContent = message;
       modalInputEl.style.display = showInput ? 'block' : 'none';
       modalInputEl.value = defaultValue || '';
+      modalTextEl.style.display = showText ? 'block' : 'none';
+      modalTextEl.value = showText ? (defaultValue || '') : '';
       modalWhenEl.style.display = showWhen ? 'block' : 'none';
       if (showWhen) modalWhenEl.value = defaultValue || '';
       modalSelectEl.style.display = showSelect ? 'block' : 'none';
@@ -2011,7 +2018,7 @@
         const cancelBtn = document.createElement('button');
         cancelBtn.className = 'modal-btn';
         cancelBtn.textContent = cancelText;
-        cancelBtn.onclick = () => resolveModal((showInput || showSelect || showWhen) ? null : false);
+        cancelBtn.onclick = () => resolveModal((showInput || showText || showSelect || showWhen) ? null : false);
         modalActionsEl.appendChild(cancelBtn);
       }
 
@@ -2019,7 +2026,8 @@
       okBtn.className = danger ? 'modal-btn danger' : 'modal-btn primary';
       okBtn.textContent = okText;
       okBtn.onclick = () => resolveModal(
-        showWhen ? modalWhenEl.value : showSelect ? modalSelectEl.value : (showInput ? modalInputEl.value : true));
+        showWhen ? modalWhenEl.value : showSelect ? modalSelectEl.value
+        : showText ? modalTextEl.value : (showInput ? modalInputEl.value : true));
       modalActionsEl.appendChild(okBtn);
 
       modalInputEl.onkeydown = (e) => {
@@ -2027,8 +2035,10 @@
         if (e.key === 'Enter') { e.preventDefault(); resolveModal(modalInputEl.value); }
       };
 
+      // Enter inside a list is a new line, not "done" -- the whole point of the box.
       modalOverlay.classList.add('open');
-      (showWhen ? modalWhenEl : showSelect ? modalSelectEl : showInput ? modalInputEl : okBtn).focus();
+      (showWhen ? modalWhenEl : showSelect ? modalSelectEl : showText ? modalTextEl
+        : showInput ? modalInputEl : okBtn).focus();
       if (showInput) modalInputEl.select();
     });
   }
@@ -2055,8 +2065,12 @@
                        okText: yesText || (danger ? 'Confirm' : 'Yes'),
                        cancelText: noText || 'No' });
   }
-  function appPrompt(message, defaultValue = '', title = 'Enter Value') {
-    return openModal({ title, message, showInput: true, defaultValue, showCancel: true, okText: 'OK' });
+  // `multiline` swaps the single-line box for one that holds a list. Same function and same
+  // return -- a string -- so nothing that already calls this has to change, and a caller that
+  // asks for a list still just gets text and splits it itself.
+  function appPrompt(message, defaultValue = '', title = 'Enter Value', multiline = false) {
+    return openModal({ title, message, showInput: !multiline, showText: !!multiline,
+                       defaultValue, showCancel: true, okText: 'OK' });
   }
   // A date as well as a time, because a court pull the previous shift never logged can be
   // hours old and on the day before -- a time on its own can only ever mean today.
@@ -7239,33 +7253,66 @@
       .sort((a, b) => a - b)[0];
   }
 
+  // A list arrives as a list. Notes get dictated into a phone or a watch on the floor and read
+  // back at the desk, so what lands in this box is often five lines at once -- and a single-line
+  // input silently eats the newlines, turning five requests into one run-on sentence nobody can
+  // tick off separately.
+  //
+  // Leading bullets, dashes, checkboxes and numbering come off, because that is what a to-do
+  // app puts on the front of a line when you copy it.
+  function askLines(text) {
+    return String(text || '').split(/\r?\n/)
+      .map(l => l.replace(/^\s*(?:[-*\u2022\u25a1\u2610\u2611\u25cf]|\[[ xX]?\]|\d+[.)])\s*/, '').trim())
+      .filter(Boolean);
+  }
+
   window.addAsk = async function() {
     const text = await appPrompt(
       'What do they want, and who?\n\nType it how you\'d say it -- "1C grievance form", '
-      + '"2A wants to see medical".\n\nPut a time on it -- "1C attorney visit 1430" -- and it '
-      + 'goes on SOMEWHERE TO BE instead, with a countdown.',
-      '', 'Take On Next Round');
-    if (text === null || !String(text).trim()) return;
+      + '"2A wants to see medical".\n\nOne per line -- paste a whole list in if you have one. '
+      + 'Put a time on a line -- "1C attorney visit 1430" -- and it goes on SOMEWHERE TO BE '
+      + 'instead, with a countdown.',
+      '', 'Take On Next Round', true);
+    if (text === null) return;
+    const lines = askLines(text);
+    if (!lines.length) return;
 
-    // Offered, never done silently. A "no" leaves the line exactly as typed, numbers and all,
-    // which is the answer for "2C wants 3 request forms" if that ever does get grabbed.
+    // Work out which lines carry a clock BEFORE asking anything, so a pasted list of five is
+    // one question rather than five. Offered, never done silently: a "no" leaves every line
+    // exactly as typed, numbers and all, which is the answer for "2C wants 3 request forms".
     //
-    // And only offered when the line is about somebody. SOMEWHERE TO BE is a list of men who
-    // have to be somewhere; "ring the sergeant at 1430" has a time on it and no inmate, so it
-    // stays a request and nothing is asked -- a question with no useful answer is worse than
-    // no question.
-    const timed = parseAskTime(text);
-    const who = timed ? splitAsk(timed.rest) : null;
-    if (who && (who.cell || who.name) && await appConfirm(
-        `There's a time in that -- ${apptWhen(timed.dueMs)}.\n\n`
-        + `Put it on SOMEWHERE TO BE with a countdown, instead of the request list?`,
+    // And only lines about somebody are candidates. SOMEWHERE TO BE is a list of men who have
+    // to be somewhere; "ring the sergeant at 1430" has a time on it and no inmate, so it stays
+    // a request and is never counted in the question.
+    const rows = lines.map(line => {
+      const timed = parseAskTime(line);
+      const who = timed ? splitAsk(timed.rest) : null;
+      return { line, timed, who: (who && (who.cell || who.name)) ? who : null };
+    });
+    const timedRows = rows.filter(r => r.who);
+
+    let asAppointments = false;
+    if (timedRows.length) {
+      const what = timedRows.length === 1
+        ? `There's a time in that -- ${apptWhen(timedRows[0].timed.dueMs)}.`
+        : `${timedRows.length} of those have times on them:\n\n`
+          + timedRows.map(r => `  \u2022 ${apptWhen(r.timed.dueMs)} -- `
+                                + `${r.who.name || r.who.cell}${r.who.what ? ' -- ' + r.who.what : ''}`).join('\n');
+      asAppointments = await appConfirm(
+        `${what}\n\nPut ${timedRows.length === 1 ? 'it' : 'them'} on SOMEWHERE TO BE with a `
+        + `countdown, instead of the request list?`,
         'Is There A Time On It?', false,
-        `Yes, it's for ${apptWhen(timed.dueMs)}`, "No, it's just a request")) {
-      if (await askBecameAppointment(timed, who)) return;
-      // Backed out of the one question it still had to ask -- fall through and keep the note
-      // rather than losing what they typed.
+        timedRows.length === 1 ? `Yes, it's for ${apptWhen(timedRows[0].timed.dueMs)}`
+                               : `Yes, all ${timedRows.length}`,
+        timedRows.length === 1 ? "No, it's just a request" : 'No, they are just requests');
     }
-    pushAsk(text);
+
+    for (const r of rows) {
+      if (asAppointments && r.who && await askBecameAppointment(r.timed, r.who)) continue;
+      // Either it had no time, or the deputy said no, or they backed out of the one question
+      // an appointment still had to ask. Keep the line rather than losing what they typed.
+      pushAsk(r.line);
+    }
   };
 
   function pushAsk(text) {
