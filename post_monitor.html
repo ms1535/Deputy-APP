@@ -303,24 +303,7 @@
   .tag-SP { background: #152a3a; color: #7dd3fc; border: 1px solid #7dd3fc; } 
   .tag-DIET { background: #153a22; color: #34d399; border: 1px solid #34d399; }
   .tag-MEDS { background: #2a1b33; color: #c084fc; border: 1px solid #c084fc; }
-  /* Med pass rows: the whole point is seeing at a glance who is still outstanding. */
-  .med-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
-    border: 1px solid var(--panel-edge); background: #12161a; margin-bottom: 4px; }
-  .med-row.done { opacity: 0.55; }
-  .med-who { flex: 1; min-width: 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
-  .med-state { font-size: 10px; font-weight: 800; letter-spacing: 0.05em; }
-  .med-state.took { color: var(--ok); }
-  .med-state.refused { color: var(--over); }
-  .med-state.away { color: var(--muted); }
-  .med-btns { display: flex; gap: 4px; flex: none; }
-  .med-btns button { font-size: 9px; font-weight: 800; padding: 5px 7px; border-radius: 5px; cursor: pointer;
-    background: #22292f; color: var(--text); border: 1px solid var(--panel-edge); }
-  .med-btns button.on-took { background: var(--ok-dim); color: var(--ok); border-color: var(--ok); }
-  .med-btns button.on-refused { background: var(--over-dim); color: var(--over); border-color: var(--over); }
-  .med-pass-switch { display: flex; gap: 6px; margin-bottom: 8px; }
-  .med-pass-switch button { flex: 1; padding: 8px; border-radius: 6px; font-size: 11px; font-weight: 800;
-    background: #22292f; color: var(--muted); border: 1px solid var(--panel-edge); cursor: pointer; }
-  .med-pass-switch button.sel { background: var(--highlight); color: #fff; border-color: var(--highlight); }
+
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
   .tag-PC { background: #14303a; color: #67e8f9; border: 1px solid #67e8f9; }
   .tag-TABLET { background: #3a3115; color: #fbbf24; border: 1px solid #fbbf24; }
@@ -901,7 +884,6 @@
       <div style="display:flex; gap:6px; margin-top:6px;">
         <button class="quick-btn" style="flex:1;" onclick="openSharpsOut()">🪒 Razor / Clippers Out</button>
         <button class="quick-btn" style="flex:1;" onclick="openCleanOut()">🧹 Cleaning Supplies Out</button>
-        <button class="quick-btn" style="flex:1;" onclick="openMedPass()">💊 Med Pass</button>
       </div>
 
       <div class="panel-footnote">
@@ -926,21 +908,6 @@
         <button class="util-link" id="recFixOlderBtn" style="margin-top:5px; display:none;"
           onclick="correctOlderRecTime()">Correct a back-in time from earlier today</button>
         <div class="log-empty" style="margin-top:4px;">Printing it? It's in <b>End of Shift Paperwork</b>, with the floorboard and the movement sheet.</div>
-      </div>
-    </div>
-  </div>
-
-  <div class="cs-overlay" id="medOverlay">
-    <div class="cs-box">
-      <div class="cs-title" id="medTitle">💊 Med Pass</div>
-      <div class="med-pass-switch">
-        <button id="medPassAM" onclick="setMedPass('AM')">Morning</button>
-        <button id="medPassPM" onclick="setMedPass('PM')">Night</button>
-      </div>
-      <div class="vio-note" id="medNote"></div>
-      <div id="medList"></div>
-      <div class="cs-actions">
-        <button class="modal-btn" onclick="closeMedPass()">Close</button>
       </div>
     </div>
   </div>
@@ -1271,7 +1238,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.209 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.210 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1578,7 +1545,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.209</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.210</div>
 
 </div>
 
@@ -8236,153 +8203,6 @@
     renderLog(); saveState();
   }
 
-  // ==========================================
-  // MED PASS
-  // ==========================================
-  // Nursing gives the meds; this only records what the deputy watched happen, so the two
-  // things worth keeping are "did he come up and take them" and "did he refuse". A refusal
-  // is the one that has to leave the app -- it goes on the shift log by name.
-  let medPass = { date: '', pass: '', AM: {}, PM: {} };
-
-  function loadMedPass() {
-    const saved = storageGet('jail_med_pass');
-    if (saved) { try { medPass = JSON.parse(saved) || medPass; } catch (e) {} }
-    // Both passes belong to the calendar day, not to a shift -- morning is ACO's and night
-    // is BCO's, and neither should wipe the other's record at a shift change.
-    if (medPass.date !== todayKey()) medPass = { date: todayKey(), pass: '', AM: {}, PM: {} };
-  }
-  function saveMedPass() { medPass.date = todayKey(); storageSet('jail_med_pass', JSON.stringify(medPass)); }
-
-  function defaultMedPass() { return new Date().getHours() < 14 ? 'AM' : 'PM'; }
-  function currentMedPass() { return medPass.pass || defaultMedPass(); }
-  function medKeyFor(r) { return memoryKeyFor(r) || ('CELL:' + r.cell); }
-  function medDue(pass) { return currentRoster.filter(r => onPass(r, pass)); }
-  function medRecord(pass) { return medPass[pass] || (medPass[pass] = {}); }
-
-  // Everyone on this pass with nothing recorded against them yet. What the panel shows.
-  function medUnrecorded(pass) {
-    const rec = medRecord(pass);
-    return medDue(pass).filter(r => !rec[medKeyFor(r)]).length;
-  }
-
-  // A pass is an event that happens once. When the last person due has been recorded, the
-  // roll is fixed: nursing has been and gone, so somebody who books in at 1100 is not
-  // outstanding for the morning pass and must not put the header back to nagging. Undoing
-  // a mis-tap does reopen it -- but only for the people who were actually on that roll.
-  function medPassClosed(pass) { return !!(medPass.closed && medPass.closed[pass]); }
-  function medRoll(pass) { return (medPass.roll && medPass.roll[pass]) || null; }
-
-  function medOutstanding(pass) {
-    const rec = medRecord(pass);
-    const roll = medRoll(pass);
-    return medDue(pass).filter(r => {
-      const k = medKeyFor(r);
-      if (rec[k]) return false;
-      return roll ? roll.indexOf(k) !== -1 : true;
-    }).length;
-  }
-
-  function refreshMedClosed(pass) {
-    if (!medPass.closed) medPass.closed = {};
-    if (!medPass.roll) medPass.roll = {};
-    const rec = medRecord(pass);
-    if (Object.keys(rec).length && medOutstanding(pass) === 0) {
-      medPass.closed[pass] = Date.now();
-      // Fix the roll the first time it closes, not on every re-close.
-      if (!medPass.roll[pass]) medPass.roll[pass] = medDue(pass).map(medKeyFor);
-    }
-  }
-
-  window.setMedPass = function(pass) {
-    medPass.pass = pass;
-    saveMedPass();
-    renderMedPass();
-  };
-
-  window.openMedPass = function() {
-    loadMedPass();
-    if (!medPass.pass) medPass.pass = defaultMedPass();
-    renderMedPass();
-    document.getElementById('medOverlay').classList.add('open');
-  };
-  window.closeMedPass = function() {
-    document.getElementById('medOverlay').classList.remove('open');
-  };
-
-  window.setMedStatusAt = function(index, status) {
-    const r = currentRoster[index];
-    if (r) setMedStatus(medKeyFor(r), status);
-  };
-
-  window.setMedStatus = function(key, status) {
-    const pass = currentMedPass();
-    const rec = medRecord(pass);
-    const r = currentRoster.find(x => medKeyFor(x) === key);
-    if (!r) return;
-    // Pressing the same button again clears it -- the way out of a mis-tap, with no
-    // separate undo to find.
-    if (rec[key] && rec[key].status === status) {
-      delete rec[key];
-      // Undoing a mis-tap genuinely reopens the pass; a new arrival does not.
-      if (medPass.closed) delete medPass.closed[pass];
-    } else {
-      rec[key] = { status, name: r.name, cell: r.cell, at: Date.now() };
-      // A refusal is a fact medical may need; taking them is routine and stays in the app.
-      if (status === 'refused') {
-        log.push({ type: 'event', time: new Date(),
-          text: `MED REFUSAL (${MED_PASS_LABEL[pass] || pass} pass): ${r.name} (${r.cell})` });
-        renderLog(); saveState();
-      }
-    }
-    refreshMedClosed(pass);
-    saveMedPass();
-    renderMedPass();
-  };
-
-  const MED_STATE_TEXT = { took: 'TOOK THEM', refused: 'REFUSED', away: 'NOT IN THE UNIT' };
-
-  window.renderMedPass = function() {
-    const list = document.getElementById('medList');
-    if (!list) return;
-    updateFloorOutSummary();
-    if (!document.getElementById('medOverlay').classList.contains('open')) return;
-
-    const pass = currentMedPass();
-    document.getElementById('medPassAM').className = pass === 'AM' ? 'sel' : '';
-    document.getElementById('medPassPM').className = pass === 'PM' ? 'sel' : '';
-
-    const due = medDue(pass);
-    const rec = medRecord(pass);
-    const left = medUnrecorded(pass);
-    const label = MED_PASS_LABEL[pass].toLowerCase();
-    document.getElementById('medNote').textContent = !due.length
-      ? `Nobody is marked for the ${label} pass. Set it on the roster: + TAG then MEDS.`
-      : medPassClosed(pass)
-        ? `${label.charAt(0).toUpperCase() + label.slice(1)} pass finished${left ? ` -- ${left} added since, record them if nursing comes back` : ''}.`
-        : `${due.length} on the ${label} pass -- ${left} still to record.`;
-
-    list.innerHTML = due.map(r => {
-      const key = medKeyFor(r);
-      // The key can be "NAME:O'BRIEN, SEAN" for anyone without an SO#, so it goes nowhere
-      // near an inline handler -- the row index does instead.
-      const idx = currentRoster.indexOf(r);
-      const st = rec[key];
-      const away = activeEscorts.find(e => e.name === r.name && e.cell === r.cell);
-      return `
-        <div class="med-row ${st ? 'done' : ''}">
-          <div class="med-who">${escapeHTML(r.cell)} — ${escapeHTML(r.name)}
-            ${st ? `<span class="med-state ${st.status}"> · ${MED_STATE_TEXT[st.status]}</span>`
-                 : (away ? `<span class="med-state away"> · out at ${escapeHTML(away.destination)}</span>` : '')}
-          </div>
-          <div class="med-btns">
-            <button class="${st && st.status === 'took' ? 'on-took' : ''}" onclick="setMedStatusAt(${idx},'took')">TOOK</button>
-            <button class="${st && st.status === 'refused' ? 'on-refused' : ''}" onclick="setMedStatusAt(${idx},'refused')">REFUSED</button>
-            <button class="${st && st.status === 'away' ? 'on-took' : ''}" onclick="setMedStatusAt(${idx},'away')" title="At the hospital, in court, not here to take them">N/A</button>
-          </div>
-        </div>`;
-    }).join('') || '<div class="log-empty" style="text-align:center;">Nobody on this pass.</div>';
-  };
-
   // The floor tracker and visit list are rebuilt every second off the shift timer so their
   // "out 23m" figures stay live. Assigning innerHTML tears the nodes down and builds them
   // again even when the string is identical, which drops whatever the deputy had selected --
@@ -9493,7 +9313,6 @@
     saveRosterData();
     rememberInmateTags(inmate);
     filterRoster();
-    renderMedPass();
   }
 
   // An inline handler is JS source sitting inside an HTML attribute, and the HTML parser
@@ -9550,7 +9369,6 @@
       saveRosterData();
       rememberInmateTags(inmate);
       filterRoster();
-      if (tagValue === 'MEDS') renderMedPass();
   }
 
   // Both roster dropdowns are identical on every row, and between them they were 39 <option>
@@ -14310,14 +14128,8 @@
     if (rec) parts.push(rec + ' REC');
     if (tablets) parts.push(tablets + ' TABLET' + (tablets === 1 ? '' : 'S'));
     if (cleanItems) parts.push(cleanItems + ' SUPPL' + (cleanItems === 1 ? 'Y' : 'IES'));
-    // Only worth showing while there is something left to record on the pass that's running.
-    // Time of day, not the tab the panel was left on -- otherwise opening Morning once
-    // kept the header reporting the morning pass all evening.
-    const mPass = (typeof medPass !== 'undefined') ? defaultMedPass() : null;
-    const medsLeft = (mPass && medDue(mPass).length) ? medOutstanding(mPass) : 0;
-    if (medsLeft) parts.push(medsLeft + ' MEDS DUE');
     el.textContent = parts.length ? parts.join(' \u00b7 ') : '0 OUT';
-    el.style.color = (tablets || cleanItems || medsLeft) ? 'var(--warn)' : '';
+    el.style.color = (tablets || cleanItems) ? 'var(--warn)' : '';
     autoToggleFloorTracker((away + rec + cleanRows) > 0);
   }
 
@@ -15191,7 +15003,6 @@
     loadRecLoss();
     loadSearchEmails();
     loadDrawer();
-    loadMedPass();
     loadBoardFix();
     loadPassdown();
     loadHaircuts();
