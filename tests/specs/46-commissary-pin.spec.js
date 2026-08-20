@@ -168,11 +168,14 @@ exports.run = async (base, t) => {
       if (!b) return { there: false };
       const r = b.getBoundingClientRect();
       return { there: true, text: b.textContent.trim(), drawn: r.width > 0 && r.height > 0,
+               title: b.getAttribute('title') || '',
                calls: (b.getAttribute('onclick') || '').includes('handleCommissaryPinClick') };
     });
     t.eq(btn.there, true, 'the button exists');
     t.soft(btn.drawn && btn.calls, 'and is wired to the flow', JSON.stringify(btn));
-    t.soft(/commissary/i.test(btn.text) && /pin/i.test(btn.text),
-      'named the way somebody would look for it', btn.text);
+    // Short on the face, because it shares a row three-up and a label that wraps makes its
+    // button taller than the two beside it. The full name is on the hover.
+    t.soft(/commissary/i.test(btn.text), 'named the way somebody would look for it', btn.text);
+    t.soft(/pin/i.test(btn.title), 'with what it actually does on the hover', btn.title);
   });
 };

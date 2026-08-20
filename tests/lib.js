@@ -73,9 +73,14 @@ function makeT() {
 // a spec seeds localStorage. `context` is passed to newContext (reducedMotion, viewport...).
 async function withApp(base, opts, fn) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const ctx = await browser.newContext(opts.context || {});
+  // Viewport belongs to the CONTEXT, not to newPage -- Playwright ignores it there. It was
+  // passed to newPage for a long time, so every spec that asked for a post-sized window was
+  // quietly measured at the default instead, and two checks written to prove a button fitted
+  // on a small screen were proving nothing.
+  const ctx = await browser.newContext(Object.assign(
+    { viewport: opts.viewport || { width: 1280, height: 950 } }, opts.context || {}));
   if (opts.init) await ctx.addInitScript(opts.init);
-  const page = await ctx.newPage({ viewport: opts.viewport || { width: 1280, height: 950 } });
+  const page = await ctx.newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
   try {

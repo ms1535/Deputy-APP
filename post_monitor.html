@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.202 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.203 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1498,19 +1498,25 @@
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
   <div class="actions-grid sidebar-col">
+    <!-- Two full-width rows and then everything else three-up. This block had grown to eleven
+         rows, nine of them full width, and ran off the bottom of a post computer's screen --
+         measured, the last button sat below the fold at 930x880, which is how a deputy ends up
+         unable to find a button that is right there. The two that stay wide are the two that
+         are pressed once a shift and must not be hunted for.
+         The short labels carry a title with the long name and the form number on it. -->
     <button class="quick-btn" id="btnShiftOpen" onclick="openShiftStart()" style="grid-column: span 3; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);">🟢 Start Your Shift (guided setup)</button>
+    <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
+         somewhere that's always there. -->
+    <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
     <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
     <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
     <button class="quick-btn" id="btnRepairs" onclick="openRepairs()">🛠️ Repairs</button>
     <button class="quick-btn" id="btnSearch" onclick="openCellSearch()">🔍 Cell Search</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
-    <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" style="grid-column: span 3;">📋 Post Inventory (SHR-CC-136)</button>
-    <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" style="grid-column: span 3;">📄 Misc Update (to Slating)</button>
-    <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
-         somewhere that's always there. -->
-    <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
-    <button class="quick-btn" id="btnAsk" onclick="addAsk()" style="grid-column: span 3;">📝 Someone Asked For Something</button>
-    <button class="quick-btn" id="btnCommissary" onclick="handleCommissaryPinClick()" style="grid-column: span 3;">🛒 Commissary PIN Change</button>
+    <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" title="Post Inventory (SHR-CC-136)">📋 Inventory</button>
+    <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" title="Miscellaneous Update to Slating (SHR-CC-56)">📄 Misc Update</button>
+    <button class="quick-btn" id="btnAsk" onclick="addAsk()" title="Someone asked for something -- goes on the list under the round button">📝 Asked For</button>
+    <button class="quick-btn" id="btnCommissary" onclick="handleCommissaryPinClick()" title="Commissary PIN change -- emails Commissary">🛒 Commissary</button>
   </div>
 
   <div class="paper-helper-box sidebar-col">
@@ -1562,7 +1568,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.202</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.203</div>
 
 </div>
 
