@@ -1270,7 +1270,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.203 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.204 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1508,14 +1508,19 @@
     <!-- The reminder box hides itself when it's empty, so the first one has to be addable from
          somewhere that's always there. -->
     <button class="quick-btn" id="btnRecLoss" onclick="handleRecLossClick()" style="grid-column: span 3; background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);">🚫 Loss of Rec (disciplinary days)</button>
+    <!-- Three rows, and each row means something, so the block is scanned rather than read.
+         Top row is the routine you press most in a shift; middle row is what happens on the
+         floor a few times a week; bottom row is paperwork going out to another department.
+         Inventory sits in the paperwork row rather than next to Start Your Shift because the
+         guided start opens the inventory for you -- the button is only for going back to it. -->
     <button class="quick-btn" id="btnTrays" onclick="handleToggle('TRAYS')">🍱 Trays</button>
     <button class="quick-btn" id="btnNurse" onclick="handleToggle('MEDS')">💊 Meds</button>
-    <button class="quick-btn" id="btnRepairs" onclick="openRepairs()">🛠️ Repairs</button>
+    <button class="quick-btn" id="btnAsk" onclick="addAsk()" title="Someone asked for something -- goes on the list under the round button">📝 Asked For</button>
     <button class="quick-btn" id="btnSearch" onclick="openCellSearch()">🔍 Cell Search</button>
+    <button class="quick-btn" id="btnRepairs" onclick="openRepairs()">🛠️ Repairs</button>
     <button class="quick-btn" id="btnSupervisor" onclick="handleSupervisorClick()">👮 Supervisor</button>
     <button class="quick-btn" id="btnInventory" onclick="openPostInventory()" title="Post Inventory (SHR-CC-136)">📋 Inventory</button>
     <button class="quick-btn" id="btnMisc" onclick="openMiscUpdate()" title="Miscellaneous Update to Slating (SHR-CC-56)">📄 Misc Update</button>
-    <button class="quick-btn" id="btnAsk" onclick="addAsk()" title="Someone asked for something -- goes on the list under the round button">📝 Asked For</button>
     <button class="quick-btn" id="btnCommissary" onclick="handleCommissaryPinClick()" title="Commissary PIN change -- emails Commissary">🛒 Commissary</button>
   </div>
 
@@ -1568,7 +1573,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.203</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.204</div>
 
 </div>
 
