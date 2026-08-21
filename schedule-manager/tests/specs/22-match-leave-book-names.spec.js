@@ -148,8 +148,12 @@ exports.run = async (base, t) => {
       notice: document.getElementById('notice').textContent,
     }));
     t.soft(!said.open, 'with no import behind it, no dialog opens');
-    t.soft(/import the leave book first/i.test(said.notice),
+    t.soft(/import or sync the leave book/i.test(said.notice),
       'it says what to do instead', said.notice);
+    // The leave book is linked per shift now, so the message says which shift it means rather
+    // than leaving somebody to guess which one they are looking at.
+    t.soft(said.notice.includes('Day shift'),
+      'and names the shift, because each one has its own leave book', said.notice);
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };

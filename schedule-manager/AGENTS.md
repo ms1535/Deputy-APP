@@ -187,6 +187,23 @@ and the like — pure functions — and nothing else. If you need `group(id)`, b
 `s.groups` yourself. Spec `25` boots the app with history already in storage, which is the only
 way to catch this.
 
+### Each shift keeps its own
+
+The leave book is linked **per shift**, the import record is kept per shift in `lastLeaveImports`,
+and a name is matched against that shift's roster and no other — `resolveName(raw, shiftId)` and
+`matchDeputy(raw, shiftId)` both take one.
+
+That is not tidiness. Three companies share a jail and share surnames, so a book for A Company
+that quietly matched somebody on C Company would take a deputy off a board they were never on. It
+also makes the app learnable: a supervisor can be shown their own shift without any of it
+depending on what the other two have done, and a beta that cannot corrupt another shift's data is
+a far easier thing to hand out.
+
+`shiftId` is optional and an empty one means "look everywhere", which is what the by-hand import
+path passes. Every other caller names a shift. If you add one, name the shift.
+
+Spec `30`.
+
 ### Two sheets describe the shift, and neither replaces the other
 
 The **quarterly realignment** says which days-off column somebody is in and what post they stand.
@@ -206,6 +223,15 @@ would quietly make the board wrong.
 roster carrying one bare `FIELDS` matched both, and whoever came second won — one of them took the
 other's badge, rank and place in the order, and the one who lost was never added at all. Both now
 come back unsettled with the two names shown, and a person decides. Spec `29`.
+
+**A shell from an earlier import is merged into the established record, not left beside it.** An
+import can leave a clean full-name record next to an established misspelled one. The established
+record survives, because leave, days off and the OT log all hang off its id and the clean one is
+empty by definition; `purgeDeputyIds` then clears the shell out of every place an id can hide —
+leave, OT log, aliases, trainer links, and every per-day map including supervisor assignments. It
+only fires when the match has **no operational history at all**, the **badge agrees exactly**, the
+**first name agrees**, and there is **exactly one** nearby established record. Four conditions,
+because the failure here deletes somebody. Spec `30`.
 
 The list also carries **first names**, which the realignment does not, and in the same
 `LAST, FIRST` form the eDocs export uses. That is what tells the two Hargers apart in both.

@@ -271,7 +271,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 
 </style>
 </head>
-<body>
+<body class="daily-mode">
 
 <div class="sticky-wrapper noprint">
 <header class="app">
@@ -297,7 +297,9 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
   <button role="tab" id="tab-ot"        aria-selected="false" type="button">Overtime</button>
   <button type="button" id="btnPrintSchedule" class="noprint" onclick="choosePrint()">Print schedule</button>
   <span class="tab-spacer" aria-hidden="true"></span>
-  <button type="button" id="btnSetupToggle" class="btn-setup-toggle noprint" aria-pressed="false">Setup</button>
+  <button type="button" id="btnSetupToggle" class="btn-setup-toggle noprint" aria-pressed="false"
+    aria-label="Open schedule setup tools"
+    title="Open Realignment, Roster, Posts, Leave Book, and Settings">Schedule Setup</button>
   <button role="tab" id="tab-alignment" class="tab-setup" aria-selected="false" type="button">Realignment</button>
   <button role="tab" id="tab-roster"    class="tab-setup" aria-selected="false" type="button">Roster</button>
   <button role="tab" id="tab-posts"     class="tab-setup" aria-selected="false" type="button">Posts</button>
@@ -338,7 +340,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.16.01';
+const BUILD = 'Build 2026-08-21.15.30';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -575,8 +577,10 @@ let autoBackupStatus = 'Not set up';
 let autoBackupTimer = null;
 
 const leaveBookHandleKey = (shiftId) => 'liveLeaveBook_' + (shiftId || current.shiftId || 'unknown');
+const leaveBookFolderHandleKey = (shiftId) => 'liveLeaveBookFolder_' + (shiftId || current.shiftId || 'unknown');
 const leaveBookUpdateKey = (shiftId) => 'sm_live_leave_last_update_' + (shiftId || current.shiftId || 'unknown');
 const leaveBookStatusKey = (shiftId) => 'sm_live_leave_status_' + (shiftId || current.shiftId || 'unknown');
+const leaveBookFileNameKey = (shiftId) => 'sm_live_leave_filename_' + (shiftId || current.shiftId || 'unknown');
 
 function loadLeaveBookUiState(shiftId) {
   const id = shiftId || current.shiftId;
@@ -2198,13 +2202,18 @@ function applySetupMode() {
   const btn = $('btnSetupToggle');
   if (btn) {
     btn.setAttribute('aria-pressed', String(setupOpen));
-    btn.textContent = setupOpen ? '← Exit Setup' : 'Setup';
+    btn.textContent = setupOpen ? '← Return to Daily View' : 'Schedule Setup';
+    btn.setAttribute('aria-label', setupOpen
+      ? 'Return to the daily scheduling tools'
+      : 'Open schedule setup tools');
+    btn.title = setupOpen
+      ? 'Hide the setup tools and return to Today'
+      : 'Open Realignment, Roster, Posts, Leave Book, and Settings';
   }
 }
 
 function toggleSetupMode() {
   setupOpen = !setupOpen;
-  try { localStorage.setItem(SETUP_MODE_KEY, setupOpen ? '1' : '0'); } catch (e) {}
   if (!setupOpen && SETUP_TABS.includes(current.tab)) current.tab = 'today';
   applySetupMode();
   renderAll();
@@ -2213,7 +2222,6 @@ function toggleSetupMode() {
 function goNextStep(tab) {
   if (SETUP_TABS.includes(tab)) {
     setupOpen = true;
-    try { localStorage.setItem(SETUP_MODE_KEY, '1'); } catch (e) {}
     applySetupMode();
   }
   showTab(tab);
@@ -2345,9 +2353,15 @@ function renderGlobalBanners() {
        + 'Press Allow so this computer can read the linked workbook.</span>'
        + '<button class="btn small primary" type="button" onclick="syncLiveLeaveBook(true)">Allow Leave Book Access</button></div>';
   } else if (/failed/i.test(liveLeaveBookStatus)) {
+    const failureDetail = String(liveLeaveBookStatus || '')
+      .replace(/^Sync failed\s*[—:-]?\s*/i, '').trim();
+    const reconnectNeeded = /old direct file link expired|no longer in the linked folder/i.test(failureDetail);
     h += '<div class="banner gap" role="alert"><span><strong>Leave Book could not be updated.</strong> '
-       + 'The last successful leave data is still being used.</span>'
-       + '<button class="btn small primary" type="button" onclick="syncLiveLeaveBook(true)">Retry Sync</button></div>';
+       + 'The last successful leave data is still being used.'
+       + (failureDetail ? '<br><small>' + esc(failureDetail) + '</small>' : '') + '</span>'
+       + '<button class="btn small primary" type="button" onclick="'
+       + (reconnectNeeded ? 'linkLiveLeaveBook()' : 'syncLiveLeaveBook(true)') + '">'
+       + (reconnectNeeded ? 'Reconnect Leave Book' : 'Retry Sync') + '</button></div>';
   }
 
   $('globalBanners').innerHTML = h;
@@ -3306,8 +3320,7 @@ function setSupervisorCoverage(spotId, depId) {
   const isAvailableSupervisor = workingHere
     || outsideSupervisorAvailable(d, current.date, current.shiftId);
   if (depId && !isAvailableSupervisor) {
-    alertBox('Supervisor not available',
-      'Only an active supervisor can cover a supervisor area.');
+    notice('Only an active, available supervisor can cover a supervisor area.');
     renderAll();
     return;
   }
@@ -3461,8 +3474,8 @@ async function setTodayPost(depId, postId) {
     return;
   }
   if (postId && !coveragePostScheduledToday(d, postId, current.date)) {
-    await alertBox('Coverage is not scheduled today',
-      d.name + ' covers ' + postName(postId) + ' only on the weekdays selected in the Roster. Today is not one of them.');
+    notice(d.name + ' covers ' + postName(postId)
+      + ' only on the weekdays selected in the Roster. Today is not one of them.');
     renderAll();
     return;
   }
@@ -3812,7 +3825,7 @@ async function askMarkOff(depId) {
 }
 
 async function linkLiveLeaveBook() {
-  if (typeof window.showOpenFilePicker !== 'function') {
+  if (typeof window.showDirectoryPicker !== 'function' && typeof window.showOpenFilePicker !== 'function') {
     // It used to say "open it in Edge or Chrome", which is confusing advice to give somebody who
     // is already in Edge. The usual reason is how the page was opened, not which browser it is.
     await alertBox('Linking is not available here',
@@ -3825,12 +3838,48 @@ async function linkLiveLeaveBook() {
     return;
   }
   try {
-    const [handle] = await window.showOpenFilePicker({
-      types: [{ description: 'Excel Leave Book', accept: {
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx', '.xlsm'] } }],
-      excludeAcceptAllOption: true, multiple: false,
-    });
-    await saveFileHandle(leaveBookHandleKey(current.shiftId), handle);
+    if (typeof window.showDirectoryPicker === 'function') {
+      const folder = await window.showDirectoryPicker({ mode: 'read' });
+      const workbookNames = [];
+      for await (const [name, entry] of folder.entries()) {
+        if (entry.kind === 'file' && !/^~\$/i.test(name) && /\.(xlsx|xlsm)$/i.test(name)) {
+          workbookNames.push(name);
+        }
+      }
+      workbookNames.sort((a, b) => a.localeCompare(b));
+      if (!workbookNames.length) {
+        await alertBox('No Excel Leave Book was found',
+          'That folder does not contain an .xlsx or .xlsm workbook. Nothing was changed.');
+        return;
+      }
+      let selectedName = workbookNames[0];
+      if (workbookNames.length > 1) {
+        const body = '<p>Select the official Leave Book inside <strong>' + esc(folder.name)
+          + '</strong>.</p><label for="leaveBookFolderFile">Workbook</label>'
+          + '<select id="leaveBookFolderFile">' + workbookNames.map((name) =>
+            '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('') + '</select>';
+        selectedName = await showModal('Choose the Leave Book', body, [
+          { label: 'Cancel', value: null },
+          { label: 'Use this workbook', primary: true, collect: () => $('leaveBookFolderFile').value },
+        ]);
+        if (selectedName === null) return;
+      }
+      await saveFileHandle(leaveBookFolderHandleKey(current.shiftId), folder);
+      localStorage.setItem(leaveBookFileNameKey(current.shiftId), selectedName);
+    } else {
+      // Older browser fallback. A direct file handle can become stale when OneDrive replaces a
+      // synced file, so current Edge/Chrome uses the folder connection above whenever possible.
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: 'Excel Leave Book', accept: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx', '.xlsm'] } }],
+        excludeAcceptAllOption: true, multiple: false,
+      });
+      await saveFileHandle(leaveBookHandleKey(current.shiftId), handle);
+    }
+    liveLeaveBookStatus = 'Reading newly linked file...';
+    leaveBookNeedsPermission = false;
+    rememberLeaveBookUiState(current.shiftId);
+    renderGlobalBanners();
     await syncLiveLeaveBook(true);
   } catch (error) {
     if (error && error.name !== 'AbortError') {
@@ -3842,13 +3891,35 @@ async function linkLiveLeaveBook() {
 
 async function syncLiveLeaveBook(userInitiated) {
   const syncingShiftId = current.shiftId;
-  let handle;
-  try { handle = await getFileHandle(leaveBookHandleKey(syncingShiftId)); } catch (error) { handle = null; }
-  if (!handle) {
+  const priorLeave = state.leave.slice();
+  const priorImport = lastLeaveImports[syncingShiftId] || null;
+  let handle = null, folder = null;
+  const linkedName = localStorage.getItem(leaveBookFileNameKey(syncingShiftId)) || '';
+  try {
+    folder = await getFileHandle(leaveBookFolderHandleKey(syncingShiftId));
+    if (!folder) handle = await getFileHandle(leaveBookHandleKey(syncingShiftId));
+  } catch (error) { handle = null; folder = null; }
+  if (!handle && !folder) {
     liveLeaveBookStatus = 'Not linked'; leaveBookNeedsPermission = false;
     rememberLeaveBookUiState(syncingShiftId); renderGlobalBanners(); return false;
   }
+  let result = null;
+  let reportTitle = '';
   try {
+    if (folder) {
+      let folderPermission = await folder.queryPermission({ mode: 'read' });
+      if (folderPermission !== 'granted' && userInitiated) {
+        folderPermission = await folder.requestPermission({ mode: 'read' });
+      }
+      if (folderPermission !== 'granted') {
+        leaveBookNeedsPermission = true; liveLeaveBookStatus = 'Permission required';
+        rememberLeaveBookUiState(syncingShiftId);
+        renderGlobalBanners(); return false;
+      }
+      if (!linkedName) throw new Error('The linked folder does not have a Leave Book selected. '
+        + 'Use Link Leave Book in Settings and choose the workbook again.');
+      handle = await folder.getFileHandle(linkedName);
+    }
     let permission = await handle.queryPermission({ mode: 'read' });
     if (permission !== 'granted' && userInitiated) permission = await handle.requestPermission({ mode: 'read' });
     if (permission !== 'granted') {
@@ -3863,18 +3934,47 @@ async function syncLiveLeaveBook(userInitiated) {
     if (!rows) throw new Error('The linked workbook is not a leave book this app can read. It '
       + 'needs either a LEAVE RECORDS sheet or the month-per-sheet calendar layout.');
     const sourcePrefix = 'Live Leave Book [' + syncingShiftId + ']: ';
-    const result = importJakLeaveRows(rows, sourcePrefix + file.name, syncingShiftId);
+    result = importJakLeaveRows(rows, sourcePrefix + file.name, syncingShiftId);
     lastLeaveBookUpdate = new Date().toLocaleString();
-    liveLeaveBookStatus = 'Updated ' + lastLeaveBookUpdate + ' (' + result.added + ' entries)';
+    const changed = file.lastModified ? new Date(file.lastModified).toLocaleString() : '';
+    liveLeaveBookStatus = 'Updated ' + lastLeaveBookUpdate + ' (' + result.added + ' entries)'
+      + (changed ? ' — workbook modified ' + changed : '');
     rememberLeaveBookUiState(syncingShiftId);
-    await saveState(); renderAll(); return true;
+    await saveState();
+    renderAll();
+    const syncingShift = shift(syncingShiftId);
+    reportTitle = (syncingShift ? syncingShift.name : 'Company') + ' Leave Book updated';
   } catch (error) {
     console.error('Leave Book sync failed:', error);
+    state.leave = priorLeave;
+    if (priorImport) lastLeaveImports[syncingShiftId] = priorImport;
+    else delete lastLeaveImports[syncingShiftId];
     leaveBookNeedsPermission = false;
-    liveLeaveBookStatus = 'Sync failed — using last successful data';
+    let detail = String(error && error.message ? error.message : error || 'Unknown error')
+      .replace(/\s+/g, ' ').trim().slice(0, 260);
+    if (error && error.name === 'NotFoundError') {
+      detail = folder
+        ? 'The selected Leave Book is no longer in the linked folder. Use Link Leave Book in Settings and select it again.'
+        : 'OneDrive replaced the workbook and the old direct file link expired. Use Link Leave Book in Settings, choose the folder containing it, and select the workbook.';
+    }
+    liveLeaveBookStatus = 'Sync failed — ' + detail;
     rememberLeaveBookUiState(syncingShiftId);
-    renderGlobalBanners(); return false;
+    renderAll();
+    if (userInitiated) {
+      await alertBox('Leave Book was not updated', detail
+        + '\n\nThe last successful leave data is still being used. You can choose Link Leave Book '
+        + 'in Settings to replace the saved link with another copy.');
+    }
+    return false;
   }
+
+  // The workbook has already been read and saved. A problem displaying this optional report must
+  // never turn a successful refresh into a false sync failure.
+  if (userInitiated && result) {
+    try { await leaveImportReport(result, reportTitle); }
+    catch (error) { console.error('Leave Book report could not be displayed:', error); }
+  }
+  return true;
 }
 
 async function unlinkLiveLeaveBook() {
@@ -3883,6 +3983,8 @@ async function unlinkLiveLeaveBook() {
   const db = await getDB();
   const tx = db.transaction(STORE_NAME, 'readwrite');
   tx.objectStore(STORE_NAME).delete(leaveBookHandleKey(current.shiftId));
+  tx.objectStore(STORE_NAME).delete(leaveBookFolderHandleKey(current.shiftId));
+  localStorage.removeItem(leaveBookFileNameKey(current.shiftId));
   liveLeaveBookStatus = 'Not linked'; lastLeaveBookUpdate = ''; leaveBookNeedsPermission = false;
   rememberLeaveBookUiState(current.shiftId); renderAll();
 }
@@ -4496,7 +4598,7 @@ async function logOT(depId, postId, result) {
       && o.deputyId === depId && o.result === 'accepted'
       && o.shiftId !== current.shiftId);
     if (alreadyOnAnotherShift) {
-      alertBox('Overtime already taken today', d.name + ' has already accepted overtime on another shift today.');
+      notice(d.name + ' has already accepted overtime on another shift today.');
       return;
     }
   }
@@ -5279,23 +5381,6 @@ function normalizeGroupSlots(shiftId, groupId) {
    a realignment sheet until the next quarter, so this has to be able to ADD, not just reorder.
    What it cannot know is their days off: that is the realignment's job, so they come in with no
    group and the report says so plainly. */
-/* POTC on the seniority list is the certification that decides who can be sent out of the
-   building -- hospital watch, transport, an outside run.
-
-   The trap is that "NON POTC" contains "POTC", so the obvious test certifies the 34 people who
-   are explicitly not. NON is checked first.
-
-   And a title that says neither is left exactly as it is. On the real A Company list 24 of 93 say
-   only "DEPUTY 1" or "DEPUTY 2"; writing false over those would quietly strip a certification
-   somebody had set by hand, and the deputy would stop being offered runs with nothing on any
-   screen to say why. */
-function certifiedFromTitle(title) {
-  const t = String(title || '').toUpperCase().replace(/\s+/g, ' ');
-  if (/NON[- ]?POTC/.test(t)) return false;
-  if (/\bPOTC\b/.test(t)) return true;
-  return null;                       // the list does not say, so nothing is changed
-}
-
 function parseSeniority(input) {
   const rows = Array.isArray(input) ? input.map((r) => (r || []).map(
     (c) => String(c == null ? '' : c).trim())) : toRows(input);
@@ -5312,7 +5397,6 @@ function parseSeniority(input) {
     const badge = String(row[3] || '').trim();
     const title = String(row[4] || '').replace(/\s+/g, ' ').trim();
     people.push({ rank, last, first, badge, title,
-                  certified: certifiedFromTitle(title),
                   name: first ? last + ', ' + first : last });
     lastRank = Math.max(lastRank, rank);
   });
@@ -5332,12 +5416,38 @@ function parseSeniority(input) {
 function seniorityPlan(parsed) {
   let matched = [];
   const fresh = [], ambiguous = [];
+  const duplicateIds = new Set();
+  const shiftRoster = state.deputies.filter((d) => d.shiftId === current.shiftId
+    && !d.supervisor && !d.overtimeOnly && !d.trainerId);
+  const hasOperationalHistory = (dep) => !!(dep.groupId || dep.standingPostId
+    || (dep.standingByDay && Object.keys(dep.standingByDay).length)
+    || state.leave.some((l) => l.deputyId === dep.id)
+    || state.otLog.some((o) => o.deputyId === dep.id));
   // A refused parse has an error and no people. Callers check, but this is cheaper than trusting.
   ((parsed && parsed.people) || []).forEach((p) => {
-    const res = resolveName(p.name);
-    if (res.deputy && res.deputy.shiftId === current.shiftId) matched.push({ p, dep: res.deputy });
+    const res = resolveName(p.name, current.shiftId);
+    const wanted = nameKey(p.name);
+    if (res.deputy && res.deputy.shiftId === current.shiftId) {
+      /* A prior import may have made a clean full-name record beside an established misspelled
+         surname-only record. Keep the established record because leave and days-off history use
+         its id; the clean empty record is the duplicate to remove. */
+      const nearbyEstablished = shiftRoster.filter((d) => d.id !== res.deputy.id
+        && editDistance(wanted.last, nameKey(d.name).last) === 1 && hasOperationalHistory(d));
+      const importedShell = !hasOperationalHistory(res.deputy) && p.badge
+        && String(res.deputy.badge || '') === String(p.badge)
+        && nameKey(res.deputy.name).first === wanted.first;
+      if (importedShell && nearbyEstablished.length === 1) {
+        matched.push({ p, dep: nearbyEstablished[0], corrected: true, duplicate: res.deputy });
+        duplicateIds.add(res.deputy.id);
+      } else matched.push({ p, dep: res.deputy });
+    }
     else if (res.deputy) ambiguous.push({ p, why: 'on ' + (shift(res.deputy.shiftId) || {}).name });
     else if (res.ambiguous) ambiguous.push({ p, why: 'could be ' + res.ambiguous.join(' or ') });
+    else if (res.near) {
+      const near = shiftRoster.filter((d) => d.name === res.near);
+      if (near.length === 1) matched.push({ p, dep: near[0], corrected: true });
+      else ambiguous.push({ p, why: 'close to ' + res.near });
+    }
     else fresh.push(p);
   });
 
@@ -5362,22 +5472,38 @@ function seniorityPlan(parsed) {
   /* Somebody whose name is on the list twice is not "missing from the list" -- they are waiting
      on a decision, and saying both would read as a contradiction. */
   const listed = new Set(matched.map((m) => m.dep.id));
+  duplicateIds.forEach((id) => listed.add(id));
   claims.forEach((n, id) => { if (n > 1) listed.add(id); });
   const missing = state.deputies.filter((d) => d.active && !d.overtimeOnly && !d.trainerId
     && !d.supervisor && d.shiftId === current.shiftId && !listed.has(d.id));
-  return { matched, fresh, ambiguous, missing };
+  return { matched, fresh, ambiguous, missing, duplicateIds };
+}
+
+function seniorityTitleIsCertified(title) {
+  const text = String(title || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  return /\bPOTC\b/.test(text) && !/\bNON[ -]?POTC\b/.test(text);
 }
 
 function applySeniority(plan, addFresh) {
-  let updated = 0, added = 0, renamed = 0, certOn = 0, certOff = 0, certQuiet = 0;
-  plan.matched.forEach(({ p, dep }) => {
+  let updated = 0, added = 0, renamed = 0, certified = 0, merged = 0;
+  plan.matched.forEach(({ p, dep, corrected, duplicate }) => {
+    if (corrected) {
+      const sameSurname = state.deputies.filter((d) => d.id !== dep.id
+        && (!duplicate || d.id !== duplicate.id)
+        && nameKey(d.name).last === nameKey(p.name).last);
+      dep.name = sameSurname.length && p.first
+        ? p.first.charAt(0).toUpperCase() + ' ' + p.last.toUpperCase()
+        : p.last.toUpperCase();
+      renamed++;
+    }
     dep.slot = p.rank;
     if (p.badge) dep.badge = p.badge;
     if (p.title) dep.rank = p.title;
-    if (p.certified === null) certQuiet++;
-    else {
-      if (p.certified !== !!dep.certified) { if (p.certified) certOn++; else certOff++; }
-      dep.certified = p.certified;
+    // POTC and POTC RET. mean certified. Do not clear an existing certification merely because
+    // a list says NON POTC; another approved training source may already have set that checkbox.
+    if (seniorityTitleIsCertified(p.title) && !dep.certified) {
+      dep.certified = true;
+      certified++;
     }
     /* The roster may hold a bare surname where two people share it. The list has the first name,
        so the roster can start carrying the initial that tells them apart -- but only when it is
@@ -5390,20 +5516,35 @@ function applySeniority(plan, addFresh) {
     updated++;
   });
 
+  if (plan.duplicateIds && plan.duplicateIds.size) {
+    state.deputies = state.deputies.filter((d) => {
+      if (!plan.duplicateIds.has(d.id)) return true;
+      merged++;
+      return false;
+    });
+    Object.keys(state.nameAliases || {}).forEach((key) => {
+      const oldId = state.nameAliases[key];
+      if (!plan.duplicateIds.has(oldId)) return;
+      const replacement = plan.matched.find((m) => m.duplicate && m.duplicate.id === oldId);
+      if (replacement) state.nameAliases[key] = replacement.dep.id;
+    });
+  }
+
   if (addFresh) {
     plan.fresh.forEach((p) => {
       state.deputies.push({
         id: uid('dep'), name: p.name, badge: p.badge, rank: p.title || 'Deputy',
         shiftId: current.shiftId, groupId: '', slot: p.rank, groupSlot: 0,
         daysOffHistory: [], supervisor: false, standingPostId: '', standingByDay: {},
-        certified: p.certified === true, masterControlTrained: false, trainerId: '', certs: [],
+        certified: seniorityTitleIsCertified(p.title), masterControlTrained: false, trainerId: '', certs: [],
         active: true, note: '', overtimeOnly: false, company: '',
       });
+      if (seniorityTitleIsCertified(p.title)) certified++;
       added++;
     });
   }
-  return { updated, added, renamed, certOn, certOff, certQuiet,
-           missing: plan.missing.length, ambiguous: plan.ambiguous.length };
+  return { updated, added, renamed, certified, merged, missing: plan.missing.length,
+           ambiguous: plan.ambiguous.length };
 }
 
 async function onSeniorityFile(ev) {
@@ -5419,13 +5560,8 @@ async function onSeniorityFile(ev) {
   if (parsed.error) { await alertBox('That did not read as a seniority list', parsed.error); return; }
 
   const plan = seniorityPlan(parsed);
-  const says = parsed.people.filter((p) => p.certified !== null).length;
   let body = '<p>' + parsed.people.length + ' names on the list. '
     + plan.matched.length + ' are on this roster and will be put in that order.</p>';
-  body += '<p class="hint">POTC on the list is the certification for outside runs. '
-    + says + ' of them say one way or the other and will be set to match. The other '
-    + (parsed.people.length - says) + ' give a title with no POTC either way, so their '
-    + 'certification is left exactly as it is.</p>';
   if (plan.fresh.length) {
     body += '<div class="banner gap"><strong>' + plan.fresh.length + ' are not on the roster yet</strong>'
       + '<br>' + esc(plan.fresh.map((p) => p.name).join(', '))
@@ -5456,13 +5592,9 @@ async function onSeniorityFile(ev) {
 
   let done = out.updated + ' put in seniority order';
   if (out.added) done += ', ' + out.added + ' added to the roster';
-  if (out.renamed) done += ', ' + out.renamed + ' given an initial to tell them apart';
-  if (out.certOn || out.certOff) {
-    done += '. Certification changed for ' + (out.certOn + out.certOff) + ' &mdash; '
-      + out.certOn + ' now certified for outside runs, ' + out.certOff + ' not';
-  }
-  if (out.certQuiet) done += '. ' + out.certQuiet + ' left as they were, because the list does '
-    + 'not say either way for them';
+  if (out.renamed) done += ', ' + out.renamed + ' spelling corrected';
+  if (out.merged) done += ', ' + out.merged + ' duplicate merged';
+  if (out.certified) done += ', ' + out.certified + ' marked certified from POTC status';
   await alertBox('Seniority list read', done + '.'
     + (out.added ? ' The ' + out.added + ' new names have no days off yet, so they will not be '
       + 'placed on the board until a group is set for them on the Roster tab.' : ''));
@@ -5663,6 +5795,10 @@ function renderRoster() {
   h += '</div>';
 
   $('pane-roster').innerHTML = h;
+  // This control lives on the Roster tab. It used to be wired only by renderAlignment(), so
+  // selecting a seniority workbook here silently did nothing and left the old order in place.
+  const seniorityFile = $('pane-roster').querySelector('#seniorityFile');
+  if (seniorityFile) seniorityFile.addEventListener('change', onSeniorityFile);
 }
 
 function filterRoster(q) {
@@ -5901,24 +6037,10 @@ async function removeDeputy(id) {
   const lv = state.leave.filter((l) => l.deputyId === id).length;
   const ok = await confirmBox('Remove ' + d.name + '?',
     'This also removes their ' + lv + ' leave book ' + (lv === 1 ? 'entry' : 'entries')
-    + ' and any day they were moved. If they have left, untick "on the books" instead &mdash; '
-    + 'that keeps the record and takes them off the daily screen.', 'Remove them', true);
+      + ' and any day they were moved. If they have left, untick "on the books" instead &mdash; '
+      + 'that keeps the record and takes them off the daily screen.', 'Remove them', true);
   if (!ok) return;
-  state.deputies = state.deputies.filter((x) => x.id !== id);
-  state.leave = state.leave.filter((l) => l.deputyId !== id);
-  state.otLog = state.otLog.filter((o) => o.deputyId !== id);
-  Object.keys(state.days).forEach((k) => { delete state.days[k].moves[id]; });
-  state.deputies.forEach((x) => { if (x.trainerId === id) x.trainerId = ''; });
-  Object.keys(state.days).forEach((k) => {
-    const rec = state.days[k];
-    Object.keys(rec.trainerOverrides || {}).forEach((traineeId) => {
-      if (traineeId === id || rec.trainerOverrides[traineeId] === id) delete rec.trainerOverrides[traineeId];
-    });
-    Object.keys(rec.supervisorAssignments || {}).forEach((spotId) => {
-      if (rec.supervisorAssignments[spotId] === id) delete rec.supervisorAssignments[spotId];
-    });
-    pruneDay(k);
-  });
+  purgeDeputyIds(new Set([id]));
   normalizeShiftSeniority(d.shiftId);
   saveState();
   renderAll();
@@ -6192,12 +6314,18 @@ async function removePost(id) {
 
 function renderLeave() {
   let h = '';
-  h += '<div class="card"><h2>Leave book</h2>';
+  const activeShift = shift(current.shiftId);
+  const activeShiftName = activeShift ? activeShift.name : 'Selected company';
+  const shiftDeputyIds = new Set(state.deputies.filter((d) => d.shiftId === current.shiftId)
+    .map((d) => d.id));
+  h += '<div class="card"><h2>' + esc(activeShiftName) + ' Leave Book</h2>';
   h += '<p class="hint">Somebody in the leave book is off the daily screen, and the post they '
-     + 'normally hold shows a gap. Import the spreadsheet the leave book is kept in, or type '
-     + 'entries in one at a time.</p>';
+      + 'normally hold shows a gap. Import the spreadsheet the leave book is kept in, or type '
+      + 'entries in one at a time.</p>';
+  h += '<p class="hint"><strong>Showing ' + esc(activeShiftName) + ' only.</strong> Its linked '
+      + 'workbook and last-sync status are kept separately from the other companies.</p>';
 
-  if (!state.deputies.length) {
+  if (!shiftDeputyIds.size) {
     h += '<div class="banner warn"><strong>The roster has to come first.</strong> Leave is '
        + 'recorded against a person, so there is nobody to record it against yet. Go to '
        + '<button class="btn small" type="button" onclick="showTab(\'alignment\')">Realignment'
@@ -6217,8 +6345,9 @@ function renderLeave() {
      + 'entries in.</p></div>';
 
   h += '<div class="card noprint" style="border:2px solid var(--accent)">'
-     + '<h2 style="margin-bottom:6px">Search leave by deputy</h2>'
-     + '<p class="hint" style="margin-top:0">Start typing any part of a deputy\'s name. This searches the entire imported leave book.</p>'
+      + '<h2 style="margin-bottom:6px">Search leave by deputy</h2>'
+      + '<p class="hint" style="margin-top:0">Start typing any part of a deputy\'s name. This searches '
+      + 'the imported leave for ' + esc(activeShiftName) + ' only.</p>'
      + '<label for="leaveNameSearch">Deputy name</label>'
      + '<input id="leaveNameSearch" type="search" autocomplete="off" '
      + 'placeholder="Type a name, such as Smith" oninput="filterLeaveBook(this.value)" '
@@ -6226,7 +6355,7 @@ function renderLeave() {
      + '<div id="leaveSearchCount" class="hint" aria-live="polite" style="margin-top:8px"></div></div>';
 
   const today = todayStr(), to = addDays(today, 10);
-  const visibleLeave = state.leave.filter((l) => l.end >= today);
+  const visibleLeave = state.leave.filter((l) => shiftDeputyIds.has(l.deputyId) && l.end >= today);
   h += '<div class="card"><h2>Out between ' + esc(today) + ' and ' + esc(to) + '</h2>';
   const window_ = visibleLeave.filter((l) => l.start <= to)
     .sort((a, b) => (a.start === b.start
@@ -6282,9 +6411,10 @@ function filterLeaveBook(value) {
 }
 
 async function addLeave() {
-  if (!state.deputies.length) { notice('Get the roster in first.'); return; }
+  const shiftRoster = state.deputies.filter((d) => d.shiftId === current.shiftId && d.active);
+  if (!shiftRoster.length) { notice('Get the ' + shift(current.shiftId).name + ' roster in first.'); return; }
   const body = '<label for="lvDep">Who</label><select id="lvDep">'
-      + optionList(state.deputies.slice().sort((a, b) => a.name.localeCompare(b.name)), '', null) + '</select>'
+      + optionList(shiftRoster.slice().sort((a, b) => a.name.localeCompare(b.name)), '', null) + '</select>'
     + '<label for="lvType">Type</label><input id="lvType" value="Vacation" list="lvTypes">'
     + '<datalist id="lvTypes"><option>Vacation</option><option>Sick</option><option>Personal</option>'
     + '<option>FMLA</option><option>Military</option><option>Comp</option><option>Suspension</option></datalist>'
@@ -6541,14 +6671,17 @@ async function onLeaveFile(ev) {
    The rule does not change: a name is never guessed. This asks a person, keeps the answer, and
    re-runs the import with it. */
 async function askMatchNames() {
+  const lastLeaveImport = lastLeaveImports[current.shiftId] || null;
   if (!lastLeaveImport) {
-    notice('Import the leave book first, then the names it could not place can be matched here.');
+    notice('Import or sync the Leave Book for ' + shift(current.shiftId).name
+      + ' first, then the names it could not place can be matched here.');
     return;
   }
+  const importShiftId = lastLeaveImport.replaceShiftId || current.shiftId;
 
   const pending = new Map();
   lastLeaveImport.rows.forEach((r) => {
-    const res = resolveName(r.name);
+    const res = resolveName(r.name, importShiftId);
     if (res.deputy || res.notOurs) return;
     const key = aliasKey(r.name);
     const cur = pending.get(key) || { key, shown: r.name, count: 0, res };
@@ -6563,7 +6696,8 @@ async function askMatchNames() {
 
   // Worst first: the name costing the most missing days is the one worth settling.
   const rows = Array.from(pending.values()).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-  const people = state.deputies.slice().sort((a, b) => a.name.localeCompare(b.name));
+  const people = state.deputies.filter((d) => d.shiftId === importShiftId)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   let body = '<p class="hint">These names are in the leave book and could not be matched to '
     + 'exactly one deputy, so their leave was left out and they are showing at work on days they '
@@ -6972,10 +7106,12 @@ function readJakLeaveBook(sheets) {
 
 // The rows of the last leave book read, kept so matching a name by hand can re-run the import
 // there and then. Re-running is safe: the rows for a source are cleared first.
-let lastLeaveImport = null;
+const lastLeaveImports = {};
 
 function importJakLeaveRows(rows, sourceName, replaceShiftId) {
-  lastLeaveImport = { rows, sourceName, replaceShiftId: replaceShiftId || '' };
+  const importShiftId = replaceShiftId || current.shiftId;
+  const importRecord = { rows, sourceName, replaceShiftId: importShiftId };
+  lastLeaveImports[importShiftId] = importRecord;
 
   /* A refresh clears out what it is about to replace -- but only across the span it actually
      covers. The eDocs export is ninety days from today, so wiping a shift's whole leave to make
@@ -7007,7 +7143,7 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId) {
     return true;
   });
   rows.forEach((r) => {
-    const res = resolveName(r.name);
+    const res = resolveName(r.name, replaceShiftId || '');
     const d = res.deputy;
     if (!d) {
       // Already settled as somebody else's. Not a problem, so not reported again every week.
@@ -7054,13 +7190,14 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId) {
       name: deputyName(l.deputyId), type: l.type, hours: leaveHours(l)
     })).sort((a, b) => a.name.localeCompare(b.name));
   const selectedDateUnmatched = rows.filter((r) => r.date === current.date
-    && !resolveName(r.name).deputy).map((r) => r.name);
+    && !resolveName(r.name, replaceShiftId || '').deputy).map((r) => r.name);
   const markOffAudit = [];
   for (let i = 0; i < 7; i++) {
     const date = addDays(current.date, i);
     const raw = rows.filter((r) => r.section === 'mark-off' && r.date === date);
     if (!raw.length) continue;
-    const unmatchedNames = raw.filter((r) => !resolveName(r.name).deputy).map((r) => r.name);
+    const unmatchedNames = raw.filter((r) => !resolveName(r.name, replaceShiftId || '').deputy)
+      .map((r) => r.name);
     markOffAudit.push({ date, read: raw.length, matched: raw.length - unmatchedNames.length,
       unmatched: unmatchedNames });
   }
@@ -7071,7 +7208,7 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId) {
      5,175 rows of the real leave book and calling resolveName on each -- 330ms, on every click
      in the app, for a number that only changes when an import runs or somebody matches a name.
      Both of those come back through here, so the cached number is never stale. */
-  lastLeaveImport.unmatchedNames = ambiguous.size + typos.size + unknown.size;
+  importRecord.unmatchedNames = ambiguous.size + typos.size + unknown.size;
 
   return { added, removed, duplicates, partial, badDates: 0, unmatched, ambiguous, typos, unknown,
     selectedDateMatches, selectedDateUnmatched, markOffAudit };
@@ -7126,7 +7263,7 @@ function editDistance(a, b) {
 
 const aliasKey = (raw) => normalizeName(raw).toUpperCase();
 
-function resolveName(raw) {
+function resolveName(raw, shiftId) {
   /* What a person has already said wins over what the matcher can work out. This does not break
      "a name is never guessed" -- nothing here is a guess. Somebody sat down in front of the
      import report and said this spelling is this deputy. */
@@ -7134,32 +7271,34 @@ function resolveName(raw) {
   if (alias === 'none') return { notOurs: true };
   if (alias) {
     const named = deputy(alias);
-    if (named) return { deputy: named };
+    if (named && (!shiftId || named.shiftId === shiftId)) return { deputy: named };
   }
-  const d = matchDeputy(raw);
+  const d = matchDeputy(raw, shiftId);
   if (d) return { deputy: d };
   const want = nameKey(raw);
   if (!want.last) return { unknown: true, near: null };
+  const roster = shiftId ? state.deputies.filter((x) => x.shiftId === shiftId) : state.deputies;
   const wantedSurnames = surnameParts(raw);
-  const sharing = state.deputies.filter((x) => surnameParts(x.name).some((part) =>
+  const sharing = roster.filter((x) => surnameParts(x.name).some((part) =>
     wantedSurnames.some((wanted) => part === wanted
       || part.startsWith(wanted) || wanted.startsWith(part))));
   if (sharing.length > 1) return { ambiguous: sharing.map((x) => x.name) };
-  const close = state.deputies.filter((x) => editDistance(want.last, nameKey(x.name).last) === 1);
+  const close = roster.filter((x) => editDistance(want.last, nameKey(x.name).last) === 1);
   return { unknown: true, near: close.length === 1 ? close[0].name : null };
 }
 
-function matchDeputy(raw) {
+function matchDeputy(raw, shiftId) {
   const want = nameKey(raw);
   if (!want.last) return null;
-  let cands = state.deputies.filter((d) => nameKey(d.name).last === want.last);
+  const roster = shiftId ? state.deputies.filter((d) => d.shiftId === shiftId) : state.deputies;
+  let cands = roster.filter((d) => nameKey(d.name).last === want.last);
 
   // The Leave Book may keep the pre-marriage/base surname (PERNIA, H) while the roster uses a
   // hyphenated surname (H PERNIA-SMITH). Treat each hyphen component as a surname, but only accept
   // a unique result. An initial narrows multiple people before the ambiguity check.
   if (!cands.length) {
     const wantedParts = surnameParts(raw);
-    cands = state.deputies.filter((d) =>
+    cands = roster.filter((d) =>
       surnameParts(d.name).some((part) => wantedParts.includes(part)));
   }
   if (cands.length > 1 && want.first) {
@@ -7174,7 +7313,7 @@ function matchDeputy(raw) {
   if (!cands.length) {
     const wantedTokens = new Set(nameTokens(raw));
     if (!wantedTokens.size) return null;
-    const tokenHits = state.deputies.filter((d) =>
+    const tokenHits = roster.filter((d) =>
       nameTokens(d.name).some((token) => wantedTokens.has(token)));
     return tokenHits.length === 1 ? tokenHits[0] : null;
   }
@@ -7278,6 +7417,14 @@ function setupChecks() {
       detail: 'Link it once to the synced copy in the shared folder and leave gets read in on '
         + 'its own. Each person does this once on their own machine.',
       button: 'Link Leave Book', action: 'linkLiveLeaveBook()' });
+  } else if (/failed/i.test(liveLeaveBookStatus)) {
+    const reconnectNeeded = /old direct file link expired|no longer in the linked folder/i
+      .test(liveLeaveBookStatus);
+    out.push({ ok: false, title: 'The Leave Book could not be refreshed',
+      detail: liveLeaveBookStatus.replace(/^Sync failed\s*[—:-]?\s*/i, '')
+        + ' The last successful leave data is still being used.',
+      button: reconnectNeeded ? 'Reconnect Leave Book' : 'Retry sync',
+      action: reconnectNeeded ? 'linkLiveLeaveBook()' : 'syncLiveLeaveBook(true)' });
   } else {
     out.push({ ok: true, title: 'The Leave Book is linked',
       detail: lastLeaveBookUpdate ? 'Last read ' + lastLeaveBookUpdate + '.' : liveLeaveBookStatus,
@@ -7285,9 +7432,10 @@ function setupChecks() {
   }
 
   // The names nobody has settled yet, which is leave that is not reaching the lineup.
-  if (lastLeaveImport) {
+  const activeLeaveImport = lastLeaveImports[current.shiftId] || null;
+  if (activeLeaveImport) {
     // Counted at import time rather than here: this runs on every render.
-    const stuck = lastLeaveImport.unmatchedNames || 0;
+    const stuck = activeLeaveImport.unmatchedNames || 0;
     if (stuck) {
       out.push({ ok: false, kind: 'name-match', title: stuck + ' leave book ' + (stuck === 1 ? 'name is' : 'names are')
           + ' not matched to anybody',
@@ -7384,9 +7532,13 @@ function renderSettings() {
        + '<td><input class="num" type="number" min="1" value="' + s.order
        + '" onchange="editShift(\'' + s.id + '\',\'order\',this.value)"></td><td>' + deputies
        + '</td><td>' + supervisors + '</td>'
-       + '<td class="noprint">' + (state.shifts.length > 1
-         ? '<button class="btn small danger" type="button" onclick="removeShift(\'' + s.id + '\')">Remove</button>'
-         : '') + '</td></tr>';
+       + '<td class="noprint"><div class="row">'
+       + '<button class="btn small danger" type="button" onclick="clearShiftRoster(\'' + s.id
+       + '\')">Clear roster</button>'
+       + (state.shifts.length > 1
+         ? '<button class="btn small danger" type="button" onclick="removeShift(\'' + s.id
+           + '\')">Remove shift</button>' : '')
+       + '</div></td></tr>';
   });
   h += '</tbody></table></div>';
   h += '<div class="row noprint" style="margin-top:8px">'
@@ -7426,7 +7578,7 @@ function renderSettings() {
      + (lastLeaveBookUpdate ? '<p class="hint">Last successful read: ' + esc(lastLeaveBookUpdate) + '</p>' : '')
      + '<p class="hint">This connection applies only to ' + esc(shift(current.shiftId).name) + '. Each company can link its own official Excel workbook. The app requests read-only access and cannot modify the workbook. '
      + 'If browser permission expires, supervisors will see one Allow button.</p><div class="row">'
-     + '<button class="btn primary" type="button" onclick="linkLiveLeaveBook()">Link Leave Book</button>'
+     + '<button class="btn primary" type="button" onclick="linkLiveLeaveBook()">Link / Replace Leave Book</button>'
      + '<button class="btn" type="button" onclick="askMatchNames()">Match names</button>'
      + '<button class="btn" type="button" onclick="syncLiveLeaveBook(true)">Sync Now</button>'
      + (liveLeaveBookStatus !== 'Not linked' ? '<button class="btn danger" type="button" onclick="unlinkLiveLeaveBook()">Unlink</button>' : '')
@@ -7551,6 +7703,70 @@ function addShift() {
   renderAll();
 }
 
+function purgeDeputyIds(ids) {
+  const removed = ids instanceof Set ? ids : new Set(ids || []);
+  if (!removed.size) return;
+
+  state.deputies = state.deputies.filter((d) => !removed.has(d.id));
+  state.leave = state.leave.filter((l) => !removed.has(l.deputyId));
+  state.otLog = state.otLog.filter((o) => !removed.has(o.deputyId));
+
+  Object.keys(state.nameAliases || {}).forEach((name) => {
+    if (removed.has(state.nameAliases[name])) delete state.nameAliases[name];
+  });
+
+  state.deputies.forEach((d) => {
+    if (removed.has(d.trainerId)) d.trainerId = '';
+  });
+
+  Object.keys(state.days).forEach((dateStr) => {
+    const rec = state.days[dateStr];
+    ['moves', 'trainerOverrides', 'hospitalWatches', 'transportRuns', 'dueAt'].forEach((field) => {
+      const entries = rec[field] || {};
+      Object.keys(entries).forEach((depId) => {
+        if (removed.has(depId) || (field === 'trainerOverrides' && removed.has(entries[depId]))) {
+          delete entries[depId];
+        }
+      });
+    });
+    Object.keys(rec.supervisorAssignments || {}).forEach((spotId) => {
+      if (removed.has(rec.supervisorAssignments[spotId])) delete rec.supervisorAssignments[spotId];
+    });
+    pruneDay(dateStr);
+  });
+}
+
+async function clearShiftRoster(id) {
+  const selectedShift = shift(id);
+  if (!selectedShift) return;
+  const people = state.deputies.filter((d) => d.shiftId === id && !d.overtimeOnly);
+  if (!people.length) {
+    notice(selectedShift.name + ' roster is already empty.');
+    return;
+  }
+
+  const deputyCount = people.filter((d) => !d.supervisor && !d.trainerId).length;
+  const supervisorCount = people.filter((d) => d.supervisor).length;
+  const traineeCount = people.filter((d) => !!d.trainerId).length;
+  const summary = [
+    deputyCount + (deputyCount === 1 ? ' deputy' : ' deputies'),
+    supervisorCount + (supervisorCount === 1 ? ' supervisor' : ' supervisors'),
+    traineeCount + (traineeCount === 1 ? ' trainee' : ' trainees'),
+  ].join(', ');
+  const ok = await confirmBox('Clear ' + selectedShift.name + ' roster?',
+    'This will permanently remove ' + summary + ' and their linked leave, overtime records and '
+      + 'daily assignments. It keeps ' + selectedShift.name + ', its posts, overtime hours and the '
+      + 'other companies exactly as they are. A backup of the current schedule will download first.',
+    'Clear roster', true);
+  if (!ok) return;
+
+  saveBackup();
+  purgeDeputyIds(new Set(people.map((d) => d.id)));
+  saveState();
+  renderAll();
+  notice(selectedShift.name + ' roster cleared.');
+}
+
 async function removeShift(id) {
   if (state.shifts.length < 2) return;
   const n = state.deputies.filter((d) => d.shiftId === id).length;
@@ -7625,6 +7841,7 @@ async function resetThisComputer() {
   state.shifts.forEach((s) => {
     localStorage.removeItem(leaveBookUpdateKey(s.id));
     localStorage.removeItem(leaveBookStatusKey(s.id));
+    localStorage.removeItem(leaveBookFileNameKey(s.id));
   });
 
   sharedMasterConfigured = false;
@@ -7637,7 +7854,7 @@ async function resetThisComputer() {
   leaveBookNeedsPermission = false;
   lastLeaveBookUpdate = '';
   autoBackupStatus = 'Not set up';
-  lastLeaveImport = null;
+  Object.keys(lastLeaveImports).forEach((shiftId) => { delete lastLeaveImports[shiftId]; });
   if (autoBackupTimer) clearTimeout(autoBackupTimer);
   autoBackupTimer = null;
   current.shiftId = state.shifts[0].id;
@@ -7699,7 +7916,10 @@ function boot() {
   current.shiftId = state.shifts[0].id;
   loadLeaveBookUiState(current.shiftId);
 
-  try { setupOpen = localStorage.getItem(SETUP_MODE_KEY) === '1'; } catch (e) {}
+  // Every launch starts in the simple daily view. Admin Setup remains available for intentional
+  // configuration work, but a supervisor never inherits the last person's setup screen.
+  setupOpen = false;
+  try { localStorage.removeItem(SETUP_MODE_KEY); } catch (e) {}
 
   $('theDate').addEventListener('change', (e) => {
     if (isDate(e.target.value)) { current.date = e.target.value; renderAll(); }
