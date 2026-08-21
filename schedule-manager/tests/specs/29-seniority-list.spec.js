@@ -128,6 +128,44 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- POTC is the outside-run certification, and NON POTC contains POTC -----------------------
+  // The obvious test certifies the 34 people on the real list who are explicitly not certified.
+  // And a title that says neither must leave the deputy alone: 24 of the real 93 say only
+  // "DEPUTY 1" or "DEPUTY 2", and writing false over those would strip a certification somebody
+  // set by hand -- the deputy would stop being offered runs with nothing on screen to say why.
+  await withApp(base, {
+    init: seed({ posts: [{ name: 'E5', min: 1 }], deputies: [
+      { name: 'ALPHA', group: 'M/T', slot: 1, certified: false },
+      { name: 'BRAVO', group: 'T/W', slot: 2, certified: false },
+      { name: 'CHARLIE', group: 'W/R', slot: 3, certified: true },
+      { name: 'DELTA', group: 'R/F', slot: 4, certified: true },
+    ] }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const rows = [
+        ['SENIORITY LIST'],
+        [1, 'ALPHA', 'ANNE', 100, 'DEPUTY 2 POTC'],
+        [2, 'BRAVO', 'BEN', 200, 'DEPUTY 2 NON POTC'],
+        [3, 'CHARLIE', 'CARL', 300, 'DEPUTY 1'],
+        [4, 'DELTA', 'DAWN', 400, 'DEPUTY 2 POTC RET.'],
+      ];
+      const res = applySeniority(seniorityPlan(parseSeniority(rows)), false);
+      const of = (n) => state.deputies.find((d) => d.name === n).certified;
+      return { res, alpha: of('ALPHA'), bravo: of('BRAVO'),
+               charlie: of('CHARLIE'), delta: of('DELTA') };
+    });
+
+    t.softEq(out.alpha, true, 'POTC certifies for outside runs');
+    t.softEq(out.bravo, false, 'NON POTC does not -- even though the words contain POTC');
+    t.softEq(out.charlie, true,
+      'a title that says neither leaves the deputy exactly as they were');
+    t.softEq(out.delta, true, 'POTC RET. still reads as certified');
+    t.softEq(out.res.certOn, 1, 'one turned on');
+    t.softEq(out.res.certOff, 0, 'nobody wrongly turned off');
+    t.softEq(out.res.certQuiet, 1, 'and one left alone because the list is silent about them');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- something that is not a seniority list ---------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const err = await page.evaluate(() =>

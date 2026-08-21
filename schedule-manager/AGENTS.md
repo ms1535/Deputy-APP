@@ -210,6 +210,16 @@ come back unsettled with the two names shown, and a person decides. Spec `29`.
 The list also carries **first names**, which the realignment does not, and in the same
 `LAST, FIRST` form the eDocs export uses. That is what tells the two Hargers apart in both.
 
+**POTC on the title is the outside-run certification** — `certified`, the flag that decides who
+can take a hospital watch or a transport. Two traps, both in `certifiedFromTitle`:
+
+- **`NON POTC` contains `POTC`.** The obvious test certifies the 34 people on the real list who
+  are explicitly not. NON is checked first.
+- **A title that says neither leaves the deputy alone.** 24 of the real 93 say only `DEPUTY 1` or
+  `DEPUTY 2`. Writing `false` over those would strip a certification somebody set by hand, and the
+  deputy would stop being offered runs with nothing on any screen to say why. `certifiedFromTitle`
+  returns `null` for those and nothing is written.
+
 ### eDocs, and what its statuses do not tell you
 
 eDocs is where a deputy actually files for a day off. It cannot be linked to and it cannot be
