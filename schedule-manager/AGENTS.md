@@ -187,6 +187,36 @@ and the like — pure functions — and nothing else. If you need `group(id)`, b
 `s.groups` yourself. Spec `25` boots the app with history already in storage, which is the only
 way to catch this.
 
+### eDocs, and what its statuses do not tell you
+
+eDocs is where a deputy actually files for a day off. It cannot be linked to and it cannot be
+read, but `Reports > Calendar List` **exports** — one row per request, with the employee, the
+dates, the type, the hours, and the company as a shift number (1 = A, 2 = B, 3 = C).
+
+`readEdocsCalendar` reads it. Two things about that reader are deliberate and must not be
+"tidied":
+
+**The name is passed through exactly as eDocs writes it.** `HARGER, STEPHEN` — no normalising.
+`nameKey` already splits `LAST, FIRST`, and the first name is the only thing that tells the two
+Hargers apart. Converting it to `S HARGER` on the way in throws away the very thing that does the
+work.
+
+**None of eDocs' statuses mean "this person is off."** They describe where the paperwork sits:
+`InProgress` is nobody has actioned it yet and it may come back denied; `Recommended` is on its
+way to payroll; `Scheduled` is training. Approval happens *late* — in a real 90-day pull, every
+past request was Recommended and every future one InProgress. So only Recommended and Scheduled
+are read in, and what was left out is counted and reported. Do not be tempted to count
+`InProgress` because the list looks thin: that stands down a deputy who is coming to work.
+
+Hours is the **total for the request**, not a daily figure — 40 hours across a seven-day span,
+because the span runs through the person's days off. Only a single-day request has a meaningful
+daily figure, which is where the half-days live; a range is a full shift a day.
+
+**A refresh replaces the span it covers, and not a day more.** `importJakLeaveRows` works out the
+window from the rows it was given and only clears existing leave inside it. The export is ninety
+days; without this, every morning's refresh would take the year's history with it and say nothing.
+Spec `28`.
+
 ### The leave book, old and new
 
 Two shapes, and `readAnyLeaveBook()` tries the new one first.
