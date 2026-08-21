@@ -32,16 +32,15 @@
 <div class="box danger">
   <b>Three things that matter</b>
   <ul>
-    <li><b>Use Edge or Chrome.</b> Those are the only browsers that can link to the Leave Book.
-        In anything else the app still opens and the day still works &mdash; you just import the
-        Leave Book by hand instead.</li>
+    <li><b>Use Edge or Chrome.</b> Those are the only browsers that can link to the Leave Book and
+        the shared schedule. In anything else the app still opens and the day still works &mdash;
+        you just import the Leave Book by hand instead.</li>
     <li><b>Work from the copy in the shared folder.</b> Do not keep your own copy on your desktop.
         Copies go stale, and an old copy looks exactly like a broken new one. If the app ever says
         <b>This copy of the app is out of date</b>, stop and go and get the current one &mdash;
         nothing will save until you do, on purpose.</li>
-    <li><b>Your schedule is yours.</b> Each shift keeps its own. Nothing you do reaches another
-        company's board and nothing theirs reaches yours, so there is nobody to wait for and
-        nothing to sync.</li>
+    <li><b>If it says MASTER CHANGED, another supervisor saved first.</b> Yours was not written over
+        theirs. Take <b>Save Draft &amp; Reload Master</b>, then put your bit back in.</li>
   </ul>
 </div>
 
@@ -153,6 +152,11 @@ otherwise.
 <b>Setup &rarr; Settings</b>. <b>Check this computer</b>, at the top of that page, tells you what
 yours still needs and gives you the button for each one.</p>
 <ol>
+  <li><b>Link Master Schedule</b> &mdash; choose the shared schedule file on the network drive.
+      The banner turns green and says <b>Connected</b>. <b>Do this one first.</b> It is what lets
+      you open the app on any computer and find the same roster, the same posts and the same day
+      &mdash; and what lets another supervisor pick up where you left off. Without it your copy
+      keeps its own schedule and nobody else can see it.</li>
   <li><b>Link Leave Book</b> &mdash; choose <code>2026 DAILY LEAVE BOOK.xlsx</code> in the shared
       folder. Leave is then read in on its own. This one is yours to do and cannot be done for
       you: the browser only hands a file to the person sitting at the computer.</li>
@@ -185,9 +189,10 @@ import matches them on its own.</p>
 it stays true whoever comes and goes. A name matched to a deputy is dropped on its own if that
 deputy later leaves the roster, so nothing points at somebody who is not there.</p>
 
-<p>The matches are kept on your computer, so you settle a name once and it stays settled for you
-&mdash; the next import matches it on its own. Each shift keeps its own, so the other supervisors
-settle theirs. It is a few names the first time and rarely anything after that.</p>
+<p>If you are linked to the shared schedule, one person doing this settles it for everybody. The
+matches are kept in the shared file, so the other supervisors get them already done and never see
+this screen. Their own <b>Link Leave Book</b> is still theirs to press: the matches are shared, the
+file permission is not.</p>
 
 <h3>The roster and the realignment</h3>
 <p>At the start of the quarter somebody pastes the new days-off grid into the <b>Realignment</b>
@@ -204,6 +209,12 @@ people have the right <b>standing post</b>. That is what makes the Today screen 
   <tr><td class="k">This did not save</td>
       <td>Press <b>Save a backup now</b> straight away, then say so. Nothing since your last save
           is on the computer.</td></tr>
+  <tr><td class="k">MASTER SCHEDULE OFFLINE</td>
+      <td>The shared file cannot be reached. Keep working &mdash; your changes are being kept on
+          this computer &mdash; and press <b>Reconnect Master</b> when it is back.</td></tr>
+  <tr><td class="k">MASTER CHANGED</td>
+      <td>Another supervisor saved first. Yours was not written over theirs. Take
+          <b>Save Draft &amp; Reload Master</b>, then put your bit back in.</td></tr>
   <tr><td class="k">This copy of the app is out of date</td>
       <td>Stop and get the current copy from the shared folder. Nothing will save until you do,
           on purpose.</td></tr>
