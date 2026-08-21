@@ -156,7 +156,14 @@ exports.run = async (base, t) => {
     await page.evaluate(() => {
       window.__attempts = 0;
       const dir = window.__share.__dirs['Post Monitor Backup-Handoff Folder'];
-      dir.getFileHandle = async () => { window.__attempts++; throw new Error('share is gone'); };
+      // Backup attempts only. The app also reads post_monitor.html out of this folder to see
+      // whether the copy on the share is newer than the copy in this window, and counting that
+      // as a retry would make this check fail for a reason that has nothing to do with backups.
+      dir.getFileHandle = async (n) => {
+        if (String(n).toLowerCase() === 'post_monitor.html') throw new Error('no app file here');
+        window.__attempts++;
+        throw new Error('share is gone');
+      };
       downloadBackup = () => { throw new Error('download blocked'); };
     });
     await page.evaluate(SHIFT_IS_OVER);

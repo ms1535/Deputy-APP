@@ -122,11 +122,20 @@ exports.run = async (base, t) => {
       const now = new Date();
       return { hour: now.getHours(), loose: hh('1C court 2:30'), tight: hh('1C court 0230') };
     });
-    const wantLoose = both.hour < 14 || (both.hour === 14 && new Date().getMinutes() < 28)
-      ? '14:30' : '02:30';
+    // Worked out the same way a person would rather than with a hand-written cutoff: of the two
+    // readings, whichever comes round next. At half one in the morning that is 02:30, which a
+    // "before 14:28 means 14:30" rule got wrong -- and the suite runs at every hour there is.
+    const wantLoose = await page.evaluate(() => {
+      const now = new Date();
+      const at = (h) => { const d = new Date(now); d.setHours(h, 30, 0, 0); return d.getTime(); };
+      const floor = now.getTime() - 2 * 60000;
+      const pick = [at(2), at(14)].map((t) => (t >= floor ? t : t + 86400000)).sort((a, b) => a - b)[0];
+      const d = new Date(pick);
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    });
     t.soft(both.loose === wantLoose,
       'a bare 2:30 is the next 2:30 there is, morning or afternoon',
-      JSON.stringify(both));
+      JSON.stringify({ got: both.loose, want: wantLoose, hour: both.hour }));
     t.soft(both.tight === '02:30',
       'while 0230 is half two in the morning, because that is what it says',
       JSON.stringify(both));
@@ -230,5 +239,82 @@ exports.run = async (base, t) => {
     t.eq(out.appts.length, 0, 'with nothing on the appointment list');
     t.soft(/REQUEST TAKEN: 1C -- O'BRIEN, CHARLES -- grievance form/.test(out.events.join('|')),
       'and the log line is unchanged', out.events.slice(-1)[0]);
+  });
+
+  // ---- A list, pasted in one go ------------------------------------------------------------------
+  // Notes get dictated on the floor and read back at the desk, so what lands in this box is
+  // often five lines at once. The prompt was a single-line input, which silently eats newlines
+  // -- five requests arrived as one run-on sentence that could not be ticked off separately.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await ask(page, { line:
+      '1C grievance form\n'
+      + '2C wants to see medical\n'
+      + 'shower in 1C running cold' });
+    t.eq(out.asks.length, 3, 'three lines become three requests, not one');
+    t.eq(out.asks[0].what, 'grievance form', 'each one split as if it had been typed alone');
+    t.eq(out.asks[1].cell, '2C', 'with its own cell');
+    t.eq(out.asks[2].what, 'shower in 1C running cold',
+      'and a line that names no leading cell is kept as written');
+    t.eq(out.appts.length, 0, 'nothing with no time on it goes near the appointment list');
+  });
+
+  // What a to-do app puts on the front of a line when you copy it.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await ask(page, { line:
+      '- 1C grievance form\n'
+      + '* 2C wants to see medical\n'
+      + '1. 1C property\n'
+      + '[ ] 2C razor\n'
+      + '\u2022 1C haircut\n'
+      + '\n'
+      + '   \n' });
+    t.eq(out.asks.length, 5, 'bullets, stars, numbering, checkboxes and blank lines all handled');
+    t.soft(out.asks.every((a) => !/^[-*\u2022[\d]/.test(a.what)),
+      'and none of the markers survive into the note', JSON.stringify(out.asks.map((a) => a.what)));
+  });
+
+  // ---- Times in a pasted list are ONE question ------------------------------------------------
+  // Five lines with three times must not be three separate dialogs. A question per line is how
+  // a deputy learns to click through them.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await ask(page, { line:
+      '1C grievance form\n'
+      + '1C attorney visit 1430\n'
+      + '2C wants to see medical\n'
+      + '2C court 1500' });
+    const timeQuestions = out.asked.filter((x) => x === 'Is There A Time On It?').length;
+    t.eq(timeQuestions, 1, 'one question covers every line that has a clock in it');
+    t.eq(out.appts.length, 2, 'and both timed lines become appointments');
+    t.eq(out.asks.length, 2, 'while the two without times stay as requests');
+    t.soft(out.appts.some((a) => a.where === 'attorney visit')
+        && out.appts.some((a) => a.where === 'court'),
+      'each keeping its own purpose', JSON.stringify(out.appts));
+  });
+
+  // Saying no to the batch leaves every line as typed, times and all.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await ask(page, { line: '1C attorney visit 1430\n2C court 1500', yes: false });
+    t.eq(out.appts.length, 0, 'no appointments');
+    t.eq(out.asks.length, 2, 'both stay requests');
+    t.soft(out.asks.every((a) => /1430|1500/.test(a.what)),
+      'with the times still in the text, because that is what was typed',
+      JSON.stringify(out.asks.map((a) => a.what)));
+  });
+
+  // A line with a time but nobody in it is never counted in the question -- SOMEWHERE TO BE is
+  // a list of men who have to be somewhere.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await ask(page, { line: 'ring the sergeant at 1430\n1C attorney visit 1500' });
+    t.eq(out.appts.length, 1, 'only the one about an inmate becomes an appointment');
+    t.eq(out.asks.length, 1, 'the other stays a request');
+    t.eq(out.asks[0].what, 'ring the sergeant at 1430', 'untouched');
+  });
+
+  // ---- The single line is untouched --------------------------------------------------------------
+  // One request typed by hand is still the fastest thing in the app and must not gain a press.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+    const out = await ask(page, { line: '1C grievance form' });
+    t.eq(out.asked.length, 1, 'still one question and no more');
+    t.eq(out.asks.length, 1, 'and one request');
   });
 };

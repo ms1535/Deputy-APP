@@ -20,7 +20,13 @@ const answerPrompt = async (page, text) => {
   await page.waitForFunction(() => document.getElementById('modalOverlay').classList.contains('open'),
     null, { timeout: 5000 });
   await page.evaluate((t) => {
-    document.getElementById('modalInput').value = t;
+    // Whichever box the prompt is showing. This one is a textarea now: a request list gets
+    // dictated on the floor and pasted in at the desk, and a single-line input eats the
+    // newlines out of it.
+    const box = ['modalText', 'modalInput']
+      .map((id) => document.getElementById(id))
+      .find((el) => el && el.style.display !== 'none');
+    box.value = t;
     const bs = document.getElementById('modalActions').querySelectorAll('button');
     bs[bs.length - 1].click();
   }, text);
