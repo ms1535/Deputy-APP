@@ -187,6 +187,31 @@ and the like — pure functions — and nothing else. If you need `group(id)`, b
 `s.groups` yourself. Spec `25` boots the app with history already in storage, which is the only
 way to catch this.
 
+### The leave book, old and new
+
+Two shapes, and `readAnyLeaveBook()` tries the new one first.
+
+**The new book** keeps a `LEAVE RECORDS` sheet: one row per record, with `EMPLOYEE NAME`,
+`CATEGORY`, `LEAVE CODE`, `HOURS/DAY`, `START DATE`, `END DATE`. A run of days is one row, and
+`readLeaveRecordsBook` spreads it into a day at a time because everything downstream asks what is
+true on one date. Its four categories — REQUESTED LEAVE, DISCRETIONARY, SUPERVISOR LEAVE, MARK-OFF
+— are the same words the old book used as section headings, so `leaveSectionKind` already knows
+them.
+
+Columns are found **by heading**, not by position, so a column can be inserted without the reader
+silently reading the wrong one. The sheet is expected to be **hidden**: the supervisors are meant
+to see three tabs and not the four doing the arithmetic. Hiding is a display setting and the rows
+are still in the file.
+
+**The old book** is a month per sheet drawn as a calendar — week bands across the page, a day
+number over each column, names underneath — and `readJakLeaveBook` has to work out which month a
+band belongs to when a week straddles the end of one. That inference is the most fragile thing in
+the import and it is the reason the new shape exists. Keep it working until the changeover is
+finished, then it can go.
+
+Both are pinned by spec `27`. **Never commit a real leave book**, in either shape — the fixtures
+are built in the spec from invented names.
+
 ### The Control Center
 
 The office calls it the **Control Center**; older paperwork says Master Control, and the admin

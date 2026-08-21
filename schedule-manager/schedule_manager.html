@@ -338,7 +338,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.13.05';
+const BUILD = 'Build 2026-08-16.14.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -3859,8 +3859,9 @@ async function syncLiveLeaveBook(userInitiated) {
     leaveBookNeedsPermission = false;
     const file = await handle.getFile();
     const sheets = await readXlsx(await file.arrayBuffer());
-    const rows = readJakLeaveBook(sheets);
-    if (!rows) throw new Error('The linked workbook does not match the JAK Leave Book layout.');
+    const rows = readAnyLeaveBook(sheets);
+    if (!rows) throw new Error('The linked workbook is not a leave book this app can read. It '
+      + 'needs either a LEAVE RECORDS sheet or the month-per-sheet calendar layout.');
     const sourcePrefix = 'Live Leave Book [' + syncingShiftId + ']: ';
     const result = importJakLeaveRows(rows, sourcePrefix + file.name, syncingShiftId);
     lastLeaveBookUpdate = new Date().toLocaleString();
@@ -6254,12 +6255,12 @@ async function onLeaveFile(ev) {
     return;
   }
 
-  const jakRows = readJakLeaveBook(sheets);
-  if (jakRows) {
-    const result = importJakLeaveRows(jakRows, file.name, current.shiftId);
+  const bookRows = readAnyLeaveBook(sheets);
+  if (bookRows) {
+    const result = importJakLeaveRows(bookRows, file.name, current.shiftId);
     saveState();
     renderAll();
-    await leaveImportReport(result, 'JAK leave book imported');
+    await leaveImportReport(result, 'Leave book imported');
     return;
   }
 
@@ -6485,6 +6486,83 @@ function shiftMonth(my, by) {
   while (m > 12) { m -= 12; y++; }
   while (m < 1) { m += 12; y--; }
   return { month: m, year: y };
+}
+
+/* The leave book that replaces the wall calendar.
+
+   The old book is a month per sheet laid out as a calendar: week bands across the page, a day
+   number over each column, names typed underneath. Reading it means working out which month a
+   band belongs to when a week straddles the end of one, which is guesswork, and it is where the
+   import has always been most fragile.
+
+   The new one keeps a plain table of records -- a name, a category, a code, and the dates it
+   runs from and to. One row for the 3rd to the 7th rather than five cells scattered across a
+   grid. There is nothing to infer.
+
+   Read by heading rather than by column position, so a column can be inserted in the workbook
+   without silently shifting what this thinks it is reading. The sheet may be hidden: that is a
+   display setting and the rows are still in the file, which is the point -- the supervisors are
+   meant to see three tabs, not seven. */
+const LEAVE_RECORDS_SHEET = /^LEAVE\s*RECORDS$/i;
+const MAX_LEAVE_RUN_DAYS = 400;
+
+function headerIndex(row) {
+  const at = {};
+  (row || []).forEach((cell, i) => {
+    const key = String(cell || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (key && !(key in at)) at[key] = i;
+  });
+  return at;
+}
+
+function readLeaveRecordsBook(sheets) {
+  const sheet = (sheets || []).find((x) => LEAVE_RECORDS_SHEET.test(String(x.name || '').trim()));
+  if (!sheet || !sheet.rows || !sheet.rows.length) return null;
+
+  // The heading row is not the first row -- there is a title and a note above it.
+  let at = null, headerRow = -1;
+  for (let i = 0; i < Math.min(sheet.rows.length, 30); i++) {
+    const cols = headerIndex(sheet.rows[i]);
+    if ('EMPLOYEE NAME' in cols && 'START DATE' in cols) { at = cols; headerRow = i; break; }
+  }
+  if (!at) return null;
+
+  const col = (name) => (name in at ? at[name] : -1);
+  const cNAME = col('EMPLOYEE NAME'), cCAT = col('CATEGORY'), cCODE = col('LEAVE CODE');
+  const cHOURS = col('HOURS/DAY'), cSTART = col('START DATE'), cEND = col('END DATE');
+
+  const found = [];
+  for (let r = headerRow + 1; r < sheet.rows.length; r++) {
+    const cells = sheet.rows[r] || [];
+    const name = String(cells[cNAME] || '').trim();
+    if (!name || NOT_A_NAME.test(name)) continue;
+
+    const start = String(cells[cSTART] || '').trim();
+    if (!isDate(start)) continue;
+    let end = cEND >= 0 ? String(cells[cEND] || '').trim() : '';
+    if (!isDate(end) || end < start) end = start;
+
+    const section = cCAT >= 0 ? leaveSectionKind(cells[cCAT]) : 'leave';
+    if (section === 'on-duty') continue;
+
+    const decoded = decodeLeaveCode(cCODE >= 0 ? cells[cCODE] : '', '');
+    const stated = cHOURS >= 0 ? Number(cells[cHOURS]) : NaN;
+    const hours = Number.isFinite(stated) && stated > 0 ? stated : decoded.hours;
+
+    /* A record is a run of days, and the rest of the app works a day at a time -- buildDay asks
+       what is true on one date. Spread it here so everything downstream is unchanged, and cap
+       the run: one mistyped end date should cost a few hundred rows, not the browser. */
+    let date = start, guard = 0;
+    while (date <= end && guard++ < MAX_LEAVE_RUN_DAYS) {
+      found.push({ name, type: decoded.code, hours, date, section });
+      date = addDays(date, 1);
+    }
+  }
+  return found.length ? found : null;
+}
+
+function readAnyLeaveBook(sheets) {
+  return readLeaveRecordsBook(sheets) || readJakLeaveBook(sheets);
 }
 
 function readJakLeaveBook(sheets) {
