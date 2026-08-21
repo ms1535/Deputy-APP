@@ -110,6 +110,9 @@ exports.run = async (base, t) => {
   // It used to count the unmatched names by walking every row of the leave book and resolving
   // each one. On the real book that is 5,175 rows against 95 deputies: 330ms, on every click in
   // the app, for a number that only changes when an import runs. The import already knows it.
+  //
+  // The record is kept per shift -- each one links its own leave book -- so the count comes from
+  // lastLeaveImports[current.shiftId] rather than a single global.
   await withApp(base, {
     init: seed({
       posts: [{ name: 'E5', min: 1 }],
@@ -132,7 +135,7 @@ exports.run = async (base, t) => {
       const per = (performance.now() - t0) / 20;
 
       const title = (setupChecks().find((c) => /not matched/i.test(c.title)) || {}).title || '';
-      return { per, title, rows: rows.length, cached: lastLeaveImport.unmatchedNames };
+      return { per, title, rows: rows.length, cached: (lastLeaveImports[current.shiftId] || {}).unmatchedNames };
     });
 
     t.soft(out.per < 25,

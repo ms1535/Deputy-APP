@@ -130,9 +130,12 @@ exports.run = async (base, t) => {
 
   // ---- POTC is the outside-run certification, and NON POTC contains POTC -----------------------
   // The obvious test certifies the 34 people on the real list who are explicitly not certified.
-  // And a title that says neither must leave the deputy alone: 24 of the real 93 say only
-  // "DEPUTY 1" or "DEPUTY 2", and writing false over those would strip a certification somebody
-  // set by hand -- the deputy would stop being offered runs with nothing on screen to say why.
+  //
+  // The import only ever turns certification ON. A title that says neither -- 24 of the real 93
+  // say only "DEPUTY 1" or "DEPUTY 2" -- leaves the deputy alone, and so does NON POTC against
+  // somebody already certified: the checkbox may have been set from a training record the list
+  // knows nothing about, and clearing it would stop them being offered runs with nothing on any
+  // screen to say why.
   await withApp(base, {
     init: seed({ posts: [{ name: 'E5', min: 1 }], deputies: [
       { name: 'ALPHA', group: 'M/T', slot: 1, certified: false },
@@ -160,9 +163,7 @@ exports.run = async (base, t) => {
     t.softEq(out.charlie, true,
       'a title that says neither leaves the deputy exactly as they were');
     t.softEq(out.delta, true, 'POTC RET. still reads as certified');
-    t.softEq(out.res.certOn, 1, 'one turned on');
-    t.softEq(out.res.certOff, 0, 'nobody wrongly turned off');
-    t.softEq(out.res.certQuiet, 1, 'and one left alone because the list is silent about them');
+    t.softEq(out.res.certified, 1, 'one turned on');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
