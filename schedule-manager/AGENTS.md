@@ -187,6 +187,29 @@ and the like — pure functions — and nothing else. If you need `group(id)`, b
 `s.groups` yourself. Spec `25` boots the app with history already in storage, which is the only
 way to catch this.
 
+### Two sheets describe the shift, and neither replaces the other
+
+The **quarterly realignment** says which days-off column somebody is in and what post they stand.
+The **seniority list** says what order they are in, what their badge number is, and what they are
+actually called. Both are imported; neither is a substitute for the other.
+
+Order is not decoration. It decides who picks their days off first, which is a union matter, and
+before `parseSeniority` it came from whatever order names happened to be pasted in.
+
+**New people arrive on the seniority list first.** Somebody starting on Monday is on it and will
+not be on a realignment sheet until the next quarter, so the import can **add**, not only reorder
+— and what it cannot know is their days off. They come in with no group, and both the import
+report and the Roster tab say so, because a deputy with no group counts as working every day and
+would quietly make the board wrong.
+
+**A deputy can only be claimed once.** The real list holds `FIELDS, XAVIER` and `FIELDS, BRAD`; a
+roster carrying one bare `FIELDS` matched both, and whoever came second won — one of them took the
+other's badge, rank and place in the order, and the one who lost was never added at all. Both now
+come back unsettled with the two names shown, and a person decides. Spec `29`.
+
+The list also carries **first names**, which the realignment does not, and in the same
+`LAST, FIRST` form the eDocs export uses. That is what tells the two Hargers apart in both.
+
 ### eDocs, and what its statuses do not tell you
 
 eDocs is where a deputy actually files for a day off. It cannot be linked to and it cannot be

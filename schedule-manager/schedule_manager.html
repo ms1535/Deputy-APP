@@ -338,7 +338,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.15.00';
+const BUILD = 'Build 2026-08-16.16.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -4830,6 +4830,8 @@ function renderAlignment() {
   $('pane-alignment').innerHTML = h;
   const af = $('alignFile');
   if (af) af.addEventListener('change', onAlignmentFile);
+  const sf = $('seniorityFile');
+  if (sf) sf.addEventListener('change', onSeniorityFile);
 }
 
 async function loadExampleRoster() {
@@ -5261,9 +5263,200 @@ function normalizeGroupSlots(shiftId, groupId) {
     .forEach((d, i) => { d.groupSlot = i + 1; });
 }
 
+/* The seniority list.
+
+   Two sheets describe the same shift and neither is a substitute for the other. The quarterly
+   realignment says which days-off column somebody is in and what post they stand; the seniority
+   list says what order they are in, what their badge number is, and what they are actually
+   called. Order matters because it decides who picks their days off first, which is a union
+   matter, and until now it came from the order names happened to be pasted in.
+
+   It also carries first names, which the realignment sheet does not. That is what tells two
+   Hargers apart -- and it is the same form the eDocs export uses, so the leave that comes back
+   from eDocs lands on the right person.
+
+   New people arrive here first. Somebody who starts on Monday is on this list and will not be on
+   a realignment sheet until the next quarter, so this has to be able to ADD, not just reorder.
+   What it cannot know is their days off: that is the realignment's job, so they come in with no
+   group and the report says so plainly. */
+function parseSeniority(input) {
+  const rows = Array.isArray(input) ? input.map((r) => (r || []).map(
+    (c) => String(c == null ? '' : c).trim())) : toRows(input);
+  if (!rows.length) return { error: 'There was nothing in it to read.' };
+
+  const people = [];
+  let lastRank = 0;
+  rows.forEach((row) => {
+    const rank = Number(String(row[0] || '').trim());
+    if (!Number.isInteger(rank) || rank < 1 || rank > 999) return;
+    const last = String(row[1] || '').trim();
+    if (!last || !/[a-z]/i.test(last)) return;
+    const first = String(row[2] || '').trim();
+    const badge = String(row[3] || '').trim();
+    const title = String(row[4] || '').replace(/\s+/g, ' ').trim();
+    people.push({ rank, last, first, badge, title,
+                  name: first ? last + ', ' + first : last });
+    lastRank = Math.max(lastRank, rank);
+  });
+
+  if (people.length < 3) {
+    return { error: 'No seniority rows were found. The sheet wants a number down the side, then '
+      + 'the surname, first name and badge number across. What was read instead: '
+      + rows.slice(0, 3).map((r) => r.filter(Boolean).slice(0, 5).join(' | ')).filter(Boolean)
+        .join('  //  ') };
+  }
+  return { people, highest: lastRank };
+}
+
+/* Matched by the same resolver the leave book uses, so a spelling somebody has already settled
+   by hand is honoured here too. Nothing is guessed: a name that does not match becomes a new
+   deputy only after somebody has read the list of them and said yes. */
+function seniorityPlan(parsed) {
+  let matched = [];
+  const fresh = [], ambiguous = [];
+  // A refused parse has an error and no people. Callers check, but this is cheaper than trusting.
+  ((parsed && parsed.people) || []).forEach((p) => {
+    const res = resolveName(p.name);
+    if (res.deputy && res.deputy.shiftId === current.shiftId) matched.push({ p, dep: res.deputy });
+    else if (res.deputy) ambiguous.push({ p, why: 'on ' + (shift(res.deputy.shiftId) || {}).name });
+    else if (res.ambiguous) ambiguous.push({ p, why: 'could be ' + res.ambiguous.join(' or ') });
+    else fresh.push(p);
+  });
+
+  /* Two people on the list can land on the same person on the roster: the list holds FIELDS,
+     XAVIER and FIELDS, BRAD, and the roster holds one bare "FIELDS". Whoever came second used to
+     win, so one of them quietly took the other's badge, rank and place in the order -- and the
+     one who lost was never added at all.
+
+     Neither is a guess worth making. Both go back as unsettled, with the two names shown, and
+     somebody says which is which. */
+  const claims = new Map();
+  matched.forEach((m) => claims.set(m.dep.id, (claims.get(m.dep.id) || 0) + 1));
+  matched = matched.filter((m) => {
+    if (claims.get(m.dep.id) < 2) return true;
+    const others = matched.filter((x) => x.dep.id === m.dep.id && x.p !== m.p)
+      .map((x) => x.p.name);
+    ambiguous.push({ p: m.p, why: 'the roster has one "' + m.dep.name + '" and the list has '
+      + [m.p.name].concat(others).length + ': ' + [m.p.name].concat(others).join(' and ') });
+    return false;
+  });
+
+  /* Somebody whose name is on the list twice is not "missing from the list" -- they are waiting
+     on a decision, and saying both would read as a contradiction. */
+  const listed = new Set(matched.map((m) => m.dep.id));
+  claims.forEach((n, id) => { if (n > 1) listed.add(id); });
+  const missing = state.deputies.filter((d) => d.active && !d.overtimeOnly && !d.trainerId
+    && !d.supervisor && d.shiftId === current.shiftId && !listed.has(d.id));
+  return { matched, fresh, ambiguous, missing };
+}
+
+function applySeniority(plan, addFresh) {
+  let updated = 0, added = 0, renamed = 0;
+  plan.matched.forEach(({ p, dep }) => {
+    dep.slot = p.rank;
+    if (p.badge) dep.badge = p.badge;
+    if (p.title) dep.rank = p.title;
+    /* The roster may hold a bare surname where two people share it. The list has the first name,
+       so the roster can start carrying the initial that tells them apart -- but only when it is
+       actually needed, because the name is what prints on the roll call sheet. */
+    if (p.first && /^[a-z-]+$/i.test(dep.name)) {
+      const sharing = state.deputies.filter((x) => x.id !== dep.id
+        && normalizeName(x.name).endsWith(normalizeName(dep.name)));
+      if (sharing.length) { dep.name = p.first.charAt(0).toUpperCase() + ' ' + dep.name; renamed++; }
+    }
+    updated++;
+  });
+
+  if (addFresh) {
+    plan.fresh.forEach((p) => {
+      state.deputies.push({
+        id: uid('dep'), name: p.name, badge: p.badge, rank: p.title || 'Deputy',
+        shiftId: current.shiftId, groupId: '', slot: p.rank, groupSlot: 0,
+        daysOffHistory: [], supervisor: false, standingPostId: '', standingByDay: {},
+        certified: false, masterControlTrained: false, trainerId: '', certs: [],
+        active: true, note: '', overtimeOnly: false, company: '',
+      });
+      added++;
+    });
+  }
+  return { updated, added, renamed, missing: plan.missing.length,
+           ambiguous: plan.ambiguous.length };
+}
+
+async function onSeniorityFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+
+  let rows;
+  try { rows = await readGridFile(file); }
+  catch (e) { await alertBox('That file could not be read', (e && e.message) || String(e)); return; }
+
+  const parsed = parseSeniority(rows);
+  if (parsed.error) { await alertBox('That did not read as a seniority list', parsed.error); return; }
+
+  const plan = seniorityPlan(parsed);
+  let body = '<p>' + parsed.people.length + ' names on the list. '
+    + plan.matched.length + ' are on this roster and will be put in that order.</p>';
+  if (plan.fresh.length) {
+    body += '<div class="banner gap"><strong>' + plan.fresh.length + ' are not on the roster yet</strong>'
+      + '<br>' + esc(plan.fresh.map((p) => p.name).join(', '))
+      + '<br><br>They can be added now. Nobody can be put in a post until their days off are set '
+      + '&mdash; that comes off the realignment, so set it on the Roster tab if they start before '
+      + 'the next quarter.</div>';
+  }
+  if (plan.missing.length) {
+    body += '<p class="hint"><strong>' + plan.missing.length + ' on the roster are not on this '
+      + 'list:</strong> ' + esc(plan.missing.map((d) => d.name).join(', '))
+      + '. Nothing happens to them &mdash; check whether they have moved or left.</p>';
+  }
+  if (plan.ambiguous.length) {
+    body += '<p class="hint"><strong>Not settled:</strong> '
+      + esc(plan.ambiguous.map((a) => a.p.name + ' (' + a.why + ')').join('; ')) + '</p>';
+  }
+
+  const answer = await showModal('Read ' + file.name + '?', body, [
+    { label: 'Cancel', value: null },
+    { label: plan.fresh.length ? 'Order only, add nobody' : 'Put them in order', value: 'order' },
+  ].concat(plan.fresh.length
+    ? [{ label: 'Add the ' + plan.fresh.length + ' and order', primary: true, value: 'add' }] : []));
+  if (answer === null) return;
+
+  const out = applySeniority(plan, answer === 'add');
+  saveState();
+  renderAll();
+
+  let done = out.updated + ' put in seniority order';
+  if (out.added) done += ', ' + out.added + ' added to the roster';
+  if (out.renamed) done += ', ' + out.renamed + ' given an initial to tell them apart';
+  await alertBox('Seniority list read', done + '.'
+    + (out.added ? ' The ' + out.added + ' new names have no days off yet, so they will not be '
+      + 'placed on the board until a group is set for them on the Roster tab.' : ''));
+}
+
 function renderRoster() {
   let h = '';
   const activeShift = current.shiftId;
+  const noGroup = state.deputies.filter((d) => d.active && !d.overtimeOnly && !d.trainerId
+    && d.shiftId === activeShift && !group(d.groupId));
+
+  h += '<div class="card noprint"><h2>Seniority list</h2>';
+  h += '<p class="hint">Puts the roster in the order the office keeps it, and brings in badge '
+     + 'numbers, first names and titles. New starters are on this list before they are on a '
+     + 'realignment sheet, so they can be added from here &mdash; their days off still come off '
+     + 'the realignment.</p>';
+  h += '<div class="row"><label class="btn primary" for="seniorityFile" '
+     + 'style="display:inline-flex;align-items:center">Load the seniority list</label>'
+     + '<input type="file" id="seniorityFile" accept=".xlsx,.xlsm,.csv,.rtf,.docx,.txt" '
+     + 'style="display:none"></div>';
+  if (noGroup.length) {
+    h += '<div class="banner warn" style="margin-top:8px"><strong>' + noGroup.length
+       + (noGroup.length === 1 ? ' deputy has' : ' deputies have') + ' no days off set:</strong> '
+       + esc(noGroup.map((d) => d.name).join(', '))
+       + '<br>Until a group is set below they count as working every day, which will make the '
+       + 'board wrong. Set it from the days-off column on their row.</div>';
+  }
+  h += '</div>';
   
   const trainees = state.deputies.filter((d) => !d.overtimeOnly && d.trainerId && d.shiftId === activeShift);
   const regular = state.deputies.filter((d) => !d.overtimeOnly && !d.trainerId && d.shiftId === activeShift);
