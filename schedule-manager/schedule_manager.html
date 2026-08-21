@@ -338,7 +338,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.16.00';
+const BUILD = 'Build 2026-08-16.16.01';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -5279,6 +5279,23 @@ function normalizeGroupSlots(shiftId, groupId) {
    a realignment sheet until the next quarter, so this has to be able to ADD, not just reorder.
    What it cannot know is their days off: that is the realignment's job, so they come in with no
    group and the report says so plainly. */
+/* POTC on the seniority list is the certification that decides who can be sent out of the
+   building -- hospital watch, transport, an outside run.
+
+   The trap is that "NON POTC" contains "POTC", so the obvious test certifies the 34 people who
+   are explicitly not. NON is checked first.
+
+   And a title that says neither is left exactly as it is. On the real A Company list 24 of 93 say
+   only "DEPUTY 1" or "DEPUTY 2"; writing false over those would quietly strip a certification
+   somebody had set by hand, and the deputy would stop being offered runs with nothing on any
+   screen to say why. */
+function certifiedFromTitle(title) {
+  const t = String(title || '').toUpperCase().replace(/\s+/g, ' ');
+  if (/NON[- ]?POTC/.test(t)) return false;
+  if (/\bPOTC\b/.test(t)) return true;
+  return null;                       // the list does not say, so nothing is changed
+}
+
 function parseSeniority(input) {
   const rows = Array.isArray(input) ? input.map((r) => (r || []).map(
     (c) => String(c == null ? '' : c).trim())) : toRows(input);
@@ -5295,6 +5312,7 @@ function parseSeniority(input) {
     const badge = String(row[3] || '').trim();
     const title = String(row[4] || '').replace(/\s+/g, ' ').trim();
     people.push({ rank, last, first, badge, title,
+                  certified: certifiedFromTitle(title),
                   name: first ? last + ', ' + first : last });
     lastRank = Math.max(lastRank, rank);
   });
@@ -5351,11 +5369,16 @@ function seniorityPlan(parsed) {
 }
 
 function applySeniority(plan, addFresh) {
-  let updated = 0, added = 0, renamed = 0;
+  let updated = 0, added = 0, renamed = 0, certOn = 0, certOff = 0, certQuiet = 0;
   plan.matched.forEach(({ p, dep }) => {
     dep.slot = p.rank;
     if (p.badge) dep.badge = p.badge;
     if (p.title) dep.rank = p.title;
+    if (p.certified === null) certQuiet++;
+    else {
+      if (p.certified !== !!dep.certified) { if (p.certified) certOn++; else certOff++; }
+      dep.certified = p.certified;
+    }
     /* The roster may hold a bare surname where two people share it. The list has the first name,
        so the roster can start carrying the initial that tells them apart -- but only when it is
        actually needed, because the name is what prints on the roll call sheet. */
@@ -5373,14 +5396,14 @@ function applySeniority(plan, addFresh) {
         id: uid('dep'), name: p.name, badge: p.badge, rank: p.title || 'Deputy',
         shiftId: current.shiftId, groupId: '', slot: p.rank, groupSlot: 0,
         daysOffHistory: [], supervisor: false, standingPostId: '', standingByDay: {},
-        certified: false, masterControlTrained: false, trainerId: '', certs: [],
+        certified: p.certified === true, masterControlTrained: false, trainerId: '', certs: [],
         active: true, note: '', overtimeOnly: false, company: '',
       });
       added++;
     });
   }
-  return { updated, added, renamed, missing: plan.missing.length,
-           ambiguous: plan.ambiguous.length };
+  return { updated, added, renamed, certOn, certOff, certQuiet,
+           missing: plan.missing.length, ambiguous: plan.ambiguous.length };
 }
 
 async function onSeniorityFile(ev) {
@@ -5396,8 +5419,13 @@ async function onSeniorityFile(ev) {
   if (parsed.error) { await alertBox('That did not read as a seniority list', parsed.error); return; }
 
   const plan = seniorityPlan(parsed);
+  const says = parsed.people.filter((p) => p.certified !== null).length;
   let body = '<p>' + parsed.people.length + ' names on the list. '
     + plan.matched.length + ' are on this roster and will be put in that order.</p>';
+  body += '<p class="hint">POTC on the list is the certification for outside runs. '
+    + says + ' of them say one way or the other and will be set to match. The other '
+    + (parsed.people.length - says) + ' give a title with no POTC either way, so their '
+    + 'certification is left exactly as it is.</p>';
   if (plan.fresh.length) {
     body += '<div class="banner gap"><strong>' + plan.fresh.length + ' are not on the roster yet</strong>'
       + '<br>' + esc(plan.fresh.map((p) => p.name).join(', '))
@@ -5429,6 +5457,12 @@ async function onSeniorityFile(ev) {
   let done = out.updated + ' put in seniority order';
   if (out.added) done += ', ' + out.added + ' added to the roster';
   if (out.renamed) done += ', ' + out.renamed + ' given an initial to tell them apart';
+  if (out.certOn || out.certOff) {
+    done += '. Certification changed for ' + (out.certOn + out.certOff) + ' &mdash; '
+      + out.certOn + ' now certified for outside runs, ' + out.certOff + ' not';
+  }
+  if (out.certQuiet) done += '. ' + out.certQuiet + ' left as they were, because the list does '
+    + 'not say either way for them';
   await alertBox('Seniority list read', done + '.'
     + (out.added ? ' The ' + out.added + ' new names have no days off yet, so they will not be '
       + 'placed on the board until a group is set for them on the Roster tab.' : ''));
