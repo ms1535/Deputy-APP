@@ -338,7 +338,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-16.14.00';
+const BUILD = 'Build 2026-08-16.15.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -6515,6 +6515,112 @@ function headerIndex(row) {
   return at;
 }
 
+/* The eDocs calendar export.
+
+   eDocs is where a deputy actually files the request. It cannot be read by anything else and it
+   cannot be linked to, but the Reports > Calendar List view exports a clean table: one row per
+   request, with the employee, the dates, the leave type, the hours, and which company the person
+   is on. A supervisor pulls it, drops it in the shared folder over yesterday's copy, and the app
+   reads it the same way it reads a leave book.
+
+   The name arrives as "HARGER, STEPHEN". Nothing normalises it here on purpose: nameKey already
+   splits LAST, FIRST, and the first name is what tells the two Hargers apart. Turning it into
+   "S HARGER" first would throw away the very thing that does the work.
+
+   What the status means, which is the whole difficulty:
+
+     InProgress   Nobody has actioned it yet. It may be granted, it may come back denied. It is
+                  NOT evidence the person is off, and counting it would stand a deputy down who
+                  is going to be at work.
+     Recommended  On its way to payroll. Treated as granted.
+     Scheduled    Training -- In-Service, STAR team. Not leave, but not at post either.
+     Archived     Left alone. Two rows in a 90-day pull across three companies, and it is not
+                  clear it means anything good.
+
+   So only Recommended and Scheduled are read in. The rest are counted and reported, because
+   "158 requests nobody has decided yet" is worth a supervisor knowing. */
+const EDOCS_HEADS = ['EMPLOYEE', 'START DATE', 'END DATE', 'STATUS'];
+const EDOCS_COUNTED = /^(recommended|scheduled)$/i;
+const EDOCS_AWAY_TYPE = /^(internal|external)\s*training$|^travel$/i;
+
+function readEdocsCalendar(sheets) {
+  let sheet = null, at = null, headerRow = -1;
+  (sheets || []).some((candidate) => {
+    const rows = candidate.rows || [];
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+      const cols = headerIndex(rows[i]);
+      if (EDOCS_HEADS.every((h) => h in cols)) {
+        sheet = candidate; at = cols; headerRow = i; return true;
+      }
+    }
+    return false;
+  });
+  if (!sheet) return null;
+
+  const col = (n) => (n in at ? at[n] : -1);
+  const cNAME = col('EMPLOYEE'), cTYPE = col('TYPE'), cSTART = col('START DATE');
+  const cEND = col('END DATE'), cWHAT = col('DESCRIPTION'), cSTATUS = col('STATUS');
+  const cSHIFT = col('SHIFT'), cHOURS = col('HOURS');
+
+  const found = [];
+  const skipped = {};
+  let earliest = '', latest = '';
+
+  for (let r = headerRow + 1; r < sheet.rows.length; r++) {
+    const cells = sheet.rows[r] || [];
+    const name = String(cells[cNAME] || '').trim();
+    if (!name) continue;
+
+    const start = String(cells[cSTART] || '').trim().slice(0, 10);
+    if (!isDate(start)) continue;
+    let end = cEND >= 0 ? String(cells[cEND] || '').trim().slice(0, 10) : '';
+    if (!isDate(end) || end < start) end = start;
+
+    const status = String(cells[cSTATUS] || '').trim();
+    if (!EDOCS_COUNTED.test(status)) {
+      skipped[status || 'no status'] = (skipped[status || 'no status'] || 0) + 1;
+      continue;
+    }
+
+    const kind = String(cells[cTYPE] || '').trim();
+    const away = EDOCS_AWAY_TYPE.test(kind);
+    /* A long absence carries its whole ledger in the description:
+         "SICK LEAVE FAMILY 270.00 | VACATION 110.00 | COMP 44.00"
+       That is three balances being drawn down, and it is useful to payroll and useless on a roll
+       call sheet, where it has to fit beside a name. Take what it is -- the first kind named --
+       and leave the arithmetic to eDocs. */
+    let what = String(cells[cWHAT] || '').replace(/\s+/g, ' ').trim();
+    if (!away) what = what.split('|')[0].replace(/\s*[\d.]+\s*$/, '').trim();
+    /* Away at training is not leave, but the deputy is not on their post either, so it goes
+       through as leave with a label that says which it is. */
+    const type = away ? ('Training' + (what ? ' — ' + what : '')) : (what || 'Leave');
+
+    /* Hours is the TOTAL for the request, not the daily figure: 40 hours across seven calendar
+       days, because the span runs through the person's days off. Dividing gives 5.7 hours a day,
+       which is nothing. A single-day request is the one case where the total IS the daily figure,
+       and that is where the short ones live -- 2 hours for an appointment, 4 for a half day. Over
+       a range, a full shift. */
+    const stated = cHOURS >= 0 ? Number(cells[cHOURS]) : NaN;
+    const hours = (start === end && Number.isFinite(stated) && stated > 0)
+      ? stated : FULL_SHIFT_HOURS;
+
+    const shiftNumber = Number(String(cells[cSHIFT] || '').trim());
+
+    let date = start, guard = 0;
+    while (date <= end && guard++ < MAX_LEAVE_RUN_DAYS) {
+      found.push({ name, type, hours, date, section: 'leave', status, shiftNumber });
+      if (!earliest || date < earliest) earliest = date;
+      if (!latest || date > latest) latest = date;
+      date = addDays(date, 1);
+    }
+  }
+
+  if (!found.length && !Object.keys(skipped).length) return null;
+  found.skipped = skipped;
+  found.window = earliest ? { start: earliest, end: latest } : null;
+  return found.length ? found : null;
+}
+
 function readLeaveRecordsBook(sheets) {
   const sheet = (sheets || []).find((x) => LEAVE_RECORDS_SHEET.test(String(x.name || '').trim()));
   if (!sheet || !sheet.rows || !sheet.rows.length) return null;
@@ -6562,7 +6668,7 @@ function readLeaveRecordsBook(sheets) {
 }
 
 function readAnyLeaveBook(sheets) {
-  return readLeaveRecordsBook(sheets) || readJakLeaveBook(sheets);
+  return readEdocsCalendar(sheets) || readLeaveRecordsBook(sheets) || readJakLeaveBook(sheets);
 }
 
 function readJakLeaveBook(sheets) {
@@ -6643,6 +6749,17 @@ let lastLeaveImport = null;
 
 function importJakLeaveRows(rows, sourceName, replaceShiftId) {
   lastLeaveImport = { rows, sourceName, replaceShiftId: replaceShiftId || '' };
+
+  /* A refresh clears out what it is about to replace -- but only across the span it actually
+     covers. The eDocs export is ninety days from today, so wiping a shift's whole leave to make
+     room for it would take the year's history with it, every morning, silently. The old leave
+     book spans the year, so its window is the year and nothing changes for it. */
+  let winStart = '', winEnd = '';
+  rows.forEach((r) => {
+    if (!isDate(r.date)) return;
+    if (!winStart || r.date < winStart) winStart = r.date;
+    if (!winEnd || r.date > winEnd) winEnd = r.date;
+  });
   let added = 0, removed = 0, duplicates = 0, partial = 0;
   const unmatched = [], unseen = new Set(), byPerson = new Map();
   const ambiguous = new Map(), typos = new Map(), unknown = new Map();
@@ -6655,8 +6772,9 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId) {
     const source = String(l.source || '');
     const isHandEntered = source === 'entered by hand' || source === 'daily mark-off';
     const person = deputy(l.deputyId);
+    const coversIt = !winStart || (String(l.start || '') <= winEnd && String(l.end || '') >= winStart);
     const belongsToRefresh = replaceShiftId && person && person.shiftId === replaceShiftId
-      && !isHandEntered;
+      && !isHandEntered && coversIt;
     const sameExactSource = !replaceShiftId && source === sourceName;
     if (belongsToRefresh || sameExactSource) { removed++; return false; }
     return true;
