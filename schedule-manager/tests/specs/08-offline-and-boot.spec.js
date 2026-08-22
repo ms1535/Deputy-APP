@@ -27,6 +27,18 @@ exports.run = async (base, t) => {
   const externalLink = /<link[^>]+href\s*=\s*["']?(?:https?:)?\/\//i.exec(src);
   t.soft(!externalLink, 'no stylesheet or font is linked from another host', externalLink && externalLink[0]);
 
+  /* No function declared twice. JavaScript takes the last one and says nothing, so a botched
+     merge can leave two copies of a helper in the file and every test still passes -- until the
+     day somebody edits the first one and cannot work out why their change does nothing. This
+     caught exactly that: a port that grabbed one function with another's closing anchor. */
+  const declared = {};
+  (src.match(/^(?:async )?function [A-Za-z_$][\w$]*\s*\(/gm) || []).forEach((line) => {
+    const name = line.replace(/^(?:async )?function\s+/, '').replace(/\s*\($/, '');
+    declared[name] = (declared[name] || 0) + 1;
+  });
+  const twice = Object.keys(declared).filter((n) => declared[n] > 1);
+  t.soft(twice.length === 0, 'no function is declared twice in the file', twice.join(', '));
+
   const fetches = /\b(?:fetch\s*\(|XMLHttpRequest|new\s+WebSocket|navigator\.sendBeacon)/.exec(src);
   // fetch() over a blob: URL is how the unzip reads its own bytes back; that never leaves the page.
   const networkish = fetches && !/new Response\(/.test(src);

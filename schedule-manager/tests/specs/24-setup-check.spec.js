@@ -73,6 +73,47 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- every route on a bare machine goes to the same place ------------------------------------
+  // Three things offer to fix an empty app: the setup check, the empty board, and the blue Next
+  // step banner on the daily screen. The banner was still sending people to the quarterly-sheet
+  // paste page after the other two had moved to the folder. A supervisor who takes the button in
+  // front of them and lands somewhere different from the one the guide describes concludes they
+  // have done it wrong -- and they are the least likely person to work out that both are fine.
+  await withApp(base, {}, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const step = setupNextStep();
+      renderAll();
+      const banner = document.querySelector('.next-step-banner button');
+      return { action: step && step.action, onclick: step && step.onclick,
+               button: banner ? banner.getAttribute('onclick') : '' };
+    });
+    t.soft(/schedule folder/i.test(out.action || ''),
+      'the daily screen offers the same thing the setup check does', String(out.action));
+    t.softEq(out.button, 'linkScheduleFolder()',
+      'and its button goes there, rather than to the paste page', String(out.button));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- leaving setup leaves the screen it was on -----------------------------------------------
+  // Return to Daily View set the current tab without switching which pane was hidden, so the
+  // realignment screen stayed up. Daily mode hides the setup tabs, so there was nothing obvious
+  // to press to get out of it.
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      goNextStep('alignment');
+      const wentThere = !document.getElementById('pane-alignment').hidden;
+      toggleSetupMode();
+      return { wentThere, tab: current.tab,
+               alignment: document.getElementById('pane-alignment').hidden,
+               today: document.getElementById('pane-today').hidden };
+    });
+    t.soft(out.wentThere, 'the realignment screen opens when it is asked for');
+    t.softEq(out.tab, 'today', 'and Return to Daily View goes back to Today');
+    t.soft(out.alignment, 'the realignment pane is actually hidden, not just left behind');
+    t.soft(!out.today, 'and the daily screen is the one on show');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- a machine that is set up says nothing ------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const out = await page.evaluate(() => {
