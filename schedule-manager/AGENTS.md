@@ -154,6 +154,14 @@ at all. Anything that claims to remove it is wrong. Spec `33`.
 
 Several supervisors, one file. Three rules, and spec `23` holds all of them:
 
+- **A copy that is merely behind is told, and is not stopped.** The refusal above only fires when
+  the *schema* changes, which is rare; most builds leave it alone, so an older copy reads and
+  writes the shared schedule happily and nothing says a word. `buildIsNewerThanMine` compares the
+  dated build stamp on the master against this one and raises a notice. It is deliberately not a
+  block — an older build with the same schema is missing features, not dangerous, and stopping a
+  shift's work over a build number would be worse than the drift. Being the *first* to upgrade is
+  normal, so a newer copy reading an older master says nothing at all; a banner that appeared on
+  every screen the day after an update would stop being read. Spec `23`.
 - **An out-of-date copy refuses the shared file, and says which copy is out of date.**
   `validate()` returns null for a schema from the future, so a stale copy can never write
   everybody's schedule back downgraded. `readMasterPayload` checks the schema first and throws a

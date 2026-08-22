@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.20.00';
+const BUILD = 'Build 2026-08-22.21.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -821,6 +821,8 @@ async function reloadFromMaster() {
     }
 
     state = validated;
+    masterWrittenByNewer = buildIsNewerThanMine((payload.state || {}).build)
+      ? String((payload.state || {}).build).slice(0, 60) : '';
     currentRevision = revision;
     sharedMasterConfigured = true;
     draftReviewMode = false;
@@ -1736,6 +1738,28 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
    the app; everything is lost by one absent-minded click. */
 let savedByNewerBuild = '';
 
+/* The out-of-date banner only fires when the SCHEMA changes, which is rare. Most builds change
+   behaviour and leave the schema alone, so a supervisor on last month's copy reads and writes the
+   shared schedule quite happily and nothing anywhere says a word. The guide's answer to that is a
+   blanket rule -- work from the copy in the shared folder, do not keep your own -- and that rule
+   only exists because the drift was invisible.
+
+   The master carries the build that last wrote it. If somebody else is already on a newer one,
+   this copy is behind, and that is worth saying out loud. It is a notice and not a block: an
+   older build with the same schema is not dangerous, it is just missing whatever came after it,
+   and blocking a shift's work over that would be worse than the drift. */
+let masterWrittenByNewer = '';
+
+const BUILD_STAMP = /^Build (\d{4}-\d{2}-\d{2}\.\d+\.\d+)$/;
+function buildIsNewerThanMine(other) {
+  const mine = BUILD_STAMP.exec(BUILD);
+  const theirs = BUILD_STAMP.exec(String(other || ''));
+  if (!mine || !theirs) return false;
+  /* Dated and zero-padded, so comparing the text compares the builds. Anything that does not
+     match the stamp is not compared at all rather than guessed at. */
+  return theirs[1] > mine[1];
+}
+
 function loadState() {
   let raw = null;
   try { raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) { raw = null; }
@@ -2542,6 +2566,14 @@ function renderGlobalBanners() {
        + 'is out of date.</strong> The schedule on this computer was saved by ' + esc(savedByNewerBuild)
        + ' and this is ' + esc(BUILD) + ', so it could not be read. Nothing has been changed and '
        + 'nothing will be saved until you open the newer copy of the app.</span></div>';
+  }
+
+  if (masterWrittenByNewer && !savedByNewerBuild) {
+    h += '<div id="newerCopyBanner" class="banner warn" role="status"><span><strong>There is a '
+       + 'newer copy of the app.</strong> Another supervisor saved the shared schedule with '
+       + esc(masterWrittenByNewer) + ' and this is ' + esc(BUILD) + '. Everything still works and '
+       + 'nothing is at risk &mdash; but you are missing whatever changed since. Open the copy in '
+       + 'the Schedule App folder when you get a minute.</span></div>';
   }
 
   try {
