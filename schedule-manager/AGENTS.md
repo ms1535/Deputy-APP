@@ -106,6 +106,23 @@ Two of these cannot be removed, only made obvious, and it is worth knowing which
 - The permission does not survive a browser restart, so first thing each morning is one click.
   The check says so in those words, because a supervisor who is not told reads it as a fault.
 
+**Every route out of an empty app goes to the same place.** Three things offer to fix a bare
+machine — the `setupChecks()` roster row, the empty board in `renderToday`, and the blue Next-step
+banner from `setupNextStep()`. They must all offer the folder. A supervisor who takes the button
+in front of them and lands somewhere different from the one the guide describes concludes they
+have done it wrong, and they are the least likely person to work out that both were fine. The
+banner takes an optional `onclick` for exactly this; `goNextStep(tab)` stays the default.
+
+**`showTab` is the only thing that moves the panes.** Nothing may set `current.tab` by hand.
+`toggleSetupMode` did, so Return to Daily View changed the current tab without switching which
+pane was hidden and left the realignment screen on screen — with the setup tabs hidden in daily
+mode, so nothing obvious to press. Spec `24`.
+
+**No function may be declared twice.** JavaScript takes the last one and says nothing, so a
+botched merge leaves two copies in the file and every test still passes — until somebody edits
+the first one and cannot work out why their change does nothing. Spec `08` reads the file and
+counts them. It has caught a real one.
+
 **A new setup step means a new row in `setupChecks()`.** Anything a machine needs that is not in
 there is something a supervisor will find out about by pressing a button and watching nothing
 happen.

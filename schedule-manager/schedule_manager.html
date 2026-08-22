@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.23.00';
+const BUILD = 'Build 2026-08-22.24.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -1034,20 +1034,6 @@ async function folderContents(folder, inspectSetupFiles) {
   seniority.sort((a, b) => a.name.localeCompare(b.name));
   otherSheets.sort((a, b) => a.name.localeCompare(b.name));
   return { json, books, alignments, seniority, otherSheets };
-}
-
-async function chooseDetectedFolderFile(title, prompt, items, selectId) {
-  if (!items || !items.length) return null;
-  if (items.length === 1) return items[0];
-  const body = '<p>' + esc(prompt) + '</p><label for="' + selectId + '">File</label>'
-    + '<select id="' + selectId + '">' + items.map((item) =>
-      '<option value="' + esc(item.name) + '">' + esc(item.name) + '</option>').join('')
-    + '</select>';
-  const selected = await showModal(title, body, [
-    { label: 'Skip', value: null },
-    { label: 'Use this file', primary: true, collect: () => $(selectId).value },
-  ]);
-  return selected ? items.find((item) => item.name === selected) || null : null;
 }
 
 async function chooseDetectedFolderFile(title, prompt, items, selectId) {
@@ -2587,8 +2573,13 @@ function applySetupMode() {
 
 function toggleSetupMode() {
   setupOpen = !setupOpen;
-  if (!setupOpen && SETUP_TABS.includes(current.tab)) current.tab = 'today';
   applySetupMode();
+  /* Return to Daily View has to actually leave the pane, not only the mode. This set current.tab
+     to 'today' without switching which pane is hidden, so the realignment screen stayed on screen
+     until Today was pressed again -- and daily mode hides the setup tabs, so there was nothing
+     obvious to press. showTab is the only thing that moves the panes; nothing here may set
+     current.tab by hand. */
+  if (!setupOpen && SETUP_TABS.includes(current.tab)) showTab('today');
   renderAll();
 }
 
@@ -2604,8 +2595,13 @@ function setupNextStep() {
   const regular = state.deputies.filter((d) => d.active && d.shiftId === current.shiftId
     && !d.overtimeOnly && !d.trainerId);
   if (!regular.length) {
+    /* This used to send them to the quarterly-sheet paste page while every other route on a bare
+       machine -- the setup check, the empty board, the Settings card -- offered the folder. Three
+       buttons for the same job, one of them going somewhere else, is how a supervisor concludes
+       they have done it wrong. The paste page is still there for anyone who wants it; it is just
+       no longer what the app suggests first. */
     return { msg: 'The roster has to be loaded before the daily screen can work.',
-      action: 'Load the quarterly sheet', tab: 'alignment' };
+      action: 'Choose the schedule folder', tab: 'settings', onclick: 'linkScheduleFolder()' };
   }
   const noStanding = regular.filter((d) => !d.supervisor && !d.standingPostId);
   if (noStanding.length) {
@@ -2724,7 +2720,8 @@ function renderGlobalBanners() {
     if (step) {
       h += '<div class="banner warn next-step-banner" role="status"><span><strong>Next step:</strong> '
          + esc(step.msg) + '</span>'
-         + '<button class="btn small primary" type="button" onclick="goNextStep(\'' + step.tab + '\')">'
+         + '<button class="btn small primary" type="button" onclick="'
+         + (step.onclick || ('goNextStep(\'' + step.tab + '\')')) + '">'
          + esc(step.action) + ' →</button></div>';
     }
   }
