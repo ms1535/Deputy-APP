@@ -149,4 +149,37 @@ exports.run = async (base, t) => {
     t.soft(/permission/i.test(out.status), 'and the reason is on screen', out.status);
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+  // ---- the copy in front of them is the out-of-date one ----------------------------------------
+  // Supervisors keep the app on their own desktop and point it at the shared file, so copies
+  // drift: one desktop gets updated, another does not. The old copy is already stopped from
+  // reading a schedule written by a newer schema -- that is what keeps it from writing everybody
+  // back downgraded -- but it used to stop with "Data validation failed", which reads as a fault
+  // in the shared file. The supervisor then goes looking at the one thing that is fine.
+  await withApp(base, { init: roster + fakeMaster('ok') + answerAll }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installMaster();
+      const fromTheFuture = JSON.parse(JSON.stringify(state));
+      fromTheFuture.schemaVersion = 999;
+      fromTheFuture.build = 'Build 2099-01-01.99.99';
+      window.__fileText = JSON.stringify({ revision: 4,
+        lastModified: new Date().toISOString(), state: fromTheFuture });
+
+      let message = '';
+      try { await readMasterPayload(await getFileHandle('masterSchedule')); }
+      catch (e) { message = String(e && e.message || e); }
+      return { message, stillHere: state.deputies[0].name };
+    });
+
+    t.soft(/out of date/i.test(out.message),
+      'the message says which copy is wrong, and it is this one', out.message);
+    t.soft(/2099-01-01\.99\.99/.test(out.message) && /Build 2026/.test(out.message),
+      'naming the build that wrote the file and the build reading it', out.message);
+    t.soft(/Nothing has been changed/i.test(out.message),
+      'and says plainly that nothing was touched, because the next thought is "have I broken it"',
+      out.message);
+    t.soft(!/validation/i.test(out.message),
+      'rather than pointing at the shared file, which is the one thing that is fine', out.message);
+    t.softEq(out.stillHere, 'ALPHA', 'the schedule on this computer is untouched');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
