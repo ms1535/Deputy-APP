@@ -347,7 +347,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.29.00';
+const BUILD = 'Build 2026-08-22.30.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -773,8 +773,8 @@ async function readMasterPayload(handle) {
         const stale = new Error('This copy of the app is out of date. The shared schedule was '
           + 'saved by ' + String((raw.state || {}).build || 'a later build').slice(0, 60)
           + ' and this copy is ' + BUILD + ', so it cannot be read. Nothing has been changed. '
-          + 'Replace this copy with the one in the Schedule App folder, then link the master '
-          + 'again.');
+          + 'Replace this copy with the one in ' + scheduleFolderName() + ', then link the '
+          + 'master again.');
         /* Marked, because a folder scan tries every .json in turn to see which one is the
            master. Without this the one real master would be swallowed as "not a master" and the
            supervisor would be told the folder is empty, which sends them looking for a missing
@@ -1000,7 +1000,23 @@ async function saveStateToMaster() {
    the 'masterSchedule' handle and the leave-book keys exactly as before, so a supervisor already
    set up the long way is untouched, and every existing path keeps working. */
 const SCHEDULE_FOLDER_KEY = 'scheduleFolder';
+const SCHEDULE_FOLDER_NAME_KEY = 'sm_schedule_folder_name';
 const MASTER_FILE_NAME = 'schedule-master.json';
+
+/* Three messages tell somebody where to go and get a file, and all three used to say "the
+   Schedule App folder" because that is what it was called the week they were written. Whether the
+   app sits in its own folder or in with the schedule is the office's decision, not ours, and a
+   message naming a folder that does not exist is worse than a vague one: it sends somebody
+   looking for the wrong thing while they are already stuck.
+
+   So the folder names itself. Whatever they picked when they linked it is what the app says. */
+function scheduleFolderName() {
+  try {
+    const saved = localStorage.getItem(SCHEDULE_FOLDER_NAME_KEY);
+    if (saved) return saved;
+  } catch (e) { /* a locked-down profile can refuse; the wording below still works */ }
+  return 'the shared schedule folder';
+}
 
 async function folderContents(folder, inspectSetupFiles) {
   const json = [], books = [], alignments = [], seniority = [], otherSheets = [];
@@ -1142,6 +1158,7 @@ async function linkScheduleFolder() {
   }
 
   await saveFileHandle(SCHEDULE_FOLDER_KEY, folder);
+  try { localStorage.setItem(SCHEDULE_FOLDER_NAME_KEY, folder.name || ''); } catch (e) {}
   await saveFileHandle('masterSchedule', master);
   const connected = await reloadFromMaster();
   if (!connected) {
@@ -2708,7 +2725,7 @@ function renderGlobalBanners() {
        + 'newer copy of the app.</strong> Another supervisor saved the shared schedule with '
        + esc(masterWrittenByNewer) + ' and this is ' + esc(BUILD) + '. Everything still works and '
        + 'nothing is at risk &mdash; but you are missing whatever changed since. Open the copy in '
-       + 'the Schedule App folder when you get a minute.</span></div>';
+       + esc(scheduleFolderName()) + ' when you get a minute.</span></div>';
   }
 
   try {
@@ -2866,9 +2883,9 @@ function showHelp() {
     + '<a href="' + GUIDE_PDF + '" target="_blank" rel="noopener">Open the guide (PDF)</a>'
     + ' &nbsp;&middot;&nbsp; '
     + '<a href="' + GUIDE_HTML + '" target="_blank" rel="noopener">open it in the browser</a>'
-    + '<br><span class="hint">Both live in the <b>Schedule App</b> folder beside this app. If a '
-    + 'link does nothing, the file is not there &mdash; copy it across from the shared folder, or '
-    + 'ask for a fresh one.</span></div>'
+    + '<br><span class="hint">Both live beside this app, in ' + esc(scheduleFolderName())
+    + '. If a link does nothing, the file is not there &mdash; copy it across from the shared '
+    + 'folder, or ask for a fresh one.</span></div>'
 
     + '<p class="hint">This copy is <b>' + esc(BUILD) + '</b>. Quote that if you ring somebody '
     + 'about it &mdash; it is the first thing they will ask.</p>';

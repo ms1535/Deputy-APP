@@ -115,6 +115,24 @@ applies to a recognised half.
 `otCandidates` blocks somebody whose only half is already covered, with the reason on the row —
 the list still shows them, because "why wasn't I called" has to have an answer. Spec `34`.
 
+### The folder names itself
+
+The app may live in its own folder or in with the schedule, the Leave Book and the guide — the
+folder scan ignores `.html` and `.pdf`, so nothing collides either way, and that is the office's
+decision rather than ours.
+
+So **do not hardcode a folder name in a message.** Three of them send somebody to go and fetch a
+file — the out-of-date refusal, the newer-copy notice, and the Help panel — and all three used to
+say "the Schedule App folder" because that is what it was called the week they were written. A
+message naming a folder that does not exist is worse than a vague one: it sends somebody looking
+for the wrong thing at the moment they are already stuck.
+
+`scheduleFolderName()` returns whatever the folder was called when it was linked, and
+"the shared schedule folder" before anything is linked. Use it. Spec `33`.
+
+**The backup folder is the exception that must stay separate**, and on a machine that is not the
+share. A backup kept beside the thing it is backing up goes down with it.
+
 ### Help has to work when nothing else does
 
 The first thing somebody does with an app they have not seen is look for Help, and that is exactly
