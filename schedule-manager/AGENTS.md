@@ -118,6 +118,13 @@ banner takes an optional `onclick` for exactly this; `goNextStep(tab)` stays the
 pane was hidden and left the realignment screen on screen — with the setup tabs hidden in daily
 mode, so nothing obvious to press. Spec `24`.
 
+**A ported call site must bring its helper's signature with it.** `hasRegularRoster()` took no
+parameter while its one caller passed `current.shiftId`, so the answer was "does *any* company
+have a roster" — and B Company was told *"The roster is loaded, 0 on the books for B Company"* as
+soon as A Company was set up. An ignored argument is not an error, and the intake report compares
+which functions exist rather than what they take, so this class of miss is invisible to both the
+language and the tooling. When lifting a call site from another build, check what it calls.
+
 **No function may be declared twice.** JavaScript takes the last one and says nothing, so a
 botched merge leaves two copies in the file and every test still passes — until somebody edits
 the first one and cannot work out why their change does nothing. Spec `08` reads the file and

@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.24.00';
+const BUILD = 'Build 2026-08-22.25.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -2552,8 +2552,18 @@ let saveFailed = false;
 let saveFailAnnounced = false;
 let current = { date: todayStr(), shiftId: null, tab: 'today' };
 
-function hasRegularRoster() {
-  return state.deputies.some((d) => d.active && !d.overtimeOnly && !d.trainerId);
+/* Shift-scoped, and the argument is not decoration. This took no parameter while its one caller
+   passed current.shiftId, so the answer was "does ANY company have a roster" -- and B Company,
+   with nobody on it, was told "The roster is loaded, 0 on the books for B Company" the moment A
+   Company was set up. The one screen whose job is to say what this machine still needs was
+   telling a supervisor they were finished before they had started.
+
+   Silent, too: an ignored argument is not a syntax error, and the intake report compares which
+   functions exist rather than what they take, so a call site can be ported away from the helper
+   it belongs to without anything complaining. */
+function hasRegularRoster(shiftId) {
+  return state.deputies.some((d) => d.active && (!shiftId || d.shiftId === shiftId)
+    && !d.overtimeOnly && !d.trainerId);
 }
 
 function applySetupMode() {
