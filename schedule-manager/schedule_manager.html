@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.19.00';
+const BUILD = 'Build 2026-08-22.20.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -765,10 +765,17 @@ async function readMasterPayload(handle) {
          updated by hand drift apart, and the copy that got missed is the one that sees this. */
       const schema = Number((raw.state || {}).schemaVersion || 1);
       if (Number.isFinite(schema) && schema > SCHEMA_VERSION) {
-        throw new Error('This copy of the app is out of date. The shared schedule was saved by '
-          + String((raw.state || {}).build || 'a later build').slice(0, 60) + ' and this copy is '
-          + BUILD + ', so it cannot be read. Nothing has been changed. Replace this copy with '
-          + 'the one in the Schedule App folder, then link the master again.');
+        const stale = new Error('This copy of the app is out of date. The shared schedule was '
+          + 'saved by ' + String((raw.state || {}).build || 'a later build').slice(0, 60)
+          + ' and this copy is ' + BUILD + ', so it cannot be read. Nothing has been changed. '
+          + 'Replace this copy with the one in the Schedule App folder, then link the master '
+          + 'again.');
+        /* Marked, because a folder scan tries every .json in turn to see which one is the
+           master. Without this the one real master would be swallowed as "not a master" and the
+           supervisor would be told the folder is empty, which sends them looking for a missing
+           file instead of at the copy of the app in front of them. */
+        stale.outOfDate = true;
+        throw stale;
       }
       return raw;
     }
@@ -967,6 +974,187 @@ async function saveStateToMaster() {
   }
 }
 
+/* One folder, granted once.
+
+   The wish this answers: "I wish everything needed would go into one folder and the master
+   schedule wouldn't need to relink -- it knows everything is together in that folder."
+
+   Most of that is possible. A directory handle carries its own permission, and a file handle
+   taken out of that directory inherits it, so one folder granted once covers the master schedule
+   and the leave book together: one setup step instead of two, and one Allow in the morning
+   instead of one per linked thing.
+
+   What it cannot do is remove the morning press altogether. A browser will not hand a page a
+   file off the disk without somebody clicking, and that rule is the reason this app is allowed
+   to run on a jail computer at all. One press is the floor, not a shortcoming to be worked
+   around.
+
+   This does not replace the separate links. It FILLS THEM IN. Everything downstream still reads
+   the 'masterSchedule' handle and the leave-book keys exactly as before, so a supervisor already
+   set up the long way is untouched, and every existing path keeps working. */
+const SCHEDULE_FOLDER_KEY = 'scheduleFolder';
+const MASTER_FILE_NAME = 'schedule-master.json';
+
+async function folderContents(folder) {
+  const json = [], books = [];
+  for await (const [name, entry] of folder.entries()) {
+    if (entry.kind !== 'file' || /^~\$/i.test(name)) continue;
+    if (/\.json$/i.test(name)) json.push({ name, entry });
+    else if (/\.(xlsx|xlsm)$/i.test(name)) books.push({ name, entry });
+  }
+  json.sort((a, b) => a.name.localeCompare(b.name));
+  books.sort((a, b) => a.name.localeCompare(b.name));
+  return { json, books };
+}
+
+/* A stray .json must never be adopted as the master and then written over, so a candidate is
+   only accepted if it actually reads as one. The named file is tried first. */
+async function findMasterInFolder(folder, files) {
+  const exact = files.find((c) => c.name.toLowerCase() === MASTER_FILE_NAME);
+  const order = exact ? [exact].concat(files.filter((c) => c !== exact)) : files;
+  for (const c of order) {
+    try { await readMasterPayload(c.entry); return c.entry; }
+    catch (error) { if (error && error.outOfDate) throw error; }
+  }
+  return null;
+}
+
+async function scheduleFolderPermission(folder, userInitiated) {
+  let granted = await folder.queryPermission({ mode: 'readwrite' });
+  if (granted !== 'granted' && userInitiated) {
+    granted = await folder.requestPermission({ mode: 'readwrite' });
+  }
+  return granted === 'granted';
+}
+
+/* Re-derive both links from the stored folder. This is what makes a reconnect one press: the
+   folder is asked for permission once, and the master and the leave book are taken out of it
+   afterwards rather than each being asked for separately. */
+async function useScheduleFolder(userInitiated) {
+  let folder = null;
+  try { folder = await getFileHandle(SCHEDULE_FOLDER_KEY); } catch (error) { folder = null; }
+  if (!folder) return { ok: false, why: 'none' };
+  if (!(await scheduleFolderPermission(folder, userInitiated))) {
+    return { ok: false, why: 'permission' };
+  }
+
+  const { json } = await folderContents(folder);
+  const master = await findMasterInFolder(folder, json);
+  if (!master) return { ok: false, why: 'no master' };
+  await saveFileHandle('masterSchedule', master);
+  const connected = await reloadFromMaster();
+  return { ok: connected, why: connected ? '' : 'master unreadable', folder };
+}
+
+async function linkScheduleFolder() {
+  if (typeof window.showDirectoryPicker !== 'function') {
+    await alertBox('Linking is not available here',
+      'This browser cannot link to a folder. Microsoft Edge and Google Chrome can.');
+    return;
+  }
+
+  let folder;
+  try { folder = await window.showDirectoryPicker({ mode: 'readwrite' }); }
+  catch (error) { if (error && error.name !== 'AbortError') console.error(error); return; }
+
+  let found;
+  try { found = await folderContents(folder); }
+  catch (error) {
+    await alertBox('That folder could not be read', String((error && error.message) || error));
+    return;
+  }
+
+  let master = null;
+  try { master = await findMasterInFolder(folder, found.json); }
+  catch (error) {
+    if (error && error.outOfDate) { await alertBox('This copy is out of date', error.message); return; }
+    throw error;
+  }
+
+  /* Nothing in the folder yet. Creating it here is the whole of "make a master schedule" --
+     it used to be export a backup, find it, move it, rename it, then link it, which is five
+     chances to end up with the master somewhere nobody else can see. */
+  if (!master) {
+    const make = await confirmBox('No shared schedule in that folder',
+      'There is no master schedule in ' + folder.name + ' yet. Create one there now from what is '
+      + 'on this computer? Every supervisor who links this folder will then see it.',
+      'Create it', false);
+    if (!make) return;
+    try {
+      master = await folder.getFileHandle(MASTER_FILE_NAME, { create: true });
+      const writable = await master.createWritable();
+      await writable.write(JSON.stringify({ revision: 1,
+        lastModified: new Date().toISOString(), state: state }, null, 2));
+      await writable.close();
+    } catch (error) {
+      await alertBox('It could not be created',
+        'The folder would not accept a new file. ' + String((error && error.message) || error));
+      return;
+    }
+  }
+
+  await saveFileHandle(SCHEDULE_FOLDER_KEY, folder);
+  await saveFileHandle('masterSchedule', master);
+  const connected = await reloadFromMaster();
+  if (!connected) {
+    await alertBox('The shared schedule could not be read',
+      'The folder is linked, but the schedule file in it could not be opened. Nothing on this '
+      + 'computer has been changed.');
+    renderAll();
+    return;
+  }
+
+  /* The leave book, out of the same folder and the same grant. Several companies may keep their
+     exports side by side, so it is asked once which one belongs to this shift rather than
+     guessed -- and after that the newest pull under the same name is picked up on its own. */
+  let bookNote = 'No Excel leave book or eDocs export was in the folder, so leave is still '
+    + 'imported by hand or linked separately.';
+  if (found.books.length) {
+    let chosen = found.books[0].name;
+    if (found.books.length > 1) {
+      const body = '<p>Which of these belongs to <strong>' + esc(shift(current.shiftId).name)
+        + '</strong>?</p><label for="folderBookPick">Workbook</label>'
+        + '<select id="folderBookPick">' + found.books.map((b) =>
+          '<option value="' + esc(b.name) + '">' + esc(b.name) + '</option>').join('')
+        + '</select>';
+      chosen = await showModal('Which leave book?', body, [
+        { label: 'Skip', value: null },
+        { label: 'Use this one', primary: true, collect: () => $('folderBookPick').value },
+      ]);
+    }
+    if (chosen) {
+      await saveFileHandle(leaveBookFolderHandleKey(current.shiftId), folder);
+      localStorage.setItem(leaveBookFileNameKey(current.shiftId), chosen);
+      localStorage.setItem(leaveBookStemKey(current.shiftId), linkedFileStem(chosen));
+      await syncLiveLeaveBook(false);
+      bookNote = 'Leave is being read from <strong>' + esc(chosen) + '</strong> in the same '
+        + 'folder. A newer pull saved beside it is picked up on its own.';
+    }
+  }
+
+  renderAll();
+  // alertBox escapes its message, and this one has to say two linked things in one breath.
+  await showModal('Folder linked',
+    '<p><strong>' + esc(folder.name) + '</strong> is now the schedule folder for this computer.</p>'
+    + '<p>Shared schedule: <strong>Connected</strong>, Rev ' + currentRevision + '.</p>'
+    + '<p>' + bookNote + '</p>'
+    + '<p class="hint">The browser still asks once after a restart for permission to read the '
+    + 'folder. It is one press now instead of one for each linked thing, and <b>Reconnect '
+    + 'Master</b> does both.</p>',
+    [{ label: 'OK', primary: true, value: true }]);
+}
+
+async function unlinkScheduleFolder() {
+  const ok = await confirmBox('Forget the schedule folder?',
+    'The shared schedule and the leave book stay linked as they are. Only the one-press folder '
+    + 'connection is forgotten.', 'Forget it', true);
+  if (!ok) return;
+  const db = await getDB();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  tx.objectStore(STORE_NAME).delete(SCHEDULE_FOLDER_KEY);
+  renderAll();
+}
+
 async function connectMasterSchedule() {
   try {
     const [fileHandle] = await window.showOpenFilePicker({
@@ -995,6 +1183,11 @@ async function connectMasterSchedule() {
 }
 
 async function reconnectMaster() {
+  /* The folder first, because that is the one press that brings back both the schedule and the
+     leave book. Falling straight to the file picker would ask for the master on its own and
+     leave the leave book still needing its own Allow a moment later. */
+  const viaFolder = await useScheduleFolder(true);
+  if (viaFolder.ok) { await syncLiveLeaveBook(false); renderAll(); return; }
   if (await reloadFromMaster()) return;
   const chooseAgain = await confirmBox('Master still unavailable',
     'The saved master-file connection could not be opened. Choose the shared master JSON file again, or press Cancel to switch this computer to Local mode?',
@@ -7660,6 +7853,19 @@ function renderSettings() {
     h += '<div class="row"><button class="btn primary" type="button" onclick="connectMasterSchedule()">Link Master Schedule</button></div>';
   }
   h += '</div>';
+
+  h += '<div class="card"><h2>One folder for everything</h2>'
+     + '<p class="hint">Point this at the shared schedule folder once. The app finds the schedule '
+     + 'and the leave book inside it, and afterwards <b>Reconnect Master</b> brings both back with '
+     + 'a single press instead of one for each. If there is no shared schedule in the folder yet, '
+     + 'it offers to create one.</p>'
+     + '<div class="row"><button class="btn primary" type="button" onclick="linkScheduleFolder()">'
+     + 'Link schedule folder</button>'
+     + '<button class="btn" type="button" onclick="unlinkScheduleFolder()">Forget folder</button>'
+     + '</div>'
+     + '<p class="hint">The browser still asks once after each restart. That press cannot be '
+     + 'removed &mdash; it is what lets this app read a file at all &mdash; but this makes it one '
+     + 'press rather than several.</p></div>';
 
   h += '<div class="card"><h2>Live Leave Book — ' + esc(shift(current.shiftId).name) + '</h2>'
      + '<p>Status: <strong>' + esc(liveLeaveBookStatus) + '</strong></p>'

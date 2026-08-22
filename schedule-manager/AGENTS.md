@@ -118,6 +118,38 @@ every click in the app**, for a number that only changes when an import runs. If
 something expensive, count it where the data changes and cache it. Spec `24` fails if the check
 gets slow again.
 
+### One folder, granted once
+
+A supervisor's wish, and most of it turns out to be buildable: *"I wish everything needed would go
+into one folder and the master schedule wouldn't need to relink — it knows everything is together
+in that folder."*
+
+A directory handle carries its own permission and a file handle taken out of that directory
+inherits it, so `linkScheduleFolder` collapses two setup steps into one and `useScheduleFolder`
+makes a morning reconnect one press instead of one per linked thing. `reconnectMaster` tries the
+folder before falling back to the file picker.
+
+**It fills the existing links in; it does not replace them.** Everything downstream still reads
+the `masterSchedule` handle and the leave-book keys exactly as before, so a supervisor already set
+up the long way is untouched and every existing path keeps working. Do not "simplify" this by
+making the folder the only route.
+
+**A .json is only adopted as the master if it reads as one.** `findMasterInFolder` tries
+`schedule-master.json` first, then every other `.json` in turn, and takes the first that
+`readMasterPayload` accepts. A real folder has backups and stray files in it; adopting the wrong
+one and then writing over it would cost a company its roster. The out-of-date error carries
+`outOfDate` precisely so the scan can rethrow it instead of swallowing it as "not a master" —
+otherwise the one real master in the folder reads as an empty folder, and the supervisor goes
+looking for a missing file instead of at their own stale copy.
+
+**Creating the master lives here.** An empty folder offers to write `schedule-master.json` from
+the current state at revision 1. That replaces export-a-backup, find-it, move-it, rename-it,
+link-it — five chances to leave the master where nobody else can see it.
+
+**The morning press cannot be removed, only reduced to one.** A browser will not hand a page a
+file off the disk without a gesture, and that rule is why this app is allowed on a jail computer
+at all. Anything that claims to remove it is wrong. Spec `33`.
+
 ### The shared master file
 
 Several supervisors, one file. Three rules, and spec `23` holds all of them:
