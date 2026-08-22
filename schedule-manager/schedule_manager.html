@@ -258,6 +258,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rc-post,.rc-note{white-space:normal;overflow-wrap:anywhere;word-break:normal}
 .rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
 .rc-cert{font-weight:400; color:#555; font-size:7pt; margin-left:.45em}
+body.no-ot-codes .ot-code{display:none}
 .rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
 .rc-foot div+div{margin-top:3pt}
 .rc-tail{font-style:italic}
@@ -342,7 +343,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.27.00';
+const BUILD = 'Build 2026-08-22.28.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -2807,17 +2808,56 @@ function printScheduleMode(mode) {
   printMode(mode, previousTab);
 }
 
+/* Whether the overtime project codes go on the sheet is a printing decision, so it is asked at
+   printing time. It used to be a checkbox inside the overtime dialog, which meant the answer was
+   given days earlier, by whoever happened to log the overtime, and could not be changed without
+   deleting the assignment and entering it again.
+
+   The answer is remembered, because whoever wants the codes wants them every time. Codes always
+   show on screen -- it is the supervisor's own screen -- and the sheet is what the choice
+   controls. */
+const OT_CODE_PRINT_KEY = 'sm_print_ot_codes';
+let otCodesOnPrint = (() => {
+  try { return localStorage.getItem(OT_CODE_PRINT_KEY) === '1'; } catch (e) { return false; }
+})();
+
+function applyOtCodePrinting() {
+  document.body.classList.toggle('no-ot-codes', !otCodesOnPrint);
+}
+
 async function choosePrint() {
-  const kind = await showModal('Choose what to print',
-    '<p>The current date and shift will be used.</p>', [
-      { label: 'Exact admin template (Word)', value: 'admin', printOption: true },
-      { label: 'Roll call by post', value: 'lineup', printOption: true },
-      { label: 'Roll call by Deputy name', value: 'rollcall', printOption: true },
-      { label: 'Cancel', value: null, printCancel: true },
-    ]);
-  if (kind === 'rollcall') printRollCall();
-  else if (kind === 'admin') exportAdminTemplate();
-  else if (kind === 'lineup') printLineup(true);
+  const day = buildDay(current.date, current.shiftId);
+  const codes = [];
+  day.working.forEach((x) => {
+    if (x.ot && x.otProjectCode && codes.indexOf(x.otProjectCode) < 0) codes.push(x.otProjectCode);
+  });
+
+  let body = '<p>The current date and shift will be used.</p>';
+  if (codes.length) {
+    body += '<label style="font-weight:400"><input type="checkbox" id="printOtCodes"'
+      + (otCodesOnPrint ? ' checked' : '')
+      + ' style="width:auto;min-height:auto;margin-right:8px">Put the overtime project code'
+      + (codes.length === 1 ? '' : 's') + ' on the sheet (' + esc(codes.join(', ')) + ')</label>';
+  }
+
+  const choice = (label, value) => ({ label, printOption: true,
+    collect: () => ({ kind: value, codes: codes.length ? $('printOtCodes').checked : otCodesOnPrint }) });
+
+  const picked = await showModal('Choose what to print', body, [
+    choice('Exact admin template (Word)', 'admin'),
+    choice('Roll call by post', 'lineup'),
+    choice('Roll call by Deputy name', 'rollcall'),
+    { label: 'Cancel', value: null, printCancel: true },
+  ]);
+  if (!picked) return;
+
+  otCodesOnPrint = !!picked.codes;
+  try { localStorage.setItem(OT_CODE_PRINT_KEY, otCodesOnPrint ? '1' : '0'); } catch (e) {}
+  applyOtCodePrinting();
+
+  if (picked.kind === 'rollcall') printRollCall();
+  else if (picked.kind === 'admin') exportAdminTemplate();
+  else if (picked.kind === 'lineup') printLineup(true);
 }
 
 function base64Bytes(value) {
@@ -3182,7 +3222,7 @@ async function buildAdminTemplateBytes() {
     })));
   const overtime = day.working.filter((x) => x.ot).map((x) => ({
     name: x.dep.name + ' (OT)', hours: x.otHours || '',
-    projectCode: x.otPrintProjectCode ? x.otProjectCode || '' : ''
+    projectCode: otCodesOnPrint ? x.otProjectCode || '' : ''
   }));
   for (let i = 0; i < 5; i++) {
     const approvedLeft = approved[i * 2];
@@ -3293,6 +3333,7 @@ function renderAll() {
   );
 
   applySetupMode();
+  applyOtCodePrinting();
   renderGlobalBanners();
   renderShiftButtons();
 
@@ -3509,7 +3550,8 @@ function renderToday() {
       if (x.trainee) h += '<span class="tag ot">trainee with ' + esc(deputyName(x.trainerId)) + '</span>';
       else if (x.ot) h += '<span class="tag ot">OT'
         + (x.otHours ? ' ' + esc(x.otHours) : '')
-        + (x.otPrintProjectCode && x.otProjectCode ? ' &mdash; ' + esc(x.otProjectCode) : '') + '</span>';
+        + (x.otProjectCode ? '<span class="ot-code"> &mdash; ' + esc(x.otProjectCode) + '</span>' : '')
+        + '</span>';
       else if (x.calledIn) h += '<span class="tag ot">called in</span>';
       else if (x.moved) h += '<span class="tag moved">moved here</span>';
       // Nothing for somebody standing in their own post. The tags here are the exceptions.
@@ -3667,7 +3709,7 @@ function renderToday() {
     const line = (x) => {
       const bits = [];
       if (x.ot) bits.push('OT' + (x.otHours ? ' (' + x.otHours + ')' : '')
-        + (x.otPrintProjectCode && x.otProjectCode ? ' PROJECT ' + x.otProjectCode : ''));
+        + (x.otProjectCode && otCodesOnPrint ? ' PROJECT ' + x.otProjectCode : ''));
       else if (x.calledIn) bits.push('called in');
       else if (x.moved) bits.push('moved');
       if (x.dueAt) bits.push(dueAtLabel(x));
@@ -5077,7 +5119,9 @@ async function logOT(depId, postId, result) {
 
   let hours = '';
   let projectCode = '';
-  let printProjectCode = false;
+  /* Kept only so an overtime record written by an older build still round-trips. Whether a code
+     prints is now asked at printing time and applies to the whole sheet. */
+  const printProjectCode = false;
   if (result === 'accepted') {
     const coveringShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'selected shift';
     const fixedHours = allowedOvertimeHours(d, current.shiftId);
@@ -5098,22 +5142,24 @@ async function logOT(depId, postId, result) {
         + '<datalist id="otProjectCodeList">'
         + OVERTIME_PROJECT_CODES.map((item) => '<option value="' + esc(item[0]) + '" label="' + esc(item[1]) + '"></option>').join('')
         + '</datalist>'
-        + '<p class="hint">Search by project code or description. You can still type a new code if it is not listed.</p>'
-        + '<label style="font-weight:400"><input type="checkbox" id="otPrintProjectCode" '
-        + 'style="width:auto;min-height:auto;margin-right:8px">Print project code on schedules</label>', [
+        + '<p class="hint">Optional. Search by code or description, or leave it blank and add it '
+        + 'later. Whether codes appear on a printed sheet is asked when you print.</p>', [
           { label: 'Cancel', value: null },
           { label: 'Save overtime assignment', primary: true, collect: () => ({
             hours: $('otHours').value, projectCode: $('otProjectCode').value.trim(),
-            printProjectCode: $('otPrintProjectCode').checked,
           }) },
         ]);
       if (answer === null) return;
-      if (answer.hours && answer.projectCode) details = answer;
-      else await alertBox('Project code required', 'Enter the overtime project code before saving the assignment.');
+      /* The project code is not required. It is an accounting detail that often is not known at
+         the moment somebody says yes on the phone, and refusing to record the overtime until it
+         is turns a thirty-second job into a hunt through a list. Record the assignment; the code
+         can be added later, or never. */
+      if (answer.hours) details = answer;
+      else await alertBox('Hours needed', 'Choose the hours before saving the assignment.');
     }
     hours = details.hours;
     projectCode = details.projectCode.slice(0, 40);
-    printProjectCode = details.printProjectCode;
+
   }
 
   state.otLog.push({
