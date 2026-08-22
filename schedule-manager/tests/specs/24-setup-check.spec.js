@@ -114,6 +114,39 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- a company with nobody on it is not "loaded" ---------------------------------------------
+  // Three companies share one app and one shared schedule. Setting up A Company told B Company
+  // "The roster is loaded -- 0 on the books for B Company", because the helper behind that row
+  // ignored the shift it was handed and answered for the whole file. The one screen whose job is
+  // to say what this machine still needs was telling the second supervisor they had finished
+  // before they had started, and the number sat right there in the sentence contradicting it.
+  await withApp(base, {
+    init: seed({
+      shifts: ['A Company', 'B Company'],
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5', shift: 0 }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const [a, b] = state.shifts.map((x) => x.id);
+      const rowFor = (id) => {
+        current.shiftId = id;
+        const row = setupChecks().find((c) => /roster/i.test(c.title));
+        return (row.ok ? 'OK ' : 'TODO ') + row.title + ' -- ' + row.detail;
+      };
+      const seen = { a: rowFor(a), b: rowFor(b) };
+      current.shiftId = a;
+      return seen;
+    });
+
+    t.soft(/^OK/.test(out.a), 'the company that has a roster says so', out.a);
+    t.soft(/^TODO/.test(out.b),
+      'and the company with nobody on it still needs one, whatever the other company did', out.b);
+    t.soft(!/0 on the books/.test(out.b),
+      'never "loaded" with a count of nobody, which is the sentence arguing with itself', out.b);
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- a machine that is set up says nothing ------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const out = await page.evaluate(() => {
