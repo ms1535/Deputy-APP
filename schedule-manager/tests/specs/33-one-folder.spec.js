@@ -1,0 +1,225 @@
+'use strict';
+// "I wish everything needed would go into one folder and the master schedule wouldn't need to
+// relink -- it knows everything is together in that folder."
+//
+// Most of that is possible. A directory handle carries its own permission and a file taken out of
+// it inherits that permission, so one folder granted once covers the shared schedule and the
+// leave book together. What it cannot do is remove the morning press: a browser will not hand a
+// page a file off the disk without somebody clicking, and that rule is why this app is allowed on
+// a locked-down machine at all.
+//
+// The part that has to hold under test is what the folder does with what it finds. A folder is
+// somebody's real working directory -- it will have a backup in it, last quarter's spreadsheet,
+// a stray export. Adopting the wrong .json as the shared schedule and then writing over it is the
+// failure that would cost a company its roster, so a candidate is only accepted if it reads as a
+// master, and creating one is only ever offered when there is genuinely nothing there.
+
+const { withApp, seed } = require('../lib');
+
+const roster = seed({
+  posts: [{ name: 'E5', min: 1 }],
+  deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5' }],
+});
+
+// A stand-in directory. Files are plain strings, so a spec can put whatever mess it likes in it.
+const fakeFolder = (files) => `
+  window.__files = ${JSON.stringify(files)};
+  window.__created = [];
+  window.__grant = 'granted';
+  window.__queryGrant = 'granted';
+  window.__folderGranted = false;
+  window.__asked = 0;
+  window.__childAsked = 0;
+  window.__makeEntry = function (name) {
+    return {
+      kind: 'file', name,
+      getFile: async () => ({ name, lastModified: 1000,
+        text: async () => window.__files[name],
+        arrayBuffer: async () => new TextEncoder().encode(window.__files[name]).buffer }),
+      /* This is the behaviour the whole feature rests on: a handle taken out of a granted
+         folder is already granted, and does not prompt on its own. */
+      queryPermission: async () => (window.__folderGranted ? 'granted' : window.__queryGrant),
+      requestPermission: async () => { window.__childAsked++; return window.__grant; },
+      createWritable: async () => ({
+        write: async (t) => { window.__files[name] = t; },
+        close: async () => {},
+      }),
+    };
+  };
+  window.__folder = {
+    name: 'Shared Schedule',
+    queryPermission: async () => (window.__folderGranted ? 'granted' : window.__queryGrant),
+    requestPermission: async () => {
+      window.__asked++;
+      if (window.__grant === 'granted') window.__folderGranted = true;
+      return window.__grant;
+    },
+    entries: async function* () {
+      for (const n of Object.keys(window.__files)) yield [n, window.__makeEntry(n)];
+    },
+    getFileHandle: async (n, opts) => {
+      if (!(n in window.__files)) {
+        if (!opts || !opts.create) {
+          const e = new Error('not found'); e.name = 'NotFoundError'; throw e;
+        }
+        window.__files[n] = ''; window.__created.push(n);
+      }
+      return window.__makeEntry(n);
+    },
+  };
+  /* A real handle can be put in IndexedDB; one made of closures cannot. Keeping them in a map
+     tests the same wiring without asking the browser to clone a function.
+
+     Installed by a call rather than at init, because the app's own declarations are hoisted and
+     assigned when its script runs -- which is after this one -- and would replace anything set
+     here first. */
+  window.__handles = {};
+  window.__installFolder = function () {
+    window.showDirectoryPicker = async () => window.__folder;
+    window.saveFileHandle = async (k, h) => { window.__handles[k] = h; };
+    window.getFileHandle = async (k) => window.__handles[k] || null;
+  };
+`;
+
+const answerAll = `
+  setInterval(() => {
+    const ov = document.getElementById('modalOverlay');
+    if (!ov || !ov.classList.contains('open')) return;
+    const bs = document.getElementById('modalActions').querySelectorAll('button');
+    if (bs.length) bs[bs.length - 1].click();
+  }, 40);
+`;
+
+const master = (rev, name) => JSON.stringify({
+  revision: rev, lastModified: new Date().toISOString(),
+  state: { schemaVersion: 3, build: 'Build 2026-01-01.1.00',
+    shifts: [{ id: 's1', name: 'A Company' }],
+    deputies: [{ id: 'd1', name: name, shiftId: 's1', active: true, groupId: '', slot: 1 }],
+    posts: [], groups: [], leave: [], otLog: [], nameAliases: {},
+    supervisorSpots: [], days: {}, callInReasons: [] },
+});
+
+exports.name = 'one folder holds the schedule and the leave book, and does not adopt the wrong file';
+
+exports.run = async (base, t) => {
+  // ---- the shared schedule is found among the clutter ------------------------------------------
+  await withApp(base, {
+    init: roster + fakeFolder({
+      'notes.json': '{"just":"a file somebody left"}',
+      'schedule-master.json': master(7, 'FOUND BY NAME'),
+      'backup-2026-08-01.json': master(2, 'AN OLD BACKUP'),
+    }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      await linkScheduleFolder();
+      return { who: state.deputies.map((d) => d.name), rev: currentRevision,
+               status: syncStatus, created: window.__created };
+    });
+
+    t.soft(out.who.includes('FOUND BY NAME'),
+      'the schedule named schedule-master.json is the one taken', JSON.stringify(out.who));
+    t.soft(!out.who.includes('AN OLD BACKUP'),
+      'not a backup sitting beside it that would also have parsed', JSON.stringify(out.who));
+    t.softEq(out.rev, 7, 'and it comes in at the revision the file is on');
+    t.soft(/Connected/i.test(out.status), 'connected off one folder press', out.status);
+    t.softEq(out.created.length, 0, 'nothing was created, because something was already there',
+      JSON.stringify(out.created));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- a folder with a master under some other name --------------------------------------------
+  // Supervisors name files whatever they name them. A .json that reads as a schedule is the
+  // schedule; a .json that does not is left alone rather than being overwritten.
+  await withApp(base, {
+    init: roster + fakeFolder({
+      'readme.json': '{"nothing":"to do with us"}',
+      'A Co schedule.json': master(3, 'FOUND BY SHAPE'),
+    }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      await linkScheduleFolder();
+      return { who: state.deputies.map((d) => d.name), created: window.__created,
+               untouched: window.__files['readme.json'] };
+    });
+    t.soft(out.who.includes('FOUND BY SHAPE'),
+      'a master under another name is still recognised', JSON.stringify(out.who));
+    t.softEq(out.untouched, '{"nothing":"to do with us"}',
+      'and the file that is not a schedule is not written over');
+    t.softEq(out.created.length, 0, 'nothing was created');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- an empty folder is where a master gets made ---------------------------------------------
+  // This replaces the old dance: export a backup, find it in Downloads, move it, rename it, link
+  // it. Five chances to leave the master somewhere nobody else can see.
+  await withApp(base, {
+    init: roster + fakeFolder({}) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      await linkScheduleFolder();
+      const written = window.__files['schedule-master.json'] || '';
+      let parsed = null;
+      try { parsed = JSON.parse(written); } catch (e) { /* reported below */ }
+      return { created: window.__created, rev: parsed && parsed.revision,
+               who: parsed && parsed.state.deputies.map((d) => d.name),
+               status: syncStatus };
+    });
+
+    t.soft(out.created.includes('schedule-master.json'),
+      'a shared schedule is created in the folder', JSON.stringify(out.created));
+    t.softEq(out.rev, 1, 'starting at revision 1');
+    t.soft(out.who && out.who.includes('ALPHA'),
+      'holding what was on this computer, so nothing is lost setting it up',
+      JSON.stringify(out.who));
+    t.soft(/Connected/i.test(out.status), 'and this computer is connected to it', out.status);
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- one grant, both things ------------------------------------------------------------------
+  // The point of the whole feature: a reconnect asks the folder once, and the schedule comes back
+  // without the leave book needing its own separate Allow a moment later.
+  await withApp(base, {
+    init: roster + fakeFolder({ 'schedule-master.json': master(5, 'AFTER RECONNECT') }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      await linkScheduleFolder();
+      // Overnight the browser drops the grant, but the handles are still in IndexedDB. This is
+      // the morning: one Allow, and both linked things come back.
+      window.__asked = 0; window.__childAsked = 0;
+      window.__folderGranted = false; window.__queryGrant = 'prompt';
+      const res = await useScheduleFolder(true);
+      return { ok: res.ok, asked: window.__asked, childAsked: window.__childAsked,
+               who: state.deputies.map((d) => d.name) };
+    });
+    t.soft(out.ok, 'the folder brings the schedule back on its own');
+    t.softEq(out.asked, 1, 'the folder is asked exactly once', String(out.asked));
+    t.softEq(out.childAsked, 0,
+      'and the schedule file inside it is not asked for separately -- that is the whole point',
+      String(out.childAsked));
+    t.soft(out.who.includes('AFTER RECONNECT'), 'and the schedule is the shared one',
+      JSON.stringify(out.who));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- permission refused leaves everything alone ----------------------------------------------
+  await withApp(base, {
+    init: roster + fakeFolder({ 'schedule-master.json': master(5, 'SHOULD NOT ARRIVE') }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      await linkScheduleFolder();
+      window.__grant = 'denied';
+      window.__folderGranted = false; window.__queryGrant = 'prompt';
+      const res = await useScheduleFolder(true);
+      return { ok: res.ok, why: res.why, stillHere: state.deputies.length };
+    });
+    t.soft(!out.ok, 'a refused folder is not treated as connected');
+    t.softEq(out.why, 'permission', 'and the reason is the permission, not a missing file');
+    t.soft(out.stillHere > 0, 'the schedule on this computer is left as it was');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+};
