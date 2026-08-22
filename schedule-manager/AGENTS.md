@@ -120,8 +120,14 @@ gets slow again.
 
 ### The shared master file
 
-Several supervisors, one file. Two rules, and spec `23` holds both:
+Several supervisors, one file. Three rules, and spec `23` holds all of them:
 
+- **An out-of-date copy refuses the shared file, and says which copy is out of date.**
+  `validate()` returns null for a schema from the future, so a stale copy can never write
+  everybody's schedule back downgraded. `readMasterPayload` checks the schema first and throws a
+  message naming both builds, because the old wording — "Data validation failed" — sent a
+  supervisor to inspect the shared file, which is the one thing that was fine. Supervisors keep
+  the app on their own desktops, so copies drift by hand and this is ordinary rather than exotic.
 - **The master is never overwritten by a copy that did not start from it.** The revision is
   checked before writing; if somebody else got there first the write is refused, their version
   is reloaded, and our blocked changes are kept as a local draft to re-apply.

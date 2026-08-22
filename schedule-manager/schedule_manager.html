@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.18.00';
+const BUILD = 'Build 2026-08-22.19.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -755,6 +755,21 @@ async function readMasterPayload(handle) {
 
     if (raw && typeof raw === 'object' && Number.isInteger(raw.revision)
         && raw.revision >= 0 && raw.state) {
+      /* An out-of-date copy is already stopped from reading this: validate() refuses a schema
+         from the future, which is what keeps a stale copy from quietly writing everybody's
+         schedule back downgraded. But it refuses as "Data validation failed", which points a
+         supervisor at the shared file when the thing that is actually wrong is the copy of the
+         app in front of them -- and that is the one thing they can fix.
+
+         This matters more now that supervisors keep the app on their own desktop. Four copies
+         updated by hand drift apart, and the copy that got missed is the one that sees this. */
+      const schema = Number((raw.state || {}).schemaVersion || 1);
+      if (Number.isFinite(schema) && schema > SCHEMA_VERSION) {
+        throw new Error('This copy of the app is out of date. The shared schedule was saved by '
+          + String((raw.state || {}).build || 'a later build').slice(0, 60) + ' and this copy is '
+          + BUILD + ', so it cannot be read. Nothing has been changed. Replace this copy with '
+          + 'the one in the Schedule App folder, then link the master again.');
+      }
       return raw;
     }
 
