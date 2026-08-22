@@ -276,6 +276,22 @@ window from the rows it was given and only clears existing leave inside it. The 
 days; without this, every morning's refresh would take the year's history with it and say nothing.
 Spec `28`.
 
+**The pull has no stable name, so the link does not depend on one.** eDocs writes the window into
+the filename — `Calendar_List_82126__111526.xlsx` — so tomorrow's pull is a different file and a
+link made to an exact name is stale by morning. That is the point at which somebody stops linking
+it and goes back to importing by hand every day, which is the whole thing this was meant to
+remove. `linkedFileStem` drops everything from the first digit onward and `pickLinkedWorkbook`
+reads the newest file in the linked folder that reduces to the same stem.
+
+The matching is deliberately symmetric — a candidate must reduce to the stem too, not merely start
+with it. `Aco 90 day.xlsx` reduces to `Aco`; `Aco Leave Book.xlsx` reduces to itself, so a folder
+linked to one can never quietly start reading the other. A name with no moving part reduces to
+itself and behaves exactly as it always did. When nothing matches, the exact stored name is asked
+for so the error is the honest `NotFoundError` rather than a silently wrong workbook. Spec `31`.
+
+The app still cannot reach eDocs, and must not try. Somebody presses Export; everything after that
+is ours.
+
 ### The leave book, old and new
 
 Two shapes, and `readAnyLeaveBook()` tries the new one first.
