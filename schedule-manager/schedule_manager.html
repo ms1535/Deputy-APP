@@ -259,6 +259,8 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
 .rc-cert{font-weight:400; color:#555; font-size:7pt; margin-left:.45em}
 .rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
+.rc-foot div+div{margin-top:3pt}
+.rc-tail{font-style:italic}
 .rc-head{font-size:12pt; margin:0 0 6pt}
 
 /* The four print choices need a wider dialog to remain on one row. */
@@ -340,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.17.00';
+const BUILD = 'Build 2026-08-22.18.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -3320,9 +3322,32 @@ function renderToday() {
     }
     h += '<ol class="rc-list">' + working.map(line).join('') + '</ol>';
 
-    const notIn = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')').sort();
-    h += '<div class="rc-foot"><strong>Not in today (' + notIn.length + '):</strong> '
-       + (notIn.length ? esc(notIn.join(', ')) : 'nobody') + '</div>';
+    /* A deputy who turns up and was not read out is a question, and roll call is the one place
+       with nothing in the room to answer it: the post list is a different sheet and the computer
+       is down the hall. So the foot of this sheet names EVERY deputy on the company's roster --
+       read out, not in, or on days off. That is what makes a missing name mean one thing only:
+       they are not on this roster today. A transfer, somebody loaned in, or a starter who has
+       not been added yet. Which is the answer, and it is an answer that can be acted on stood
+       in a corridor.
+
+       The short posts go on for the other half of it. Two unexpected bodies are only a problem
+       for as long as nobody knows what is uncovered. */
+    const notIn = day.onLeave.map((x) => x.dep.name + ' (' + x.leave.type + ')')
+      .concat((day.markedOff || []).map((x) => x.dep.name + ' (off)')).sort();
+    const offToday = day.offDuty.map((x) => x.dep.name).sort();
+    const shortNow = day.gaps.reduce((n, g) => n + g.gap, 0);
+    h += '<div class="rc-foot">'
+       + '<div><strong>Not in today (' + notIn.length + '):</strong> '
+       + (notIn.length ? esc(notIn.join(', ')) : 'nobody') + '</div>'
+       + '<div><strong>On days off (' + offToday.length + '):</strong> '
+       + (offToday.length ? esc(offToday.join(', ')) : 'nobody') + '</div>'
+       + '<div><strong>Still open (' + shortNow + '):</strong> '
+       + (day.gaps.length
+          ? esc(day.gaps.map((g) => g.post.name + ' short ' + g.gap).join(', '))
+          : 'nothing &mdash; every post is at its minimum') + '</div>'
+       + '<div class="rc-tail">Anybody not named on this sheet is not on this company&rsquo;s '
+       + 'roster for today.</div>'
+       + '</div>';
     h += '</div>';
   }
 
