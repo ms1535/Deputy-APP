@@ -310,4 +310,45 @@ exports.run = async (base, t) => {
     t.softEq(out.json, 1, 'but the schedule is still found, which is all a reconnect needs');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+  // ---- the folder names itself -------------------------------------------------------------------
+  // Three messages send somebody to go and fetch a file: the copy-is-out-of-date refusal, the
+  // newer-copy notice, and the Help panel. All three used to say "the Schedule App folder" because
+  // that is what it was called the week they were written.
+  //
+  // Whether the app sits in its own folder or in with the schedule is the office's decision. A
+  // message naming a folder that does not exist is worse than a vague one -- it sends somebody
+  // looking for the wrong thing at the moment they are already stuck -- so the app repeats
+  // whatever the folder was actually called when it was linked.
+  await withApp(base, {
+    init: roster + fakeFolder({ 'schedule-master.json': master(2, 'SHARED') }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      const before = scheduleFolderName();
+      window.__installFolder();
+      window.__folder.name = 'Shared Schedule';
+      await linkScheduleFolder();
+
+      showHelp();
+      await new Promise((r) => setTimeout(r, 60));
+      const help = document.getElementById('modalBody').textContent.replace(/\s+/g, ' ');
+      closeModal(null);
+
+      masterWrittenByNewer = 'Build 2099-01-01.99.99';
+      renderAll();
+      const banner = document.getElementById('newerCopyBanner');
+      return { before, after: scheduleFolderName(), help,
+               banner: banner ? banner.textContent.replace(/\s+/g, ' ') : '' };
+    });
+
+    t.softEq(out.before, 'the shared schedule folder',
+      'before anything is linked it says something true rather than a name it invented');
+    t.softEq(out.after, 'Shared Schedule', 'and afterwards it knows what the folder is called');
+    t.soft(out.help.indexOf('Shared Schedule') >= 0,
+      'Help sends them to the folder that exists', out.help.slice(0, 200));
+    t.soft(out.banner.indexOf('Shared Schedule') >= 0,
+      'and so does the notice about a newer copy', out.banner.slice(0, 200));
+    t.soft(!/Schedule App folder/.test(out.help + out.banner),
+      'with no trace of the folder name that was hardcoded');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
