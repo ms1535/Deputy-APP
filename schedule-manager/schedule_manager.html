@@ -340,7 +340,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-21.15.30';
+const BUILD = 'Build 2026-08-22.17.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -581,6 +581,47 @@ const leaveBookFolderHandleKey = (shiftId) => 'liveLeaveBookFolder_' + (shiftId 
 const leaveBookUpdateKey = (shiftId) => 'sm_live_leave_last_update_' + (shiftId || current.shiftId || 'unknown');
 const leaveBookStatusKey = (shiftId) => 'sm_live_leave_status_' + (shiftId || current.shiftId || 'unknown');
 const leaveBookFileNameKey = (shiftId) => 'sm_live_leave_filename_' + (shiftId || current.shiftId || 'unknown');
+const leaveBookStemKey = (shiftId) => 'sm_live_leave_stem_' + (shiftId || current.shiftId || 'unknown');
+
+/* The eDocs export has no stable name. It comes out of Reports > Calendar List as
+   Calendar_List_82126__111526.xlsx -- the window it covers is baked into the filename -- so
+   tomorrow's pull is a different file, and a link made to today's exact name goes stale overnight
+   with "no longer in the linked folder". That is the thing that would make a supervisor give up
+   on linking it and go back to importing by hand every morning.
+
+   So what gets remembered is the part of the name that does not move: everything from the first
+   digit onward is dropped. Calendar_List_82126__111526 and Calendar_List_90126__120126 both
+   reduce to Calendar_List, and at read time the newest file in the folder that reduces to the
+   same stem is the one read. Drop the new pull in the folder and it is picked up. Nothing has to
+   be renamed, and yesterday's copy can be left there or deleted, whichever is less trouble.
+
+   A workbook whose name is already stable -- 2026_Leave_Book.xlsx -- reduces to its whole name,
+   so only a file with that same whole name matches and it behaves exactly as it always has.
+   Matching on the reduced stem in both directions is what keeps this tight: "Aco 90 day.xlsx"
+   reduces to "Aco", but "Aco Leave Book.xlsx" reduces to itself, so the pull can never quietly
+   start reading the leave book sitting beside it. */
+function linkedFileStem(name) {
+  const base = String(name || '').replace(/\.(xlsx|xlsm)$/i, '');
+  const cut = base.search(/[ _-]*\d/);
+  return (cut > 0 ? base.slice(0, cut) : base).replace(/[ _-]+$/, '');
+}
+
+/* Which file in the linked folder to read. The exact name first, because that is what was
+   chosen; then the newest file that reduces to the same stem, because that is this morning's
+   pull under a name nobody could have predicted. */
+async function pickLinkedWorkbook(folder, linkedName, stem) {
+  let newest = null;
+  for await (const [name, entry] of folder.entries()) {
+    if (entry.kind !== 'file' || /^~\$/i.test(name) || !/\.(xlsx|xlsm)$/i.test(name)) continue;
+    if (name !== linkedName && (!stem || linkedFileStem(name) !== stem)) continue;
+    let at = 0;
+    try { at = (await entry.getFile()).lastModified || 0; } catch (error) { at = 0; }
+    if (!newest || at > newest.at) newest = { name, handle: entry, at };
+  }
+  if (newest) return newest;
+  // Nothing matched. Fall back to the exact name so the failure that follows is the honest one.
+  return { name: linkedName, handle: await folder.getFileHandle(linkedName), at: 0 };
+}
 
 function loadLeaveBookUiState(shiftId) {
   const id = shiftId || current.shiftId;
@@ -3866,6 +3907,7 @@ async function linkLiveLeaveBook() {
       }
       await saveFileHandle(leaveBookFolderHandleKey(current.shiftId), folder);
       localStorage.setItem(leaveBookFileNameKey(current.shiftId), selectedName);
+      localStorage.setItem(leaveBookStemKey(current.shiftId), linkedFileStem(selectedName));
     } else {
       // Older browser fallback. A direct file handle can become stale when OneDrive replaces a
       // synced file, so current Edge/Chrome uses the folder connection above whenever possible.
@@ -3918,7 +3960,9 @@ async function syncLiveLeaveBook(userInitiated) {
       }
       if (!linkedName) throw new Error('The linked folder does not have a Leave Book selected. '
         + 'Use Link Leave Book in Settings and choose the workbook again.');
-      handle = await folder.getFileHandle(linkedName);
+      const picked = await pickLinkedWorkbook(folder, linkedName,
+        localStorage.getItem(leaveBookStemKey(syncingShiftId)) || '');
+      handle = picked.handle;
     }
     let permission = await handle.queryPermission({ mode: 'read' });
     if (permission !== 'granted' && userInitiated) permission = await handle.requestPermission({ mode: 'read' });
@@ -3937,8 +3981,11 @@ async function syncLiveLeaveBook(userInitiated) {
     result = importJakLeaveRows(rows, sourcePrefix + file.name, syncingShiftId);
     lastLeaveBookUpdate = new Date().toLocaleString();
     const changed = file.lastModified ? new Date(file.lastModified).toLocaleString() : '';
+    const ageDays = file.lastModified
+      ? Math.floor((Date.now() - file.lastModified) / 86400000) : -1;
     liveLeaveBookStatus = 'Updated ' + lastLeaveBookUpdate + ' (' + result.added + ' entries)'
-      + (changed ? ' — workbook modified ' + changed : '');
+      + ' — read ' + file.name + (changed ? ', last written ' + changed : '')
+      + (ageDays >= 7 ? '. That file is ' + ageDays + ' days old — a fresh pull is due.' : '');
     rememberLeaveBookUiState(syncingShiftId);
     await saveState();
     renderAll();
@@ -3985,6 +4032,7 @@ async function unlinkLiveLeaveBook() {
   tx.objectStore(STORE_NAME).delete(leaveBookHandleKey(current.shiftId));
   tx.objectStore(STORE_NAME).delete(leaveBookFolderHandleKey(current.shiftId));
   localStorage.removeItem(leaveBookFileNameKey(current.shiftId));
+  localStorage.removeItem(leaveBookStemKey(current.shiftId));
   liveLeaveBookStatus = 'Not linked'; lastLeaveBookUpdate = ''; leaveBookNeedsPermission = false;
   rememberLeaveBookUiState(current.shiftId); renderAll();
 }
@@ -7577,7 +7625,11 @@ function renderSettings() {
      + '<p>Status: <strong>' + esc(liveLeaveBookStatus) + '</strong></p>'
      + (lastLeaveBookUpdate ? '<p class="hint">Last successful read: ' + esc(lastLeaveBookUpdate) + '</p>' : '')
      + '<p class="hint">This connection applies only to ' + esc(shift(current.shiftId).name) + '. Each company can link its own official Excel workbook. The app requests read-only access and cannot modify the workbook. '
-     + 'If browser permission expires, supervisors will see one Allow button.</p><div class="row">'
+     + 'If browser permission expires, supervisors will see one Allow button.</p>'
+     + '<p class="hint">An eDocs Calendar List export can be linked here the same way. Its name '
+     + 'carries the dates it covers, so it changes with every pull &mdash; save the new one into '
+     + 'the same folder and the app reads the newest one on its own. Nothing needs renaming.</p>'
+     + '<div class="row">'
      + '<button class="btn primary" type="button" onclick="linkLiveLeaveBook()">Link / Replace Leave Book</button>'
      + '<button class="btn" type="button" onclick="askMatchNames()">Match names</button>'
      + '<button class="btn" type="button" onclick="syncLiveLeaveBook(true)">Sync Now</button>'
@@ -7842,6 +7894,7 @@ async function resetThisComputer() {
     localStorage.removeItem(leaveBookUpdateKey(s.id));
     localStorage.removeItem(leaveBookStatusKey(s.id));
     localStorage.removeItem(leaveBookFileNameKey(s.id));
+    localStorage.removeItem(leaveBookStemKey(s.id));
   });
 
   sharedMasterConfigured = false;
