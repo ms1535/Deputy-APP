@@ -90,6 +90,31 @@ Put new logic there rather than working it out again in a renderer.
   Nothing in the matching dialog is preselected — the matcher's opinion is a hint on the label,
   and the choice stays a person's.
 
+### Overtime is four hours, not eight
+
+A Company works the whole shift. The company before it can hold over for the first half, the
+company after it can come in early for the second, and `allowedOvertimeHours` fixes which half an
+adjacent deputy is allowed. Only the overtime pool chooses, because only they can work the lot.
+
+**So a post is covered per half, not by headcount.** `byPost` counts each half separately:
+`shortHalves` names the ones still open, `filled` is the smaller of the two, and `bodies` is the
+headcount for display. Before this, one deputy from B Company accepting closed an eight-hour hole
+and the first four hours went bare with the board calling it filled — every time, silently. The
+hours were already stored on the `otLog` entry and already printed on the sheet, so the paperwork
+was right and only the arithmetic was wrong; and the arithmetic is what a supervisor reads when
+deciding whether they still need to ring somebody.
+
+`partHalf` is set only when exactly one half is open, so `short 1 0700-1100` appears on a post
+somebody is standing on, and a post nobody has touched stays plain `short 1` rather than being
+described twice.
+
+**An hours value that is not one of this shift's two halves covers the whole shift.** The pool can
+work a full shift and a custom range is not something to guess at, so the restriction only ever
+applies to a recognised half.
+
+`otCandidates` blocks somebody whose only half is already covered, with the reason on the row —
+the list still shows them, because "why wasn't I called" has to have an answer. Spec `34`.
+
 ### Setting up a machine
 
 Every supervisor's PC has to be set up on its own: the roster in, the Leave Book linked, and the
