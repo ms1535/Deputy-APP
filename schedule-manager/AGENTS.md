@@ -118,6 +118,18 @@ banner takes an optional `onclick` for exactly this; `goNextStep(tab)` stays the
 pane was hidden and left the realignment screen on screen — with the setup tabs hidden in daily
 mode, so nothing obvious to press. Spec `24`.
 
+**Nothing is reported before the thing it depends on exists.** A leave book read against a
+company with no roster matches nobody, so every name in it is "unmatched" — 29 of them on C
+Company in testing, with a **Match names** button opening 29 dropdowns whose only option was
+*leave it unmatched for now*. A supervisor can work down every one and change nothing, and it
+looks like real work, which makes it worse than the Leave Book row that had the same fault. The
+row is gated on `rosterReady`, and `askMatchNames` guards itself as well because Settings can
+reach it directly.
+
+Nothing is lost by waiting: `importJakLeaveRows` **skips** a row it cannot resolve rather than
+storing it with a dangling `deputyId`, and the rows stay in `lastLeaveImports`, so loading the
+roster and pressing **Sync now** places them. Spec `24`.
+
 **A ported call site must bring its helper's signature with it.** `hasRegularRoster()` took no
 parameter while its one caller passed `current.shiftId`, so the answer was "does *any* company
 have a roster" — and B Company was told *"The roster is loaded, 0 on the books for B Company"* as

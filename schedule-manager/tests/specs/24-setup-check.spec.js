@@ -147,6 +147,65 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- nothing to match against ----------------------------------------------------------------
+  // Found on a real machine: C Company had no roster, its leave book was linked, and the setup
+  // check offered "29 leave book names are not matched to anybody" with a Match names button. The
+  // dialog opened 29 dropdowns whose only option was "leave it unmatched for now", because there
+  // was nobody to pick. A supervisor can work down every one of them and change nothing.
+  //
+  // Same mistake as naming the Leave Book before the roster, and it costs more, because this one
+  // looks like real work. Nothing is lost by waiting: a row that matches nobody is skipped at
+  // import, never stored half-attached, and the rows are kept so the next sync places them.
+  await withApp(base, {
+    init: seed({
+      shifts: ['A Company', 'C Company'],
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5', shift: 0 }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const [a, c] = state.shifts.map((x) => x.id);
+      // The leave book is linked and read while C Company has nobody on it.
+      current.shiftId = c;
+      importJakLeaveRows([
+        { name: 'HINES, KENOSHA', type: 'VA8', hours: 8, date: '2026-08-12', section: 'leave' },
+        { name: 'ABID, IMAD', type: 'VA8', hours: 8, date: '2026-08-13', section: 'leave' },
+      ], 'eDocs', c);
+
+      const rowsFor = (id) => {
+        current.shiftId = id;
+        return setupChecks().map((x) => (x.ok ? 'OK ' : 'TODO ') + x.title);
+      };
+      const empty = rowsFor(c);
+      const orphans = state.leave.filter((l) => !deputy(l.deputyId)).length;
+      current.shiftId = a;
+      return { empty, orphans, leave: state.leave.length };
+    });
+
+    t.soft(!out.empty.some((r) => /not matched to anybody/i.test(r)),
+      'a company with no roster is not asked to match names against it', out.empty.join(' | '));
+    t.soft(out.empty.some((r) => /^TODO .*roster/i.test(r)),
+      'it is asked for the roster, which is the thing actually in the way', out.empty.join(' | '));
+
+    // The half of the answer that decides whether any of this is recoverable.
+    t.softEq(out.orphans, 0, 'and no leave was stored pointing at nobody');
+    t.softEq(out.leave, 0, 'an unmatched row is skipped rather than half-imported');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- and it comes back once there is a roster --------------------------------------------------
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    const rows = await page.evaluate(() => {
+      importJakLeaveRows([
+        { name: 'SOMEBODY ELSE', type: 'VA8', hours: 8, date: '2026-08-12', section: 'leave' },
+      ], 'eDocs', current.shiftId);
+      return setupChecks().map((x) => (x.ok ? 'OK ' : 'TODO ') + x.title);
+    });
+    t.soft(rows.some((r) => /not matched to anybody/i.test(r)),
+      'with a roster in, an unmatched name is worth naming again', rows.join(' | '));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- a machine that is set up says nothing ------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const out = await page.evaluate(() => {
