@@ -182,4 +182,56 @@ exports.run = async (base, t) => {
     t.softEq(out.stillHere, 'ALPHA', 'the schedule on this computer is untouched');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+  // ---- behind, but not broken -------------------------------------------------------------------
+  // The out-of-date banner only fires when the SCHEMA changes, which is rare. Most builds leave the
+  // schema alone, so a supervisor on last month's copy reads and writes the shared schedule quite
+  // happily and nothing says a word. That invisible drift is the only reason the guide has to carry
+  // a blanket rule about never keeping your own copy.
+  //
+  // So an older copy is told, and is NOT stopped. Blocking a shift's work over a build number would
+  // be worse than the drift it is warning about.
+  await withApp(base, { init: roster + fakeMaster('ok') + answerAll }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installMaster();
+      const theirs = JSON.parse(JSON.stringify(state));
+      theirs.build = 'Build 2099-01-01.99.99';
+      window.__fileText = JSON.stringify({ revision: 2,
+        lastModified: new Date().toISOString(), state: theirs });
+      await reloadFromMaster();
+      renderAll();
+      const banner = document.getElementById('newerCopyBanner');
+      return { banner: banner ? banner.textContent.replace(/\s+/g, ' ').trim() : '',
+               blocked: !!document.getElementById('oldCopyBanner'),
+               connected: /Connected/i.test(syncStatus), rev: currentRevision };
+    });
+
+    t.soft(/newer copy of the app/i.test(out.banner),
+      'a copy that is behind is told so', out.banner.slice(0, 140));
+    t.soft(/2099-01-01\.99\.99/.test(out.banner) && /2026/.test(out.banner),
+      'naming the build that wrote the file and the one reading it', out.banner.slice(0, 200));
+    t.soft(/nothing is at risk/i.test(out.banner),
+      'and saying plainly that it is a notice, not a fault', out.banner.slice(0, 200));
+    t.soft(!out.blocked, 'it is not the blocking out-of-date banner');
+    t.soft(out.connected, 'the shift can carry on working', String(out.connected));
+    t.softEq(out.rev, 2, 'and the schedule came through');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- and the common case stays quiet ---------------------------------------------------------
+  // Being the FIRST to upgrade is normal. A newer copy reading an older master must say nothing,
+  // or the banner is on every screen in the building the day after an update and stops being read.
+  await withApp(base, { init: roster + fakeMaster('ok') + answerAll }, async (page, pageErrors) => {
+    const quiet = await page.evaluate(async () => {
+      window.__installMaster();
+      const theirs = JSON.parse(JSON.stringify(state));
+      theirs.build = 'Build 2020-01-01.1.00';
+      window.__fileText = JSON.stringify({ revision: 3,
+        lastModified: new Date().toISOString(), state: theirs });
+      await reloadFromMaster();
+      renderAll();
+      return !document.getElementById('newerCopyBanner');
+    });
+    t.soft(quiet, 'a newer copy reading an older schedule says nothing at all');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
