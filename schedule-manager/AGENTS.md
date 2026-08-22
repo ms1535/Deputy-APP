@@ -115,6 +115,24 @@ applies to a recognised half.
 `otCandidates` blocks somebody whose only half is already covered, with the reason on the row —
 the list still shows them, because "why wasn't I called" has to have an answer. Spec `34`.
 
+### Help has to work when nothing else does
+
+The first thing somebody does with an app they have not seen is look for Help, and that is exactly
+the moment when the least is set up. So `showHelp()` is a panel in the file: it opens on a bare
+machine with no roster, no links and no guide anywhere near it.
+
+**Do not turn it into a link to the PDF.** That button is dead the moment the guide is not sitting
+beside the app — somebody copies the html on its own, renames the guide, or drops it on a desktop
+without it — and a Help button that does nothing is worse than none, because whoever pressed it
+had already decided they were stuck. Nothing can check the file is there first either: reading it
+would be a `fetch`, which this app may never do, and a `file://` page would refuse anyway.
+
+So the guide is a link **out of** the panel, and the panel says where the file should be. That
+sentence is the answer somebody needs in the one case the app cannot detect.
+
+The build marker is on the panel deliberately — it is the first thing anyone asks on the phone.
+Spec `24`.
+
 ### The overtime project code
 
 **Optional.** It is an accounting detail and often not known at the moment somebody says yes on

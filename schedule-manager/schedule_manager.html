@@ -259,6 +259,9 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rc-note{color:#555; font-size:7.5pt; margin-left:.4em}
 .rc-cert{font-weight:400; color:#555; font-size:7pt; margin-left:.45em}
 body.no-ot-codes .ot-code{display:none}
+.banner.help-guide{background:var(--paper); border-color:var(--line)}
+.help-list{margin:0 0 10px; padding-left:20px}
+.help-list li{margin:0 0 6px}
 .rc-foot{margin-top:8pt; border-top:1px solid #999; padding-top:4pt; font-size:8pt}
 .rc-foot div+div{margin-top:3pt}
 .rc-tail{font-style:italic}
@@ -283,6 +286,7 @@ body.no-ot-codes .ot-code{display:none}
   <div class="header-shift-hidden"><label for="theShift">Shift</label><select id="theShift"></select></div>
   <div class="spacer"></div>
   <span id="buildHeader" class="buildtag" title="Which copy of the app this is"></span>
+  <button class="btn small" type="button" onclick="showHelp()" title="What to do, and where the full guide is">Help</button>
   <button class="btn small danger" type="button" onclick="quickCallIn()">Log Call-In</button>
   <button class="btn small" id="btnToday" type="button">Reset date to today</button>
 </header>
@@ -343,7 +347,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.28.00';
+const BUILD = 'Build 2026-08-22.29.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -2823,6 +2827,53 @@ let otCodesOnPrint = (() => {
 
 function applyOtCodePrinting() {
   document.body.classList.toggle('no-ot-codes', !otCodesOnPrint);
+}
+
+/* Help, and why it is not simply a link to the PDF.
+
+   The obvious version is a button that opens the guide. That button is dead the moment the PDF is
+   not sitting beside the app -- somebody copies the html on its own, or renames the guide, or
+   drops the app on a desktop without it -- and a Help button that does nothing is worse than no
+   Help button, because the person pressing it has already decided they are stuck.
+
+   And nothing can check whether the file is there first. Reading it would be a fetch, which is
+   the one thing this app may never do, and on a file:// page it would be refused anyway.
+
+   So the help that cannot fail is in here, and the full guide is a link out of it. If the link
+   does nothing, the panel says where the file should be, which is the answer they needed. */
+const GUIDE_PDF = 'Schedule_Manager_Guide.pdf';
+const GUIDE_HTML = 'schedule_manager_guide.html';
+
+function showHelp() {
+  const body = ''
+    + '<p><strong>On a normal day you do not type anything.</strong> Open the app, look at the '
+    + 'board, print. The three things below are the whole job.</p>'
+
+    + '<ol class="help-list">'
+    + '<li><strong>Somebody marks off</strong> &mdash; press <b>Log Call-In</b>, pick the name, '
+    + 'pick the reason. The board fills the hole and the overtime list is ready.</li>'
+    + '<li><strong>Somebody is short</strong> &mdash; the <b>Overtime</b> tab lists everyone who '
+    + 'can be asked, with the reason beside anybody who cannot. It is a list, not an order.</li>'
+    + '<li><strong>Print</strong> &mdash; <b>Print schedule</b>, then pick roll call by name, by '
+    + 'post, or the admin form.</li>'
+    + '</ol>'
+
+    + '<p class="hint"><strong>If a yellow bar says something needs setting up</strong>, press '
+    + '<b>Check this computer</b> on Settings. It says what is missing in sentences and gives you '
+    + 'the button for each one. The day still works either way.</p>'
+
+    + '<div class="banner help-guide"><strong>The full guide</strong><br>'
+    + '<a href="' + GUIDE_PDF + '" target="_blank" rel="noopener">Open the guide (PDF)</a>'
+    + ' &nbsp;&middot;&nbsp; '
+    + '<a href="' + GUIDE_HTML + '" target="_blank" rel="noopener">open it in the browser</a>'
+    + '<br><span class="hint">Both live in the <b>Schedule App</b> folder beside this app. If a '
+    + 'link does nothing, the file is not there &mdash; copy it across from the shared folder, or '
+    + 'ask for a fresh one.</span></div>'
+
+    + '<p class="hint">This copy is <b>' + esc(BUILD) + '</b>. Quote that if you ring somebody '
+    + 'about it &mdash; it is the first thing they will ask.</p>';
+
+  return showModal('Help', body, [{ label: 'Close', primary: true, value: true }]);
 }
 
 async function choosePrint() {

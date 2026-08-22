@@ -206,6 +206,46 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
+  // ---- help, on a machine where nothing is set up yet -------------------------------------------
+  // The first thing somebody does with an app they have not seen is look for Help, and that is
+  // exactly the moment when the least is working. So the panel is in the file: it opens on a bare
+  // machine, with no roster, no links and no guide anywhere near it.
+  //
+  // The obvious version -- a button that opens the PDF -- is dead the moment the guide is not
+  // sitting beside the app, and nothing can check whether it is there first: reading it would be
+  // a fetch, which this app may never do. So the guide is a link OUT of the panel, and the panel
+  // says where the file should be, which is the answer somebody needs when the link does nothing.
+  await withApp(base, {}, async (page, pageErrors) => {
+    const help = await page.evaluate(async () => {
+      showHelp();
+      await new Promise((r) => setTimeout(r, 60));
+      const body = document.getElementById('modalBody');
+      const links = Array.from(body.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+      const out = { text: body.textContent.replace(/\s+/g, ' ').trim(), links,
+                    external: links.filter((h) => /^[a-z]+:|^\/\//i.test(h)) };
+      closeModal(null);
+      return out;
+    });
+
+    t.soft(/do not type anything/i.test(help.text),
+      'the panel opens on a machine where nothing is set up', help.text.slice(0, 120));
+    t.soft(/Log Call-In/.test(help.text) && /Overtime/.test(help.text) && /Print/.test(help.text),
+      'and covers the three things the job actually is', help.text.slice(0, 300));
+    t.soft(help.links.indexOf('Schedule_Manager_Guide.pdf') >= 0,
+      'the full guide is one press away', JSON.stringify(help.links));
+    t.soft(/not there/i.test(help.text),
+      'and it says what it means when that link does nothing, which is the case it cannot detect');
+    t.softEq(help.external.length, 0,
+      'nothing in here reaches off this machine', JSON.stringify(help.external));
+    t.soft(/Build 20/.test(help.text),
+      'the build is on it, because that is the first thing anybody asks on the phone');
+
+    const button = await page.evaluate(() =>
+      !!document.querySelector('button[onclick="showHelp()"]'));
+    t.soft(button, 'and there is a Help button to reach it from');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
   // ---- a machine that is set up says nothing ------------------------------------------------
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const out = await page.evaluate(() => {
