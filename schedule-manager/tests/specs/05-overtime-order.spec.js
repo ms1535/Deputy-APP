@@ -197,4 +197,89 @@ exports.run = async (base, t) => {
     const alpha = (await candidates(page, WED, 'E5')).find((c) => c.name === 'ALPHA');
     t.soft(alpha && alpha.offers === 1, 'but it is recorded against them', JSON.stringify(alpha));
   });
+  // ---- the project code is optional, and printing it is a printing decision ---------------------
+  // Two things a supervisor ran into. The overtime dialog refused to save without a project code,
+  // which is an accounting detail often not known at the moment somebody says yes on the phone --
+  // so a thirty-second job became a hunt through a list before the overtime could be recorded at
+  // all. And the "print this code on schedules" checkbox lived in the same dialog: the answer was
+  // given days early, by whoever logged the overtime, and could not be changed afterwards without
+  // deleting the assignment and entering it again.
+  //
+  // So the code is optional, and whether codes reach the sheet is asked when printing. The answer
+  // is remembered, because whoever wants the codes wants them every time.
+  await withApp(base, {
+    init: seed({
+      shifts: SHIFTS,
+      posts: [{ name: 'JK-B2', min: 1 }],
+      deputies: [
+        // ALPHA is off on the Wednesday, so the post is actually short and BRAVO can be offered.
+        { name: 'ALPHA', group: 'W/R', post: 'JK-B2', shift: 0 },
+        { name: 'BRAVO', group: 'M/T', shift: 1, certified: true },
+      ],
+    }),
+  }, async (page, pageErrors) => {
+    const saved = await page.evaluate(async (d) => {
+      current.date = d;
+      current.shiftId = state.shifts[0].id;
+      const dep = state.deputies.find((x) => x.name === 'BRAVO');
+      const p = state.posts.find((x) => x.name === 'JK-B2');
+
+      // Answer the overtime dialog with the hours it offers and no project code at all.
+      const answer = setInterval(() => {
+        const ov = document.getElementById('modalOverlay');
+        if (!ov || !ov.classList.contains('open')) return;
+        const code = document.getElementById('otProjectCode');
+        if (code) code.value = '';
+        const bs = document.getElementById('modalActions').querySelectorAll('button');
+        if (bs.length) bs[bs.length - 1].click();
+      }, 40);
+      await logOT(dep.id, p.id, 'accepted');
+      clearInterval(answer);
+
+      const entry = state.otLog[state.otLog.length - 1];
+      return { logged: state.otLog.length, code: entry && entry.projectCode,
+               hours: entry && entry.hours };
+    }, WED);
+
+    t.softEq(saved.logged, 1, 'the overtime is recorded with no project code');
+    t.softEq(saved.code, '', 'and the code is simply empty rather than refused');
+    t.soft(!!saved.hours, 'while the hours, which the coverage arithmetic needs, are still there',
+      String(saved.hours));
+
+    // ---- the sheet asks, and remembers ---------------------------------------------------------
+    const printing = await page.evaluate(async () => {
+      const entry = state.otLog[state.otLog.length - 1];
+      entry.projectCode = 'PR-1234';
+
+      const open = async () => {
+        choosePrint();
+        await new Promise((r) => setTimeout(r, 60));
+        const box = document.getElementById('printOtCodes');
+        const asked = !!box;
+        const checkedByDefault = asked && box.checked;
+        if (asked) box.checked = true;
+        // Take the first print choice, which carries the checkbox answer with it.
+        document.querySelectorAll('#modalActions .print-option')[0].click();
+        await new Promise((r) => setTimeout(r, 40));
+        return { asked, checkedByDefault };
+      };
+
+      const first = await open();
+      const remembered = otCodesOnPrint;
+      const hidden = document.body.classList.contains('no-ot-codes');
+      const second = await open();
+      return { first, remembered, hidden, secondDefault: second.checkedByDefault };
+    });
+
+    t.soft(printing.first.asked,
+      'printing asks about the code, because that is when the question matters');
+    t.soft(!printing.first.checkedByDefault,
+      'and does not tick it on somebody\'s behalf the first time');
+    t.soft(printing.remembered, 'the answer is kept');
+    t.soft(!printing.hidden, 'so the codes are on the sheet once it is yes');
+    t.soft(printing.secondDefault,
+      'and the next print comes up already answered, rather than asking every day');
+
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };

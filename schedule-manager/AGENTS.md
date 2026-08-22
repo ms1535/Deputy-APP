@@ -115,6 +115,26 @@ applies to a recognised half.
 `otCandidates` blocks somebody whose only half is already covered, with the reason on the row —
 the list still shows them, because "why wasn't I called" has to have an answer. Spec `34`.
 
+### The overtime project code
+
+**Optional.** It is an accounting detail and often not known at the moment somebody says yes on
+the phone. Refusing to record the overtime until it is turns a thirty-second job into a hunt
+through a list, on the one screen a supervisor is using while somebody waits on the other end.
+
+**Whether it prints is asked when printing, not when logging.** It used to be a checkbox in the
+overtime dialog, which meant the answer was given days early by whoever logged the assignment and
+could not be changed afterwards without deleting it and entering it again. `choosePrint` asks
+once, only when the day actually has a code to print, and remembers the answer in
+`OT_CODE_PRINT_KEY` — whoever wants the codes wants them every time.
+
+Codes always render on screen, because it is the supervisor's own screen. `body.no-ot-codes`
+hides them via `.ot-code` for the printed sheets, and the Word template reads `otCodesOnPrint`
+directly since it is generated rather than printed from the page. `applyOtCodePrinting()` runs on
+boot so the remembered answer is on the body before anything can print.
+
+The per-entry `printProjectCode` field is kept only so a record written by an older build still
+round-trips. Nothing writes it any more. Spec `05`.
+
 ### Eight-hour overtime, if the policy ever changes
 
 Not allowed today, so not built. Written down because the shapes are specific and nobody will

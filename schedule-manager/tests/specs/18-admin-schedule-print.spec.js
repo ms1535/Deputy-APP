@@ -79,6 +79,24 @@ exports.run = async (base, t) => {
     await page.waitForTimeout(150);
 
     const result = await page.evaluate(async () => {
+      /* The print chooser, measured from the dialog a supervisor actually sees. Opened once and
+         read, rather than counted out of the source of the function that builds it -- that count
+         broke the moment the three choices came from a shared helper, which changed nothing at
+         all about the dialog. */
+      const openChooser = async () => {
+        choosePrint();
+        await new Promise((r) => setTimeout(r, 60));
+        const out = {
+          options: document.querySelectorAll('#modalActions .print-option').length,
+          labels: Array.from(document.querySelectorAll('#modalActions button'))
+            .map((b) => b.textContent),
+        };
+        closeModal(null);
+        await new Promise((r) => setTimeout(r, 20));
+        return out;
+      };
+      const chooserDialog = await openChooser();
+
       const before = await unzipBytes(base64Bytes(ADMIN_TEMPLATE_B64).buffer);
       const built = await buildAdminTemplateBytes();
       const after = await unzipBytes(built.buffer);
@@ -121,12 +139,12 @@ exports.run = async (base, t) => {
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'lineRule') === 'exact'
             && node.getAttributeNS(
               'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'line') === '160').length,
-        printOptionCount: (choosePrint.toString().match(/printOption: true/g) || []).length,
+        printOptionCount: chooserDialog.options,
         printOptionCss: Array.from(document.styleSheets).some((sheet) =>
           Array.from(sheet.cssRules || []).some((rule) => rule.selectorText === '#modalActions.print-options')),
         text,
         hospitalPrompt: askHospitalWatchDetails.toString(),
-        chooser: choosePrint.toString().includes('Exact admin template (Word)'),
+        chooser: chooserDialog.labels.indexOf('Exact admin template (Word)') >= 0,
         printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
         printInTodayPane: !!document.querySelector('#pane-today button[onclick="choosePrint()"]'),
         shiftNames: state.shifts.map((item) => item.name),
@@ -149,8 +167,12 @@ exports.run = async (base, t) => {
       'detail text is sized below the exact line height so capitals and descenders are not clipped');
     t.soft(/SGT ADMIN[\s\S]*SGT RECEPTION[\s\S]*SGT FIRST[\s\S]*SGT CG[\s\S]*SGT SECOND/.test(result.text),
       'all five supervisor positions populate the administrative form');
+    /* Counted off the dialog the supervisor actually sees rather than off the source of the
+       function that builds it. The source count broke as soon as the three choices were built by
+       a shared helper, which changed nothing about the dialog. */
     t.soft(result.printOptionCount === 3 && result.printOptionCss,
-      'all three print choices share the same one-row option style');
+      'all three print choices are rendered with the same one-row option style',
+      String(result.printOptionCount));
     // The SO number carries its label on the form now -- "DOE, JOHN / SO# 123456".
     t.soft(/DOE, JOHN \/ SO# 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
       'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
