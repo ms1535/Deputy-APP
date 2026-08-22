@@ -292,6 +292,25 @@ for so the error is the honest `NotFoundError` rather than a silently wrong work
 The app still cannot reach eDocs, and must not try. Somebody presses Export; everything after that
 is ours.
 
+### The roll call sheet accounts for the whole roster
+
+Roll call is the one place with no computer and no second sheet. A deputy who turns up and was not
+read out is a question the supervisor cannot answer standing there, and there are only three
+possible answers: they are on leave, their rotation has them off, or they are not on this roster at
+all — a transfer, somebody loaned in, or a starter nobody has added.
+
+Only the first was ever printed. So the foot of the sheet now names **every** deputy on the
+company's roster in one of the first two states, plus what is still short. That is what makes the
+third answer usable: a name that is neither read out nor at the foot means one thing, and it means
+it reliably.
+
+Do not "tidy" this by dropping the zero cases. `On days off (0): nobody` and
+`Still open (0): nothing — every post is at its minimum` are load-bearing: a blank line reads as a
+printing fault, and a covered board is itself the answer to "where do I put these two". Keep the
+short-post list whole rather than capping it with a "+N more" — it is standing in for the post
+list the supervisor does not have with them, and the truncated part is the part they need. Spec
+`32`.
+
 ### The leave book, old and new
 
 Two shapes, and `readAnyLeaveBook()` tries the new one first.
