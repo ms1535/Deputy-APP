@@ -115,6 +115,35 @@ applies to a recognised half.
 `otCandidates` blocks somebody whose only half is already covered, with the reason on the row —
 the list still shows them, because "why wasn't I called" has to have an answer. Spec `34`.
 
+### Eight-hour overtime, if the policy ever changes
+
+Not allowed today, so not built. Written down because the shapes are specific and nobody will
+remember them in six months.
+
+The office has done it two ways. Times are for an A Company deputy whose own shift is 0700-1500,
+with C Company on 2300-0700 before them and B Company on 1500-2300 after:
+
+- **Split.** Four hours either side of their own shift — 0300-0700 covering the back half of C
+  Company, their own 0700-1500, then 1500-1900 covering the front half of B Company. Two separate
+  overtime assignments, on two different companies, on the same day.
+- **Straight eight.** One eight-hour block covering the whole of the adjacent company's shift —
+  2300-0700 on C Company — and then straight into their own 0700-1500.
+
+Both are sixteen hours inside a sixteen-hour window, which is a question for whoever sets the
+policy and not for this app to decide on its own.
+
+**What already works.** An overtime entry stores its own hours, and `byPost` counts coverage per
+half, so a straight eight needs nothing: an hours value that is not one of the shift's two halves
+already counts as covering the whole shift. A split is simply two entries. The expensive part —
+the half model — is done.
+
+**What blocks it, both deliberate.** `logOT` refuses a second acceptance on a different shift
+(`alreadyOnAnotherShift`), which is exactly the split case; and `allowedOvertimeHours` pins an
+adjacent deputy to one half and renders the field read-only, which is what stops a straight eight.
+Turning either on is small. Do not turn them on speculatively — the rules are the hard part, not
+the code, and they have to come from admin and the union: whether a rest gap is required, whether
+sixteen hours is capped, and whether a split is one entry in the record or two.
+
 ### Setting up a machine
 
 Every supervisor's PC has to be set up on its own: the roster in, the Leave Book linked, and the
