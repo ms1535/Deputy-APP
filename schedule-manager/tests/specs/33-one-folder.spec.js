@@ -222,4 +222,27 @@ exports.run = async (base, t) => {
     t.soft(out.stillHere > 0, 'the schedule on this computer is left as it was');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+  // ---- the first supervisor has nothing to connect to ------------------------------------------
+  // The one that was actually broken. The setup check's "Set up sharing" opened a file picker, and
+  // for the first supervisor there is no file: a dialog asking them to choose something that does
+  // not exist, with nothing in it able to create one. The only route that can create a shared
+  // schedule was a separate button further down the page that nothing pointed at.
+  await withApp(base, { init: roster + fakeFolder({}) + answerAll }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      const row = setupChecks().find((c) => /on its own/i.test(c.title));
+      showTab('settings');
+      renderAll();
+      const card = document.getElementById('pane-settings').textContent.replace(/\s+/g, ' ');
+      return { action: row && row.action, detail: row && row.detail, card };
+    });
+
+    t.softEq(out.action, 'linkScheduleFolder()',
+      'the setup check offers the route that can create one', String(out.action));
+    t.soft(/makes one|make one/i.test(out.detail),
+      'and says so, so a first-timer knows there is nothing to find first', out.detail);
+    t.soft(/offers to make one/i.test(out.card),
+      'the Settings card says it too, for somebody who never opens the check',
+      out.card.slice(0, 200));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };

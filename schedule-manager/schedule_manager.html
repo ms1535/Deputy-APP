@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.21.00';
+const BUILD = 'Build 2026-08-22.22.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -1183,6 +1183,10 @@ async function connectMasterSchedule() {
     }
   }
 }
+
+/* Kept as the second route, for a shared schedule that is a lone file rather than one sitting in
+   a folder with the leave book. It cannot create anything -- a file picker has nowhere to put a
+   new file -- which is why it is no longer what the setup check offers. */
 
 async function reconnectMaster() {
   /* The folder first, because that is the one press that brings back both the schedule and the
@@ -7764,11 +7768,17 @@ function setupChecks() {
       detail: syncStatus + (good ? '' : ' — your work is still being kept on this computer.'),
       button: good ? null : 'Reconnect', action: good ? null : 'reconnectMaster()' });
   } else {
+    /* This used to open a file picker. For the first supervisor there IS no file, so the one
+       button the app offers for setting up sharing led to a dialog asking them to choose
+       something that does not exist, with nothing in it able to create one. The folder route
+       handles both: it takes an existing schedule if the folder has one, and offers to make one
+       if it does not. */
     out.push({ ok: true, title: 'This copy is on its own',
-      detail: 'Fine for one person. Link a shared schedule and the roster, the posts and the '
-        + 'leave book name matches are shared with the other supervisors instead of each doing '
-        + 'them again.',
-      button: 'Set up sharing', action: 'connectMasterSchedule()' });
+      detail: 'Fine for one person. Point it at the shared schedule folder and the roster, the '
+        + 'posts and the leave book name matches are shared with the other supervisors instead '
+        + 'of each doing them again. If there is no shared schedule in the folder yet, it makes '
+        + 'one.',
+      button: 'Set up sharing', action: 'linkScheduleFolder()' });
   }
 
   /* The folder backup is the safety net under everything else, and it fails the quietest: the
@@ -7882,7 +7892,13 @@ function renderSettings() {
        + '<button class="btn danger" type="button" onclick="disconnectMaster()">Disconnect</button></div>';
   } else {
     h += '<div class="banner warn"><strong>Status: Not connected</strong><br>Your schedule is currently saving locally to this browser only.</div>';
-    h += '<div class="row"><button class="btn primary" type="button" onclick="connectMasterSchedule()">Link Master Schedule</button></div>';
+    h += '<p class="hint">Point this at the shared schedule folder. If a schedule is already in '
+       + 'there you join it; if there is not one yet, it offers to make one from what is on this '
+       + 'computer &mdash; that is all there is to creating it.</p>';
+    h += '<div class="row"><button class="btn primary" type="button" onclick="linkScheduleFolder()">'
+       + 'Link schedule folder</button>'
+       + '<button class="btn" type="button" onclick="connectMasterSchedule()">Choose the file '
+       + 'instead</button></div>';
   }
   h += '</div>';
 
