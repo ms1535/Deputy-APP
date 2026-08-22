@@ -134,6 +134,29 @@ the `masterSchedule` handle and the leave-book keys exactly as before, so a supe
 up the long way is untouched and every existing path keeps working. Do not "simplify" this by
 making the folder the only route.
 
+**Every other file is classified by what is in it, not what it is called.** `folderContents`
+opens each office file and tries it as a leave book, then a realignment, then a seniority list;
+whatever reads as none of the three lands in `otherSheets`, is left alone, and is counted in the
+report. Names carry almost no information here — a folder holds last quarter's realignment, a
+seniority list somebody dropped in, the book, and two spreadsheets about nothing. Guessing a
+random sheet is a realignment would replace a company's days-off groups, which is the layer
+everything else stands on.
+
+**The scan is gated behind `inspectSetupFiles`, and must stay that way.** `linkScheduleFolder`
+passes `true`; `useScheduleFolder` passes `false`. The real leave book is 5,175 rows, and a
+reconnect that unzips and parses it before showing a board is a reconnect nobody presses twice.
+
+**The first run offers the roster files in model order:** realignment, then seniority, then the
+leave book. That is not presentation — it is the order the layers depend on each other in. Days
+off decide who is in the building; a seniority list needs a roster to match names against; a
+leave book needs names to attach leave to. An established roster is never replaced just because
+a realignment happens to be sitting in the folder.
+
+**A board with no roster is not shown.** Before a roster is loaded every post is short, so the
+daily screen read "34 short" and listed dozens of empty posts — which looks like a catastrophe to
+somebody opening the app for the first time, and is really just an empty app. `renderToday`
+returns a set-up card instead, carrying the same one-folder button.
+
 **A .json is only adopted as the master if it reads as one.** `findMasterInFolder` tries
 `schedule-master.json` first, then every other `.json` in turn, and takes the first that
 `readMasterPayload` accepts. A real folder has backups and stray files in it; adopting the wrong

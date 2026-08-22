@@ -245,4 +245,69 @@ exports.run = async (base, t) => {
       out.card.slice(0, 200));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+  // ---- what a file IS, not what it is called ----------------------------------------------------
+  // A real shared folder is not a tidy set of four well-named files. It has last quarter's
+  // realignment, a seniority list somebody dropped in, the leave book, and a couple of spreadsheets
+  // that have nothing to do with any of it -- and the names tell you very little, because everybody
+  // names things differently.
+  //
+  // So each file is opened and classified by what parses out of it. The one that matters most is
+  // the last group: a sheet that reads as none of the three is LEFT ALONE and reported, never
+  // guessed at. Reading a random spreadsheet as a realignment would replace a company's days-off
+  // groups, which is the layer everything else is built on.
+  await withApp(base, {
+    init: roster + fakeFolder({
+      // Comma-separated, because a .csv is read as commas -- a tabbed grid in a .csv file is
+      // a different thing and would not parse as anything.
+      'Q3 columns.csv': ',M/T,T/W,W/R,R/F,F/S,S/S,S/M\n'
+        + '1,ALPHA,BRAVO,CHARLIE,DELTA,ECHO,FOXTROT,GOLF\n'
+        + '2,HOTEL,INDIA,JULIET,KILO,LIMA,MIKE,NOVEMBER\n',
+      'the list.csv': 'JAK A CO. SENIORITY LIST\n'
+        + '1,CHRISTIE,MICHAEL,725,DEPUTY 2 POTC\n'
+        + '2,HARGER,JAMES,1444,DEPUTY 2 POTC\n'
+        + '3,MATNEY,JAZMINE,1790,DEPUTY 1 NON POTC\n',
+      'phone extensions.csv': 'Name,Extension\nFront desk,4410\nKitchen,4415\n',
+      'schedule-master.json': master(4, 'ALREADY SHARED'),
+    }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      const found = await folderContents(window.__folder, true);
+      const names = (list) => list.map((x) => x.name).sort();
+      return { alignments: names(found.alignments), seniority: names(found.seniority),
+               other: names(found.otherSheets), json: names(found.json) };
+    });
+
+    t.softEq(out.alignments.join(), 'Q3 columns.csv',
+      'a days-off grid is a realignment whatever it is called', JSON.stringify(out));
+    t.softEq(out.seniority.join(), 'the list.csv',
+      'and a numbered list of names is a seniority list', JSON.stringify(out));
+    t.softEq(out.other.join(), 'phone extensions.csv',
+      'a spreadsheet that is none of those is left in the "other" pile, not guessed at',
+      JSON.stringify(out));
+    t.softEq(out.json.join(), 'schedule-master.json', 'and the schedule is still found');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- a reconnect reads no spreadsheets at all --------------------------------------------------
+  // The classification opens every office file in the folder. That is fine once, during setup, and
+  // completely wrong every morning: the real leave book is 5,175 rows, and a reconnect that unzips
+  // and parses it before showing anybody a board is a reconnect nobody presses twice.
+  await withApp(base, {
+    init: roster + fakeFolder({
+      'Q3 columns.csv': ',M/T,T/W\n1,ALPHA,BRAVO\n2,HOTEL,INDIA\n',
+      'schedule-master.json': master(6, 'STILL SHARED'),
+    }) + answerAll,
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async () => {
+      window.__installFolder();
+      const found = await folderContents(window.__folder, false);
+      return { alignments: found.alignments.length, other: found.otherSheets.length,
+               books: found.books.length, json: found.json.length };
+    });
+    t.softEq(out.alignments + out.other + out.books, 0,
+      'without the setup flag nothing is opened or classified', JSON.stringify(out));
+    t.softEq(out.json, 1, 'but the schedule is still found, which is all a reconnect needs');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };

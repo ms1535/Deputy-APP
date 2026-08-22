@@ -29,8 +29,15 @@ exports.run = async (base, t) => {
     const rows = await titles(page);
     t.soft(rows.some((r) => /^TODO .*roster/i.test(r)),
       'a machine with no roster says so first', rows.join(' | '));
-    t.soft(rows.some((r) => /^TODO .*Leave Book is not linked/i.test(r)),
-      'and that the Leave Book is not linked on this computer', rows.join(' | '));
+    /* And ONE problem, not two. A machine with no roster also has no Leave Book linked, but
+       naming both puts a supervisor in front of a list where the second item cannot usefully be
+       done yet -- a Leave Book links to names that are not there, so every entry in it comes back
+       unmatched. The roster row's own button establishes both from the one folder. The Leave Book
+       gets its own row the moment there is a roster for it to match against, which the next block
+       is here to prove: deferred, never quietly dropped. */
+    t.soft(!rows.some((r) => /^TODO .*Leave Book/i.test(r)),
+      'and does not also name the Leave Book, which cannot usefully be linked yet',
+      rows.join(' | '));
 
     const fixable = await page.evaluate(() =>
       setupChecks().filter((c) => !c.ok).every((c) => !!c.button));
@@ -41,10 +48,28 @@ exports.run = async (base, t) => {
       const el = document.getElementById('setupCheckBanner');
       return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
     });
-    t.soft(/2 things need setting up/.test(banner),
+    t.soft(/1 thing needs setting up/.test(banner),
       'the daily screen counts what is outstanding', banner);
     t.soft(/daily screen works either way/.test(banner),
       'and says the day still works, so nobody thinks the app is broken', banner);
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- deferred, not dropped -------------------------------------------------------------------
+  // The other half of the block above, and the one that matters. Holding the Leave Book back until
+  // there is a roster is only reasonable if it comes back the moment there is one. If it ever
+  // stopped coming back, a supervisor would have an unlinked Leave Book that nothing on any screen
+  // mentions -- leave silently never read, and a board that looks perfectly normal while it is
+  // wrong.
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    const rows = await page.evaluate(() => {
+      liveLeaveBookStatus = 'Not linked';
+      return setupChecks().map((c) => (c.ok ? 'OK ' : 'TODO ') + c.title);
+    });
+    t.soft(rows.some((r) => /^TODO .*Leave Book is not linked/i.test(r)),
+      'with a roster in, the Leave Book is named again', rows.join(' | '));
+    t.soft(!rows.some((r) => /^TODO .*roster/i.test(r)),
+      'and the roster is no longer the thing in the way', rows.join(' | '));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 

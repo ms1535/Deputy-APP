@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.22.00';
+const BUILD = 'Build 2026-08-22.23.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -997,16 +997,71 @@ async function saveStateToMaster() {
 const SCHEDULE_FOLDER_KEY = 'scheduleFolder';
 const MASTER_FILE_NAME = 'schedule-master.json';
 
-async function folderContents(folder) {
-  const json = [], books = [];
+async function folderContents(folder, inspectSetupFiles) {
+  const json = [], books = [], alignments = [], seniority = [], otherSheets = [];
   for await (const [name, entry] of folder.entries()) {
     if (entry.kind !== 'file' || /^~\$/i.test(name)) continue;
     if (/\.json$/i.test(name)) json.push({ name, entry });
-    else if (/\.(xlsx|xlsm)$/i.test(name)) books.push({ name, entry });
+    else if (inspectSetupFiles && /\.(xlsx|xlsm|csv|rtf|docx|txt)$/i.test(name)) {
+      const candidate = { name, entry };
+      try {
+        const file = await entry.getFile();
+        let rows = [];
+        if (/\.(xlsx|xlsm)$/i.test(name)) {
+          const sheets = await readXlsx(await file.arrayBuffer());
+          const leaveRows = readAnyLeaveBook(sheets);
+          if (leaveRows) { books.push(candidate); continue; }
+          const first = sheets.find((s) => s.rows && s.rows.length > 1) || sheets[0];
+          rows = first ? first.rows : [];
+        } else {
+          rows = await readGridFile(file);
+        }
+
+        const alignment = parseAlignment(rows);
+        if (!alignment.error) { alignments.push(candidate); continue; }
+        const seniorityList = parseSeniority(rows);
+        if (!seniorityList.error) { seniority.push(candidate); continue; }
+        otherSheets.push(candidate);
+      } catch (error) {
+        // A damaged or unrelated office file must not stop the rest of the folder being found.
+        otherSheets.push(candidate);
+      }
+    }
   }
   json.sort((a, b) => a.name.localeCompare(b.name));
   books.sort((a, b) => a.name.localeCompare(b.name));
-  return { json, books };
+  alignments.sort((a, b) => a.name.localeCompare(b.name));
+  seniority.sort((a, b) => a.name.localeCompare(b.name));
+  otherSheets.sort((a, b) => a.name.localeCompare(b.name));
+  return { json, books, alignments, seniority, otherSheets };
+}
+
+async function chooseDetectedFolderFile(title, prompt, items, selectId) {
+  if (!items || !items.length) return null;
+  if (items.length === 1) return items[0];
+  const body = '<p>' + esc(prompt) + '</p><label for="' + selectId + '">File</label>'
+    + '<select id="' + selectId + '">' + items.map((item) =>
+      '<option value="' + esc(item.name) + '">' + esc(item.name) + '</option>').join('')
+    + '</select>';
+  const selected = await showModal(title, body, [
+    { label: 'Skip', value: null },
+    { label: 'Use this file', primary: true, collect: () => $(selectId).value },
+  ]);
+  return selected ? items.find((item) => item.name === selected) || null : null;
+}
+
+async function chooseDetectedFolderFile(title, prompt, items, selectId) {
+  if (!items || !items.length) return null;
+  if (items.length === 1) return items[0];
+  const body = '<p>' + esc(prompt) + '</p><label for="' + selectId + '">File</label>'
+    + '<select id="' + selectId + '">' + items.map((item) =>
+      '<option value="' + esc(item.name) + '">' + esc(item.name) + '</option>').join('')
+    + '</select>';
+  const selected = await showModal(title, body, [
+    { label: 'Skip', value: null },
+    { label: 'Use this file', primary: true, collect: () => $(selectId).value },
+  ]);
+  return selected ? items.find((item) => item.name === selected) || null : null;
 }
 
 /* A stray .json must never be adopted as the master and then written over, so a candidate is
@@ -1040,7 +1095,7 @@ async function useScheduleFolder(userInitiated) {
     return { ok: false, why: 'permission' };
   }
 
-  const { json } = await folderContents(folder);
+  const { json } = await folderContents(folder, false);
   const master = await findMasterInFolder(folder, json);
   if (!master) return { ok: false, why: 'no master' };
   await saveFileHandle('masterSchedule', master);
@@ -1060,7 +1115,7 @@ async function linkScheduleFolder() {
   catch (error) { if (error && error.name !== 'AbortError') console.error(error); return; }
 
   let found;
-  try { found = await folderContents(folder); }
+  try { found = await folderContents(folder, true); }
   catch (error) {
     await alertBox('That folder could not be read', String((error && error.message) || error));
     return;
@@ -1106,6 +1161,39 @@ async function linkScheduleFolder() {
     return;
   }
 
+  /* On a genuinely new computer the two roster files can now come from the same folder grant.
+     They still use their normal preview/confirmation screens because a realignment replaces a
+     roster and a seniority sheet can add people. An established roster is never replaced merely
+     because a setup file happens to be sitting beside the schedule. */
+  let rosterNote = '';
+  const shiftHasRoster = () => state.deputies.some((d) => d.active && d.shiftId === current.shiftId
+    && !d.overtimeOnly && !d.trainerId);
+  if (!shiftHasRoster() && found.alignments.length) {
+    const pickedAlignment = await chooseDetectedFolderFile('Choose the realignment',
+      'More than one realignment-style file was found. Which one belongs to '
+        + shift(current.shiftId).name + '?', found.alignments, 'folderAlignmentPick');
+    if (pickedAlignment) {
+      await onAlignmentFile({ target: { files: [await pickedAlignment.entry.getFile()], value: '' } });
+      rosterNote = shiftHasRoster()
+        ? 'The roster was loaded from <strong>' + esc(pickedAlignment.name) + '</strong>.'
+        : 'The realignment was found, but the roster was not changed.';
+    }
+  } else if (shiftHasRoster() && found.alignments.length) {
+    rosterNote = 'A realignment file was found, but the existing roster was left alone.';
+  }
+
+  let seniorityNote = '';
+  if (shiftHasRoster() && found.seniority.length) {
+    const pickedSeniority = await chooseDetectedFolderFile('Choose the seniority list',
+      'More than one seniority-style file was found. Which one belongs to '
+        + shift(current.shiftId).name + '?', found.seniority, 'folderSeniorityPick');
+    if (pickedSeniority) {
+      await onSeniorityFile({ target: { files: [await pickedSeniority.entry.getFile()], value: '' } });
+      seniorityNote = 'The seniority list was offered from <strong>'
+        + esc(pickedSeniority.name) + '</strong>.';
+    }
+  }
+
   /* The leave book, out of the same folder and the same grant. Several companies may keep their
      exports side by side, so it is asked once which one belongs to this shift rather than
      guessed -- and after that the newest pull under the same name is picked up on its own. */
@@ -1140,6 +1228,12 @@ async function linkScheduleFolder() {
     '<p><strong>' + esc(folder.name) + '</strong> is now the schedule folder for this computer.</p>'
     + '<p>Shared schedule: <strong>Connected</strong>, Rev ' + currentRevision + '.</p>'
     + '<p>' + bookNote + '</p>'
+    + (rosterNote ? '<p>' + rosterNote + '</p>' : '')
+    + (seniorityNote ? '<p>' + seniorityNote + '</p>' : '')
+    + (found.otherSheets.length ? '<p class="hint">' + found.otherSheets.length
+      + ' other file' + (found.otherSheets.length === 1 ? '' : 's')
+      + ' were left alone because they did not read as a Leave Book, realignment, or seniority '
+      + 'list.</p>' : '')
     + '<p class="hint">The browser still asks once after a restart for permission to read the '
     + 'folder. It is one press now instead of one for each linked thing, and <b>Reconnect '
     + 'Master</b> does both.</p>',
@@ -3218,6 +3312,21 @@ function selectScheduleShift(shiftId) {
 // ===== 7. TODAY ======================================================================
 
 function renderToday() {
+  const regularRoster = state.deputies.filter((d) => d.active && d.shiftId === current.shiftId
+    && !d.overtimeOnly && !d.trainerId);
+  if (!regularRoster.length) {
+    $('pane-today').innerHTML = '<div class="card empty-first-run"><h2>Set up '
+      + esc(shift(current.shiftId).name) + '</h2>'
+      + '<p>The schedule will appear here after its roster is loaded. Choose the folder containing '
+      + 'the schedule files and the app will identify the shared schedule, realignment, seniority '
+      + 'list, and Leave Book.</p>'
+      + '<div class="row noprint"><button class="btn primary" type="button" '
+      + 'onclick="linkScheduleFolder()">Choose the schedule folder</button>'
+      + '<button class="btn" type="button" onclick="goNextStep(\'alignment\')">'
+      + 'Load a realignment manually</button></div>'
+      + '<p class="hint">Nothing will be replaced without showing what was found and asking first.</p></div>';
+    return;
+  }
   const day = buildDay(current.date, current.shiftId);
   const picked = current.pickedId ? deputy(current.pickedId) : null;
   const todayRecord = dayRecord(current.date, false);
@@ -7703,12 +7812,15 @@ function setupChecks() {
   const fileLinks = typeof window.showOpenFilePicker === 'function';
   const openedAsFile = location.protocol === 'file:';
 
-  out.push(hasRegularRoster()
+  const rosterReady = hasRegularRoster(current.shiftId);
+
+  out.push(rosterReady
     ? { ok: true, title: 'The roster is loaded',
-        detail: state.deputies.filter((d) => d.active).length + ' on the books.' }
+        detail: state.deputies.filter((d) => d.active && d.shiftId === current.shiftId).length
+          + ' on the books for ' + shift(current.shiftId).name + '.' }
     : { ok: false, title: 'No roster yet',
-        detail: 'The daily screen cannot work until the quarterly realignment is in.',
-        button: 'Load the roster', action: "goNextStep('alignment')" });
+        detail: 'Choose the schedule folder and the app will find the realignment, seniority list, shared schedule, and Leave Book inside it.',
+        button: 'Choose schedule folder', action: 'linkScheduleFolder()' });
 
   if (!fileLinks) {
     out.push({ ok: false, title: 'This copy cannot link to files',
@@ -7724,7 +7836,9 @@ function setupChecks() {
         + 'app from the shared folder address instead and it will work.' });
   }
 
-  if (leaveBookNeedsPermission) {
+  if (!rosterReady && /not linked/i.test(liveLeaveBookStatus)) {
+    // Covered by the one-folder first step.
+  } else if (leaveBookNeedsPermission) {
     out.push({ ok: false, title: 'The Leave Book needs permission again',
       detail: 'The browser forgets this every time it restarts, so expect it first thing. One '
         + 'press and it reads the book again.',
@@ -7903,10 +8017,13 @@ function renderSettings() {
   h += '</div>';
 
   h += '<div class="card"><h2>One folder for everything</h2>'
-     + '<p class="hint">Point this at the shared schedule folder once. The app finds the schedule '
-     + 'and the leave book inside it, and afterwards <b>Reconnect Master</b> brings both back with '
-     + 'a single press instead of one for each. If there is no shared schedule in the folder yet, '
-     + 'it offers to create one.</p>'
+     + '<p class="hint">Point this at the shared schedule folder once. The app identifies the '
+     + 'shared schedule, quarterly realignment, seniority list, and Leave Book inside it by what '
+     + 'is in them rather than what they are called. On a new computer it offers the roster files '
+     + 'in the right order; an existing roster is never replaced automatically. Afterwards '
+     + '<b>Reconnect Master</b> brings the schedule and Leave Book back with a single press '
+     + 'instead of one for each. If there is no shared schedule in the folder yet, it offers to '
+     + 'create one.</p>'
      + '<div class="row"><button class="btn primary" type="button" onclick="linkScheduleFolder()">'
      + 'Link schedule folder</button>'
      + '<button class="btn" type="button" onclick="unlinkScheduleFolder()">Forget folder</button>'
