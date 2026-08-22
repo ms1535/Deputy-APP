@@ -342,7 +342,7 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-08-22.25.00';
+const BUILD = 'Build 2026-08-22.26.00';
 const SCHEMA_VERSION = 3;
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -7104,6 +7104,15 @@ async function onLeaveFile(ev) {
    The rule does not change: a name is never guessed. This asks a person, keeps the answer, and
    re-runs the import with it. */
 async function askMatchNames() {
+  /* Reachable straight from Settings, so the guard cannot live only in the setup check. */
+  if (!hasRegularRoster(current.shiftId)) {
+    await alertBox('There is no roster to match against yet',
+      shift(current.shiftId).name + ' has nobody on it, so every name in the leave book comes '
+      + 'back unmatched and there is nothing to pick. Load the roster first, then press Sync now '
+      + 'on the Leave Book -- most of these will match themselves, and whatever is left is a real '
+      + 'spelling difference worth settling by hand.');
+    return;
+  }
   const lastLeaveImport = lastLeaveImports[current.shiftId] || null;
   if (!lastLeaveImport) {
     notice('Import or sync the Leave Book for ' + shift(current.shiftId).name
@@ -7869,8 +7878,16 @@ function setupChecks() {
       button: 'Sync now', action: 'syncLiveLeaveBook(true)' });
   }
 
-  // The names nobody has settled yet, which is leave that is not reaching the lineup.
-  const activeLeaveImport = lastLeaveImports[current.shiftId] || null;
+  /* The names nobody has settled yet, which is leave that is not reaching the lineup.
+
+     Not while the shift has no roster. A leave book read against an empty company cannot match
+     anybody, so every name in it is "unmatched" -- 29 of them on C Company in testing, with a
+     Match names button that opens a dialog where every dropdown offers nothing but "leave it
+     unmatched for now". A supervisor can work down all 29 and change nothing. It is the same
+     mistake as naming the Leave Book before the roster: a problem shown before the thing it
+     depends on exists. Nothing is lost by waiting -- an unmatched row is skipped, never stored
+     half-attached -- and the row comes back the moment there is a roster to match against. */
+  const activeLeaveImport = rosterReady ? (lastLeaveImports[current.shiftId] || null) : null;
   if (activeLeaveImport) {
     // Counted at import time rather than here: this runs on every render.
     const stuck = activeLeaveImport.unmatchedNames || 0;
