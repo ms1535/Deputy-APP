@@ -25,17 +25,20 @@ app re-checks itself against them, line by line, and tells you if any rule has d
 
 ## Getting set up
 
-1. **Pay stubs → load an advice.** Start here. One PDF fills in your name, employee number, the
-   pay period calendar, your hourly rate, the rate your overtime is figured on and your leave
-   balances. It never overwrites something you have already set.
+1. **Pay stubs → load several advices.** Start here. They fill in your name, employee number,
+   the pay period calendar, your hourly rate, the rate your overtime is figured on, your W-4
+   filing status and dependent credit, your Ohio exemptions, and your leave balances — nothing
+   already set is overwritten. Load more than one: the rate that overtime is figured on can only
+   be read off an advice that *has* overtime on it, and the more you load the more the app can
+   check itself against.
 2. **Setup → your pay and your schedule.** Set your days-off group (the same `M/T`…`S/M` groups
    the realignment sheet uses; `R` is Thursday) and check the rate.
 3. **Setup → your contract.** Fill the vacation, sick and longevity tiers in **from your own
    contract**. These step up with years of service, and with your hire date set the app moves
    you up a tier on its own when you cross one. The seeded numbers match the tier the loaded
    advices show you on and say nothing reliable about the tiers either side of it.
-4. **Setup → tax.** Copy your W-4 filing status, dependent credit and Ohio exemptions off the
-   advice. The **Tax** panel then tells you how many of your advices the app matches to the penny.
+4. **Setup → tax.** Check the W-4 figures the advice filled in. The **Tax** panel tells you how
+   many of your advices the app now matches to the penny.
 5. **Setup → save a backup file.** Do this now and again after. See *Where your data lives*.
 
 ## Day to day
@@ -54,6 +57,12 @@ app re-checks itself against them, line by line, and tells you if any rule has d
   and your contract.
 - **Pay stubs** — load each advice as it arrives. *Line by line* puts the county's figure next to
   the app's for every line on the check, and marks the ones that differ.
+
+  It answers **two separate questions**, deliberately kept apart. The *Your hours* rows compare
+  the advice against your sheet — *did they pay me for what I worked?* Everything below them
+  re-runs the deduction rules on the county's **own** gross — *is the app's arithmetic right?*
+  Mixing the two makes both useless: run the tax rules against a fortnight nobody has typed in
+  and every line reports as hundreds of dollars wrong when nothing is wrong with any of them.
 
 ## When the app and the advice disagree
 

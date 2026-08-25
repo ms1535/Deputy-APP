@@ -36,9 +36,25 @@ makes the change right; it failing is what makes it wrong. Do not reason about w
 "should" be — run it.
 
 The app re-checks itself the same way at runtime, against whatever advices the deputy has loaded
-(**Pay stubs → the maths was checked against N advices**). That screen going red is the app
+(**Pay stubs → the arithmetic was checked against N advices**). That screen going red is the app
 telling on itself, and it must stay that way. **Never fit a rule to make a comparison agree.** A
 rule that is wrong has to read as wrong.
+
+### The rules are checked on the advice's gross, never on the sheet
+
+`compareStub` answers two questions and keeps them apart, because they have different answers and
+mixing them makes both useless:
+
+| | compared against | `compareStub` field |
+| --- | --- | --- |
+| *Did they pay me for my hours?* | your sheet | `hoursMatch` / `hoursOff` |
+| *Is the arithmetic right?* | the advice's own gross, via `periodFromStub` | `exact` / `ruleOff` |
+
+Run the deduction rules against `buildPeriod()` and a fortnight nobody has filled in reports every
+tax line as hundreds of dollars wrong — an alarm that fires on an empty timesheet is an alarm
+nobody reads, and then the one that matters gets ignored too. `exact` must stay a claim about the
+rules alone. `09-checking-itself-against-advices` holds both halves of that, including the case
+where a rule really is wrong and still has to be caught.
 
 ### Things that are true and look like mistakes
 

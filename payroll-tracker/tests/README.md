@@ -6,7 +6,7 @@ node tests/run.js stubs        # only specs whose filename matches
 APP_FILE=other.html node tests/run.js    # check somebody else's copy of the app
 ```
 
-Exit code is non-zero if anything fails. 8 specs, about five seconds.
+Exit code is non-zero if anything fails. 9 specs, about six seconds.
 
 Needs Playwright and a Chromium. It looks for Playwright as `playwright`, at
 `/opt/node22/lib/node_modules/playwright`, then in `./node_modules`. If none of those exist:
@@ -29,7 +29,13 @@ see. Each spec gets a fresh browser context, so nothing leaks between them.
 | `07-offline-and-boot` | No external request in the file or from the running page. No function declared twice. Every screen opens without throwing. The build marker is present and dated. |
 | `08-keeping-the-data` | Damaged saved data is **kept** under a second name and the app still starts, so the restore is reachable. A save that fails says so in words. An old backup restores and gets current defaults for fields it never had — this one caught a real bug where every unset setting came back `undefined`. |
 
+| `09-checking-itself-against-advices` | The runtime self-check: every deduction rule re-run against five real advices **with no hours entered at all**. The rules are checked on the county's own gross, so an empty timesheet cannot make the tax lines look broken — and a rule that really is wrong is still caught (nudge OPERS half a point and nothing matches). Also: the W-4 read off the advice, without which federal is out by the dependent credit on every check. |
+
 ## Fixtures
+
+`fixtures/advices.js` is five real advices **as the reader produces them**, with the whole
+identification band removed — no name, no employee number, no address, no bank. What is left is
+the money, which is the thing under test.
 
 `fixtures/advice.pdf` is **generated**, not a copy of anybody's advice — regenerate with
 `node tests/fixtures/make-advice.js`. A real advice carries a home address, a bank routing number

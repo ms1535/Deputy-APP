@@ -165,7 +165,7 @@ tr.group td{background:var(--band); font-weight:800; font-size:.78rem; text-tran
 //  1. CONSTANTS, DATES, MONEY
 // ======================================================================================
 
-const BUILD = 'Build 2026-08-25.1';
+const BUILD = 'Build 2026-08-25.2';
 const STORE_KEY = 'jak_payroll_state';
 
 // Money is counted in whole cents everywhere inside the engine and only turned back into
@@ -238,7 +238,13 @@ const EARN_CODES = [
   { code: 'CLOTH ALLW',label: 'Clothing allowance', rate: 'flat',    mult: 0 },
   { code: 'NON CASH',  label: 'Non-cash (taxable)', rate: 'flat',    mult: 0, nonCash: true },
 ];
-const earnByCode = (c) => EARN_CODES.find((e) => e.code === c) || null;
+// Matched with the spaces out, like every other code in the app -- an advice writes NON CASH
+// and a lookup for NONCASH has to find it. When it did not, the fringe stayed in the pensionable
+// base and OPERS came out fifty cents high on every check that had one.
+const earnByCode = (c) => {
+  const want = (c || '').toUpperCase().replace(/\s+/g, '');
+  return EARN_CODES.find((e) => e.code.toUpperCase().replace(/\s+/g, '') === want) || null;
+};
 
 // The bank each leave code draws on, and what it is called on the screen.
 const LEAVE_BANKS = [
@@ -1120,6 +1126,25 @@ function parseStub(runs) {
     }
   }
 
+  // ---- the W-4 band -------------------------------------------------------------------
+  // Not anchored to the start of a line: this table and the leave table are printed side by side
+  // and land on the same rows. "Federal N $2,000.00 ..." is the step 2/3/4 row; "Federal S 0
+  // $0.00" a few lines below is the filing status, exemptions and extra amount.
+  const w4 = all.match(/Federal\s+([NY])\s+\$([\d,]+\.\d\d)\s+\$([\d,]+\.\d\d)\s+\$([\d,]+\.\d\d)/i);
+  const fed = all.match(/Federal\s+([SMH])\s+(\d+)\s+\$([\d,]+\.\d\d)/i);
+  const st  = all.match(/State\s+([SMH])\s+(\d+)\s+\$([\d,]+\.\d\d)/i);
+  if (w4 || fed || st) {
+    stub.w4 = {};
+    if (w4) {
+      stub.w4.multipleJobs = /Y/i.test(w4[1]);
+      stub.w4.dependents = num(w4[2]);
+      stub.w4.otherIncome = num(w4[3]);
+      stub.w4.deductions = num(w4[4]);
+    }
+    if (fed) { stub.w4.federalStatus = fed[1].toUpperCase(); stub.w4.federalExtra = num(fed[3]); }
+    if (st)  { stub.w4.stateExemptions = parseInt(st[2], 10); stub.w4.stateExtra = num(st[3]); }
+  }
+
   // ---- the four figures along the bottom, and the leave banks -------------------------
   for (const l of lines) {
     const m = l.text.match(/^(Taxable\s*Pay|Gross\s*Pay|Deductions|Net\s*Pay)\s+\$?([\d,]+\.\d\d)\s+\$?([\d,]+\.\d\d)/i);
@@ -1194,10 +1219,43 @@ const CODE_ALIASES = {
 const normCode = (c) => (c || '').toUpperCase().replace(/\s+/g, '');
 const earnCodeFromStub = (c) => CODE_ALIASES[normCode(c)] || normCode(c);
 
+// A period built out of the advice's own earning lines rather than out of your sheet.
+//
+// This exists so the two questions a stub can answer stay apart, because they have different
+// answers and mixing them makes both useless:
+//
+//   "do my hours agree with what they paid me for?"   -- your sheet against the advice
+//   "is the app's arithmetic right?"                  -- the rules, run on the advice's own gross
+//
+// Run the rules against your sheet and a fortnight you have not filled in yet reports every tax
+// line as wrong by hundreds of dollars, when nothing is wrong with any of them. So the rules are
+// checked on the money the county actually paid, and the hours are checked separately.
+function periodFromStub(stub) {
+  const lines = (stub.earnings || []).filter((e) => e.current).map((e) => {
+    const spec = earnByCode(earnCodeFromStub(e.code))
+      || { label: e.code, rate: 'flat', mult: 0 };
+    return { code: e.code, label: spec.label, hours: Number(e.hours) || 0,
+             cents: cents(e.current), perHour: cents(e.rate || 0), spec };
+  });
+  // The advice's own TOTAL is preferred over adding the lines up: if a line did not read, the
+  // total still did, and a gross that is short makes every rule below it look wrong.
+  const grossCents = stub.totals && stub.totals.gross !== undefined
+    ? cents(stub.totals.gross) : lines.reduce((n, l) => n + l.cents, 0);
+  return {
+    end: stub.periodEnd, start: periodStart(stub.periodEnd), adviceDate: stub.adviceDate,
+    days: [], lines, grossCents,
+    nonCashCents: lines.filter((l) => l.spec.nonCash).reduce((n, l) => n + l.cents, 0),
+    totalHours: lines.filter((l) => l.spec.rate !== 'flat').reduce((n, l) => n + l.hours, 0),
+    hoursWorked: 0, otHours: 0, leaveHours: 0, compEarned: 0,
+    drawn: { vacation: 0, sick: 0, personal: 0, comp: 0 },
+  };
+}
+
 function compareStub(stub) {
   if (!stub || !stub.periodEnd || !state.pay.anchorPeriodEnd) return null;
   const period = buildPeriod(stub.periodEnd);
-  const check = computeCheck(period);
+  const asPaid = periodFromStub(stub);
+  const check = computeCheck(asPaid);
 
   const rows = [];
   const push = (what, group, stubCents, mineCents, note) => {
@@ -1205,22 +1263,23 @@ function compareStub(stub) {
                 diff: (mineCents === null || stubCents === null) ? null : mineCents - stubCents, note });
   };
 
-  // ---- hours and earnings -------------------------------------------------------------
+  // ---- your sheet against the advice ---------------------------------------------------
   const mineEarn = new Map(period.lines.map((l) => [normCode(l.code), l]));
   const seen = new Set();
   for (const e of (stub.earnings || [])) {
     if (!e.current && !e.hours) continue;             // a code printed at zero is not a finding
-    const code = earnCodeFromStub(e.code);
-    seen.add(code);
-    const mine = mineEarn.get(code);
-    push(e.code, 'Earnings', cents(e.current), mine ? mine.cents : 0,
-      mine ? `${hrs(mine.hours)} hrs on your sheet, ${hrs(e.hours)} on the stub`
+    seen.add(normCode(e.code));
+    const mine = mineEarn.get(normCode(e.code));
+    push(e.code, 'Your hours', cents(e.current), mine ? mine.cents : 0,
+      mine ? `${hrs(mine.hours)} hrs on your sheet, ${hrs(e.hours)} on the advice`
            : 'nothing on your sheet under this code');
   }
   for (const l of period.lines) {
-    if (!seen.has(normCode(l.code)) && l.cents) push(l.code, 'Earnings', 0, l.cents, 'on your sheet, not on the stub');
+    if (!seen.has(normCode(l.code)) && l.cents) push(l.code, 'Your hours', 0, l.cents, 'on your sheet, not on the advice');
   }
-  if (stub.totals.gross !== undefined) push('Gross pay', 'Totals', cents(stub.totals.gross), period.grossCents);
+  if (stub.totals.gross !== undefined) push('Gross pay', 'Your hours', cents(stub.totals.gross), period.grossCents);
+
+  // ---- the rules, on the money the county actually paid ---------------------------------
   if (stub.totals.taxable !== undefined) push('Taxable pay', 'Totals', cents(stub.totals.taxable), check.taxableCents);
 
   // ---- deductions ---------------------------------------------------------------------
@@ -1244,7 +1303,18 @@ function compareStub(stub) {
 
   const scored = rows.filter((r) => r.diff !== null);
   const off = scored.filter((r) => r.diff !== 0);
-  return { stub, period, check, rows, exact: off.length === 0 && scored.length > 0, off };
+  // `exact` is about the arithmetic only. Whether your sheet matches the advice is a separate
+  // question with a separate answer, and a fortnight you have not typed in yet must not read as
+  // the tax tables being broken.
+  const ruleRows = scored.filter((r) => r.group !== 'Your hours');
+  const ruleOff = ruleRows.filter((r) => r.diff !== 0);
+  const hourRows = scored.filter((r) => r.group === 'Your hours');
+  return {
+    stub, period, asPaid, check, rows, off, ruleOff,
+    exact: ruleOff.length === 0 && ruleRows.length > 0,
+    hoursMatch: hourRows.length > 0 && hourRows.every((r) => r.diff === 0),
+    hoursOff: hourRows.filter((r) => r.diff !== 0),
+  };
 }
 
 function describeRule(d) {
@@ -1284,7 +1354,7 @@ function verifyAllStubs() {
     byLine: (() => {
       const m = new Map();
       for (const r of results) {
-        for (const row of r.off) {
+        for (const row of r.ruleOff) {
           const k = row.what;
           const e = m.get(k) || { what: k, count: 0, worst: 0 };
           e.count++;
@@ -1399,10 +1469,11 @@ function renderPeriod() {
 
   if (stub) {
     const cmp = compareStub(stub);
-    html += cmp && cmp.exact
-      ? `<div class="notice ok">The advice for this period is loaded and every line matches what this app worked out.</div>`
-      : `<div class="notice warn">The advice for this period is loaded and <strong>${cmp ? cmp.off.length : '?'}</strong> line(s) do not match.
-         <button class="btn small" data-go="stubs" style="margin-left:8px">Show me which</button></div>`;
+    html += !cmp ? ''
+      : cmp.hoursMatch
+        ? `<div class="notice ok">The advice for this period is loaded, and it paid you for exactly the hours on this sheet.</div>`
+        : `<div class="notice warn">The advice for this period is loaded and it does <strong>not</strong> agree with the hours on this sheet.
+           <button class="btn small" data-go="stubs" style="margin-left:8px">Show me the difference</button></div>`;
   }
 
   html += `<div class="card"><h2>Hours</h2>
@@ -1576,10 +1647,24 @@ function renderCheck() {
 function renderStubFlash(stub) {
   const cmp = compareStub(stub);
   if (!cmp) return '';
-  if (cmp.exact) return `<div class="notice ok">The advice for this period is loaded and every line agrees with this estimate, to the penny.</div>`;
-  const worst = cmp.off.slice().sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0];
-  return `<div class="notice bad"><strong>This does not match the advice you loaded.</strong>
-    Biggest difference: ${esc(worst.what)}, ${money(Math.abs(worst.diff))} ${worst.diff > 0 ? 'more' : 'less'} than the county paid.
+  if (cmp.exact && cmp.hoursMatch) {
+    return `<div class="notice ok">The advice for this period is loaded, and every line of it agrees with this
+      estimate to the penny &mdash; the hours and the arithmetic both.</div>`;
+  }
+  const worst = (list) => list.slice().sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0];
+  // The two failures mean very different things and get told apart, because the fix is different.
+  // Hours out is your sheet; a rule out is Setup or the county.
+  if (!cmp.exact) {
+    const w = worst(cmp.ruleOff);
+    return `<div class="notice bad"><strong>A rule does not match this advice.</strong>
+      ${esc(w.what)} is ${money(Math.abs(w.diff))} ${w.diff > 0 ? 'more' : 'less'} than the county took,
+      working from the county's own gross &mdash; so this is the rule, not your hours.
+      <button class="btn small" data-go="stubs" style="margin-left:8px">Show every line</button></div>`;
+  }
+  const w = worst(cmp.hoursOff);
+  return `<div class="notice warn"><strong>The arithmetic matches, but the hours do not.</strong>
+    ${esc(w.what)}: the advice says ${money(w.stub)} and this sheet says ${money(w.mine)}.
+    Either the sheet is missing a day or the county is.
     <button class="btn small" data-go="stubs" style="margin-left:8px">Show every line</button></div>`;
 }
 
@@ -1644,8 +1729,9 @@ function renderStubs() {
   const list = stubs.map((s) => {
     const cmp = compareStub(s);
     const tag = !cmp ? '<span class="tag warn">not checked</span>'
-      : cmp.exact ? '<span class="tag ok">matches</span>'
-      : `<span class="tag bad">${cmp.off.length} line(s) out</span>`;
+      : !cmp.exact ? `<span class="tag bad">${cmp.ruleOff.length} rule(s) out</span>`
+      : cmp.hoursMatch ? '<span class="tag ok">matches</span>'
+      : `<span class="tag warn">maths ok, hours differ</span>`;
     return `<tr>
       <td><strong>${esc(shortDate(s.adviceDate))}/${esc((s.adviceDate || '').slice(0, 4))}</strong>
         <div class="hint" style="margin:0">period to ${esc(prettyDate(s.periodEnd))}</div></td>
@@ -1669,9 +1755,11 @@ function renderStubs() {
     </div>
   </div>
 
-  ${v.checked ? `<div class="notice ${v.exact === v.checked ? 'ok' : 'warn'}">
-    <strong>The maths was checked against ${v.checked} advice(s): ${v.exact} of them match to the penny.</strong>
-    ${v.byLine.length ? '<br>Out on: ' + v.byLine.slice(0, 6).map((b) => esc(b.what) + ' (worst ' + money(Math.abs(b.worst)) + ')').join(', ') : ''}
+  ${v.checked ? `<div class="notice ${v.exact === v.checked ? 'ok' : 'bad'}">
+    <strong>The arithmetic was checked against ${v.checked} of your own advices: ${v.exact} match to the penny.</strong>
+    <br>Every deduction rule re-run on the money the county actually paid. This says nothing about
+    whether your hours are right &mdash; that is the line-by-line screen.
+    ${v.byLine.length ? '<br><br><strong>Out on:</strong> ' + v.byLine.slice(0, 6).map((b) => esc(b.what) + ' (worst ' + money(Math.abs(b.worst)) + ')').join(', ') : ''}
   </div>` : ''}
 
   ${ytd && ytd.totals ? `<div class="card"><h2>Year to date, off your last advice</h2>
@@ -1705,9 +1793,14 @@ async function importStubs(files) {
     if (!stub.periodEnd) { problems.push(file.name + ': no period ending date on it'); continue; }
     const at = state.stubs.findIndex((s) => s.periodEnd === stub.periodEnd);
     if (at >= 0) { state.stubs[at] = stub; replaced++; } else { state.stubs.push(stub); added++; }
-    // The first advice loaded is the easiest way to fill in the things Setup needs, so offer
-    // it rather than making somebody copy figures across by hand.
-    if (added + replaced === 1) adoptFromStub(stub);
+  }
+  // Filling Setup in from the advices, once, after they have all been read -- not from whichever
+  // happened to be first. Newest first, because a rate off a stub from last year is the wrong
+  // rate, and because only some advices carry an overtime line to read the regular rate off.
+  if (added + replaced) {
+    for (const st of state.stubs.slice().sort((a, b) => (b.periodEnd || '').localeCompare(a.periodEnd || ''))) {
+      adoptFromStub(st);
+    }
   }
   saveState();
   say('');
@@ -1731,8 +1824,31 @@ function adoptFromStub(stub) {
   if (!p.baseRate && reg) p.baseRate = reg.rate;
   // The rate overtime is figured on is not the base rate, so it is read off an overtime line
   // when there is one rather than assumed. See EARN_CODES.
-  const ot = (stub.earnings || []).find((e) => { const s = earnByCode(earnCodeFromStub(e.code)); return s && s.ot && e.rate; });
-  if (!p.regularRate) p.regularRate = ot ? Math.round(ot.rate / 1.5 * 100) / 100 : (p.baseRate || 0);
+  //
+  // If this advice has no overtime on it, it is left unset rather than defaulted to the base
+  // rate -- a later advice may have some, and once it is wrongly set to the base rate nothing
+  // ever corrects it. rateFor() falls back to the base rate at the point of use, so an unset
+  // value costs nothing until there is something better to put in it.
+  const ot = (stub.earnings || []).find((e) => {
+    const spec = earnByCode(earnCodeFromStub(e.code));
+    return spec && spec.ot && e.rate && e.current;
+  });
+  if (!p.regularRate && ot) p.regularRate = Math.round(ot.rate / 1.5 * 100) / 100;
+  // The W-4 figures are adopted once and then left alone. Unlike a name or a rate there is no
+  // "unset" to test against -- a dependent credit of zero is a real answer somebody may have
+  // chosen -- so the flag is what stops a later import overwriting what was corrected by hand.
+  if (stub.w4 && !state.federal.fromAdvice) {
+    const w = stub.w4, f = state.federal;
+    if (w.multipleJobs !== undefined) f.multipleJobs = w.multipleJobs;
+    if (w.dependents !== undefined) f.dependentsCredit = w.dependents;
+    if (w.otherIncome !== undefined) f.otherIncome = w.otherIncome;
+    if (w.deductions !== undefined) f.deductionsW4 = w.deductions;
+    if (w.federalExtra !== undefined) f.extra = w.federalExtra;
+    if (w.federalStatus) f.status = w.federalStatus === 'M' ? 'mfj' : w.federalStatus === 'H' ? 'hoh' : 'single';
+    if (w.stateExemptions !== undefined) state.ohio.exemptions = w.stateExemptions;
+    if (w.stateExtra !== undefined) state.ohio.extra = w.stateExtra;
+    f.fromAdvice = true;
+  }
   if (!state.opening.asOfPeriodEnd && (stub.leave || []).length) {
     state.opening.asOfPeriodEnd = stub.periodEnd;
     const bank = (code) => { const l = stub.leave.find((x) => normCode(x.code) === code); return l ? l.balance : 0; };
@@ -1771,9 +1887,13 @@ function showStubDetail(periodEnd) {
       </div></div>` : '';
 
   box.innerHTML = orphanBox + `<div class="card"><h2>Advice ${esc(stub.adviceNo || '')} &middot; period to ${esc(prettyDate(stub.periodEnd))}
-      ${cmp.exact ? '<span class="tag ok">every line matches</span>' : `<span class="tag bad">${cmp.off.length} out</span>`}</h2>
-    <p class="hint">"The county" is what the advice says. "This app" is what the rules in Setup work out. Where they differ,
-      one of the two is wrong &mdash; check the rule in Setup before you ring payroll, and check your hours on the sheet.</p>
+      ${cmp.exact && cmp.hoursMatch ? '<span class="tag ok">every line matches</span>'
+        : !cmp.exact ? `<span class="tag bad">${cmp.ruleOff.length} rule(s) out</span>`
+        : '<span class="tag warn">hours differ</span>'}</h2>
+    <p class="hint">"The county" is what the advice says. "This app" is what the rules in Setup work out.
+      The <strong>Your hours</strong> rows compare the advice against your sheet; everything below them re-runs
+      the deduction rules on the county's own gross, so a fortnight you have not filled in cannot make the
+      tax lines look wrong.</p>
     <table><thead><tr><th>Line</th><th class="num">The county</th><th class="num">This app</th><th class="num">Difference</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <div class="row end noprint" style="margin-top:10px"><button class="btn" onclick="window.print()">Print this</button></div>
@@ -2148,6 +2268,8 @@ window.parseStub = parseStub;
 window.readStubFile = readStubFile;
 window.compareStub = compareStub;
 window.verifyAllStubs = verifyAllStubs;
+window.adoptFromStub = adoptFromStub;
+window.periodFromStub = periodFromStub;
 window.federalWithholding = federalWithholding;
 window.ohioWithholding = ohioWithholding;
 window.addToDay = addToDay;
