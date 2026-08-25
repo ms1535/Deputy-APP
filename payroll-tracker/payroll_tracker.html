@@ -355,7 +355,7 @@ const DEFAULT_DEDUCTIONS = [
   { code: 'SUPPL LF',     group: 'Other',   basis: 'fixed',  amount: 0.65 },
   { code: 'OHIO DEF 457', group: 'Other',   basis: 'fixed',  amount: 25.00, pretax457: true },
   { code: 'WRK COMPSIP',  group: 'Other',   basis: 'pct',    base: 'gross', pct: 0, employerPct: 0.90 },
-  { code: 'SUPPOR T',     group: 'Other',   basis: 'fixed',  amount: 472.62 },
+  { code: 'SUPPORT',      group: 'Other',   basis: 'fixed',  amount: 472.62 },
 ];
 const DED_GROUPS = ['Tax', 'Benefit', 'Other'];
 
@@ -475,13 +475,17 @@ function loadState() {
 // version that adds a field does not throw away the hours already typed in.
 function migrate(saved) {
   const base = defaultState();
-  const out = Object.assign(base, saved);
-  out.person   = Object.assign(base.person, saved.person || {});
-  out.pay      = Object.assign(base.pay, saved.pay || {});
-  out.federal  = Object.assign(base.federal, saved.federal || {});
-  out.ohio     = Object.assign(base.ohio, saved.ohio || {});
-  out.opening  = Object.assign(base.opening, saved.opening || {});
-  out.ui       = Object.assign(base.ui, saved.ui || {});
+  // Into a fresh object, and every merge reads `base` rather than `out`. Assigning into `base`
+  // replaces base.pay with the saved one outright, and then merging the defaults "into base.pay"
+  // is merging it into itself -- so every setting the old file had never heard of came back
+  // undefined, and periodsPerYear of undefined divides a year's tax by nothing.
+  const out = Object.assign({}, base, saved);
+  out.person   = Object.assign({}, base.person, saved.person || {});
+  out.pay      = Object.assign({}, base.pay, saved.pay || {});
+  out.federal  = Object.assign({}, base.federal, saved.federal || {});
+  out.ohio     = Object.assign({}, base.ohio, saved.ohio || {});
+  out.opening  = Object.assign({}, base.opening, saved.opening || {});
+  out.ui       = Object.assign({}, base.ui, saved.ui || {});
   out.contract = Object.assign(JSON.parse(JSON.stringify(DEFAULT_CONTRACT)), saved.contract || {});
   if (!Array.isArray(out.deductions) || !out.deductions.length) {
     out.deductions = JSON.parse(JSON.stringify(DEFAULT_DEDUCTIONS));
@@ -1245,6 +1249,13 @@ function compareStub(stub) {
 
 function describeRule(d) {
   if (!d) return '';
+  // A line the county pays and you do not still has to appear -- it is money earned on your
+  // behalf. But describing it by the employee rule it does not have reads as "flat $0.00",
+  // which looks like a deduction somebody forgot to fill in.
+  const employerOnly = !d.amount && !d.pct && (d.employerPct || d.employerAmount);
+  if (employerOnly) {
+    return 'the county pays this, not you' + (d.employerPct ? ' -- ' + d.employerPct + '% of ' + BASE_LABEL[d.base || 'gross'] : '');
+  }
   switch (d.basis) {
     case 'fixed':   return 'flat ' + money(cents(d.amount));
     case 'pct':     return d.pct + '% of ' + BASE_LABEL[d.base];
@@ -1610,13 +1621,8 @@ function renderLeave() {
       ${state.person.hireDate ? `You have <strong>${years}</strong> years in as at this period, which puts you on ${hrs(vacationRateAt(end))} hours of vacation a period.` : 'Set your hire date in Setup and the app will step your accrual up on its own when you cross a tier.'}</p>
     <div class="balances">${cards}</div>
   </div>
-  <div class="card"><h2>What to expect if you book time off</h2>
-    <p class="hint">Put the leave on the day in <strong>This pay period</strong> and these numbers follow it. Nothing here needs typing twice.</p>
-    <div class="row">
-      ${LEAVE_BANKS.map((b) => `<label class="field">${esc(b.label)} days you could take
-        <input readonly value="${hrs(run.bank[b.key] / (state.pay.hoursPerDay || 8))}"></label>`).join('')}
-    </div>
-  </div>
+  <div class="notice info">Booking time off? Put it on the day under <strong>This pay period</strong> and these
+    balances follow it, along with the check for that period. Nothing here needs typing twice.</div>
   <div class="card"><h2>Period by period</h2>
     <table><thead><tr><th>Period end</th>
       ${LEAVE_BANKS.map((b) => `<th class="num">${esc(b.label)} +/&minus;</th>`).join('')}
@@ -2146,7 +2152,12 @@ window.federalWithholding = federalWithholding;
 window.ohioWithholding = ohioWithholding;
 window.addToDay = addToDay;
 window.dayEntries = dayEntries;
+window.yearsOfServiceAt = yearsOfServiceAt;
+window.vacationRateAt = vacationRateAt;
+window.sickRateAt = sickRateAt;
+window.longevityAt = longevityAt;
 window.saveState = saveState;
+window.migrate = migrate;
 window.render = render;
 window.showTab = showTab;
 window.showStubDetail = showStubDetail;

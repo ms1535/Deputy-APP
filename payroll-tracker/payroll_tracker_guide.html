@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<title>Payroll &amp; Time Tracker &mdash; Quick Reference</title>
+<style>
+  @page { size: letter; margin: 0.5in; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #111; font-size: 10pt; line-height: 1.32; margin: 0; }
+  h1 { font-size: 17pt; margin: 0 0 2px; }
+  .sub { color: #555; font-size: 9pt; margin-bottom: 12px; }
+  h2 { font-size: 11.5pt; margin: 12px 0 5px; padding-bottom: 3px; border-bottom: 2px solid #111; page-break-after: avoid; }
+  h3 { font-size: 10.5pt; margin: 10px 0 3px; page-break-after: avoid; }
+  p, li { margin: 3px 0; }
+  ol, ul { margin: 4px 0 4px 18px; padding: 0; }
+  .box { border: 1px solid #111; border-radius: 4px; padding: 7px 10px; margin: 8px 0; background: #f5f5f5; page-break-inside: avoid; }
+  .box > b:first-child { display: block; margin-bottom: 2px; }
+  .box.danger { border-color: #991b1b; background: #fee2e2; color: #7f1d1d; }
+  .box.danger b:first-child { color: #991b1b; }
+  table { border-collapse: collapse; width: 100%; font-size: 9.5pt; margin: 4px 0 8px; }
+  th, td { border: 1px solid #999; padding: 3px 6px; text-align: left; vertical-align: top; }
+  th { background: #e8e8e8; }
+  .k { font-weight: 700; white-space: nowrap; }
+  table { break-inside: avoid; }
+  .pb { page-break-before: always; }
+  .foot { margin-top: 16px; padding-top: 6px; border-top: 1px solid #999; font-size: 8.5pt; color: #555; }
+</style></head><body>
+
+<h1>Payroll &amp; Time Tracker &mdash; Quick Reference</h1>
+<div class="sub">Keep this by the computer &middot; app Build 2026-08-25.1</div>
+
+<div class="box danger">
+  <b>Three things that matter</b>
+  <ul>
+    <li><b>Everything is kept in this browser, on this computer.</b> There is no account and
+        nothing is sent anywhere. It does not follow you to another machine, and clearing the
+        browser's data wipes it. Use <b>Setup &rarr; Save a backup file</b> and put the file
+        somewhere you will find it again.</li>
+    <li><b>What you see before payday is an estimate</b>, worked out from your hours and the
+        rules in Setup. It is not the county's word. When the advice turns up, load it &mdash;
+        that is when the app can prove itself right or tell you it is wrong.</li>
+    <li><b>Check the contract tiers yourself.</b> Setup &rarr; Your contract came seeded with the
+        step you are on <i>now</i>. The steps either side of it are guesses until you put your
+        own contract's numbers in.</li>
+  </ul>
+</div>
+
+<h2>Setting it up, once</h2>
+<ol>
+  <li><b>Pay stubs &rarr; load an advice.</b> Start here. One PDF fills in your name, employee
+      number, pay period dates, hourly rate, overtime rate and leave balances. It is read on this
+      computer; nothing is uploaded. Load a few &mdash; the more you load, the more the app can
+      check itself.</li>
+  <li><b>Setup &rarr; Your pay and your schedule.</b> Set your <b>days off</b> &mdash; the same
+      pairs the realignment sheet uses (<span class="k">M/T</span>, <span class="k">T/W</span>,
+      <span class="k">W/R</span> &hellip;; <b>R is Thursday</b>). This is what fills your
+      fortnight in so you do not have to.</li>
+  <li><b>Setup &rarr; Your contract.</b> Copy the vacation, sick and longevity tiers out of your
+      contract, and put your <b>hire date</b> in. Then the app moves you up a tier by itself the
+      day you earn it.</li>
+  <li><b>Setup &rarr; Tax.</b> Copy your filing status, dependent credit and Ohio exemptions off
+      the advice. The note under it tells you how many of your advices the app now matches to
+      the penny.</li>
+  <li><b>Setup &rarr; Save a backup file.</b></li>
+</ol>
+
+<h2>Day to day</h2>
+
+<h3>This pay period</h3>
+<p>Your fortnight, day by day. <b>A normal day needs nothing typed.</b> A day showing
+<i>from your schedule</i> is your days-off group speaking &mdash; nobody entered it, and it will
+correct itself if your group changes.</p>
+<table>
+  <tr><th>You want to</th><th>Do this</th></tr>
+  <tr><td>Record overtime you worked</td><td><b>+ Add</b>, pick <b>Overtime 1.5</b>, put the hours in.
+      The regular eight stays where it is &mdash; you get 8 + 4, a twelve-hour day.</td></tr>
+  <tr><td>Take a day of vacation</td><td><b>+ Add</b>, pick <b>Vacation</b>, 8 hours. It
+      <i>replaces</i> the regular day, because you were not there. Still eight hours paid.</td></tr>
+  <tr><td>Take half a day sick</td><td><b>+ Add</b>, <b>Sick</b>, 4 hours. You are left with
+      4 regular and 4 sick.</td></tr>
+  <tr><td>Work a holiday</td><td><b>+ Add</b>, <b>Holiday worked 1.5</b>.</td></tr>
+  <tr><td>Fix a day you got wrong</td><td>Type over the hours, or <b>&times;</b> to take a line off.</td></tr>
+  <tr><td>Put a day back to normal</td><td><b>Use normal</b>. The app forgets what was typed and
+      the schedule takes over again.</td></tr>
+  <tr><td>Look at another fortnight</td><td><b>&larr; Period before</b> / <b>Period after &rarr;</b>,
+      then <b>Back to now</b>.</td></tr>
+</table>
+
+<h3>What the check will be</h3>
+<p>The take-home at the top is the estimate for that period's payday. Underneath: what you earned
+by code, and everything that comes out, in the same three bands the advice prints &mdash;
+<b>Tax</b>, <b>Benefit</b>, <b>Other</b>. The grey column on the right is what the county pays in
+on top of your wages; it does not come out of your check.</p>
+<p><b>How it was worked out</b> at the bottom shows the four figures every deduction is a
+percentage of. If a comparison ever goes wrong, check <b>taxable pay</b> first &mdash; it is the
+figure printed at the bottom right of your advice, and if that agrees the problem is one rule and
+not the whole sum.</p>
+
+<h3>Vacation &amp; sick</h3>
+<p>Counted forward from the balances you copied off an advice, using your hours and your
+contract. Book the time off on the day under <b>This pay period</b> and these follow it &mdash;
+there is nothing to enter twice.</p>
+
+<h2 class="pb">When the advice arrives</h2>
+<p>Load it under <b>Pay stubs</b>, then press <b>Line by line</b>. Every line on the check, the
+county's figure beside the app's, and the ones that differ picked out in red.</p>
+<div class="box">
+  <b>If a line is out, it is one of four things</b>
+  <ol>
+    <li><b>Your hours are wrong.</b> Go back to the sheet and fix the day.</li>
+    <li><b>A rule has moved</b> &mdash; open enrolment changed a benefit, a rate went up. Fix it
+        in <b>Setup &rarr; What comes out of the check</b>. Every other advice you have loaded
+        will then tell you whether you got it right.</li>
+    <li><b>Something came out just this once</b> &mdash; a uniform charge, a payback, the line the
+        advice prints as <b>(More)</b>. The app offers to record it against that one period. Say
+        yes. Do not make it a rule, or it will come out of every estimate from now on.</li>
+    <li><b>The county is wrong.</b> Now you have a line, an amount and a period. Print the page
+        and take it to payroll.</li>
+  </ol>
+</div>
+
+<h2>Two things that look like mistakes and are not</h2>
+<table>
+  <tr><th>What you see</th><th>Why</th></tr>
+  <tr><td>Overtime is figured at <b>$81.18</b> an hour, which is not one and a half times
+      $53.78</td>
+      <td>It is one and a half times the <b>regular rate</b> of $54.12. Longevity and anything
+      else you are owed has to be counted in before time-and-a-half is worked out &mdash; that is
+      the law, not a rounding error, and your advice shows the same $81.18. It is worth
+      $0.34 an hour on every overtime hour you work.</td></tr>
+  <tr><td>Medicare is not 1.45% of your gross</td>
+      <td>It is 1.45% of your gross <i>after</i> the flex spending and healthcare come out.
+      Those are pre-tax. Same base the city and school district use.</td></tr>
+</table>
+
+<h2>If something goes wrong</h2>
+<table>
+  <tr><td class="k">"Setup is not finished"</td>
+      <td>The app cannot work a check out until it knows your rate, your days-off group and one
+      Sunday a pay period ends on. Loading an advice fills in all three.</td></tr>
+  <tr><td class="k">Every day shows "day off"</td>
+      <td>No days-off group is set. The app will not guess which days you work. Setup &rarr;
+      Days off.</td></tr>
+  <tr><td class="k">"That is not a PDF" / "No readable text"</td>
+      <td>It is not the advice file, or it is a scan or a photo of one. Use the PDF the county
+      sends.</td></tr>
+  <tr><td class="k">"The saved data would not open"</td>
+      <td>The app has <b>kept</b> the damaged copy rather than writing over it, and started
+      empty. Restore your last backup file from Setup <b>before</b> typing anything in.</td></tr>
+  <tr><td class="k">"This computer would not save your hours"</td>
+      <td>Nothing you type is being kept. Write the hours down, save a backup file, and tell
+      somebody about the computer.</td></tr>
+</table>
+
+<div class="foot">
+  Franklin County Sheriff's Office &middot; Payroll &amp; Time Tracker &middot;
+  runs offline, one file, nothing installed, nothing sent anywhere.
+</div>
+</body></html>
