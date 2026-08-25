@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the post monitor window is allowed to do. Deliberately short: the app is offline and self-contained, and the only thing it needs from the host is a taskbar notification when a round goes overdue.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "notification:default"
+  ]
+}

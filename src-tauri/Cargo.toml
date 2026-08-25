@@ -1,0 +1,27 @@
+[package]
+name = "post-monitor"
+version = "0.1.0"
+description = "Desktop wrapper for post_monitor.html"
+authors = ["Franklin County Sheriff's Office -- JAK E5"]
+edition = "2021"
+rust-version = "1.77.2"
+
+# The wrapper is the only thing that is built. post_monitor.html is copied in
+# untouched by build.rs and stays a file you can double-click in a browser.
+[lib]
+name = "post_monitor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

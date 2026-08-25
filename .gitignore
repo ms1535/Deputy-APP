@@ -1,0 +1,9 @@
+# Wrapper build output. The staged copies are made from the real files by build.rs,
+# so they are never the source of truth and must not be committed -- a stale copy in
+# git is exactly the silent revert AGENTS.md warns about.
+src-tauri/target/
+src-tauri/dist/
+src-tauri/gen/
+
+# Left behind by the intake check when comparing someone else's copy of the app.
+candidate.html

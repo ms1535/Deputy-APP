@@ -155,3 +155,22 @@ damage:
   linked folder itself.
 - **localStorage**, under the `jail_` and `jak_` prefixes, plus one IndexedDB store holding the
   folder handle. There is no server and no account.
+
+## The desktop wrapper (`src-tauri/`)
+
+`src-tauri/` builds `post_monitor.html` into a Windows desktop app, so the round timer and the
+overdue alarm don't depend on a browser tab staying open.
+
+**It does not change the rules above.** The app is still one offline file with no build step:
+`build.rs` copies `post_monitor.html` into `src-tauri/dist/` untouched, and that copy is
+gitignored throwaway. Never edit the staged copy, and never make `post_monitor.html` depend on
+the wrapper — it has to keep working when someone double-clicks it in a browser.
+
+Anything the webview is missing is filled in from `src-tauri/src/shim.js`, which is injected
+before the app's own scripts. That is the place to fix a wrapper problem — not the app.
+
+Two APIs the webview lacks, handled differently on purpose: `Notification` is shimmed onto
+Tauri's notification plugin, because the overdue alarm can't be allowed to go quiet. The File
+System Access API is **not** shimmed, so under the wrapper `HANDOFF_SUPPORTED` is false and
+linking the unit folder falls back to manual Backup and Restore. See `src-tauri/README.md`
+before deciding what to do about that.
