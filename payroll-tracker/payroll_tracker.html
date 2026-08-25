@@ -1,0 +1,2155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payroll &amp; Time Tracker</title>
+<style>
+:root{
+  --ink:#16191d; --ink-soft:#4a5158; --line:#d3d8de; --line-soft:#e7eaee;
+  --paper:#ffffff; --panel:#f6f7f9; --band:#eceff3;
+  --accent:#1d4ed8; --accent-soft:#e8eefc;
+  --bad:#991b1b; --bad-soft:#fee2e2;
+  --ok:#166534; --ok-soft:#dcfce7;
+  --warn:#92400e; --warn-soft:#fef3c7;
+  --ot:#6b21a8; --ot-soft:#f4ebfb;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  color:var(--ink); background:var(--panel); -webkit-text-size-adjust:100%;
+}
+h1,h2,h3{margin:0 0 .4em; line-height:1.2}
+h2{font-size:1.15rem} h3{font-size:1rem}
+button{font:inherit; cursor:pointer}
+input,select,textarea{font:inherit; color:inherit}
+
+header.app{background:var(--ink); color:#fff; padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center}
+header.app .title{font-weight:700; font-size:1.05rem; letter-spacing:.2px}
+header.app .spacer{flex:1}
+header.app .buildtag{font-size:.76rem; opacity:.65; letter-spacing:.3px; white-space:nowrap}
+
+nav.tabs{display:flex; flex-wrap:wrap; gap:2px; background:var(--band); padding:0 8px; border-bottom:1px solid var(--line)}
+nav.tabs button{background:none; border:0; border-bottom:3px solid transparent; padding:12px 14px; color:var(--ink-soft); font-weight:600; min-height:46px}
+nav.tabs button[aria-selected="true"]{color:var(--accent); border-bottom-color:var(--accent); background:var(--paper)}
+main{padding:16px; max-width:1180px; margin:0 auto}
+section.tab[hidden]{display:none}
+
+.card{background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:14px; margin:0 0 14px}
+.card > h2{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.hint{color:var(--ink-soft); font-size:.88rem; margin:.2em 0 .8em}
+.row{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+.row.end{justify-content:flex-end}
+.spacer{flex:1}
+
+.btn{background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:9px 13px; min-height:42px; font-weight:600; color:var(--ink)}
+.btn:hover{background:var(--band)}
+.btn.primary{background:var(--accent); border-color:var(--accent); color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.small{min-height:34px; padding:5px 10px; font-size:.86rem}
+.btn[disabled]{opacity:.45; cursor:default}
+
+label.field{display:flex; flex-direction:column; gap:3px; font-size:.82rem; color:var(--ink-soft); font-weight:600}
+label.field input,label.field select{background:var(--paper); border:1px solid var(--line); border-radius:7px; padding:8px 9px; min-height:40px; color:var(--ink)}
+.grid{display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+
+table{border-collapse:collapse; width:100%; font-size:.92rem}
+th,td{text-align:left; padding:6px 8px; border-bottom:1px solid var(--line-soft)}
+th{font-size:.76rem; text-transform:uppercase; letter-spacing:.4px; color:var(--ink-soft); border-bottom:1px solid var(--line)}
+td.num,th.num{text-align:right; font-variant-numeric:tabular-nums}
+tr.total td{border-top:2px solid var(--line); border-bottom:0; font-weight:800}
+tr.group td{background:var(--band); font-weight:800; font-size:.78rem; text-transform:uppercase; letter-spacing:.5px; color:var(--ink-soft)}
+.money{font-variant-numeric:tabular-nums}
+
+.tag{display:inline-block; border-radius:99px; padding:1px 9px; font-size:.74rem; font-weight:800; letter-spacing:.3px}
+.tag.ok{background:var(--ok-soft); color:var(--ok)}
+.tag.bad{background:var(--bad-soft); color:var(--bad)}
+.tag.warn{background:var(--warn-soft); color:var(--warn)}
+.tag.ot{background:var(--ot-soft); color:var(--ot)}
+
+.notice{border-radius:9px; padding:10px 12px; margin:0 0 12px; font-size:.92rem; border:1px solid}
+.notice.ok{background:var(--ok-soft); border-color:#a7d8b6; color:#12492a}
+.notice.bad{background:var(--bad-soft); border-color:#e7a8a8; color:#7a1414}
+.notice.warn{background:var(--warn-soft); border-color:#e2c98a; color:#6d3208}
+.notice.info{background:var(--accent-soft); border-color:#b8cbf5; color:#173a94}
+
+/* ---- the two-week sheet ------------------------------------------------------------- */
+.weeks{display:grid; gap:12px; grid-template-columns:1fr}
+.week{border:1px solid var(--line); border-radius:9px; overflow:hidden}
+.week h3{margin:0; padding:7px 10px; background:var(--band); font-size:.82rem; text-transform:uppercase; letter-spacing:.5px; color:var(--ink-soft); display:flex}
+.week h3 .wk-hrs{margin-left:auto; text-transform:none; letter-spacing:0; font-size:.9rem; color:var(--ink)}
+.dayrow{display:flex; gap:8px; align-items:center; padding:7px 10px; border-top:1px solid var(--line-soft); flex-wrap:wrap}
+.dayrow:first-of-type{border-top:0}
+.dayrow.rdo{background:var(--panel)}
+.dayrow.today{box-shadow:inset 4px 0 0 var(--accent)}
+.dayrow .dname{width:132px; font-weight:700; font-size:.9rem}
+.dayrow .dname small{display:block; font-weight:500; color:var(--ink-soft); font-size:.78rem}
+.dayrow .entries{display:flex; gap:6px; flex-wrap:wrap; flex:1; align-items:center}
+.entry{display:flex; align-items:center; gap:4px; background:var(--band); border:1px solid var(--line); border-radius:7px; padding:2px 4px 2px 8px}
+.entry.leave{background:var(--warn-soft); border-color:#e2c98a}
+.entry.ot{background:var(--ot-soft); border-color:#d4bde8}
+.entry .ecode{font-weight:750; font-size:.82rem}
+.entry input{width:56px; text-align:right; border:1px solid var(--line); border-radius:5px; padding:3px 4px; min-height:30px}
+.entry .x{background:none; border:0; color:var(--ink-soft); font-size:1.05rem; line-height:1; padding:2px 5px}
+.entry .x:hover{color:var(--bad)}
+.dayrow .dflag{font-size:.78rem; color:var(--ink-soft)}
+
+.balances{display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.bal{border:1px solid var(--line); border-radius:9px; padding:10px 12px; background:var(--paper)}
+.bal .k{font-size:.76rem; text-transform:uppercase; letter-spacing:.4px; color:var(--ink-soft); font-weight:700}
+.bal .v{font-size:1.5rem; font-weight:800; font-variant-numeric:tabular-nums}
+.bal .s{font-size:.8rem; color:var(--ink-soft)}
+.bal.low .v{color:var(--bad)}
+
+.netbox{border:2px solid var(--accent); border-radius:11px; padding:14px; background:var(--accent-soft); text-align:center; margin:0 0 14px}
+.netbox .k{font-size:.82rem; text-transform:uppercase; letter-spacing:.6px; color:#173a94; font-weight:800}
+.netbox .v{font-size:2.4rem; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1}
+.netbox .s{font-size:.88rem; color:#173a94}
+
+.cols2{display:grid; gap:14px; grid-template-columns:1fr}
+@media(min-width:900px){ .cols2{grid-template-columns:1fr 1fr} .weeks{grid-template-columns:1fr 1fr} }
+
+.diff-off{background:var(--bad-soft)}
+.diff-off td{color:#7a1414; font-weight:700}
+
+/* modal ------------------------------------------------------------------------------- */
+#modalOverlay{position:fixed; inset:0; background:rgba(12,15,19,.5); display:none; align-items:center; justify-content:center; padding:16px; z-index:80}
+#modalOverlay.open{display:flex}
+#modalBox{background:var(--paper); border-radius:12px; max-width:560px; width:100%; max-height:90vh; overflow:auto; padding:16px}
+#modalBox h2{margin-top:0}
+#modalActions{display:flex; gap:8px; justify-content:flex-end; margin-top:14px; flex-wrap:wrap}
+
+@media print{
+  header.app,nav.tabs,.noprint{display:none !important}
+  body{background:#fff}
+  .card{border:0; padding:0}
+  main{max-width:none; padding:0}
+}
+</style>
+</head>
+<body>
+<header class="app">
+  <span class="title">Payroll &amp; Time Tracker</span>
+  <span class="spacer"></span>
+  <span class="buildtag" id="buildTag"></span>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" id="tab-period"  aria-selected="true"  aria-controls="pane-period">This pay period</button>
+  <button role="tab" id="tab-check"   aria-selected="false" aria-controls="pane-check">What the check will be</button>
+  <button role="tab" id="tab-leave"   aria-selected="false" aria-controls="pane-leave">Vacation &amp; sick</button>
+  <button role="tab" id="tab-stubs"   aria-selected="false" aria-controls="pane-stubs">Pay stubs</button>
+  <button role="tab" id="tab-setup"   aria-selected="false" aria-controls="pane-setup">Setup</button>
+</nav>
+
+<main>
+  <section class="tab" id="pane-period" role="tabpanel" aria-labelledby="tab-period"></section>
+  <section class="tab" id="pane-check"  role="tabpanel" aria-labelledby="tab-check"  hidden></section>
+  <section class="tab" id="pane-leave"  role="tabpanel" aria-labelledby="tab-leave"  hidden></section>
+  <section class="tab" id="pane-stubs"  role="tabpanel" aria-labelledby="tab-stubs"  hidden></section>
+  <section class="tab" id="pane-setup"  role="tabpanel" aria-labelledby="tab-setup"  hidden></section>
+</main>
+
+<div id="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div id="modalBox">
+    <h2 id="modalTitle"></h2>
+    <div id="modalBody"></div>
+    <div id="modalActions"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ======================================================================================
+//  1. CONSTANTS, DATES, MONEY
+// ======================================================================================
+
+const BUILD = 'Build 2026-08-25.1';
+const STORE_KEY = 'jak_payroll_state';
+
+// Money is counted in whole cents everywhere inside the engine and only turned back into
+// dollars at the edge. Payroll adds up twenty-odd lines and then a stub is compared against
+// it to the penny; doing that in floating point dollars puts you a cent out often enough to
+// make the comparison useless, which is the one thing this app is for.
+const cents  = (dollars) => Math.round(Number(dollars || 0) * 100);
+const money  = (c) => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US',
+                 { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const hrs    = (h) => (Math.round(Number(h || 0) * 10000) / 10000).toLocaleString('en-US',
+                 { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Dates are plain 'YYYY-MM-DD' strings and never Date objects in the model. A pay period
+// boundary read out of a Date in the browser's local zone lands on the wrong day for anyone
+// west of UTC, and the whole app hangs off which period a shift falls in.
+const DAY_MS = 86400000;
+const toUTC  = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+const fromUTC = (ms) => new Date(ms).toISOString().slice(0, 10);
+const addDays = (iso, n) => fromUTC(toUTC(iso) + n * DAY_MS);
+const daysBetween = (a, b) => Math.round((toUTC(b) - toUTC(a)) / DAY_MS);
+const weekday = (iso) => new Date(toUTC(iso)).getUTCDay();          // 0 Sun .. 6 Sat
+const todayISO = () => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+};
+const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON_NAME = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const prettyDate = (iso) => iso ? `${MON_NAME[+iso.slice(5, 7) - 1]} ${+iso.slice(8, 10)}, ${iso.slice(0, 4)}` : '';
+const shortDate  = (iso) => iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}` : '';
+
+// Days-off groups, spelled the same way as the Schedule Manager and the quarterly realignment
+// sheet, so a deputy reads one vocabulary across both apps. R is Thursday.
+const GROUP_DAYS = {
+  'M/T': [1, 2], 'T/W': [2, 3], 'W/R': [3, 4], 'R/F': [4, 5],
+  'F/S': [5, 6], 'S/S': [6, 0], 'S/M': [0, 1],
+};
+
+// ======================================================================================
+//  2. EARNING CODES
+// ======================================================================================
+//
+// The codes are the ones printed down the left of a Franklin County advice, because the whole
+// point of this app is that you can hold it next to the stub and read the same words. `mult`
+// is what the hourly rate is multiplied by; `rate` says which rate it multiplies.
+//
+//   'base'    the straight hourly rate
+//   'regular' the FLSA regular rate -- higher than base, because longevity and any other
+//             non-discretionary money has to be folded in before time-and-a-half is worked
+//             out. On the 07/10 and 07/24 stubs HOLWK1.5 pays $81.18, which is 1.5 x $54.12,
+//             not 1.5 x the $53.78 base. That $0.34 gap is not a rounding error, it is the
+//             law, and an app that pays OT at 1.5 x base quietly under-reports every OT check.
+//   'flat'    an amount, not an hourly thing
+//
+// `draws` names the leave bank the hours come out of. `earnsComp` banks time instead of paying
+// it. `pensionable` and `taxable` decide which deduction bases the money lands in.
+
+const EARN_CODES = [
+  { code: 'REG',       label: 'Regular',            rate: 'base',    mult: 1,   worked: true },
+  { code: 'OT1.5',     label: 'Overtime 1.5',       rate: 'regular', mult: 1.5, worked: true, ot: true },
+  { code: 'OT2.0',     label: 'Overtime 2.0',       rate: 'regular', mult: 2,   worked: true, ot: true },
+  { code: 'HOLWK1.5',  label: 'Holiday worked 1.5', rate: 'regular', mult: 1.5, worked: true, ot: true },
+  { code: 'HOLIDAY',   label: 'Holiday',            rate: 'base',    mult: 1, replacesRegular: true },
+  { code: 'VAC',       label: 'Vacation',           rate: 'base',    mult: 1, draws: 'vacation', replacesRegular: true },
+  { code: 'SICK',      label: 'Sick',               rate: 'base',    mult: 1, draws: 'sick', replacesRegular: true },
+  { code: 'PRSNLPAY',  label: 'Personal',           rate: 'base',    mult: 1, draws: 'personal', replacesRegular: true },
+  { code: 'COMPTIME',  label: 'Comp time used',     rate: 'base',    mult: 1, draws: 'comp', replacesRegular: true },
+  { code: 'COMPEARN',  label: 'Comp time banked',   rate: 'base',    mult: 0, worked: true, earnsComp: 1.5 },
+  { code: 'BEREAV LV', label: 'Bereavement',        rate: 'base',    mult: 1, replacesRegular: true },
+  { code: 'TRNINSRV',  label: 'Training / in-serv', rate: 'base',    mult: 1, worked: true, replacesRegular: true },
+  { code: 'CLOTH ALLW',label: 'Clothing allowance', rate: 'flat',    mult: 0 },
+  { code: 'NON CASH',  label: 'Non-cash (taxable)', rate: 'flat',    mult: 0, nonCash: true },
+];
+const earnByCode = (c) => EARN_CODES.find((e) => e.code === c) || null;
+
+// The bank each leave code draws on, and what it is called on the screen.
+const LEAVE_BANKS = [
+  { key: 'vacation', label: 'Vacation', code: 'VAC' },
+  { key: 'sick',     label: 'Sick',     code: 'SICK' },
+  { key: 'personal', label: 'Personal', code: 'PRSNLPAY' },
+  { key: 'comp',     label: 'Comp time',code: 'COMPTIME' },
+];
+
+// ======================================================================================
+//  3. TAX TABLES
+// ======================================================================================
+//
+// Every number in here was checked against real advices before it was written down, and the
+// app re-checks itself against whatever stubs you have loaded (Pay stubs -> "Does the maths
+// match my stubs?"). If a table ever goes stale that screen goes red rather than the app
+// quietly guessing $40 wrong on every check.
+
+// Federal, IRS Publication 15-T percentage method, 2020-or-later W-4.
+// Annual brackets and the standard deduction already folded into the "adjusted wage" the
+// method uses. Working in annual figures rather than a pre-divided biweekly table means the
+// same numbers stay right if the county ever goes semi-monthly.
+//
+// Derived and then confirmed against five 2026 advices to the penny -- e.g. 06/26/2026:
+//   taxable 3,491.49 x 26 = 90,778.74; less 16,100 std = 74,678.74
+//   10% of 12,400 + 12% of 38,000 + 22% of 24,278.74 = 11,141.32; / 26 = 428.51
+//   less the $2,000 dependent credit / 26 = 76.92  ->  $351.59, which is what the stub says.
+const FED_TABLE = {
+  single: { std: 16100, brackets: [[0, .10], [12400, .12], [50400, .22], [105700, .24], [201775, .32], [256225, .35], [640600, .37]] },
+  mfj:    { std: 32200, brackets: [[0, .10], [24800, .12], [100800, .22], [211400, .24], [403550, .32], [512450, .35], [768700, .37]] },
+  hoh:    { std: 24150, brackets: [[0, .10], [17700, .12], [67450, .22], [105700, .24], [201775, .32], [256225, .35], [640600, .37]] },
+};
+const FED_STATUS_LABEL = { single: 'Single', mfj: 'Married filing jointly', hoh: 'Head of household' };
+
+// Ohio employer withholding, annual. Continuous by construction: each base is the tax on
+// everything below it, so a wage sitting exactly on a boundary gives the same answer either way.
+const OHIO_TABLE = [
+  [0,       0,    .005], [5000,   25,   .010], [10000,  75,   .020], [15000,  175,  .025],
+  [20000,   300,  .030], [40000,  900,  .035], [80000,  2300, .040], [100000, 3100, .050],
+];
+
+// Ohio takes the exemptions off the annualised wage before the table. $520 an exemption is
+// what reproduces all five 2026 advices exactly, in both the 4% and the 5% band -- the 07/10
+// and 07/24 checks are big enough to cross $100,000 annualised and they land on the penny too.
+// It is fitted, not quoted from a booklet, which is why it is editable in Setup.
+const OHIO_EXEMPTION_ANNUAL = 520;
+
+// tax owed on `amount` under a [threshold, baseTax, rate] table, in dollars.
+function bracketTax(amount, table) {
+  if (amount <= 0) return 0;
+  let row = table[0];
+  for (const r of table) { if (amount >= r[0]) row = r; else break; }
+  return row[1] + (amount - row[0]) * row[2];
+}
+
+// tax owed on `amount` under a [start, rate] bracket list, in dollars.
+function progressiveTax(amount, brackets) {
+  if (amount <= 0) return 0;
+  let tax = 0;
+  for (let i = 0; i < brackets.length; i++) {
+    const start = brackets[i][0];
+    const end = i + 1 < brackets.length ? brackets[i + 1][0] : Infinity;
+    if (amount <= start) break;
+    tax += (Math.min(amount, end) - start) * brackets[i][1];
+  }
+  return tax;
+}
+
+// ======================================================================================
+//  4. DEDUCTIONS
+// ======================================================================================
+//
+// Every deduction is a rule, not a remembered amount, so the app can work out a check for a
+// period that has not happened yet. The rules that are a straight percentage were read off
+// the stubs and hold exactly; the ones that are simply the same figure every time are marked
+// `fixed` and are yours to change when open enrolment moves them.
+//
+//   basis 'fixed'    a flat amount every period
+//   basis 'pct'      pct% of a named base
+//   basis 'linear'   pct% of a named base, plus/minus a flat offset
+//   basis 'federal'  IRS percentage method
+//   basis 'ohio'     Ohio employer withholding table
+//
+// Bases (all computed in DEDUCTION_BASES below):
+//   gross        everything earned, cash and non-cash
+//   pensionable  gross less non-cash -- OPERS is not withheld on a non-cash fringe
+//   medicare     gross less the section 125 plans (flex spending, healthcare)
+//   fedTaxable   medicare base, less OPERS and the 457, which are pre-tax federally
+//
+const DEDUCTION_BASES = ['gross', 'pensionable', 'medicare', 'fedTaxable'];
+
+const DEFAULT_DEDUCTIONS = [
+  // ---- Tax -------------------------------------------------------------------------------
+  { code: 'MEDICARE TX',  group: 'Tax',     basis: 'pct',    base: 'medicare',   pct: 1.45, employerPct: 1.45 },
+  { code: 'FED TAX',      group: 'Tax',     basis: 'federal' },
+  { code: 'STATE TX',     group: 'Tax',     basis: 'ohio' },
+  // Columbus is 2.5% of the same base Medicare uses -- the section 125 money is out of city
+  // wages too. Baltimore is the residence village; the 1% shown is the credit adjustment
+  // after Columbus, not a second full tax.
+  { code: 'COLUMBUS FUL', group: 'Tax',     basis: 'pct',    base: 'medicare',   pct: 2.5 },
+  { code: 'BALTMORE ADJ', group: 'Tax',     basis: 'pct',    base: 'medicare',   pct: 1.0 },
+  // School district 2307. 1% of taxable pay, less 24.5c. The offset is an exemption worked
+  // back out of the stubs; with it, all five advices match to the cent, and every one of them
+  // lands on a half cent without it.
+  { code: 'SDIT2307',     group: 'Tax',     basis: 'linear', base: 'fedTaxable', pct: 1.0, offset: -0.245 },
+  // ---- Benefit ---------------------------------------------------------------------------
+  { code: 'HEALT FLXSP',  group: 'Benefit', basis: 'fixed',  amount: 141.67, pretax: true },
+  { code: 'METLIFE DISA', group: 'Benefit', basis: 'fixed',  amount: 49.61 },
+  { code: 'BENEFITS FOP', group: 'Benefit', basis: 'fixed',  amount: 0, employerAmount: 1270.25 },
+  { code: 'HEALTHCARE',   group: 'Benefit', basis: 'fixed',  amount: 214.00, pretax: true },
+  { code: 'PERS STNDRD',  group: 'Benefit', basis: 'pct',    base: 'pensionable', pct: 10, employerPct: 14 },
+  // ---- Other -----------------------------------------------------------------------------
+  { code: 'VOL LEGAL',    group: 'Other',   basis: 'fixed',  amount: 8.25 },
+  { code: 'SUPPL LF',     group: 'Other',   basis: 'fixed',  amount: 0.65 },
+  { code: 'OHIO DEF 457', group: 'Other',   basis: 'fixed',  amount: 25.00, pretax457: true },
+  { code: 'WRK COMPSIP',  group: 'Other',   basis: 'pct',    base: 'gross', pct: 0, employerPct: 0.90 },
+  { code: 'SUPPOR T',     group: 'Other',   basis: 'fixed',  amount: 472.62 },
+];
+const DED_GROUPS = ['Tax', 'Benefit', 'Other'];
+
+// ======================================================================================
+//  5. THE CONTRACT
+// ======================================================================================
+//
+// Vacation accrual and longevity are not payroll's invention, they come out of the bargaining
+// agreement and they step up with years of service. That is why they are a table you fill in
+// from your own contract rather than a number baked into the code: the day you cross a tier
+// the app has to start accruing at the new rate on its own, and it can only do that if it
+// knows where the steps are and when you were hired.
+//
+// Seeded with the schedule that matches the advices loaded so far -- 4.6 hours a period of
+// vacation and 4.6 of sick. CHECK EVERY ROW AGAINST YOUR CONTRACT. A tier boundary in the
+// wrong place shows you a vacation balance you do not have, and you find out when you book
+// the week off.
+const DEFAULT_CONTRACT = {
+  // hoursPerPeriod is what lands in the bank each pay period once you have `afterYears` in.
+  vacationTiers: [
+    { afterYears: 0,  hoursPerPeriod: 3.1 },
+    { afterYears: 1,  hoursPerPeriod: 3.1 },
+    { afterYears: 8,  hoursPerPeriod: 4.6 },
+    { afterYears: 15, hoursPerPeriod: 6.2 },
+    { afterYears: 25, hoursPerPeriod: 7.7 },
+  ],
+  sickTiers: [ { afterYears: 0, hoursPerPeriod: 4.6 } ],
+  // Personal time is granted in a lump rather than accrued, on the anniversary of this month.
+  personalHoursPerYear: 32,
+  personalGrantMonth: 1,
+  // Longevity steps up with service too. `amountPerYear` is dollars a year at that tier.
+  longevityTiers: [
+    { afterYears: 0,  amountPerYear: 0 },
+    { afterYears: 5,  amountPerYear: 0 },
+    { afterYears: 10, amountPerYear: 0 },
+    { afterYears: 15, amountPerYear: 0 },
+    { afterYears: 20, amountPerYear: 0 },
+  ],
+  // 'inRate'  longevity is already inside the regular rate overtime is figured on -- which is
+  //           what the advices show, so it is the default. Nothing is added to the check.
+  // 'perPeriod' paid as its own line every period.
+  // 'annual'  paid as one lump in `longevityMonth`.
+  longevityPaidAs: 'inRate',
+  longevityMonth: 12,
+  // Above this the bank stops growing. 0 means no cap.
+  vacationCap: 0,
+  sickCap: 0,
+};
+
+// ======================================================================================
+//  6. STATE AND STORAGE
+// ======================================================================================
+
+function defaultState() {
+  return {
+    build: BUILD,
+    person: { name: '', empNo: '', department: '', hireDate: '' },
+    pay: {
+      baseRate: 0,
+      // The rate time-and-a-half is figured on. See EARN_CODES for why it is not the base rate.
+      regularRate: 0,
+      // Any period-ending Sunday. Every other period is counted off this one, fourteen days at
+      // a time, forwards and backwards, so one known date fixes the whole calendar.
+      anchorPeriodEnd: '',
+      // Advice lands this many days after the period ends. Franklin County pays the Friday
+      // twelve days out.
+      adviceLagDays: 12,
+      periodsPerYear: 26,
+      hoursPerDay: 8,
+      daysOffGroup: '',
+    },
+    contract: JSON.parse(JSON.stringify(DEFAULT_CONTRACT)),
+    deductions: JSON.parse(JSON.stringify(DEFAULT_DEDUCTIONS)),
+    federal: {
+      status: 'single', multipleJobs: false,
+      dependentsCredit: 0, otherIncome: 0, deductionsW4: 0, extra: 0,
+    },
+    ohio: { exemptions: 1, extra: 0, exemptionAnnual: OHIO_EXEMPTION_ANNUAL },
+    // Exceptions only. A date absent from here is whatever the normal schedule says it is.
+    // { '2026-08-03': { entries:[{code,hours}], note:'' } }
+    days: {},
+    // What the banks stood at when you started using the app, and the period that was true of.
+    // Everything after that is accrued and drawn down by the app; everything before it is not
+    // the app's business.
+    opening: { asOfPeriodEnd: '', vacation: 0, sick: 0, personal: 0, comp: 0 },
+    // Deductions that only happened once, keyed by period end. The county's advice prints an
+    // occasional line as "(More)" -- $70 on two of the five loaded here -- and no rule can
+    // predict one. Rather than let it quietly put the estimate $70 out, it is recorded against
+    // the one period it belongs to.
+    // { '2026-08-07': [{ code:'(More)', amount:70, note:'' }] }
+    periodAdjust: {},
+    // Imported advices, newest first, keyed by period end.
+    stubs: [],
+    ui: { periodEnd: '' },
+  };
+}
+
+let state = defaultState();
+
+// A saved file that will not parse is kept, not overwritten. Losing a year of hours to a bad
+// write is worse than the app refusing to start, and the raw text is the only copy left.
+function loadState() {
+  let raw = null;
+  try { raw = localStorage.getItem(STORE_KEY); } catch (e) { return { ok: false, reason: 'no-storage' }; }
+  if (!raw) return { ok: true, fresh: true };
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (e) {
+    try { localStorage.setItem(STORE_KEY + '_damaged_' + Date.now(), raw); } catch (e2) { /* full */ }
+    return { ok: false, reason: 'damaged' };
+  }
+  if (!parsed || typeof parsed !== 'object') return { ok: false, reason: 'damaged' };
+  state = migrate(parsed);
+  return { ok: true };
+}
+
+// Fills in anything a older save is missing rather than replacing the save wholesale, so a
+// version that adds a field does not throw away the hours already typed in.
+function migrate(saved) {
+  const base = defaultState();
+  const out = Object.assign(base, saved);
+  out.person   = Object.assign(base.person, saved.person || {});
+  out.pay      = Object.assign(base.pay, saved.pay || {});
+  out.federal  = Object.assign(base.federal, saved.federal || {});
+  out.ohio     = Object.assign(base.ohio, saved.ohio || {});
+  out.opening  = Object.assign(base.opening, saved.opening || {});
+  out.ui       = Object.assign(base.ui, saved.ui || {});
+  out.contract = Object.assign(JSON.parse(JSON.stringify(DEFAULT_CONTRACT)), saved.contract || {});
+  if (!Array.isArray(out.deductions) || !out.deductions.length) {
+    out.deductions = JSON.parse(JSON.stringify(DEFAULT_DEDUCTIONS));
+  }
+  if (!Array.isArray(out.stubs)) out.stubs = [];
+  if (!out.periodAdjust || typeof out.periodAdjust !== 'object') out.periodAdjust = {};
+  if (!out.days || typeof out.days !== 'object') out.days = {};
+  out.build = BUILD;
+  return out;
+}
+
+let saveWarned = false;
+function saveState() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    // Silence here means hours typed all shift are gone at the end of it, and nothing said so.
+    if (!saveWarned) {
+      saveWarned = true;
+      alert('This computer would not save your hours (' + (e && e.name ? e.name : 'unknown') + ').\n\n'
+        + 'Nothing you type from here on is being kept. Write the hours down, and use\n'
+        + 'Setup → Save a backup file before you close this page.');
+    }
+    return false;
+  }
+}
+
+// ======================================================================================
+//  7. PAY PERIODS
+// ======================================================================================
+//
+// Fourteen days ending on a Sunday, counted off one anchor date. Everything -- the sheet, the
+// accrual, which stub matches which estimate -- hangs off periodEndFor(), so there is exactly
+// one place that can be wrong about which fortnight a Saturday belongs to.
+
+const PERIOD_DAYS = 14;
+
+// The period-ending date of the period that contains `iso`.
+function periodEndFor(iso) {
+  const anchor = state.pay.anchorPeriodEnd;
+  if (!anchor) return '';
+  const diff = daysBetween(anchor, iso);
+  // Floor division, so it stays right for dates before the anchor as well as after. A period
+  // *ends* on its end date, so day 0 of the offset is the end date itself.
+  const steps = Math.ceil(diff / PERIOD_DAYS);
+  return addDays(anchor, steps * PERIOD_DAYS);
+}
+const periodStart = (end) => addDays(end, -(PERIOD_DAYS - 1));
+const adviceDateFor = (end) => addDays(end, Number(state.pay.adviceLagDays || 0));
+const nextPeriod = (end) => addDays(end, PERIOD_DAYS);
+const prevPeriod = (end) => addDays(end, -PERIOD_DAYS);
+const currentPeriodEnd = () => periodEndFor(todayISO());
+
+// The period whose sheet is on screen. Falls back to the one today is in.
+function shownPeriodEnd() {
+  return state.ui.periodEnd || currentPeriodEnd();
+}
+
+// ======================================================================================
+//  8. THE NORMAL SCHEDULE
+// ======================================================================================
+//
+// A regular fortnight is ten eights, and typing that in is exactly the data-entry job this
+// app exists to avoid. So the days-off group decides what you worked and you only touch the
+// days that were not normal -- the overtime, the holiday, the day you took off.
+//
+// A day you have never touched has no record at all. That matters: it means changing your
+// days-off group corrects every untouched day at once, and it means a day showing eight hours
+// is not a claim that anybody typed eight, it is the schedule speaking.
+
+function isScheduledDay(iso) {
+  const g = GROUP_DAYS[state.pay.daysOffGroup];
+  if (!g) return false;              // no group set: nothing is assumed, everything is typed
+  return !g.includes(weekday(iso));
+}
+
+// What a day is worth, entered or not.
+//   source 'typed'    somebody put these hours in and they stand
+//   source 'schedule' nobody has touched it; this is what the group says
+//   source 'off'      a regular day off, nothing earned
+function dayEntries(iso) {
+  const rec = state.days[iso];
+  if (rec && Array.isArray(rec.entries)) {
+    return { source: 'typed', entries: rec.entries.slice(), note: rec.note || '' };
+  }
+  if (isScheduledDay(iso)) {
+    return { source: 'schedule', entries: [{ code: 'REG', hours: Number(state.pay.hoursPerDay || 8) }], note: '' };
+  }
+  return { source: 'off', entries: [], note: '' };
+}
+
+// Typing on a day freezes it: from then on it is a record, not a guess. Clearing it back to
+// empty removes the record entirely so the schedule takes over again -- that is the only way
+// back, and it is what "Use my normal schedule for this day" does.
+function setDayEntries(iso, entries, note) {
+  const clean = (entries || []).filter((e) => e && e.code && Number(e.hours) !== 0)
+    .map((e) => ({ code: e.code, hours: Number(e.hours) }));
+  if (!clean.length && !note) { delete state.days[iso]; return; }
+  state.days[iso] = { entries: clean, note: note || '' };
+}
+function clearDay(iso) { delete state.days[iso]; }
+
+// ======================================================================================
+//  9. EARNINGS
+// ======================================================================================
+
+function rateFor(spec) {
+  if (spec.rate === 'base')    return Number(state.pay.baseRate || 0);
+  if (spec.rate === 'regular') return Number(state.pay.regularRate || state.pay.baseRate || 0);
+  return 0;                                          // 'flat' -- the hours field holds dollars
+}
+
+// Adds up a fortnight into lines that read like the left-hand column of an advice.
+function buildPeriod(end) {
+  const start = periodStart(end);
+  const days = [];
+  for (let i = 0; i < PERIOD_DAYS; i++) {
+    const date = addDays(start, i);
+    const d = dayEntries(date);
+    days.push({ date, weekday: weekday(date), scheduled: isScheduledDay(date), ...d });
+  }
+
+  const byCode = new Map();
+  let hoursWorked = 0, otHours = 0, leaveHours = 0, compEarned = 0;
+  const drawn = { vacation: 0, sick: 0, personal: 0, comp: 0 };
+
+  for (const day of days) {
+    for (const e of day.entries) {
+      const spec = earnByCode(e.code);
+      if (!spec) continue;                            // a code that has been retired: ignored,
+      const h = Number(e.hours) || 0;                 // never silently repriced as something else
+
+      // The rate is rounded to whole cents *before* it is multiplied by the hours, because
+      // that is the order the county's system uses and it is the rate it prints. $54.12 x 1.5
+      // is $81.18 a hour and eight of them is $649.44; carrying the half cent through instead
+      // gives $649.44 here and $649.45 on a ten hour day, and then the stub check goes red for
+      // no reason anybody can find.
+      const perHour = Math.round(cents(rateFor(spec)) * spec.mult);
+      const amount = spec.rate === 'flat' ? cents(h) : Math.round(perHour * h);
+
+      const line = byCode.get(e.code) || {
+        code: e.code, label: spec.label, hours: 0, cents: 0, perHour, spec };
+      line.hours += h;
+      line.cents += amount;
+      byCode.set(e.code, line);
+      if (spec.worked) hoursWorked += h;
+      if (spec.ot) otHours += h;
+      if (spec.draws) { drawn[spec.draws] += h; leaveHours += h; }
+      if (spec.earnsComp) compEarned += h * spec.earnsComp;
+    }
+  }
+
+  const lines = EARN_CODES.filter((c) => byCode.has(c.code)).map((c) => byCode.get(c.code));
+  const grossCents = lines.reduce((s, l) => s + l.cents, 0);
+  const nonCashCents = lines.filter((l) => l.spec.nonCash).reduce((s, l) => s + l.cents, 0);
+  const totalHours = lines.filter((l) => l.spec.rate !== 'flat').reduce((s, l) => s + l.hours, 0);
+
+  return {
+    end, start, adviceDate: adviceDateFor(end), days, lines,
+    grossCents, nonCashCents, totalHours, hoursWorked, otHours, leaveHours, compEarned, drawn,
+  };
+}
+
+// ======================================================================================
+//  10. THE CHECK
+// ======================================================================================
+//
+// Order matters and it is not obvious, so it is written out once here rather than being
+// implied by where things sit in the list:
+//
+//   1. gross, from the earning lines
+//   2. the section 125 plans come out first -- they are pre-tax for Medicare, the city, the
+//      school district and the federal, all of them
+//   3. OPERS, on gross less any non-cash fringe
+//   4. the 457
+//   5. taxable pay = gross - section 125 - OPERS - 457   <- this is the "Taxable Pay" figure
+//      printed at the bottom right of the advice, and matching it is the first thing to check
+//      if a stub comparison goes red
+//   6. every tax, off whichever base it uses
+//   7. everything else, which comes out of what is left
+//
+// A deduction that would take the check below zero is still shown at its full amount and the
+// net goes negative, loudly. Quietly capping it would hide the actual problem, which is that
+// the period is short.
+
+function isPretax125(d)  { return !!d.pretax; }
+function isPretax457(d)  { return !!d.pretax457; }
+
+function computeBases(period, deductions) {
+  const gross = period.grossCents;
+  const pensionable = gross - period.nonCashCents;
+  let pre125 = 0, pre457 = 0;
+  for (const d of deductions) {
+    if (d.basis !== 'fixed') continue;               // the pre-tax plans are all flat amounts
+    if (isPretax125(d)) pre125 += cents(d.amount);
+    if (isPretax457(d)) pre457 += cents(d.amount);
+  }
+  const medicare = gross - pre125;
+  // OPERS is pre-tax federally, so it has to be worked out before the taxable base is.
+  let opers = 0;
+  for (const d of deductions) {
+    if (d.basis === 'pct' && d.base === 'pensionable' && /PERS/.test(d.code)) {
+      opers += Math.round(pensionable * Number(d.pct || 0) / 100);
+    }
+  }
+  return { gross, pensionable, medicare, fedTaxable: medicare - opers - pre457, pre125, pre457, opers };
+}
+
+// Federal, IRS percentage method. `wage` is the taxable pay for one period, in cents.
+function federalWithholding(wageCents, fed, periodsPerYear) {
+  const pp = Number(periodsPerYear || 26);
+  const t = FED_TABLE[fed.status] || FED_TABLE.single;
+  const half = fed.multipleJobs ? 0.5 : 1;           // the Step 2 checkbox halves the whole table
+  // Annualise, then apply the W-4 Step 4 adjustments as the annual figures they are entered as.
+  let annual = (wageCents / 100) * pp + Number(fed.otherIncome || 0) - Number(fed.deductionsW4 || 0);
+  annual -= t.std * half;
+  const brackets = half === 1 ? t.brackets : t.brackets.map((b) => [b[0] * half, b[1]]);
+  const tentative = progressiveTax(annual, brackets) / pp;
+  const credit = Number(fed.dependentsCredit || 0) / pp;
+  const withheld = Math.max(0, tentative - credit) + Number(fed.extra || 0);
+  return Math.round(withheld * 100);
+}
+
+// Ohio employer withholding.
+function ohioWithholding(wageCents, oh, periodsPerYear) {
+  const pp = Number(periodsPerYear || 26);
+  const exAnnual = Number(oh.exemptionAnnual === undefined ? OHIO_EXEMPTION_ANNUAL : oh.exemptionAnnual);
+  const annual = (wageCents / 100) * pp - exAnnual * Number(oh.exemptions || 0);
+  const withheld = Math.max(0, bracketTax(annual, OHIO_TABLE) / pp) + Number(oh.extra || 0);
+  return Math.round(withheld * 100);
+}
+
+// One deduction line, in cents. Returns {employee, employer}.
+function computeDeduction(d, bases, period) {
+  const baseOf = (name) => bases[name] === undefined ? 0 : bases[name];
+  let employee = 0;
+  switch (d.basis) {
+    case 'fixed':   employee = cents(d.amount); break;
+    case 'pct':     employee = Math.round(baseOf(d.base) * Number(d.pct || 0) / 100); break;
+    // The offset is applied in fractions of a cent on purpose. Rounding it to a whole cent
+    // first pushes the school district line onto an exact half cent, and then two of the five
+    // advices round the wrong way. The rounding happens once, at the end, like payroll does it.
+    case 'linear':  employee = Math.round(baseOf(d.base) * Number(d.pct || 0) / 100 + Number(d.offset || 0) * 100); break;
+    case 'federal': employee = federalWithholding(bases.fedTaxable, state.federal, state.pay.periodsPerYear); break;
+    case 'ohio':    employee = ohioWithholding(bases.fedTaxable, state.ohio, state.pay.periodsPerYear); break;
+    default:        employee = 0;
+  }
+  let employer = cents(d.employerAmount || 0);
+  if (d.employerPct) {
+    const eBase = d.basis === 'pct' || d.basis === 'linear' ? baseOf(d.base) : bases.gross;
+    employer += Math.round(eBase * Number(d.employerPct) / 100);
+  }
+  return { employee: Math.max(0, employee), employer };
+}
+
+function computeCheck(period) {
+  const deductions = state.deductions || [];
+  const bases = computeBases(period, deductions);
+  const lines = deductions.map((d) => {
+    const r = computeDeduction(d, bases, period);
+    return { code: d.code, group: d.group || 'Other', basis: d.basis, base: d.base,
+             pct: d.pct, offset: d.offset, employee: r.employee, employer: r.employer, rule: d };
+  });
+  // The one-offs go on the end, after every rule, because they are not part of any base --
+  // a one-off taken out of this check does not change what tax was owed on it.
+  for (const a of (state.periodAdjust[period.end] || [])) {
+    lines.push({ code: a.code, group: a.group || 'Other', basis: 'oneoff', once: true,
+                 employee: cents(a.amount), employer: 0,
+                 rule: { basis: 'oneoff', amount: a.amount, note: a.note || '' } });
+  }
+  const dedTotal = lines.reduce((s, l) => s + l.employee, 0);
+  const empTotal = lines.reduce((s, l) => s + l.employer, 0);
+  // Non-cash money was never in the check, so it cannot be paid out of it. It is in the gross
+  // and in the tax bases, and then it comes straight back off.
+  const netCents = bases.gross - period.nonCashCents - dedTotal;
+  return { period, bases, lines, dedTotal, empTotal, netCents, taxableCents: bases.fedTaxable };
+}
+
+// ======================================================================================
+//  11. LEAVE, ACCRUAL AND LONGEVITY
+// ======================================================================================
+//
+// A tier table says "once you have this many years in, you get this much a period". Which tier
+// you are on is decided per pay period, off the period end date, so crossing an anniversary
+// mid-year steps the accrual up on its own with nothing to remember.
+
+function yearsOfServiceAt(iso) {
+  const hire = state.person.hireDate;
+  if (!hire || !iso) return 0;
+  let y = +iso.slice(0, 4) - +hire.slice(0, 4);
+  if (iso.slice(5) < hire.slice(5)) y--;             // anniversary not reached yet this year
+  return Math.max(0, y);
+}
+
+function tierAt(tiers, years) {
+  let best = null;
+  for (const t of tiers || []) {
+    if (years >= Number(t.afterYears || 0) && (!best || Number(t.afterYears) >= Number(best.afterYears))) best = t;
+  }
+  return best;
+}
+
+const vacationRateAt = (iso) => Number((tierAt(state.contract.vacationTiers, yearsOfServiceAt(iso)) || {}).hoursPerPeriod || 0);
+const sickRateAt     = (iso) => Number((tierAt(state.contract.sickTiers,     yearsOfServiceAt(iso)) || {}).hoursPerPeriod || 0);
+const longevityAt    = (iso) => Number((tierAt(state.contract.longevityTiers, yearsOfServiceAt(iso)) || {}).amountPerYear || 0);
+
+// Walks the banks forward from the opening figures to the end of `throughEnd`, one period at a
+// time. It is a walk rather than a multiplication because the accrual rate can step up part
+// way through and because a cap has to bite in the period it is reached, not at the end.
+function leaveThrough(throughEnd) {
+  const open = state.opening;
+  const bank = {
+    vacation: Number(open.vacation || 0), sick: Number(open.sick || 0),
+    personal: Number(open.personal || 0), comp: Number(open.comp || 0),
+  };
+  const rows = [];
+  if (!open.asOfPeriodEnd || !throughEnd || !state.pay.anchorPeriodEnd) {
+    return { bank, rows, incomplete: true };
+  }
+  const cap = (key, v) => {
+    const lim = Number(key === 'vacation' ? state.contract.vacationCap : key === 'sick' ? state.contract.sickCap : 0);
+    return lim > 0 ? Math.min(v, lim) : v;
+  };
+  let end = nextPeriod(open.asOfPeriodEnd);
+  let guard = 0;
+  while (daysBetween(end, throughEnd) >= 0 && guard++ < 600) {
+    const p = buildPeriod(end);
+    const earned = { vacation: vacationRateAt(end), sick: sickRateAt(end), personal: 0, comp: p.compEarned };
+    // Personal time is granted whole, on the first period that ends in the grant month.
+    const m = +end.slice(5, 7);
+    const prevM = +prevPeriod(end).slice(5, 7);
+    if (m === Number(state.contract.personalGrantMonth || 0) && m !== prevM) {
+      earned.personal = Number(state.contract.personalHoursPerYear || 0);
+    }
+    const before = Object.assign({}, bank);
+    for (const b of LEAVE_BANKS) {
+      bank[b.key] = cap(b.key, bank[b.key] + earned[b.key] - (p.drawn[b.key] || 0));
+    }
+    rows.push({ end, earned, used: Object.assign({}, p.drawn), before, after: Object.assign({}, bank) });
+    end = nextPeriod(end);
+  }
+  return { bank, rows, incomplete: false };
+}
+
+// ======================================================================================
+//  12. READING A PAY STUB
+// ======================================================================================
+//
+// The advice PDFs are read here, in the browser, with nothing installed. That is not showing
+// off -- it is the only way to read them on a machine that cannot install a library, which is
+// the machine this runs on. The county's PDFs put their text in Flate streams, and the browser
+// already has a Flate decoder in DecompressionStream, same trick the Schedule Manager uses to
+// open a leave book .xlsx.
+//
+// Nothing is uploaded. The file is read off the disk into memory and that is as far as it goes.
+
+// Not TextDecoder('latin1'). The Encoding standard makes that an alias for windows-1252, which
+// quietly rewrites eight bytes in the 0x80-0x9F range into typographic characters -- and 0x80
+// is exactly what the county's generator emits where a space belongs in a heading. Chasing that
+// as a stray euro sign is a bad afternoon. This maps each byte to the code point of the same
+// number, which is what the PDF's byte offsets assume.
+function latin1(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return out;
+}
+const dec = { decode: latin1 };
+
+async function inflate(bytes) {
+  for (const fmt of ['deflate', 'deflate-raw']) {
+    try {
+      const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(fmt));
+      return new Uint8Array(await new Response(s).arrayBuffer());
+    } catch (e) { /* try the other framing */ }
+  }
+  return null;
+}
+
+// Every `stream ... endstream` in the file, as raw bytes.
+function pdfStreams(bytes) {
+  const hay = dec.decode(bytes);
+  const out = [];
+  let i = 0;
+  for (;;) {
+    const s = hay.indexOf('stream', i);
+    if (s < 0) break;
+    // 'endstream' contains 'stream'; skip those rather than starting a bogus run.
+    if (s >= 3 && hay.slice(s - 3, s) === 'end') { i = s + 6; continue; }
+    let b = s + 6;
+    if (hay[b] === '\r') b++;
+    if (hay[b] === '\n') b++;
+    let e = hay.indexOf('endstream', b);
+    if (e < 0) break;
+    // The end-of-line before `endstream` is the writer's, not the stream's. DecompressionStream
+    // refuses a stream with so much as one byte of anything after it -- unlike most decoders,
+    // which shrug and stop -- so it has to come off or nothing in the file reads at all.
+    while (e > b && (bytes[e - 1] === 10 || bytes[e - 1] === 13)) e--;
+    out.push(bytes.subarray(b, e));
+    i = e + 9;
+  }
+  return out;
+}
+
+// A PDF string literal, with its backslash escapes undone.
+function pdfUnescape(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '\\') { out += s[i]; continue; }
+    const n = s[++i];
+    const simple = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', '(': '(', ')': ')', '\\': '\\' };
+    if (simple[n] !== undefined) { out += simple[n]; continue; }
+    if (n >= '0' && n <= '7') {
+      let oct = n;
+      while (oct.length < 3 && s[i + 1] >= '0' && s[i + 1] <= '7') oct += s[++i];
+      out += String.fromCharCode(parseInt(oct, 8) & 0xff);
+      continue;
+    }
+    out += n;
+  }
+  return out;
+}
+
+// Pulls out every run of text with the point it was drawn at. The county's generator emits
+// three or four characters at a time, so a run is a fragment, not a word -- putting them back
+// together is what the clustering below is for.
+const TEXT_OPS = new RegExp([
+  '(\\[(?:[^\\[\\]\\\\]|\\\\.)*\\])\\s*TJ',                                  // 1  array show
+  '(\\((?:[^()\\\\]|\\\\.)*\\))\\s*Tj',                                      // 2  string show
+  '([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+Tm', // 3-8, x=7 y=8
+  '([-\\d.]+)\\s+([-\\d.]+)\\s+T[dD]',                                       // 9,10 offset
+  '(BT)',                                                                    // 11
+  '(T\\*)',                                                                  // 12
+].join('|'), 'g');
+
+function pdfTextRuns(content) {
+  const runs = [];
+  let x = 0, y = 0, m;
+  TEXT_OPS.lastIndex = 0;
+  while ((m = TEXT_OPS.exec(content))) {
+    if (m[11]) { x = 0; y = 0; }                                  // BT resets the text matrix
+    else if (m[12]) { y -= 10; }                                  // T* -- one line down
+    else if (m[3] !== undefined) { x = parseFloat(m[7]); y = parseFloat(m[8]); }
+    // Td moves the line, and this generator never nests one inside a run, so accumulating is
+    // the same answer as tracking a matrix -- and a good deal harder to get subtly wrong.
+    else if (m[9] !== undefined) { x += parseFloat(m[9]); y += parseFloat(m[10]); }
+    else if (m[2] !== undefined) runs.push({ x, y, t: pdfUnescape(m[2].slice(1, -1)) });
+    else if (m[1] !== undefined) {
+      const parts = m[1].match(/\((?:[^()\\]|\\.)*\)/g) || [];
+      runs.push({ x, y, t: parts.map((p) => pdfUnescape(p.slice(1, -1))).join('') });
+    }
+  }
+  return runs;
+}
+
+// Runs -> lines of cells. Rows first (runs drawn at the same height belong to the same line,
+// give or take a point, because a label and its figure are not always emitted at exactly the
+// same y), then cells within a row.
+//
+// Splitting a row into cells cannot use a fixed character width. On this form a digit advances
+// about 3.3 points and a capital about 5.7, so any single width either welds "$2,101.52" to the
+// "MEDICARE TX" beside it or tears "REG WAGES" in half. What is constant is that inside a cell
+// the next run starts exactly where the last one ended -- so the test is how far the type
+// advanced *per character*, and a cell break is where that jumps.
+//
+// 6.5 clears the widest run of capitals (5.7) and catches every real gap but one: an earnings
+// year-to-date figure sitting immediately left of the "Benefit" band heading advances 6.17 and
+// would merge. `breaks` handles that -- the deductions column starts at a known x, so a run at
+// or past it is a new cell whatever the spacing says.
+//
+// `cutBand` keeps that break inside the earnings-and-deductions table, where it belongs. The
+// identification band across the top and the leave table down the bottom have their own columns
+// in their own places, and a break borrowed from a table they are not part of lands in the
+// middle of a date or a balance.
+const MAX_ADVANCE = 6.5;
+function layoutLines(runs, breaks, cutBand) {
+  const rows = [];
+  for (const r of runs.slice().sort((a, b) => b.y - a.y || a.x - b.x)) {
+    if (!r.t) continue;
+    const row = rows.length && Math.abs(rows[rows.length - 1].y - r.y) <= 1.2 ? rows[rows.length - 1] : null;
+    if (row) { row.runs.push(r); row.y = Math.max(row.y, r.y); }
+    else rows.push({ y: r.y, runs: [r] });
+  }
+  const all = breaks || [];
+  return rows.map((row) => {
+    const cuts = !all.length || !cutBand || (row.y >= cutBand[0] && row.y <= cutBand[1]) ? all : [];
+    const sorted = row.runs.slice().sort((a, b) => a.x - b.x);
+    const cells = [];
+    let prev = null;
+    for (const r of sorted) {
+      const crossed = cuts.some((c) => prev && prev.x < c && r.x >= c);
+      const advance = prev ? (r.x - prev.x) / Math.max(1, prev.t.length) : Infinity;
+      if (!prev || crossed || advance > MAX_ADVANCE) cells.push({ x: r.x, t: r.t });
+      else cells[cells.length - 1].t += r.t;
+      prev = r;
+    }
+    // The generator drops a stray 0x80 where a space belongs in the headings.
+    for (const c of cells) {
+      c.t = c.t.replace(/[\x80-\x9f]/g, ' ').replace(/\s+/g, ' ').trim();
+      // The midpoint, not the left edge: the labels are left-aligned and the figures are
+      // right-aligned under them, and the middle is the one measure that files both correctly.
+      c.mid = c.x + c.t.length * 4.5 / 2;
+    }
+    return { y: row.y, cells: cells.filter((c) => c.t), text: cells.map((c) => c.t).join('  ') };
+  }).filter((l) => l.cells.length);
+}
+
+const num = (s) => {
+  if (typeof s !== 'string') return null;
+  const m = s.replace(/,/g, '').match(/-?\$?(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  return (/^\(|-/.test(s.trim()) ? -1 : 1) * parseFloat(m[1]);
+};
+const isNum = (s) => /^-?\$?[\d,]+(\.\d+)?$/.test((s || '').trim());
+
+// Column anchors come off the form's own heading row rather than being written down here, so
+// the reader survives the county nudging the layout. Each cell below is filed under whichever
+// heading its middle is nearest -- the money columns are right-aligned and the labels are
+// left-aligned, and the midpoint is the one measure that works for both.
+function anchorsFrom(line, names) {
+  const out = {};
+  for (const name of names) {
+    const c = line.cells.find((c) => c.t.replace(/\s+/g, '').toUpperCase() === name.replace(/\s+/g, '').toUpperCase());
+    if (c) out[name] = c.mid;
+  }
+  return out;
+}
+function fileUnder(cell, anchors) {
+  let best = null, bestD = Infinity;
+  for (const k of Object.keys(anchors)) {
+    const d = Math.abs(cell.mid - anchors[k]);
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  return bestD <= 60 ? best : null;
+}
+
+// Reads one advice into the shape the rest of the app stores. Anything it could not find comes
+// back null rather than zero: a stub that half-read must not look like a stub that says zero.
+function parseStub(runs) {
+  // First pass finds the headings, whose columns are far enough apart that the spacing rule
+  // alone gets them right. Second pass re-reads every row knowing where the deductions column
+  // starts, which is the one boundary the spacing rule cannot see.
+  const first = layoutLines(runs);
+  const headRow = first.find((l) => /^EARNINGS/i.test(l.text) && /DEDUCTIONS/i.test(l.text));
+  const dedCell = headRow && headRow.cells.find((c) => /^DEDUCTIONS$/i.test(c.t));
+  // A shade left of the heading, because the Tax / Benefit / Other band words are printed a
+  // few points left of the deduction codes under them. Applied only between the heading row and
+  // the DEPOSITS line, which is where that column exists.
+  const depositsRow = first.find((l) => headRow && l.y < headRow.y && /^DEPOSITS/i.test(l.text));
+  const lines = layoutLines(runs, dedCell ? [dedCell.x - 6] : [],
+    headRow ? [depositsRow ? depositsRow.y : -Infinity, headRow.y] : null);
+  const all = lines.map((l) => l.text).join('\n');
+  const stub = { earnings: [], deductions: [], leave: [], totals: {}, warnings: [] };
+
+  const amt = all.match(/Advice\s*Amount:\s*\$?([\d,]+\.\d\d)/i);
+  if (amt) stub.netPay = num(amt[1]);
+
+  // ---- the identification band --------------------------------------------------------
+  const idHead = lines.find((l) => /EMP\s*NO/i.test(l.text) && /ADVICE\s*DATE/i.test(l.text));
+  if (idHead) {
+    const a = anchorsFrom(idHead, ['EMP NO', 'EMPLOYEE NAME', 'DEPARTMENT', 'ADVICE DATE', 'PERIOD ENDING', 'ADVICE NO']);
+    const idRow = lines.find((l) => l.y < idHead.y && /\d{2}\/\d{2}\/\d{4}/.test(l.text));
+    if (idRow) {
+      for (const c of idRow.cells) {
+        const k = fileUnder(c, a);
+        if (k === 'EMP NO') stub.empNo = c.t;
+        else if (k === 'EMPLOYEE NAME') stub.name = c.t;
+        else if (k === 'DEPARTMENT') stub.department = c.t;
+        else if (k === 'ADVICE DATE') stub.adviceDate = usToISO(c.t);
+        else if (k === 'PERIOD ENDING') stub.periodEnd = usToISO(c.t);
+        else if (k === 'ADVICE NO') stub.adviceNo = c.t;
+      }
+    }
+  }
+
+  // ---- earnings and deductions, which share the same physical rows --------------------
+  const head = lines.find((l) => /^EARNINGS/i.test(l.text) && /DEDUCTIONS/i.test(l.text));
+  if (!head) {
+    stub.warnings.push('Could not find the earnings and deductions headings on this PDF.');
+    return stub;
+  }
+  const cs = head.cells;
+  // Both halves label a column "CURRENT" and a column "YTD", so they are told apart by which
+  // side of the DEDUCTIONS heading they sit on, not by their name.
+  const dedX = (cs.find((c) => /^DEDUCTIONS$/i.test(c.t)) || { mid: 330 }).mid;
+  const anchors = {};
+  for (const c of cs) {
+    const t = c.t.toUpperCase().replace(/\s+/g, ' ');
+    const left = c.mid < dedX;
+    if (t === 'EARNINGS') anchors.earnCode = c.mid;
+    else if (t === 'RATE') anchors.rate = c.mid;
+    else if (/DAYS\s*\/\s*HRS/.test(t)) anchors.hours = c.mid;
+    else if (t === 'CURRENT') anchors[left ? 'earnCur' : 'dedCur'] = c.mid;
+    else if (t === 'YTD') anchors[left ? 'earnYtd' : 'dedYtd'] = c.mid;
+    else if (t === 'DEDUCTIONS') anchors.dedCode = c.mid;
+    else if (t === 'EMPLR') anchors.emplr = c.mid;
+    else if (t === 'EMPLR YTD') anchors.emplrYtd = c.mid;
+  }
+
+  let group = '';
+  const GROUP_WORDS = { TAX: 'Tax', BENEFIT: 'Benefit', OTHER: 'Other' };
+  for (const line of lines) {
+    if (line.y >= head.y) continue;
+    if (/^DEPOSITS/i.test(line.text)) break;
+    const f = {};
+    for (const c of line.cells) {
+      const k = fileUnder(c, anchors);
+      if (k && f[k] === undefined) f[k] = c.t;
+    }
+    // A lone word in the deductions column is the Tax / Benefit / Other band heading.
+    const g = GROUP_WORDS[(f.dedCode || '').toUpperCase()];
+    if (g && f.dedCur === undefined) { group = g; f.dedCode = undefined; }
+
+    if (f.earnCode && !/^TOTAL$/i.test(f.earnCode) && (isNum(f.earnCur) || isNum(f.earnYtd))) {
+      stub.earnings.push({ code: f.earnCode, rate: num(f.rate), hours: num(f.hours),
+                           current: num(f.earnCur), ytd: num(f.earnYtd) });
+    } else if (f.earnCode && /^TOTAL$/i.test(f.earnCode)) {
+      stub.totals.grossHours = num(f.hours !== undefined ? f.hours : f.rate);
+      stub.totals.gross = num(f.earnCur);
+      stub.totals.grossYtd = num(f.earnYtd);
+    }
+    if (f.dedCode && !/^TOTAL$/i.test(f.dedCode) && (isNum(f.dedCur) || isNum(f.dedYtd))) {
+      stub.deductions.push({ code: f.dedCode, group, current: num(f.dedCur), ytd: num(f.dedYtd),
+                             employer: num(f.emplr), employerYtd: num(f.emplrYtd) });
+    } else if (f.dedCode && /^TOTAL$/i.test(f.dedCode)) {
+      stub.totals.deductions = num(f.dedCur);
+      stub.totals.deductionsYtd = num(f.dedYtd);
+      stub.totals.employer = num(f.emplr);
+      stub.totals.employerYtd = num(f.emplrYtd);
+    }
+  }
+
+  // ---- the four figures along the bottom, and the leave banks -------------------------
+  for (const l of lines) {
+    const m = l.text.match(/^(Taxable\s*Pay|Gross\s*Pay|Deductions|Net\s*Pay)\s+\$?([\d,]+\.\d\d)\s+\$?([\d,]+\.\d\d)/i);
+    if (m) {
+      const key = m[1].toLowerCase().replace(/\s+/g, '');
+      stub.totals[key === 'netpay' ? 'net' : key === 'taxablepay' ? 'taxable' : key === 'grosspay' ? 'gross2' : 'deductions2'] = num(m[2]);
+      if (key === 'netpay') stub.totals.netYtd = num(m[3]);
+    }
+    // Not anchored at the end. The leave table and the W-4 table are printed side by side and
+    // land within a fraction of a point of each other, so the filing status ends up on the same
+    // row as the vacation balance. Reading up to the end of the numbers and ignoring what
+    // follows is the difference between five leave banks and none.
+    const lv = l.text.match(/^(VAC\s*LEAVE|SICK\s*LEAVE|PRSL\s*LEAVE|COMP\s*TIME|ADMN\s*EXMPT)\s+((?:\d[\d.]*\s+)*\d[\d.]*)/i);
+    if (lv) {
+      const n = lv[2].trim().split(/\s+/).map(parseFloat);
+      if (n.length >= 4) {
+        stub.leave.push({ code: normCode(lv[1]), beginning: n[0], earned: n[1], used: n[2],
+                          balance: n[3], ytdEarned: n[4], ytdUsed: n[5] });
+      }
+    }
+  }
+  if (!stub.periodEnd) stub.warnings.push('No period ending date -- this stub cannot be filed against a pay period.');
+  return stub;
+}
+
+const usToISO = (s) => {
+  const m = (s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  return m ? `${m[3]}-${m[1]}-${m[2]}` : '';
+};
+
+async function readStubFile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (dec.decode(bytes.subarray(0, 5)) !== '%PDF-') throw new Error('That is not a PDF.');
+  const runs = [];
+  for (const s of pdfStreams(bytes)) {
+    const out = await inflate(s);
+    const text = dec.decode(out || s);
+    if (!/Tj|TJ/.test(text)) continue;
+    runs.push(...pdfTextRuns(text));
+  }
+  if (!runs.length) throw new Error('No readable text in that PDF. It may be a scan rather than a pay advice.');
+  const stub = parseStub(runs);
+  stub.fileName = file.name;
+  stub.importedAt = new Date().toISOString();
+  return stub;
+}
+
+// ======================================================================================
+//  13. THE STUB AGAINST THE ESTIMATE
+// ======================================================================================
+//
+// This is the screen that earns the app its keep. Every rule in section 4 is re-run against
+// what the county actually paid, line by line. If a line is out, it says which line and by how
+// much -- which is the difference between "my check looks light" and something you can take to
+// payroll.
+//
+// The comparison deliberately does not adjust anything to make itself agree. A rule that is
+// wrong should read as wrong.
+
+// The stub's own words for a deduction do not always match the rule's, and the earning codes
+// on the advice are spelled a little differently from the ones in EARN_CODES.
+// Codes are matched with every space taken out, on both sides.
+//
+// The county's generator prints "FED TAX" as two runs of three characters with a gap between
+// them and no space character anywhere -- the space is where the second run is drawn, not
+// something in the text. "MEDICARE TX" a line below it does have real spaces. So the same form
+// hands you 'FEDTAX' and 'MEDICARE TX' for two lines that look identical on paper, and matching
+// on the letters alone is the only reading that treats them the same.
+const CODE_ALIASES = {
+  REGWAGES: 'REG', VACWAGES: 'VAC', SICKWAGES: 'SICK', OTWAGES: 'OT1.5', SLPAYOUT: 'S/LPAYOUT',
+};
+const normCode = (c) => (c || '').toUpperCase().replace(/\s+/g, '');
+const earnCodeFromStub = (c) => CODE_ALIASES[normCode(c)] || normCode(c);
+
+function compareStub(stub) {
+  if (!stub || !stub.periodEnd || !state.pay.anchorPeriodEnd) return null;
+  const period = buildPeriod(stub.periodEnd);
+  const check = computeCheck(period);
+
+  const rows = [];
+  const push = (what, group, stubCents, mineCents, note) => {
+    rows.push({ what, group, stub: stubCents, mine: mineCents,
+                diff: (mineCents === null || stubCents === null) ? null : mineCents - stubCents, note });
+  };
+
+  // ---- hours and earnings -------------------------------------------------------------
+  const mineEarn = new Map(period.lines.map((l) => [normCode(l.code), l]));
+  const seen = new Set();
+  for (const e of (stub.earnings || [])) {
+    if (!e.current && !e.hours) continue;             // a code printed at zero is not a finding
+    const code = earnCodeFromStub(e.code);
+    seen.add(code);
+    const mine = mineEarn.get(code);
+    push(e.code, 'Earnings', cents(e.current), mine ? mine.cents : 0,
+      mine ? `${hrs(mine.hours)} hrs on your sheet, ${hrs(e.hours)} on the stub`
+           : 'nothing on your sheet under this code');
+  }
+  for (const l of period.lines) {
+    if (!seen.has(normCode(l.code)) && l.cents) push(l.code, 'Earnings', 0, l.cents, 'on your sheet, not on the stub');
+  }
+  if (stub.totals.gross !== undefined) push('Gross pay', 'Totals', cents(stub.totals.gross), period.grossCents);
+  if (stub.totals.taxable !== undefined) push('Taxable pay', 'Totals', cents(stub.totals.taxable), check.taxableCents);
+
+  // ---- deductions ---------------------------------------------------------------------
+  const mineDed = new Map(check.lines.map((l) => [normCode(l.code), l]));
+  const seenDed = new Set();
+  for (const d of (stub.deductions || [])) {
+    const key = normCode(d.code);
+    seenDed.add(key);
+    const mine = mineDed.get(key);
+    push(d.code, d.group || 'Deductions', cents(d.current), mine ? mine.employee : null,
+      mine ? describeRule(mine.rule) : 'no rule set up for this deduction');
+  }
+  for (const l of check.lines) {
+    if (!seenDed.has(normCode(l.code)) && l.employee) {
+      push(l.code, 'Deductions', null, l.employee, 'a rule you have that this stub does not show');
+    }
+  }
+  if (stub.totals.deductions !== undefined) push('Total deductions', 'Totals', cents(stub.totals.deductions), check.dedTotal);
+  const stubNet = stub.totals.net !== undefined ? stub.totals.net : stub.netPay;
+  if (stubNet !== undefined) push('Net pay', 'Totals', cents(stubNet), check.netCents);
+
+  const scored = rows.filter((r) => r.diff !== null);
+  const off = scored.filter((r) => r.diff !== 0);
+  return { stub, period, check, rows, exact: off.length === 0 && scored.length > 0, off };
+}
+
+function describeRule(d) {
+  if (!d) return '';
+  switch (d.basis) {
+    case 'fixed':   return 'flat ' + money(cents(d.amount));
+    case 'pct':     return d.pct + '% of ' + BASE_LABEL[d.base];
+    case 'linear':  return d.pct + '% of ' + BASE_LABEL[d.base] + (d.offset < 0 ? ' less ' : ' plus ') + '$' + Math.abs(Number(d.offset || 0)).toFixed(3);
+    case 'federal': return 'IRS percentage method';
+    case 'ohio':    return 'Ohio withholding table';
+    case 'oneoff':  return 'a one-off this period' + (d.note ? ' -- ' + d.note : '');
+    default:        return d.basis;
+  }
+}
+const BASE_LABEL = {
+  gross: 'gross pay', pensionable: 'gross less non-cash',
+  medicare: 'gross less the pre-tax plans', fedTaxable: 'taxable pay',
+};
+
+// Every stub you have loaded, checked at once. This is what Setup points at when it says the
+// rules were last confirmed against real money.
+function verifyAllStubs() {
+  const results = (state.stubs || []).map(compareStub).filter(Boolean);
+  return {
+    results,
+    checked: results.length,
+    exact: results.filter((r) => r.exact).length,
+    // Which rules are out, and on how many stubs -- one bad rule shows up on every one of them,
+    // and saying that once is more use than saying it five times.
+    byLine: (() => {
+      const m = new Map();
+      for (const r of results) {
+        for (const row of r.off) {
+          const k = row.what;
+          const e = m.get(k) || { what: k, count: 0, worst: 0 };
+          e.count++;
+          if (Math.abs(row.diff) > Math.abs(e.worst)) e.worst = row.diff;
+          m.set(k, e);
+        }
+      }
+      return [...m.values()].sort((a, b) => Math.abs(b.worst) - Math.abs(a.worst));
+    })(),
+  };
+}
+
+// ======================================================================================
+//  14. SCREEN PLUMBING
+// ======================================================================================
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s === undefined || s === null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// One modal, answered by clicking, so nothing depends on window.confirm being available in a
+// locked-down browser.
+function ask(title, bodyHTML, buttons) {
+  return new Promise((resolve) => {
+    $('modalTitle').textContent = title;
+    $('modalBody').innerHTML = bodyHTML;
+    const acts = $('modalActions');
+    acts.innerHTML = '';
+    (buttons || [{ label: 'OK', value: true, primary: true }]).forEach((b) => {
+      const el = document.createElement('button');
+      el.className = 'btn' + (b.primary ? ' primary' : '');
+      el.textContent = b.label;
+      el.onclick = () => { $('modalOverlay').classList.remove('open'); resolve(b.value); };
+      acts.appendChild(el);
+    });
+    $('modalOverlay').classList.add('open');
+    const first = acts.querySelector('button');
+    if (first) first.focus();
+  });
+}
+const tell = (title, msg) => ask(title, '<p>' + esc(msg).replace(/\n/g, '<br>') + '</p>');
+const confirmAsk = (title, msg, yes) => ask(title, '<p>' + esc(msg).replace(/\n/g, '<br>') + '</p>',
+  [{ label: 'No, leave it', value: false }, { label: yes || 'Yes', value: true, primary: true }]);
+
+const TABS = ['period', 'check', 'leave', 'stubs', 'setup'];
+let activeTab = 'period';
+function showTab(name) {
+  activeTab = name;
+  for (const t of TABS) {
+    $('tab-' + t).setAttribute('aria-selected', String(t === name));
+    $('pane-' + t).hidden = t !== name;
+  }
+  render();
+}
+
+// Everything on screen is redrawn from state. There is no partial update anywhere, because a
+// half-updated payroll screen is how you end up reading last period's net pay under this
+// period's dates.
+function render() {
+  $('buildTag').textContent = BUILD;
+  if (activeTab === 'period') renderPeriod();
+  else if (activeTab === 'check') renderCheck();
+  else if (activeTab === 'leave') renderLeave();
+  else if (activeTab === 'stubs') renderStubs();
+  else if (activeTab === 'setup') renderSetup();
+}
+function commit() { saveState(); render(); }
+
+// Is there enough set up to work a check out at all?
+function setupGaps() {
+  const g = [];
+  if (!state.pay.anchorPeriodEnd) g.push('which Sunday a pay period ends on');
+  if (!state.pay.baseRate) g.push('your hourly rate');
+  if (!state.pay.daysOffGroup) g.push('your days-off group');
+  return g;
+}
+function setupBanner() {
+  const g = setupGaps();
+  if (!g.length) return '';
+  return `<div class="notice warn"><strong>Setup is not finished.</strong> The app still needs `
+    + esc(g.join(', ')) + `. Until then it cannot work out a check.
+    <div class="row" style="margin-top:8px"><button class="btn small" data-go="setup">Go to Setup</button></div></div>`;
+}
+
+// ======================================================================================
+//  15. THIS PAY PERIOD
+// ======================================================================================
+
+function renderPeriod() {
+  const pane = $('pane-period');
+  const gaps = setupGaps();
+  const end = shownPeriodEnd();
+  if (!end) { pane.innerHTML = setupBanner() || '<div class="notice warn">Set a pay period end date in Setup.</div>'; wire(pane); return; }
+
+  const p = buildPeriod(end);
+  const check = gaps.length ? null : computeCheck(p);
+  const isNow = end === currentPeriodEnd();
+  const stub = (state.stubs || []).find((s) => s.periodEnd === end);
+
+  let html = setupBanner();
+  html += `<div class="card noprint">
+    <div class="row">
+      <button class="btn" data-period="${esc(prevPeriod(end))}">&larr; Period before</button>
+      <div style="text-align:center; flex:1; min-width:220px">
+        <div style="font-weight:800; font-size:1.05rem">${esc(prettyDate(p.start))} &ndash; ${esc(prettyDate(p.end))}</div>
+        <div class="hint" style="margin:0">Paid ${esc(prettyDate(p.adviceDate))}${isNow ? ' &middot; this is the period you are in now' : ''}</div>
+      </div>
+      <button class="btn" data-period="${esc(nextPeriod(end))}">Period after &rarr;</button>
+      ${isNow ? '' : `<button class="btn small" data-period="${esc(currentPeriodEnd())}">Back to now</button>`}
+    </div>
+  </div>`;
+
+  if (stub) {
+    const cmp = compareStub(stub);
+    html += cmp && cmp.exact
+      ? `<div class="notice ok">The advice for this period is loaded and every line matches what this app worked out.</div>`
+      : `<div class="notice warn">The advice for this period is loaded and <strong>${cmp ? cmp.off.length : '?'}</strong> line(s) do not match.
+         <button class="btn small" data-go="stubs" style="margin-left:8px">Show me which</button></div>`;
+  }
+
+  html += `<div class="card"><h2>Hours</h2>
+    <div class="balances">
+      <div class="bal"><div class="k">Hours worked</div><div class="v">${hrs(p.hoursWorked)}</div><div class="s">${hrs(p.otHours)} of it overtime</div></div>
+      <div class="bal"><div class="k">Leave taken</div><div class="v">${hrs(p.leaveHours)}</div><div class="s">out of vacation, sick, personal or comp</div></div>
+      <div class="bal"><div class="k">Total paid hours</div><div class="v">${hrs(p.totalHours)}</div><div class="s">what the stub's TOTAL line should say</div></div>
+      ${check ? `<div class="bal"><div class="k">Take-home</div><div class="v">${money(check.netCents)}</div><div class="s">estimate for ${esc(shortDate(p.adviceDate))}</div></div>` : ''}
+    </div></div>`;
+
+  html += `<div class="card"><h2>Your two weeks</h2>
+    <p class="hint">A day you have not touched shows what your days-off group says you worked &mdash; ${esc(state.pay.hoursPerDay || 8)} hours on a work day, nothing on a day off. Change only the days that were not normal.</p>
+    <div class="weeks">${renderWeek(p, 0)}${renderWeek(p, 1)}</div></div>`;
+
+  pane.innerHTML = html;
+  wire(pane);
+}
+
+function renderWeek(p, which) {
+  const days = p.days.slice(which * 7, which * 7 + 7);
+  const start = days[0].date, fin = days[6].date;
+  const wkHours = days.reduce((s, d) => s + d.entries.reduce((a, e) => {
+    const spec = earnByCode(e.code);
+    return a + (spec && spec.rate !== 'flat' ? Number(e.hours) || 0 : 0);
+  }, 0), 0);
+  const today = todayISO();
+  const rows = days.map((d) => {
+    const cls = ['dayrow'];
+    if (d.source === 'off') cls.push('rdo');
+    if (d.date === today) cls.push('today');
+    const entries = d.entries.map((e, i) => {
+      const spec = earnByCode(e.code) || {};
+      const kind = spec.draws ? ' leave' : spec.ot ? ' ot' : '';
+      return `<span class="entry${kind}">
+        <span class="ecode" title="${esc(spec.label || e.code)}">${esc(e.code)}</span>
+        <input type="number" step="0.25" value="${esc(e.hours)}" data-hours="${esc(d.date)}" data-i="${i}"
+               aria-label="${esc(spec.label || e.code)} hours on ${esc(prettyDate(d.date))}">
+        <button class="x" data-drop="${esc(d.date)}" data-i="${i}" title="Take this line off ${esc(prettyDate(d.date))}" aria-label="Remove ${esc(e.code)}">&times;</button>
+      </span>`;
+    }).join('');
+    const flag = d.source === 'schedule' ? '<span class="dflag">from your schedule</span>'
+      : d.source === 'off' && !d.entries.length ? '<span class="dflag">day off</span>' : '';
+    const back = d.source === 'typed'
+      ? `<button class="btn small" data-reset="${esc(d.date)}" title="Forget what was typed and go back to the normal schedule">Use normal</button>` : '';
+    return `<div class="${cls.join(' ')}">
+      <span class="dname">${esc(DAY_NAME[d.weekday])}<small>${esc(shortDate(d.date))}</small></span>
+      <span class="entries">${entries}${flag}
+        <button class="btn small" data-add="${esc(d.date)}">+ Add</button>${back}</span>
+    </div>`;
+  }).join('');
+  return `<div class="week"><h3>${esc(shortDate(start))} &ndash; ${esc(shortDate(fin))}<span class="wk-hrs">${hrs(wkHours)} hrs</span></h3>${rows}</div>`;
+}
+
+async function addEntry(date) {
+  const opts = EARN_CODES.map((c) => `<option value="${esc(c.code)}">${esc(c.label)} (${esc(c.code)})</option>`).join('');
+  const body = `<div class="grid">
+      <label class="field">What kind of hours<select id="addCode">${opts}</select></label>
+      <label class="field">How many<input type="number" step="0.25" id="addHours" value="${esc(state.pay.hoursPerDay || 8)}"></label>
+    </div>
+    <p class="hint" id="addNote"></p>`;
+  const ok = await ask('Add to ' + prettyDate(date), body,
+    [{ label: 'Cancel', value: false }, { label: 'Add it', value: true, primary: true }]);
+  if (!ok) return;
+  const code = $('addCode') ? $('addCode').value : null;
+  const hours = $('addHours') ? Number($('addHours').value) : 0;
+  if (!code || !hours) return;
+  addToDay(date, code, hours);
+  commit();
+}
+
+// Adding to a day starts from whatever the day already is -- typed if it has been touched,
+// otherwise the schedule's own eight hours -- so picking up four hours of overtime on a normal
+// Tuesday gives 8 REG + 4 OT and not a bare 4.
+//
+// Leave is the other way round: eight hours of vacation on a work day is eight hours you were
+// not there, so it comes *off* the regular line rather than on top of it. Getting this backwards
+// is a sixteen-hour Tuesday and a check estimate hundreds of dollars high, and it is the kind of
+// wrong that looks plausible until payday.
+function addToDay(date, code, hours) {
+  const cur = dayEntries(date);
+  const spec = earnByCode(code);
+  const entries = (cur.source === 'typed' ? cur.entries : cur.entries).map((e) => ({ ...e }));
+  if (spec && spec.replacesRegular) {
+    const reg = entries.find((e) => e.code === 'REG');
+    if (reg) {
+      reg.hours = Math.max(0, Number(reg.hours) - Number(hours));
+      if (!reg.hours) entries.splice(entries.indexOf(reg), 1);
+    }
+  }
+  const same = entries.find((e) => e.code === code);
+  if (same) same.hours = Number(same.hours) + Number(hours);
+  else entries.push({ code, hours: Number(hours) });
+  setDayEntries(date, entries, cur.note);
+}
+
+// ======================================================================================
+//  16. WHAT THE CHECK WILL BE
+// ======================================================================================
+
+function renderCheck() {
+  const pane = $('pane-check');
+  const end = shownPeriodEnd();
+  if (setupGaps().length || !end) { pane.innerHTML = setupBanner(); wire(pane); return; }
+  const p = buildPeriod(end);
+  const c = computeCheck(p);
+  const stub = (state.stubs || []).find((s) => s.periodEnd === end);
+
+  const earnRows = p.lines.map((l) => `<tr>
+      <td>${esc(l.code)}<div class="hint" style="margin:0">${esc(l.spec.label)}</div></td>
+      <td class="num">${l.spec.rate === 'flat' ? '' : money(l.perHour)}</td>
+      <td class="num">${l.spec.rate === 'flat' ? '' : hrs(l.hours)}</td>
+      <td class="num money">${money(l.cents)}</td></tr>`).join('');
+
+  let dedRows = '';
+  for (const g of DED_GROUPS) {
+    const inGroup = c.lines.filter((l) => l.group === g && (l.employee || l.employer));
+    if (!inGroup.length) continue;
+    dedRows += `<tr class="group"><td colspan="3">${esc(g)}</td></tr>`;
+    dedRows += inGroup.map((l) => `<tr>
+        <td>${esc(l.code)}<div class="hint" style="margin:0">${esc(describeRule(l.rule))}</div></td>
+        <td class="num money">${l.employee ? money(l.employee) : ''}</td>
+        <td class="num money" style="color:var(--ink-soft)">${l.employer ? money(l.employer) : ''}</td></tr>`).join('');
+  }
+
+  pane.innerHTML = `
+  <div class="netbox">
+    <div class="k">Estimated take-home for ${esc(prettyDate(p.adviceDate))}</div>
+    <div class="v">${money(c.netCents)}</div>
+    <div class="s">${esc(prettyDate(p.start))} &ndash; ${esc(prettyDate(p.end))} &middot; ${hrs(p.totalHours)} hours</div>
+  </div>
+  ${stub ? renderStubFlash(stub) : `<div class="notice info">This is an estimate from the rules in Setup, not a stub. When the advice arrives, load it under <strong>Pay stubs</strong> and the app will check itself against it line by line.</div>`}
+  <div class="cols2">
+    <div class="card"><h2>Earnings</h2>
+      <table><thead><tr><th>Code</th><th class="num">Rate</th><th class="num">Hours</th><th class="num">Amount</th></tr></thead>
+      <tbody>${earnRows || '<tr><td colspan="4" class="hint">Nothing this period.</td></tr>'}
+      <tr class="total"><td>Total</td><td></td><td class="num">${hrs(p.totalHours)}</td><td class="num money">${money(p.grossCents)}</td></tr>
+      </tbody></table></div>
+    <div class="card"><h2>Deductions</h2>
+      <table><thead><tr><th>Code</th><th class="num">Yours</th><th class="num">County's</th></tr></thead>
+      <tbody>${dedRows}
+      <tr class="total"><td>Total</td><td class="num money">${money(c.dedTotal)}</td><td class="num money">${money(c.empTotal)}</td></tr>
+      </tbody></table></div>
+  </div>
+  <div class="card noprint"><h2>One-offs this period</h2>
+    <p class="hint">Something that came out of this check and no other &mdash; the line your advice prints as
+      &ldquo;(More)&rdquo;, a uniform charge, a one-time payback. It is counted after every rule, because a
+      one-off does not change the tax that was owed.</p>
+    ${(state.periodAdjust[end] || []).map((a, i) => `<div class="row" style="margin-bottom:6px">
+        <input value="${esc(a.code)}" data-oneoff="${i}" data-pe="${esc(end)}" data-f="code" style="width:150px">
+        <input type="number" step="0.01" value="${esc(a.amount)}" data-oneoff="${i}" data-pe="${esc(end)}" data-f="amount" style="width:110px">
+        <input value="${esc(a.note || '')}" placeholder="what it was for" data-oneoff="${i}" data-pe="${esc(end)}" data-f="note" style="flex:1;min-width:140px">
+        <button class="btn small" data-oneoffdrop="${i}" data-pe="${esc(end)}">Remove</button>
+      </div>`).join('') || '<p class="hint">None.</p>'}
+    <div class="row"><button class="btn small" data-oneoffadd="${esc(end)}">Add a one-off</button></div>
+  </div>
+  <div class="card"><h2>How it was worked out</h2>
+    <p class="hint">These are the four figures every deduction is a percentage of. If a stub comparison goes wrong, the first thing to check is whether <strong>taxable pay</strong> agrees &mdash; it is the one printed at the bottom right of your advice.</p>
+    <table><tbody>
+      <tr><td>Gross pay</td><td class="num money">${money(c.bases.gross)}</td><td class="hint">everything earned</td></tr>
+      <tr><td>Pre-tax plans out</td><td class="num money">-${money(c.bases.pre125)}</td><td class="hint">flex spending and healthcare</td></tr>
+      <tr><td>Base for Medicare, city and school tax</td><td class="num money">${money(c.bases.medicare)}</td><td class="hint"></td></tr>
+      <tr><td>OPERS out</td><td class="num money">-${money(c.bases.opers)}</td><td class="hint">pre-tax federally</td></tr>
+      <tr><td>457 out</td><td class="num money">-${money(c.bases.pre457)}</td><td class="hint">pre-tax federally</td></tr>
+      <tr class="total"><td>Taxable pay</td><td class="num money">${money(c.bases.fedTaxable)}</td><td class="hint">federal and state are figured on this</td></tr>
+    </tbody></table>
+    <div class="row end noprint" style="margin-top:10px"><button class="btn" onclick="window.print()">Print this</button></div>
+  </div>`;
+  wire(pane);
+}
+
+function renderStubFlash(stub) {
+  const cmp = compareStub(stub);
+  if (!cmp) return '';
+  if (cmp.exact) return `<div class="notice ok">The advice for this period is loaded and every line agrees with this estimate, to the penny.</div>`;
+  const worst = cmp.off.slice().sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0];
+  return `<div class="notice bad"><strong>This does not match the advice you loaded.</strong>
+    Biggest difference: ${esc(worst.what)}, ${money(Math.abs(worst.diff))} ${worst.diff > 0 ? 'more' : 'less'} than the county paid.
+    <button class="btn small" data-go="stubs" style="margin-left:8px">Show every line</button></div>`;
+}
+
+// ======================================================================================
+//  17. VACATION AND SICK
+// ======================================================================================
+
+function renderLeave() {
+  const pane = $('pane-leave');
+  const end = shownPeriodEnd();
+  if (!state.opening.asOfPeriodEnd) {
+    pane.innerHTML = `<div class="notice warn"><strong>The app does not know what your banks stood at.</strong>
+      Copy the balances off your most recent advice into Setup &rarr; "Where your leave stood", and everything
+      after that is worked out from your hours and your contract.
+      <div class="row" style="margin-top:8px"><button class="btn small" data-go="setup">Go to Setup</button></div></div>`;
+    wire(pane); return;
+  }
+  const run = leaveThrough(end);
+  const years = yearsOfServiceAt(end);
+
+  const cards = LEAVE_BANKS.map((b) => {
+    const v = run.bank[b.key];
+    const low = v < 8;
+    const rate = b.key === 'vacation' ? vacationRateAt(end) : b.key === 'sick' ? sickRateAt(end) : 0;
+    return `<div class="bal${low ? ' low' : ''}"><div class="k">${esc(b.label)}</div>
+      <div class="v">${hrs(v)}</div>
+      <div class="s">${hrs(v / (state.pay.hoursPerDay || 8))} days${rate ? ' &middot; +' + hrs(rate) + ' a period' : ''}</div></div>`;
+  }).join('');
+
+  const rows = run.rows.slice(-14).reverse().map((r) => `<tr${r.end === end ? ' style="font-weight:700"' : ''}>
+      <td>${esc(shortDate(r.end))}</td>
+      ${LEAVE_BANKS.map((b) => `<td class="num">${r.earned[b.key] ? '+' + hrs(r.earned[b.key]) : ''}${r.used[b.key] ? ' &minus;' + hrs(r.used[b.key]) : ''}</td>`).join('')}
+      ${LEAVE_BANKS.map((b) => `<td class="num">${hrs(r.after[b.key])}</td>`).join('')}
+    </tr>`).join('');
+
+  pane.innerHTML = `
+  <div class="card"><h2>Where you stand at ${esc(prettyDate(end))}</h2>
+    <p class="hint">Counted forward from ${esc(prettyDate(state.opening.asOfPeriodEnd))}, using your hours and the accrual in your contract.
+      ${state.person.hireDate ? `You have <strong>${years}</strong> years in as at this period, which puts you on ${hrs(vacationRateAt(end))} hours of vacation a period.` : 'Set your hire date in Setup and the app will step your accrual up on its own when you cross a tier.'}</p>
+    <div class="balances">${cards}</div>
+  </div>
+  <div class="card"><h2>What to expect if you book time off</h2>
+    <p class="hint">Put the leave on the day in <strong>This pay period</strong> and these numbers follow it. Nothing here needs typing twice.</p>
+    <div class="row">
+      ${LEAVE_BANKS.map((b) => `<label class="field">${esc(b.label)} days you could take
+        <input readonly value="${hrs(run.bank[b.key] / (state.pay.hoursPerDay || 8))}"></label>`).join('')}
+    </div>
+  </div>
+  <div class="card"><h2>Period by period</h2>
+    <table><thead><tr><th>Period end</th>
+      ${LEAVE_BANKS.map((b) => `<th class="num">${esc(b.label)} +/&minus;</th>`).join('')}
+      ${LEAVE_BANKS.map((b) => `<th class="num">${esc(b.label)}</th>`).join('')}
+    </tr></thead><tbody>${rows || '<tr><td colspan="9" class="hint">Nothing yet.</td></tr>'}</tbody></table>
+  </div>`;
+  wire(pane);
+}
+
+// ======================================================================================
+//  18. PAY STUBS
+// ======================================================================================
+
+function renderStubs() {
+  const pane = $('pane-stubs');
+  const stubs = (state.stubs || []).slice().sort((a, b) => (b.periodEnd || '').localeCompare(a.periodEnd || ''));
+  const v = verifyAllStubs();
+
+  const list = stubs.map((s) => {
+    const cmp = compareStub(s);
+    const tag = !cmp ? '<span class="tag warn">not checked</span>'
+      : cmp.exact ? '<span class="tag ok">matches</span>'
+      : `<span class="tag bad">${cmp.off.length} line(s) out</span>`;
+    return `<tr>
+      <td><strong>${esc(shortDate(s.adviceDate))}/${esc((s.adviceDate || '').slice(0, 4))}</strong>
+        <div class="hint" style="margin:0">period to ${esc(prettyDate(s.periodEnd))}</div></td>
+      <td class="num money">${s.totals && s.totals.gross !== undefined ? money(cents(s.totals.gross)) : ''}</td>
+      <td class="num money">${money(cents(s.totals && s.totals.net !== undefined ? s.totals.net : s.netPay || 0))}</td>
+      <td>${tag}</td>
+      <td class="noprint"><button class="btn small" data-stub="${esc(s.periodEnd)}">Line by line</button>
+        <button class="btn small" data-dropstub="${esc(s.periodEnd)}">Remove</button></td>
+    </tr>`;
+  }).join('');
+
+  const ytd = stubs.length ? stubs[0] : null;
+
+  pane.innerHTML = `
+  <div class="card noprint"><h2>Load an advice</h2>
+    <p class="hint">Pick the PDF the county sends you. It is read here on this computer &mdash; nothing is sent anywhere,
+      and it works with the network unplugged.</p>
+    <div class="row">
+      <input type="file" id="stubFile" accept="application/pdf,.pdf" multiple>
+      <span id="stubStatus" class="hint" style="margin:0"></span>
+    </div>
+  </div>
+
+  ${v.checked ? `<div class="notice ${v.exact === v.checked ? 'ok' : 'warn'}">
+    <strong>The maths was checked against ${v.checked} advice(s): ${v.exact} of them match to the penny.</strong>
+    ${v.byLine.length ? '<br>Out on: ' + v.byLine.slice(0, 6).map((b) => esc(b.what) + ' (worst ' + money(Math.abs(b.worst)) + ')').join(', ') : ''}
+  </div>` : ''}
+
+  ${ytd && ytd.totals ? `<div class="card"><h2>Year to date, off your last advice</h2>
+    <div class="balances">
+      <div class="bal"><div class="k">Gross</div><div class="v">${money(cents(ytd.totals.grossYtd || 0))}</div><div class="s">to ${esc(prettyDate(ytd.periodEnd))}</div></div>
+      <div class="bal"><div class="k">Deductions</div><div class="v">${money(cents(ytd.totals.deductionsYtd || 0))}</div><div class="s">everything withheld</div></div>
+      <div class="bal"><div class="k">Take-home</div><div class="v">${money(cents(ytd.totals.netYtd || 0))}</div><div class="s">what reached the bank</div></div>
+      <div class="bal"><div class="k">County paid in</div><div class="v">${money(cents(ytd.totals.employerYtd || 0))}</div><div class="s">on top of your wages</div></div>
+    </div></div>` : ''}
+
+  <div class="card"><h2>Advices loaded</h2>
+    ${stubs.length ? `<table><thead><tr><th>Paid</th><th class="num">Gross</th><th class="num">Take-home</th><th>Against the app</th><th class="noprint"></th></tr></thead><tbody>${list}</tbody></table>`
+      : '<p class="hint">None yet. Load one above.</p>'}
+  </div>
+  <div id="stubDetail"></div>`;
+  wire(pane);
+  const f = $('stubFile');
+  if (f) f.onchange = () => importStubs(f.files);
+}
+
+async function importStubs(files) {
+  const status = $('stubStatus');
+  const say = (m) => { if (status) status.textContent = m; };
+  let added = 0, replaced = 0;
+  const problems = [];
+  for (const file of Array.from(files || [])) {
+    say('Reading ' + file.name + '…');
+    let stub;
+    try { stub = await readStubFile(file); }
+    catch (e) { problems.push(file.name + ': ' + (e && e.message ? e.message : 'could not be read')); continue; }
+    if (!stub.periodEnd) { problems.push(file.name + ': no period ending date on it'); continue; }
+    const at = state.stubs.findIndex((s) => s.periodEnd === stub.periodEnd);
+    if (at >= 0) { state.stubs[at] = stub; replaced++; } else { state.stubs.push(stub); added++; }
+    // The first advice loaded is the easiest way to fill in the things Setup needs, so offer
+    // it rather than making somebody copy figures across by hand.
+    if (added + replaced === 1) adoptFromStub(stub);
+  }
+  saveState();
+  say('');
+  if (problems.length) {
+    await tell('Some of those would not read', problems.join('\n')
+      + '\n\nThe advices that did read have been kept.');
+  }
+  render();
+}
+
+// Fills in anything Setup is still missing from an advice, and never overwrites something
+// already set -- a stub from two years ago must not quietly reset today's hourly rate.
+function adoptFromStub(stub) {
+  const p = state.pay, who = state.person;
+  if (!who.name && stub.name) who.name = stub.name;
+  if (!who.empNo && stub.empNo) who.empNo = stub.empNo;
+  if (!who.department && stub.department) who.department = stub.department;
+  if (!p.anchorPeriodEnd && stub.periodEnd) p.anchorPeriodEnd = stub.periodEnd;
+  if (!p.adviceLagDays && stub.adviceDate && stub.periodEnd) p.adviceLagDays = daysBetween(stub.periodEnd, stub.adviceDate);
+  const reg = (stub.earnings || []).find((e) => earnCodeFromStub(e.code) === 'REG' && e.rate);
+  if (!p.baseRate && reg) p.baseRate = reg.rate;
+  // The rate overtime is figured on is not the base rate, so it is read off an overtime line
+  // when there is one rather than assumed. See EARN_CODES.
+  const ot = (stub.earnings || []).find((e) => { const s = earnByCode(earnCodeFromStub(e.code)); return s && s.ot && e.rate; });
+  if (!p.regularRate) p.regularRate = ot ? Math.round(ot.rate / 1.5 * 100) / 100 : (p.baseRate || 0);
+  if (!state.opening.asOfPeriodEnd && (stub.leave || []).length) {
+    state.opening.asOfPeriodEnd = stub.periodEnd;
+    const bank = (code) => { const l = stub.leave.find((x) => normCode(x.code) === code); return l ? l.balance : 0; };
+    state.opening.vacation = bank('VACLEAVE');
+    state.opening.sick = bank('SICKLEAVE');
+    state.opening.personal = bank('PRSLLEAVE');
+    state.opening.comp = bank('COMPTIME');
+  }
+}
+
+function showStubDetail(periodEnd) {
+  const stub = (state.stubs || []).find((s) => s.periodEnd === periodEnd);
+  const box = $('stubDetail');
+  if (!stub || !box) return;
+  const cmp = compareStub(stub);
+  if (!cmp) { box.innerHTML = '<div class="notice warn">Finish Setup first and this stub can be checked.</div>'; return; }
+  const rows = cmp.rows.map((r) => {
+    const off = r.diff !== null && r.diff !== 0;
+    return `<tr class="${off ? 'diff-off' : ''}">
+      <td>${esc(r.what)}<div class="hint" style="margin:0">${esc(r.note || r.group)}</div></td>
+      <td class="num money">${r.stub === null ? '&mdash;' : money(r.stub)}</td>
+      <td class="num money">${r.mine === null ? '&mdash;' : money(r.mine)}</td>
+      <td class="num money">${r.diff === null ? '' : r.diff === 0 ? '&check;' : (r.diff > 0 ? '+' : '') + money(r.diff)}</td>
+    </tr>`;
+  }).join('');
+  // A deduction the county took that no rule of yours produces is nearly always a one-off.
+  // Offering to file it as one is quicker and safer than inventing a rule for something that
+  // happened once, which would then come out of every future estimate.
+  const orphans = cmp.rows.filter((r) => r.mine === null && r.stub !== null && r.stub !== 0
+    && r.group !== 'Totals' && r.group !== 'Earnings');
+  const orphanBox = orphans.length ? `<div class="notice warn">
+      <strong>${orphans.length} line(s) came out of this check that no rule of yours accounts for:</strong>
+      ${esc(orphans.map((o) => o.what + ' ' + money(o.stub)).join(', '))}.
+      <div class="row" style="margin-top:8px">
+        <button class="btn small" data-adopt="${esc(stub.periodEnd)}">Record them as one-offs for this period</button>
+      </div></div>` : '';
+
+  box.innerHTML = orphanBox + `<div class="card"><h2>Advice ${esc(stub.adviceNo || '')} &middot; period to ${esc(prettyDate(stub.periodEnd))}
+      ${cmp.exact ? '<span class="tag ok">every line matches</span>' : `<span class="tag bad">${cmp.off.length} out</span>`}</h2>
+    <p class="hint">"The county" is what the advice says. "This app" is what the rules in Setup work out. Where they differ,
+      one of the two is wrong &mdash; check the rule in Setup before you ring payroll, and check your hours on the sheet.</p>
+    <table><thead><tr><th>Line</th><th class="num">The county</th><th class="num">This app</th><th class="num">Difference</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <div class="row end noprint" style="margin-top:10px"><button class="btn" onclick="window.print()">Print this</button></div>
+  </div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ======================================================================================
+//  19. SETUP
+// ======================================================================================
+
+function renderSetup() {
+  const pane = $('pane-setup');
+  const p = state.pay, w = state.person, ct = state.contract;
+  const groupOpts = ['', ...Object.keys(GROUP_DAYS)].map((g) =>
+    `<option value="${esc(g)}"${p.daysOffGroup === g ? ' selected' : ''}>${esc(g || 'not set')}</option>`).join('');
+  const v = verifyAllStubs();
+
+  const tierRows = (tiers, key, unit) => (tiers || []).map((t, i) => `<tr>
+      <td><input type="number" min="0" step="1" value="${esc(t.afterYears)}" data-tier="${key}" data-i="${i}" data-f="afterYears" style="width:80px"></td>
+      <td><input type="number" min="0" step="0.01" value="${esc(t[unit])}" data-tier="${key}" data-i="${i}" data-f="${unit}" style="width:110px"></td>
+      <td class="noprint"><button class="btn small" data-tierdrop="${key}" data-i="${i}">Remove</button></td>
+    </tr>`).join('');
+
+  const dedRows = state.deductions.map((d, i) => `<tr>
+      <td><input value="${esc(d.code)}" data-ded="${i}" data-f="code" style="width:130px"></td>
+      <td><select data-ded="${i}" data-f="group">${DED_GROUPS.map((g) => `<option${d.group === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select></td>
+      <td><select data-ded="${i}" data-f="basis">${['fixed', 'pct', 'linear', 'federal', 'ohio'].map((b) => `<option value="${b}"${d.basis === b ? ' selected' : ''}>${b}</option>`).join('')}</select></td>
+      <td>${d.basis === 'fixed' ? `<input type="number" step="0.01" value="${esc(d.amount || 0)}" data-ded="${i}" data-f="amount" style="width:100px">`
+        : d.basis === 'pct' || d.basis === 'linear' ? `<input type="number" step="0.001" value="${esc(d.pct || 0)}" data-ded="${i}" data-f="pct" style="width:80px">%
+           of <select data-ded="${i}" data-f="base">${DEDUCTION_BASES.map((b) => `<option value="${b}"${d.base === b ? ' selected' : ''}>${esc(BASE_LABEL[b])}</option>`).join('')}</select>
+           ${d.basis === 'linear' ? `<input type="number" step="0.001" value="${esc(d.offset || 0)}" data-ded="${i}" data-f="offset" style="width:90px" title="added to the result">` : ''}`
+        : '<span class="hint">from the tax table</span>'}</td>
+      <td class="noprint"><button class="btn small" data-deddrop="${i}">Remove</button></td>
+    </tr>`).join('');
+
+  pane.innerHTML = `
+  <div class="card"><h2>You</h2>
+    <div class="grid">
+      <label class="field">Name<input value="${esc(w.name)}" data-set="person.name"></label>
+      <label class="field">Employee number<input value="${esc(w.empNo)}" data-set="person.empNo"></label>
+      <label class="field">Department<input value="${esc(w.department)}" data-set="person.department"></label>
+      <label class="field">Date hired<input type="date" value="${esc(w.hireDate)}" data-set="person.hireDate"></label>
+    </div>
+    <p class="hint">The hire date is not paperwork &mdash; it is what decides which vacation and longevity tier you are on,
+      and the app steps you up on its own when you cross one.</p>
+  </div>
+
+  <div class="card"><h2>Your pay and your schedule</h2>
+    <div class="grid">
+      <label class="field">Hourly rate<input type="number" step="0.01" value="${esc(p.baseRate)}" data-set="pay.baseRate"></label>
+      <label class="field">Rate overtime is figured on<input type="number" step="0.01" value="${esc(p.regularRate)}" data-set="pay.regularRate"></label>
+      <label class="field">Days off<select data-set="pay.daysOffGroup">${groupOpts}</select></label>
+      <label class="field">Hours in a normal day<input type="number" step="0.25" value="${esc(p.hoursPerDay)}" data-set="pay.hoursPerDay"></label>
+      <label class="field">A Sunday a period ends on<input type="date" value="${esc(p.anchorPeriodEnd)}" data-set="pay.anchorPeriodEnd"></label>
+      <label class="field">Days from period end to payday<input type="number" value="${esc(p.adviceLagDays)}" data-set="pay.adviceLagDays"></label>
+      <label class="field">Pay periods in a year<input type="number" value="${esc(p.periodsPerYear)}" data-set="pay.periodsPerYear"></label>
+    </div>
+    <p class="hint"><strong>The overtime rate is not the hourly rate.</strong> Longevity and anything else you are owed
+      has to be folded in before time-and-a-half is worked out, which is why your advice shows
+      ${p.regularRate ? money(cents(p.regularRate * 1.5)) : 'a higher figure'} an hour for a holiday worked and not
+      ${p.baseRate ? money(cents(p.baseRate * 1.5)) : 'one and a half times your base'}. If you have an advice with overtime on it,
+      load it under Pay stubs and the app reads the right rate off it.</p>
+  </div>
+
+  <div class="card"><h2>Where your leave stood</h2>
+    <p class="hint">Copy these off your most recent advice. Everything after this date the app works out itself.</p>
+    <div class="grid">
+      <label class="field">As at period ending<input type="date" value="${esc(state.opening.asOfPeriodEnd)}" data-set="opening.asOfPeriodEnd"></label>
+      ${LEAVE_BANKS.map((b) => `<label class="field">${esc(b.label)} hours<input type="number" step="0.0001" value="${esc(state.opening[b.key])}" data-set="opening.${b.key}"></label>`).join('')}
+    </div>
+  </div>
+
+  <div class="card"><h2>Your contract</h2>
+    <p class="hint"><strong>Check every row of this against your own contract.</strong> These were seeded to match the
+      advices loaded so far, which tells you the tier you are on now and nothing about the tiers either side of it.
+      A boundary in the wrong place shows you a vacation balance you do not have, and you find out when you book the week off.</p>
+    <div class="cols2">
+      <div><h3>Vacation earned</h3>
+        <table><thead><tr><th>After (years)</th><th>Hours a period</th><th class="noprint"></th></tr></thead>
+        <tbody>${tierRows(ct.vacationTiers, 'vacationTiers', 'hoursPerPeriod')}</tbody></table>
+        <div class="row noprint" style="margin-top:6px"><button class="btn small" data-tieradd="vacationTiers">Add a tier</button></div>
+      </div>
+      <div><h3>Sick earned</h3>
+        <table><thead><tr><th>After (years)</th><th>Hours a period</th><th class="noprint"></th></tr></thead>
+        <tbody>${tierRows(ct.sickTiers, 'sickTiers', 'hoursPerPeriod')}</tbody></table>
+        <div class="row noprint" style="margin-top:6px"><button class="btn small" data-tieradd="sickTiers">Add a tier</button></div>
+      </div>
+      <div><h3>Longevity</h3>
+        <table><thead><tr><th>After (years)</th><th>Dollars a year</th><th class="noprint"></th></tr></thead>
+        <tbody>${tierRows(ct.longevityTiers, 'longevityTiers', 'amountPerYear')}</tbody></table>
+        <div class="row noprint" style="margin-top:6px"><button class="btn small" data-tieradd="longevityTiers">Add a tier</button></div>
+        <label class="field" style="margin-top:8px">How it is paid
+          <select data-set="contract.longevityPaidAs">
+            <option value="inRate"${ct.longevityPaidAs === 'inRate' ? ' selected' : ''}>Already inside the overtime rate</option>
+            <option value="perPeriod"${ct.longevityPaidAs === 'perPeriod' ? ' selected' : ''}>Its own line every period</option>
+            <option value="annual"${ct.longevityPaidAs === 'annual' ? ' selected' : ''}>One lump, once a year</option>
+          </select></label>
+        <p class="hint">${esc(w.hireDate ? yearsOfServiceAt(shownPeriodEnd() || todayISO()) + ' years in puts you on $' + longevityAt(shownPeriodEnd() || todayISO()) + ' a year.' : 'Set your hire date above to see which tier you are on.')}</p>
+      </div>
+      <div><h3>Other</h3>
+        <div class="grid">
+          <label class="field">Personal hours a year<input type="number" step="0.01" value="${esc(ct.personalHoursPerYear)}" data-set="contract.personalHoursPerYear"></label>
+          <label class="field">Granted in month<input type="number" min="1" max="12" value="${esc(ct.personalGrantMonth)}" data-set="contract.personalGrantMonth"></label>
+          <label class="field">Vacation cap (0 = none)<input type="number" step="0.01" value="${esc(ct.vacationCap)}" data-set="contract.vacationCap"></label>
+          <label class="field">Sick cap (0 = none)<input type="number" step="0.01" value="${esc(ct.sickCap)}" data-set="contract.sickCap"></label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card"><h2>Tax</h2>
+    <div class="grid">
+      <label class="field">Federal filing status<select data-set="federal.status">
+        ${Object.keys(FED_TABLE).map((k) => `<option value="${k}"${state.federal.status === k ? ' selected' : ''}>${esc(FED_STATUS_LABEL[k])}</option>`).join('')}</select></label>
+      <label class="field">W-4 step 2 (two jobs)<select data-set="federal.multipleJobs">
+        <option value="">No</option><option value="1"${state.federal.multipleJobs ? ' selected' : ''}>Yes</option></select></label>
+      <label class="field">Dependent credit (step 3)<input type="number" step="1" value="${esc(state.federal.dependentsCredit)}" data-set="federal.dependentsCredit"></label>
+      <label class="field">Other income (step 4a)<input type="number" step="1" value="${esc(state.federal.otherIncome)}" data-set="federal.otherIncome"></label>
+      <label class="field">Deductions (step 4b)<input type="number" step="1" value="${esc(state.federal.deductionsW4)}" data-set="federal.deductionsW4"></label>
+      <label class="field">Extra federal a period (4c)<input type="number" step="0.01" value="${esc(state.federal.extra)}" data-set="federal.extra"></label>
+      <label class="field">Ohio exemptions<input type="number" step="1" value="${esc(state.ohio.exemptions)}" data-set="ohio.exemptions"></label>
+      <label class="field">Ohio, dollars an exemption<input type="number" step="1" value="${esc(state.ohio.exemptionAnnual)}" data-set="ohio.exemptionAnnual"></label>
+      <label class="field">Extra Ohio a period<input type="number" step="0.01" value="${esc(state.ohio.extra)}" data-set="ohio.extra"></label>
+    </div>
+    <p class="hint">Federal uses the IRS percentage method. Ohio annualises, takes the exemptions off, runs the state table and divides back.
+      ${v.checked ? `Checked against ${v.checked} of your own advices: <strong>${v.exact} match to the penny</strong>.` : 'Load an advice under Pay stubs and the app will check these against real money.'}</p>
+  </div>
+
+  <div class="card"><h2>What comes out of the check</h2>
+    <p class="hint">A rule, not a remembered amount &mdash; that is how the app can work out a period that has not happened yet.
+      Change these when open enrolment moves them.</p>
+    <div style="overflow-x:auto"><table><thead><tr><th>Code</th><th>Band</th><th>Worked out as</th><th>Amount</th><th class="noprint"></th></tr></thead>
+    <tbody>${dedRows}</tbody></table></div>
+    <div class="row noprint" style="margin-top:8px"><button class="btn small" data-dedadd="1">Add a deduction</button></div>
+  </div>
+
+  <div class="card noprint"><h2>Keeping your data</h2>
+    <p class="hint">Everything lives in this browser on this computer. It does not follow you to another machine and it does
+      not survive the browser data being cleared. Save a backup file and keep it somewhere you will find it.</p>
+    <div class="row">
+      <button class="btn primary" data-backup="1">Save a backup file</button>
+      <input type="file" id="restoreFile" accept="application/json,.json">
+      <button class="btn" data-wipe="1">Start again from nothing</button>
+    </div>
+  </div>`;
+  wire(pane);
+  const rf = $('restoreFile');
+  if (rf) rf.onchange = () => restoreBackup(rf.files[0]);
+}
+
+function backupNow() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'payroll-tracker-' + todayISO() + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+async function restoreBackup(file) {
+  if (!file) return;
+  let incoming;
+  try { incoming = JSON.parse(await file.text()); }
+  catch (e) { await tell('That file would not open', 'It is not a backup this app wrote.'); return; }
+  if (!incoming || typeof incoming !== 'object' || !incoming.pay) {
+    await tell('That file would not open', 'It opened, but there is no payroll data in it.'); return;
+  }
+  const days = Object.keys(incoming.days || {}).length;
+  const ok = await confirmAsk('Restore this backup?',
+    `It has ${days} day(s) of hours and ${(incoming.stubs || []).length} advice(s) in it.\n\n`
+    + `Everything on this computer will be replaced by it.`, 'Replace what is here');
+  if (!ok) return;
+  state = migrate(incoming);
+  commit();
+  await tell('Restored', 'The backup is loaded.');
+}
+
+// ======================================================================================
+//  20. WIRING
+// ======================================================================================
+//
+// Every screen is rebuilt from scratch on each render, so listeners are attached to the pane
+// after it is drawn rather than to elements that no longer exist. One place does all of it,
+// which is why there is no screen where a button quietly stopped working.
+
+function setPath(path, value) {
+  const [a, b] = path.split('.');
+  if (!state[a]) return;
+  state[a][b] = value;
+}
+
+function wire(pane) {
+  pane.querySelectorAll('[data-go]').forEach((el) => { el.onclick = () => showTab(el.dataset.go); });
+  pane.querySelectorAll('[data-period]').forEach((el) => {
+    el.onclick = () => { state.ui.periodEnd = el.dataset.period; commit(); };
+  });
+  pane.querySelectorAll('[data-add]').forEach((el) => { el.onclick = () => addEntry(el.dataset.add); });
+  pane.querySelectorAll('[data-reset]').forEach((el) => {
+    el.onclick = () => { clearDay(el.dataset.reset); commit(); };
+  });
+  pane.querySelectorAll('[data-drop]').forEach((el) => {
+    el.onclick = () => {
+      const date = el.dataset.drop, i = +el.dataset.i;
+      const cur = dayEntries(date);
+      const next = cur.entries.slice();
+      next.splice(i, 1);
+      // Emptying a day that the schedule would fill has to be recorded as "nothing", not as
+      // "untouched" -- otherwise deleting your only line puts the eight hours straight back.
+      if (!next.length && isScheduledDay(date)) state.days[date] = { entries: [], note: cur.note || '' };
+      else setDayEntries(date, next, cur.note);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-hours]').forEach((el) => {
+    el.onchange = () => {
+      const date = el.dataset.hours, i = +el.dataset.i;
+      const cur = dayEntries(date);
+      const next = cur.entries.map((e) => ({ ...e }));
+      if (!next[i]) return;
+      next[i].hours = Number(el.value);
+      if (!next[i].hours) next.splice(i, 1);
+      if (!next.length && isScheduledDay(date)) state.days[date] = { entries: [], note: cur.note || '' };
+      else setDayEntries(date, next, cur.note);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-stub]').forEach((el) => { el.onclick = () => showStubDetail(el.dataset.stub); });
+  pane.querySelectorAll('[data-dropstub]').forEach((el) => {
+    el.onclick = async () => {
+      const pe = el.dataset.dropstub;
+      if (!await confirmAsk('Remove this advice?', 'The PDF on your computer is untouched. Only the copy the app read is removed.', 'Remove it')) return;
+      state.stubs = state.stubs.filter((s) => s.periodEnd !== pe);
+      commit();
+    };
+  });
+
+  pane.querySelectorAll('[data-set]').forEach((el) => {
+    el.onchange = () => {
+      const path = el.dataset.set;
+      let v = el.value;
+      if (el.type === 'number') v = v === '' ? 0 : Number(v);
+      if (path === 'federal.multipleJobs') v = !!el.value;
+      setPath(path, v);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-tier]').forEach((el) => {
+    el.onchange = () => {
+      const list = state.contract[el.dataset.tier];
+      if (!list || !list[+el.dataset.i]) return;
+      list[+el.dataset.i][el.dataset.f] = Number(el.value);
+      list.sort((a, b) => Number(a.afterYears) - Number(b.afterYears));
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-tieradd]').forEach((el) => {
+    el.onclick = () => {
+      const key = el.dataset.tieradd;
+      const unit = key === 'longevityTiers' ? 'amountPerYear' : 'hoursPerPeriod';
+      state.contract[key] = (state.contract[key] || []).concat([{ afterYears: 0, [unit]: 0 }]);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-tierdrop]').forEach((el) => {
+    el.onclick = () => {
+      state.contract[el.dataset.tierdrop].splice(+el.dataset.i, 1);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-ded]').forEach((el) => {
+    el.onchange = () => {
+      const d = state.deductions[+el.dataset.ded];
+      if (!d) return;
+      const f = el.dataset.f;
+      d[f] = (f === 'code' || f === 'group' || f === 'basis' || f === 'base') ? el.value : Number(el.value);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-dedadd]').forEach((el) => {
+    el.onclick = () => { state.deductions.push({ code: 'NEW', group: 'Other', basis: 'fixed', amount: 0 }); commit(); };
+  });
+  pane.querySelectorAll('[data-deddrop]').forEach((el) => {
+    el.onclick = async () => {
+      const d = state.deductions[+el.dataset.deddrop];
+      if (!d) return;
+      if (!await confirmAsk('Remove ' + d.code + '?', 'It will stop coming out of every estimate from now on.', 'Remove it')) return;
+      state.deductions.splice(+el.dataset.deddrop, 1);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-oneoff]').forEach((el) => {
+    el.onchange = () => {
+      const list = state.periodAdjust[el.dataset.pe];
+      if (!list || !list[+el.dataset.oneoff]) return;
+      const f = el.dataset.f;
+      list[+el.dataset.oneoff][f] = f === 'amount' ? Number(el.value) : el.value;
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-oneoffadd]').forEach((el) => {
+    el.onclick = () => {
+      const pe = el.dataset.oneoffadd;
+      state.periodAdjust[pe] = (state.periodAdjust[pe] || []).concat([{ code: '(More)', amount: 0, note: '' }]);
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-oneoffdrop]').forEach((el) => {
+    el.onclick = () => {
+      const pe = el.dataset.pe;
+      (state.periodAdjust[pe] || []).splice(+el.dataset.oneoffdrop, 1);
+      if (state.periodAdjust[pe] && !state.periodAdjust[pe].length) delete state.periodAdjust[pe];
+      commit();
+    };
+  });
+  pane.querySelectorAll('[data-adopt]').forEach((el) => {
+    el.onclick = () => {
+      const pe = el.dataset.adopt;
+      const stub = (state.stubs || []).find((s) => s.periodEnd === pe);
+      const cmp = stub && compareStub(stub);
+      if (!cmp) return;
+      const list = state.periodAdjust[pe] || [];
+      for (const r of cmp.rows) {
+        if (r.mine !== null || r.stub === null || !r.stub || r.group === 'Totals' || r.group === 'Earnings') continue;
+        if (list.some((a) => a.code === r.what)) continue;
+        list.push({ code: r.what, group: r.group, amount: r.stub / 100, note: 'off the advice' });
+      }
+      state.periodAdjust[pe] = list;
+      saveState(); render(); showStubDetail(pe);
+    };
+  });
+  pane.querySelectorAll('[data-backup]').forEach((el) => { el.onclick = backupNow; });
+  pane.querySelectorAll('[data-wipe]').forEach((el) => {
+    el.onclick = async () => {
+      if (!await confirmAsk('Start again from nothing?',
+        'Every hour you have typed, every advice you have loaded and all of your setup goes.\n'
+        + 'There is no undo. Save a backup file first if you are not sure.', 'Yes, wipe it')) return;
+      state = defaultState();
+      commit();
+    };
+  });
+}
+
+// ======================================================================================
+//  21. BOOT
+// ======================================================================================
+
+function boot() {
+  const res = loadState();
+  TABS.forEach((t) => { $('tab-' + t).onclick = () => showTab(t); });
+  if (!res.ok) {
+    const why = res.reason === 'damaged'
+      ? 'The saved data on this computer would not open. It has been kept under a second name rather than '
+        + 'overwritten, so nothing is lost yet -- but the app is starting empty. Restore your last backup file '
+        + 'from Setup before you type anything in.'
+      : 'This browser will not let the app save anything. Nothing you type will be kept.';
+    setTimeout(() => tell('Read this before you start', why), 60);
+  }
+  render();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+
+// The suite drives the real page, so it needs the same handles a screen does.
+window.state = state;
+window.buildPeriod = buildPeriod;
+window.computeCheck = computeCheck;
+window.periodEndFor = periodEndFor;
+window.leaveThrough = leaveThrough;
+window.parseStub = parseStub;
+window.readStubFile = readStubFile;
+window.compareStub = compareStub;
+window.verifyAllStubs = verifyAllStubs;
+window.federalWithholding = federalWithholding;
+window.ohioWithholding = ohioWithholding;
+window.addToDay = addToDay;
+window.dayEntries = dayEntries;
+window.saveState = saveState;
+window.render = render;
+window.showTab = showTab;
+window.showStubDetail = showStubDetail;
+</script>
+</body>
+</html>
