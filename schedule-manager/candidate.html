@@ -523,7 +523,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-10.19.00';
+const BUILD = 'Build 2026-09-10.20.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -3476,6 +3476,22 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
   texts.slice(1).forEach((node) => { node.textContent = ''; });
 }
 
+/* Emptying a blank the form drew, without touching anything else about it.
+
+   setWordCell writes noWrap onto every cell it touches, which is right for a cell about to hold
+   a name and wrong for the hundred blanks we only want the printed "1", "2", "3" out of. Admin
+   issued this form and the rule here is that it passes through untouched apart from what we
+   fill; adding a property to a cell we are deliberately leaving empty is the app restyling the
+   form for no reason at all. */
+function clearWordCell(doc, rows, rowIndex, cellIndex) {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const row = rows[rowIndex];
+  if (!row) return;
+  const cell = Array.from(row.children).filter((node) => node.localName === 'tc')[cellIndex];
+  if (!cell) return;
+  Array.from(cell.getElementsByTagNameNS(W, 't')).forEach((node) => { node.textContent = ''; });
+}
+
 /* The body rows are pinned to an exact line height so 67 of them fit one letter page, which
    means a wrapped second line is clipped rather than shown. A row carrying a packed box sizes
    itself instead. It costs nothing on balance: putting two names in one box frees the row the
@@ -3594,8 +3610,9 @@ const extraKey = (row, labelCol) => String(row) + '|' + String(labelCol);
 
 function discoverWordPostGroups(rows) {
   /* Two-up layout: label in col 0 feeds numbered blanks in col 1; label in col 2 feeds col 3.
-     Continuation rows keep an empty label cell and the next blank number. Look stays identical —
-     we only discover where the existing blanks are. */
+     Continuation rows keep an empty label cell and the next blank number. Section headers
+     (Support Posts / Reception / …) end the active group — an empty cell on a header row
+     must not glue the previous post into the next section (that left stray "2" blanks). */
   const pairs = [[0, 1], [2, 3]];
   const active = { 0: null, 2: null };
   const groups = [];
@@ -3603,6 +3620,12 @@ function discoverWordPostGroups(rows) {
     && /Hospital\s*Watches/i.test(wordCellText(rows, index, 0)));
   const last = stopAt > 0 ? stopAt - 1 : Math.min(rows.length - 1, 46);
   for (let r = 5; r <= last; r++) {
+    const headerRow = [0, 2].some((c) => isWordSectionHeader(wordCellText(rows, r, c)));
+    if (headerRow) {
+      active[0] = null;
+      active[2] = null;
+      continue;
+    }
     pairs.forEach((pair) => {
       const labelCol = pair[0];
       const slotCol = pair[1];
@@ -3648,31 +3671,26 @@ function skipLabelFillPost(post) {
   return false;
 }
 
+/* Non-breaking space between the index and the name so Word wraps "3.\u00A0FILER" as one
+   unit instead of leaving "3." stranded at the end of the previous line. */
+function formatWordDeputyEntry(index, name) {
+  return String(index) + '.\u00A0' + String(name || '').trim();
+}
+
+function formatWordDeputyLine(names) {
+  return (names || []).filter(Boolean).map((n, i) => formatWordDeputyEntry(i + 1, n)).join(' / ');
+}
+
 function packNamesForWordSlots(names, slotCount) {
-  /* Every name for a post goes in that post's own box: "1. SMITH / 2. JONES".
-
-     It used to put one name per blank, so a two-deputy post wrote "1 SMITH" beside its label and
-     pushed "2 JONES" onto the next row -- where the label column is empty, so the sheet read as a
-     second nameless post. It also spent a row per deputy, and rows are what runs out as more
-     posts open.
-
-     A single name is left exactly as it was, so the common box on the sheet does not change. */
+  /* Every name for a post goes in that post's own first box: "1.\u00A0SMITH / 2.\u00A0JONES".
+     Empty blanks stay empty — no bare "1" / "2" left from the Word template.
+     A single name is numbered only when written into the cell (see fill). */
   const slots = Math.max(0, Number(slotCount) || 0);
   const list = Array.isArray(names) ? names.filter(Boolean) : [];
   if (!slots) return [];
-  if (list.length > 1) return [list.map((n, i) => (i + 1) + '. ' + n).join(' / ')];
-  if (list.length <= slots) return list.slice();
-  const out = [];
-  const base = Math.floor(list.length / slots);
-  let extra = list.length % slots;
-  let idx = 0;
-  for (let s = 0; s < slots; s++) {
-    const take = base + (extra > 0 ? 1 : 0);
-    if (extra > 0) extra -= 1;
-    out.push(list.slice(idx, idx + take).join(' / '));
-    idx += take;
-  }
-  return out;
+  if (list.length > 1) return [formatWordDeputyLine(list)];
+  if (list.length === 1) return [list[0]];
+  return [];
 }
 
 function fillWordPostsByLabels(doc, rows, day) {
@@ -3695,6 +3713,13 @@ function fillWordPostsByLabels(doc, rows, day) {
   });
   groups.forEach((group) => {
     group.slots = (group.slots || []).filter((sl) => !claimed.has(sl[0] + '|' + sl[1]));
+  });
+
+  /* Strip the Word template's printed blank numbers ("1", "2", 3"). A number on this sheet means
+     a deputy: it is only written back beside a real one. Text only -- the blanks we leave empty
+     keep the form's own cell properties. */
+  groups.forEach((group) => {
+    (group.slots || []).forEach((slot) => clearWordCell(doc, rows, slot[0], slot[1]));
   });
 
   groups.forEach((group) => {
@@ -3741,26 +3766,14 @@ function fillWordPostsByLabels(doc, rows, day) {
         : (x.trainee ? ' (trainee)' : '');
       names.push(x.dep.name + suffix);
     });
-    const packed = closed
-      ? group.slots.map(() => 'XXXXXXXX')
-      : packNamesForWordSlots(names, group.slots.length);
-    /* Packed boxes already carry their own numbering, so the slot index must not be added again. */
-    const packedTogether = !closed && names.length > 1;
-    /* Clear every blank this post owns before writing into it -- but only when there is
-       somebody to write.
-
-       The form carries a stationary 1, 2, 3 down each post's lines. Now that all of a post's
-       names print on line one, the rest kept showing a bare number with nothing beside it --
-       which reads as a deputy who failed to print rather than as an empty line. A number on the
-       sheet should mean a deputy: one name, one number.
-
-       A post with nobody on it is left exactly as the form draws it. Its 1, 2, 3 are the blank
-       lines a supervisor writes on, and every box the app does not fill still shows them; taking
-       them off only the empty boxes the app happens to know about would make the same empty box
-       look different for no reason a supervisor could see. */
-    if (!closed && names.length) {
-      group.slots.forEach((slot) => { setWordCell(doc, rows, slot[0], slot[1], ''); });
+    /* Wipe this post's template blanks, then write only real deputies (with numbers). */
+    group.slots.forEach((slot) => clearWordCell(doc, rows, slot[0], slot[1]));
+    if (closed) {
+      if (group.slots[0]) setWordCell(doc, rows, group.slots[0][0], group.slots[0][1], 'XXXXXXXX');
+      return;
     }
+    const packed = packNamesForWordSlots(names, group.slots.length);
+    const packedTogether = names.length > 1;
     group.slots.forEach((slot, i) => {
       const name = packed[i] || '';
       if (!name) return;
@@ -3768,7 +3781,7 @@ function fillWordPostsByLabels(doc, rows, day) {
         setWordCell(doc, rows, slot[0], slot[1], name, true);
         letWordRowGrow(doc, rows, slot[0]);
       } else {
-        setWordCell(doc, rows, slot[0], slot[1], (i + 1) + ' ' + name);
+        setWordCell(doc, rows, slot[0], slot[1], formatWordDeputyEntry(1, name));
       }
     });
   });
@@ -3793,14 +3806,14 @@ function fillWordExtraPosts(doc, rows, day) {
       names.push(x.dep.name + suffix);
     });
     setWordCell(doc, rows, row, labelCol, p.name);
-    /* A claimed line always gets its blank wiped, filled or not. The number sitting there is the
-       one the post above was counting with -- a 3 or a 4 -- so it means nothing beside a post of
-       its own, and it is not a line anybody would write on. */
-    setWordCell(doc, rows, row, labelCol + 1, '');
+    /* A claimed line always gets its blank wiped, filled or not: the number sitting there is the
+       one the post ABOVE was counting with -- a 3 or a 4 -- so it means nothing beside a post of
+       its own. */
+    clearWordCell(doc, rows, row, labelCol + 1);
     const packed = packNamesForWordSlots(names, 1);
     if (packed[0]) {
-      setWordCell(doc, rows, row, labelCol + 1, names.length > 1 ? packed[0] : '1 ' + packed[0],
-        names.length > 1);
+      const text = names.length > 1 ? packed[0] : formatWordDeputyEntry(1, packed[0]);
+      setWordCell(doc, rows, row, labelCol + 1, text, names.length > 1);
       if (names.length > 1) letWordRowGrow(doc, rows, row);
     }
   });
@@ -4164,30 +4177,30 @@ async function buildAdminTemplateBytes() {
     name: x.dep.name + ' (OT)', hours: x.otHours || '',
     projectCode: otCodesOnPrint ? x.otProjectCode || '' : ''
   }));
+  /* The Approved Leave header spans three name cells (0, 1, 2) and the app had been filling only
+     two of them, so a third of that box printed empty while names that would have fitted were
+     pushed onto the Roll Call Notes line.
+
+     Mark Offs has no third cell to gain. Its header spans cells 3, 4 and 5, but 5 is the column
+     the overtime names have always gone in -- it is the only place on the form they fit. Writing
+     mark-offs there costs the overtime list, which is worse. Ten stays ten. */
+  const leaveLine = (x) => x.name + (x.code ? ' - ' + x.code : '');
   for (let i = 0; i < 5; i++) {
-    const approvedLeft = approved[i * 2];
-    const approvedRight = approved[i * 2 + 1];
-    setWordCell(doc, rows, 56 + i, 0, approvedLeft
-      ? approvedLeft.name + (approvedLeft.code ? ' - ' + approvedLeft.code : '') : '');
-    setWordCell(doc, rows, 56 + i, 1, approvedRight
-      ? approvedRight.name + (approvedRight.code ? ' - ' + approvedRight.code : '') : '');
-    const markedLeft = marked[i * 2];
-    const markedRight = marked[i * 2 + 1];
-    setWordCell(doc, rows, 56 + i, 3, markedLeft
-      ? markedLeft.name + (markedLeft.code ? ' - ' + markedLeft.code : '') : '');
-    setWordCell(doc, rows, 56 + i, 4, markedRight
-      ? markedRight.name + (markedRight.code ? ' - ' + markedRight.code : '') : '');
+    for (let c = 0; c < 3; c++) {
+      const leaveItem = approved[i * 3 + c];
+      setWordCell(doc, rows, 56 + i, c, leaveItem ? leaveLine(leaveItem) : '');
+    }
+    setWordCell(doc, rows, 56 + i, 3, marked[i * 2] ? leaveLine(marked[i * 2]) : '');
+    setWordCell(doc, rows, 56 + i, 4, marked[i * 2 + 1] ? leaveLine(marked[i * 2 + 1]) : '');
     setWordCell(doc, rows, 56 + i, 5, overtime[i]
       ? overtime[i].name + (overtime[i].hours ? ' (' + overtime[i].hours + ')' : '')
         + (overtime[i].projectCode ? ' [' + overtime[i].projectCode + ']' : '') : '');
   }
 
   const record = state.days[current.date] || {};
-  /* The Word form only has ten approved-leave cells and ten mark-off cells. Extra names
-     go on the notes line the same way overtime already does, so a full leave book does
-     not silently drop people off the sheet. */
-  const leaveLine = (x) => x.name + (x.code ? ' - ' + x.code : '');
-  const approvedOverflow = approved.slice(10).map(leaveLine).join('; ');
+  /* Fifteen approved-leave cells (5 rows x 3) and ten mark-off cells. Anything past that still
+     goes on the notes line, so a full leave book does not silently drop people off the sheet. */
+  const approvedOverflow = approved.slice(15).map(leaveLine).join('; ');
   const markedOverflow = marked.slice(10).map(leaveLine).join('; ');
   const overtimeOverflow = overtime.slice(5).map((x) => x.name
     + (x.hours ? ' (' + x.hours + ')' : '')
