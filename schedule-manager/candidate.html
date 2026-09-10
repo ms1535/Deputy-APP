@@ -523,11 +523,9 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-10.24.00';
+const BUILD = 'Build 2026-09-10.27.00';
 const SCHEMA_VERSION = 4;
-/* The print map is drawn from the Word form itself. It used to be a photograph of the sheet
-   with hardcoded click hotspots over it, which could not show a box the form had and the list
-   did not -- and every empty box on it was dead to the touch for that reason. */
+/* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -2587,15 +2585,12 @@ function buildDay(dateStr, shiftId) {
     }
     if (gone.length) {
       /* Leave wins the board. A leftover moves[] entry is only where they were before leave
-         (Back today can put them there again) — not a second live placement.
-
-         Say so when there was one. Their standing post names them in its away list, but the post
-         somebody actually moved them to is not their standing post, so that post goes short with
-         nothing beside it explaining where its body went. The supervisor who made the move is the
-         one person certain to look there. */
-      if (move && move !== d.standingPostId) {
-        conflicts.push(d.name + ' was moved to ' + postName(move)
-          + ' but is now in the leave book (' + gone[0].type + '), so that post is uncovered.');
+         (Back today can put them there again) — not a second live placement. */
+      if (move && move !== 'OFF') {
+        conflicts.push(
+          d.name + ' was moved to ' + postName(move)
+          + ' but is on leave (' + gone[0].type + ') — that post is short.'
+        );
       }
       people.push({ dep: d, status: 'leave', postId: null, moved: false, leave: gone[0], rdo });
       return;
@@ -3448,6 +3443,21 @@ function wordTableRows(doc) {
   return Array.from(table.children).filter((node) => node.localName === 'tr');
 }
 
+function clearWordCell(doc, rows, rowIndex, cellIndex) {
+  /* Empty a cell's text only. Do not touch tcPr / noWrap — setWordCell restyles for filled
+     names, and clearing through it was stuffing ~147 noWrap flags into an issued form that
+     had none, growing document.xml for blanks we meant to leave alone. */
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  if (!rows[rowIndex]) return;
+  const cells = Array.from(rows[rowIndex].children).filter((node) => node.localName === 'tc');
+  const cell = cells[cellIndex];
+  if (!cell) return;
+  const texts = Array.from(cell.getElementsByTagNameNS(W, 't'));
+  if (!texts.length) return;
+  texts[0].textContent = '';
+  texts.slice(1).forEach((node) => { node.textContent = ''; });
+}
+
 function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const cells = Array.from(rows[rowIndex].children).filter((node) => node.localName === 'tc');
@@ -3485,24 +3495,6 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
   first.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
   first.textContent = String(value || '');
   texts.slice(1).forEach((node) => { node.textContent = ''; });
-}
-
-/* Emptying a box the form drew, without touching anything else about it.
-
-   setWordCell writes noWrap onto every cell it touches. That is right for a cell about to hold a
-   name and wrong for the blanks we only want the printed "1", "2", "3" out of. Admin issued this
-   form and the rule is that it passes through untouched apart from what we fill, so putting a
-   property into a cell we are deliberately leaving empty is the app restyling it for nothing.
-
-   Measured: the issued form has no noWrap at all. Clearing through setWordCell put 147 into it;
-   this leaves the 54 that belong to cells actually carrying a name. */
-function clearWordCell(doc, rows, rowIndex, cellIndex) {
-  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const row = rows[rowIndex];
-  if (!row) return;
-  const cell = Array.from(row.children).filter((node) => node.localName === 'tc')[cellIndex];
-  if (!cell) return;
-  Array.from(cell.getElementsByTagNameNS(W, 't')).forEach((node) => { node.textContent = ''; });
 }
 
 /* The body rows are pinned to an exact line height so 67 of them fit one letter page, which
@@ -3551,9 +3543,12 @@ function templatePostKeys(name) {
     || raw.match(/\bJK[\s-]?([BCGEF]\d)\b/i)
     || raw.match(/\b([BCGEF]\d)\b/i);
   if (unitMatch) keys.add(key(unitMatch[1]));
-  /* Strip day hints like "(Tues and Fri) Medical Escort". */
+  /* Strip day hints like "(Tues and Fri) Medical Escort".
+     Do NOT strip a unit code in parens — "(B) Corridor Rovers" and "(C) Corridor Rovers"
+     would both become CORRIDORROVERS and steal each other's posts on the print map. */
+  const parenUnit = raw.match(/\(\s*([BCGEF]\/?[BCGEF]?\d?)\s*\)/i);
   const withoutParen = key(raw.replace(/\([^)]*\)/g, ' '));
-  if (withoutParen) keys.add(withoutParen);
+  if (withoutParen && !parenUnit) keys.add(withoutParen);
   if (/CONTROL/i.test(raw)) {
     keys.add('CONTROLCENTER');
     keys.add('MASTERCONTROL');
@@ -3620,6 +3615,94 @@ function adminPrintExtras() {
   return state.adminPrintExtras;
 }
 const extraKey = (row, labelCol) => String(row) + '|' + String(labelCol);
+
+function pruneAdminPrintRefs() {
+  /* Drop print-map links that point at posts no longer on the Posts list. */
+  let changed = false;
+  if (state.adminPrintMap && typeof state.adminPrintMap === 'object') {
+    Object.keys(state.adminPrintMap).forEach((k) => {
+      const id = state.adminPrintMap[k];
+      if (!id || !post(id)) {
+        delete state.adminPrintMap[k];
+        changed = true;
+      }
+    });
+  }
+  const extras = adminPrintExtras();
+  Object.keys(extras).forEach((k) => {
+    if (!extras[k] || !post(extras[k])) {
+      delete extras[k];
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+async function patchStoredAdminTemplate(mutator) {
+  /* Load custom or built-in template, run mutator(doc, rows), save custom copy. */
+  const bytes = await loadAdminTemplateBytes();
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const entries = await unzipBytes(buffer);
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(new TextDecoder().decode(entries['word/document.xml']), 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('The Admin Schedule template could not be read.');
+  const rows = wordTableRows(doc);
+  const result = mutator(doc, rows);
+  entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
+  const cleanBytes = zipStored(entries);
+  const storeBuf = cleanBytes.buffer.slice(cleanBytes.byteOffset, cleanBytes.byteOffset + cleanBytes.byteLength);
+  const db = await getDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).put(storeBuf, ADMIN_TEMPLATE_STORE_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  adminPrintGroupsGeneration += 1;
+  adminTemplateIsCustom = true;
+  cachedAdminPrintGroups = null;
+  cachedAdminPrintCells = null;
+  adminPrintGroupsLoading = null;
+  return result;
+}
+
+/* Rename a box on the form itself.
+
+   The label has to change in the template, because that is the single copy the print map and the
+   printed sheet both read. Writing the new name into the schedule's post instead would rename it
+   on Today and leave the form saying what it always said. */
+async function renameWordFormLabel(row, labelCol, name, oldLabel) {
+  const live = String(name || '').trim();
+  if (!live || typeof row !== 'number' || typeof labelCol !== 'number') return;
+  await patchStoredAdminTemplate((doc, rows) => {
+    setWordCell(doc, rows, row, labelCol, live);
+  });
+  /* Carry the box's link over to its new name. Links are keyed by the label, so a rename that
+     left the key behind would quietly orphan it -- the box would still be there, correctly
+     named, with the deputies who belong in it printing nowhere at all. */
+  const wasKey = adminPrintGroupKey(oldLabel || '');
+  const nowKey = adminPrintGroupKey(live);
+  if (wasKey && nowKey && wasKey !== nowKey
+    && state.adminPrintMap && state.adminPrintMap[wasKey]) {
+    state.adminPrintMap[nowKey] = state.adminPrintMap[wasKey];
+    delete state.adminPrintMap[wasKey];
+    saveState();
+  }
+  await refreshAdminPrintGroups(true);
+  if (current.tab === 'printmap') renderPrintMap();
+}
+
+async function clearWordFormLabel(row, labelCol) {
+  await patchStoredAdminTemplate((doc, rows) => {
+    clearWordCell(doc, rows, row, labelCol);
+    clearWordCell(doc, rows, row, labelCol + 1);
+  });
+  await refreshAdminPrintGroups(true);
+  if (current.tab === 'printmap') renderPrintMap();
+  notice('Cleared that form box. It is a spare line again (+ add post).');
+}
+
+
 
 function discoverWordPostGroups(rows) {
   /* Two-up layout: label in col 0 feeds numbered blanks in col 1; label in col 2 feeds col 3.
@@ -3752,12 +3835,8 @@ function clearWordDeputyBlanks(doc, rows, skipSlots) {
 }
 
 function scrubBareWordSlotNumbers(doc, rows) {
-  /* Last pass over the post block: any cell left holding nothing but a number gets emptied.
-
-     clearWordDeputyBlanks already takes the form's printed numbers off, but it skips the lines
-     claimed as posts of their own so their names survive it -- and if a claimed line's post has
-     since been deleted, nothing else comes along to clear it. That is the hole this covers: one
-     bare number on the sheet, which reads as a deputy who failed to print. */
+  /* Once after both post fills. clearWordDeputyBlanks skips claimed extra lines so their
+     names survive; if that post was deleted, nothing else would clear a leftover "2". */
   const stopAt = rows.findIndex((row, index) => index >= 5
     && /Hospital\s*Watches/i.test(wordCellText(rows, index, 0)));
   const last = stopAt > 0 ? stopAt - 1 : Math.min(rows.length - 1, 46);
@@ -3869,16 +3948,16 @@ function fillWordPostsByLabels(doc, rows, day) {
     const group = row.group;
     const bestPost = row.post;
     if (!bestPost) return;
-    /* Only rewrite the Word label when the box is explicitly linked — auto-match must not
-       rename Male Orientation 2 (B3) to whatever post won the score that day. */
-    if (row.mode === 'mapped'
-      && typeof group.startRow === 'number' && typeof group.labelCol === 'number'
-      && bestPost.name && String(bestPost.name).trim()) {
-      const live = String(bestPost.name).trim();
-      if (adminPrintGroupKey(live) !== adminPrintGroupKey(group.label)) {
-        setWordCell(doc, rows, group.startRow, group.labelCol, live);
-      }
-    }
+    /* The form's label is left alone. It names the box on paper exactly as it names it on the
+       print map, and a link only says whose deputies go in that box.
+
+       Printing the linked post's name over it instead is what made an uploaded form look like it
+       had not taken: the map showed the new label straight off the new file, and the sheet went
+       back to the old post name every time it printed. Two names for one box, and the one you
+       could check was not the one that came out of the printer.
+
+       Renaming a box is still possible and now lands in the one place both of them read -- the
+       template itself. See renameWordFormLabel, which the print map's Save button calls. */
     const closed = !postIsOpen(bestPost, current.date, current.shiftId);
     const names = [];
     (row.assigned || []).forEach((x) => {
@@ -3925,8 +4004,6 @@ function fillWordExtraPosts(doc, rows, day) {
       names.push(x.dep.name + suffix);
     });
     setWordCell(doc, rows, row, labelCol, p.name);
-    /* The number sitting on a claimed line is the one the post ABOVE was counting with -- a 3 or
-       a 4 -- so it means nothing beside a post of its own. Off it comes, filled or not. */
     clearWordCell(doc, rows, row, labelCol + 1);
     const packed = packNamesForWordSlots(names, 1);
     if (packed[0]) {
@@ -3971,9 +4048,33 @@ const ADMIN_TEMPLATE_STORE_KEY = 'adminScheduleTemplateBytes';
 let cachedAdminPrintGroups = null;
 let cachedAdminPrintCells = null;
 let adminPrintGroupsLoading = null;
+let adminTemplateIsCustom = false;
+let adminPrintGroupsGeneration = 0;
 
 function adminPrintGroupKey(label) {
   return String(label || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+async function coerceAdminTemplateBytes(custom) {
+  /* IndexedDB may hand back Uint8Array, ArrayBuffer, TypedArray view, or Blob.
+     Missing Blob handling used to fall through to the built-in template — print map
+     could show a fresh upload while Admin Schedule print still used the old form. */
+  if (!custom) return null;
+  if (custom instanceof Uint8Array) {
+    return custom.byteOffset === 0 && custom.byteLength === custom.buffer.byteLength
+      ? custom : new Uint8Array(custom);
+  }
+  if (custom instanceof ArrayBuffer) return new Uint8Array(custom);
+  if (ArrayBuffer.isView(custom) && custom.buffer) {
+    return new Uint8Array(custom.buffer, custom.byteOffset, custom.byteLength);
+  }
+  if (typeof Blob !== 'undefined' && custom instanceof Blob) {
+    return new Uint8Array(await custom.arrayBuffer());
+  }
+  if (custom.buffer && Number(custom.byteLength) > 0) {
+    return new Uint8Array(custom.buffer, custom.byteOffset || 0, custom.byteLength);
+  }
+  return null;
 }
 
 async function loadAdminTemplateBytes() {
@@ -3985,20 +4086,38 @@ async function loadAdminTemplateBytes() {
       request.onsuccess = () => resolve(request.result || null);
       request.onerror = () => reject(request.error);
     });
-    if (custom) {
-      if (custom instanceof Uint8Array) return custom;
-      if (custom instanceof ArrayBuffer) return new Uint8Array(custom);
-      if (custom.byteLength) return new Uint8Array(custom);
+    const bytes = await coerceAdminTemplateBytes(custom);
+    if (bytes && bytes.byteLength) {
+      adminTemplateIsCustom = true;
+      return bytes;
     }
   } catch (error) {
     console.error('Custom Admin Schedule template could not be read:', error);
   }
+  adminTemplateIsCustom = false;
   return base64Bytes(ADMIN_TEMPLATE_B64);
+}
+
+async function hasCustomAdminTemplate() {
+  try {
+    const db = await getDB();
+    const custom = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const request = tx.objectStore(STORE_NAME).get(ADMIN_TEMPLATE_STORE_KEY);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+    const bytes = await coerceAdminTemplateBytes(custom);
+    return !!(bytes && bytes.byteLength);
+  } catch (error) {
+    return false;
+  }
 }
 
 async function refreshAdminPrintGroups(force) {
   if (cachedAdminPrintGroups && !force) return cachedAdminPrintGroups;
   if (adminPrintGroupsLoading && !force) return adminPrintGroupsLoading;
+  const generation = ++adminPrintGroupsGeneration;
   adminPrintGroupsLoading = (async () => {
     const bytes = await loadAdminTemplateBytes();
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
@@ -4009,14 +4128,18 @@ async function refreshAdminPrintGroups(force) {
     const templateRows = wordTableRows(doc);
     /* Prefills show leftover deputies on the map; blank fillables in-memory only. */
     blankAdminTemplateFillables(doc, templateRows);
-    cachedAdminPrintGroups = discoverWordPostGroups(templateRows);
-    cachedAdminPrintCells = wordGridCells(templateRows);
+    const groups = discoverWordPostGroups(templateRows);
+    const cells = wordGridCells(templateRows);
+    /* Ignore stale loads that finished after a newer replace/refresh. */
+    if (generation !== adminPrintGroupsGeneration) return cachedAdminPrintGroups;
+    cachedAdminPrintGroups = groups;
+    cachedAdminPrintCells = cells;
     return cachedAdminPrintGroups;
   })();
   try {
     return await adminPrintGroupsLoading;
   } finally {
-    adminPrintGroupsLoading = null;
+    if (generation === adminPrintGroupsGeneration) adminPrintGroupsLoading = null;
   }
 }
 
@@ -4059,20 +4182,26 @@ async function replaceAdminScheduleTemplate() {
     blankAdminTemplateFillables(doc, templateRows);
     entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
     const cleanBytes = zipStored(entries);
+    /* Store a plain ArrayBuffer — some browsers round-trip IDB Uint8Array as Blob. */
+    const storeBuf = cleanBytes.buffer.slice(cleanBytes.byteOffset, cleanBytes.byteOffset + cleanBytes.byteLength);
     const db = await getDB();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(cleanBytes, ADMIN_TEMPLATE_STORE_KEY);
+      tx.objectStore(STORE_NAME).put(storeBuf, ADMIN_TEMPLATE_STORE_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    cachedAdminPrintGroups = null;
-    cachedAdminPrintCells = null;
+    /* Seed the map from the same bytes we just saved so print and map cannot diverge. */
+    adminPrintGroupsGeneration += 1;
+    adminTemplateIsCustom = true;
+    cachedAdminPrintGroups = discoverWordPostGroups(templateRows);
+    cachedAdminPrintCells = wordGridCells(templateRows);
+    adminPrintGroupsLoading = null;
     notice(stripped
-      ? ('Admin Schedule template replaced. Cleared ' + stripped
+      ? ('Custom Admin Schedule template saved. Cleared ' + stripped
         + ' prefilled name box' + (stripped === 1 ? '' : 'es')
-        + ' so the print map stays blank.')
-      : 'Admin Schedule Word template replaced. Open Print map to check the boxes.');
+        + '. Print schedule uses this file now.')
+      : 'Custom Admin Schedule template saved. Print schedule uses this file now.');
     if (current.tab === 'printmap') renderPrintMap();
     else if (current.tab === 'posts') renderPosts();
     else renderSettings();
@@ -4096,8 +4225,12 @@ async function restoreBuiltInAdminScheduleTemplate() {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    adminPrintGroupsGeneration += 1;
+    adminTemplateIsCustom = false;
     cachedAdminPrintGroups = null;
-    notice('Back on the built-in Admin Schedule template.');
+    cachedAdminPrintCells = null;
+    adminPrintGroupsLoading = null;
+    notice('Back on the built-in Admin Schedule template. Print schedule uses the built-in form now.');
     if (current.tab === 'printmap') renderPrintMap();
     else if (current.tab === 'posts') renderPosts();
     else renderSettings();
@@ -4182,7 +4315,6 @@ async function buildAdminTemplateBytes() {
   fillWordPostsByLabels(doc, rows, day);
   /* Spare-line posts after the main clear/fill so their names are not wiped. */
   fillWordExtraPosts(doc, rows, day);
-  /* Once, after both fills, rather than at the foot of each of them. */
   scrubBareWordSlotNumbers(doc, rows);
 
   const hospitalDetails = dayRecord(current.date, false).hospitalWatches || {};
@@ -4308,20 +4440,33 @@ async function buildAdminTemplateBytes() {
   const outsideRunCount = outside.reduce((n, row) => n + (row.deputyCount || 1), 0);
   for (let i = 0; i < 6; i++) {
     const watch = hospital[i];
-    [[0, watch && watch.inmateLine], [1, watch && watch.hospital],
-     [2, watch && watch.deputy]].forEach((pair) => {
-      if (pair[1]) setWordCell(doc, rows, 49 + i, pair[0], pair[1]);
-      else clearWordCell(doc, rows, 49 + i, pair[0]);
-    });
+    if (watch) {
+      setWordCell(doc, rows, 49 + i, 0, watch.inmateLine);
+      setWordCell(doc, rows, 49 + i, 1, watch.hospital);
+      setWordCell(doc, rows, 49 + i, 2, watch.deputy);
+    } else {
+      clearWordCell(doc, rows, 49 + i, 0);
+      clearWordCell(doc, rows, 49 + i, 1);
+      clearWordCell(doc, rows, 49 + i, 2);
+    }
     /* Row 54 keeps the printed Tuesday/Thursday Mental Health Run labels untouched.
        MH Transport names go in the Outside Runs boxes above it.
        Always clear unused Outside Runs cells so a prefilled template cannot leave leftovers. */
     if (i >= 5) continue;
     const run = outside[i];
-    [[3, run && run.inmate], [4, run && run.location], [5, run && run.deputy]].forEach((pair) => {
-      if (pair[1]) setWordCell(doc, rows, 49 + i, pair[0], pair[1]);
-      else clearWordCell(doc, rows, 49 + i, pair[0]);
-    });
+    if (run) {
+      /* A run with no inmate named still has to leave that cell as the form drew it -- writing
+         an empty string through setWordCell puts a noWrap into a blank, which is the restyling
+         this file is not allowed to do. */
+      [[3, run.inmate], [4, run.location], [5, run.deputy]].forEach((pair) => {
+        if (pair[1]) setWordCell(doc, rows, 49 + i, pair[0], pair[1]);
+        else clearWordCell(doc, rows, 49 + i, pair[0]);
+      });
+    } else {
+      clearWordCell(doc, rows, 49 + i, 3);
+      clearWordCell(doc, rows, 49 + i, 4);
+      clearWordCell(doc, rows, 49 + i, 5);
+    }
   }
 
   /* Book/hand leave goes under Approved Leave. Only call-in mark-offs go under Mark Offs.
@@ -4354,8 +4499,10 @@ async function buildAdminTemplateBytes() {
   /* Approved Leave header spans three name cells (0,1,2). Fill all three across each row
      before spilling into Roll Call Notes — that uses the page width instead of growing down. */
   const leaveLine = (x) => x.name + (x.code ? ' - ' + x.code : '');
-  /* Row-major across the three Approved Leave columns, then Mark Offs (2 cols), then OT. The
-     rows were already emptied by blankAdminTemplateFillables above, so this only writes. */
+  for (let i = 0; i < 5; i++) {
+    for (let c = 0; c < 6; c++) clearWordCell(doc, rows, 56 + i, c);
+  }
+  /* Row-major across the three Approved Leave columns, then Mark Offs (2 cols), then OT. */
   for (let i = 0; i < 5; i++) {
     for (let c = 0; c < 3; c++) {
       const item = approved[i * 3 + c];
@@ -4421,6 +4568,7 @@ async function buildAdminTemplateBytes() {
 
 async function exportAdminTemplate() {
   try {
+    const custom = await hasCustomAdminTemplate();
     const bytes = await buildAdminTemplateBytes();
     const blob = new Blob([bytes], {
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -4428,6 +4576,9 @@ async function exportAdminTemplate() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'Admin Schedule.docx';
+    notice(custom
+      ? 'Admin Schedule downloaded from your uploaded Word template.'
+      : 'Admin Schedule downloaded from the built-in Word template.');
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -8118,17 +8269,10 @@ async function editCerts(id) {
 
 // ===== 11. POSTS =====================================================================
 
-function resolvedPrintMapPost(group, postOptions, precomputed) {
-  /* Prefer the shared assigner when the full group list is cached — matches Word print.
-
-     `precomputed` is the assignment the caller already worked out. Without it this rebuilt the
-     whole day and re-ran the assigner on every call, and the print map calls it once per box:
-     drawing one map ran buildDay 47 times to produce 47 identical answers. */
-  const groups = cachedAdminPrintGroups;
-  if (groups && groups.length) {
-    const rows = precomputed
-      || assignWordPrintGroups(groups, buildDay(current.date, current.shiftId));
-    const hit = rows.find((r) => r.group === group
+function resolvedPrintMapPost(group, postOptions, preassigned) {
+  /* Pass preassigned from renderPrintMap / pickAdminPrintBox — never rebuild the day per box. */
+  if (Array.isArray(preassigned) && preassigned.length) {
+    const hit = preassigned.find((r) => r.group === group
       || adminPrintGroupKey(r.label) === adminPrintGroupKey(group.label || group));
     if (hit) {
       return {
@@ -8159,19 +8303,19 @@ function resolvedPrintMapPost(group, postOptions, precomputed) {
 
 function hotspotGroupForKey(key) {
   const k = adminPrintGroupKey(key);
-  /* Boxes come from the live Word form now. There used to be a second source here -- a list of
-     hardcoded hotspot coordinates over a photograph of the sheet -- and it is gone, along with
-     the photograph. Nothing to fall back to. */
   return (cachedAdminPrintGroups || []).find((g) => adminPrintGroupKey(g.label) === k) || null;
 }
 
 async function pickAdminPrintBox(groupKey) {
+  if (pruneAdminPrintRefs()) saveState();
   const key = adminPrintGroupKey(groupKey);
   const group = hotspotGroupForKey(key);
   if (!group) return;
   const postOptions = state.posts.filter((p) => !p.closed && !skipLabelFillPost(p))
     .slice().sort((a, b) => a.name.localeCompare(b.name));
-  const resolved = resolvedPrintMapPost(group, postOptions);
+  const dayOnce = buildDay(current.date, current.shiftId);
+  const assignedOnce = assignWordPrintGroups(cachedAdminPrintGroups || [group], dayOnce);
+  const resolved = resolvedPrintMapPost(group, postOptions, assignedOnce);
   const alreadyOnSchedule = !!resolved.post;
   const currentName = resolved.post ? resolved.post.name : '';
 
@@ -8181,7 +8325,9 @@ async function pickAdminPrintBox(groupKey) {
 
   if (alreadyOnSchedule) {
     body += '<p class="hint">Already on the Posts list as <strong>' + esc(resolved.post.name)
-      + '</strong>' + (resolved.mode === 'auto' ? ' (matched by name)' : ' (linked)') + '.</p>';
+      + '</strong>' + (resolved.mode === 'auto' ? ' (matched by name)' : ' (linked)')
+      + '. <strong>Clear form label</strong> blanks this Word box (post stays on Posts). '
+      + '<strong>Unlink</strong> only drops the print-map link.</p>';
     body += '<label for="apmRename">Post name</label>'
       + '<input id="apmRename" value="' + esc(currentName) + '">';
     body += '<label for="apmPick">Or link a different post</label>'
@@ -8193,8 +8339,9 @@ async function pickAdminPrintBox(groupKey) {
     });
     body += '</select>';
   } else {
-    body += '<p class="hint">This box is not a schedule post yet. Add it to use it on Today '
-      + 'and on the Admin Schedule print.</p>';
+    body += '<p class="hint"><strong>Not on Posts or Today.</strong> This text is only on the Word '
+      + 'form (often left over from a rename or a prefilled upload). Add it as a real post, link an '
+      + 'existing one, or clear the label so the line becomes “+ add post” again.</p>';
     body += '<label for="apmNewName">New post name</label>'
       + '<input id="apmNewName" value="' + esc(group.label) + '">'
       + '<label for="apmNewArea">Area</label><input id="apmNewArea" placeholder="JAK">'
@@ -8207,7 +8354,11 @@ async function pickAdminPrintBox(groupKey) {
   }
 
   const buttons = [{ label: 'Cancel', value: null }];
+  /* Clear is always available — blank the Word label so the line becomes “+ add post”.
+     Unlink only drops the adminPrintMap link and keeps the post on Posts/Today. */
+  buttons.push({ label: 'Clear form label', value: { action: 'clearLabel' } });
   if (alreadyOnSchedule) {
+    buttons.push({ label: 'Unlink (keep post)', value: { action: 'unlink' } });
     buttons.push({ label: 'Add another post…', value: { action: 'add' } });
     buttons.push({ label: 'Save', primary: true, collect: () => ({
       action: 'rename',
@@ -8225,8 +8376,23 @@ async function pickAdminPrintBox(groupKey) {
     }) });
   }
 
-  const v = await showModal(alreadyOnSchedule ? 'Edit form box' : 'Add form box as post', body, buttons);
+  const v = await showModal(alreadyOnSchedule ? 'Edit form box' : 'Not on Posts yet', body, buttons);
   if (!v) return;
+  if (v.action === 'clearLabel') {
+    if (typeof group.startRow === 'number' && typeof group.labelCol === 'number') {
+      if (state.adminPrintMap) delete state.adminPrintMap[key];
+      saveState();
+      await clearWordFormLabel(group.startRow, group.labelCol);
+    }
+    return;
+  }
+  if (v.action === 'unlink') {
+    if (state.adminPrintMap) delete state.adminPrintMap[key];
+    saveState();
+    notice('Unlinked. The post stays on Posts; this box matches by name again.');
+    if (current.tab === 'printmap') renderPrintMap();
+    return;
+  }
   if (v.action === 'add') {
     await addPostFromWordLabel(group.label, key);
     return;
@@ -8240,7 +8406,20 @@ async function pickAdminPrintBox(groupKey) {
     if (p && v.name && v.name !== p.name) p.name = v.name;
     const linkTo = (v.linkId && v.linkId !== v.postId) ? v.linkId : v.postId;
     setAdminPrintMapping(key, linkTo);
+    saveState();
+    /* A new name goes onto the form as well. The box is named by the template -- that is the one
+       copy the map and the printed sheet both read -- so a rename that stopped at the post would
+       show on Today and never reach paper. */
+    const renamedBox = v.name && adminPrintGroupKey(v.name) !== adminPrintGroupKey(group.label);
+    if (renamedBox && typeof group.startRow === 'number'
+      && typeof group.labelCol === 'number') {
+      await renameWordFormLabel(group.startRow, group.labelCol, v.name, group.label);
+      notice('Saved. The box is called “' + v.name + '” on the form and on the printed sheet.');
+      renderAll();
+      return;
+    }
     notice('Saved — Today and Admin Schedule print will use this post.');
+    renderAll();
     return;
   }
   if (v.action === 'set') {
@@ -8308,6 +8487,7 @@ async function addPostFromWordLabel(label, groupKey) {
    how a supervisor adds a post from the form itself: name it here and it is on Today to be
    filled, and prints its own label and names in that row. No Word editing, no code. */
 async function claimAdminPrintLine(row, labelCol) {
+  if (pruneAdminPrintRefs()) saveState();
   const extras = adminPrintExtras();
   const key = extraKey(row, labelCol);
   const held = extras[key] ? post(extras[key]) : null;
@@ -8376,11 +8556,17 @@ async function claimAdminPrintLine(row, labelCol) {
 function renderPrintMap() {
   let h = '<div class="card"><h2>Admin Schedule print map</h2>';
   h += '<p class="hint">This is the real Admin Schedule page. Click a section to <strong>rename</strong> or <strong>add</strong> a post. Click any box to <strong>Add as post</strong> or rename it. Links are listed under the form. <b>Print schedule → Admin Schedule</b> writes them onto the Word file. Hospital Watch and Outside Runs stay on their special paths.</p>';
+  h += '<div class="banner ' + (adminTemplateIsCustom ? 'ok' : 'warn') + '" style="margin-bottom:10px">'
+    + (adminTemplateIsCustom
+      ? '<strong>Using your uploaded Word template.</strong> Print schedule → Admin Schedule fills this form.'
+      : '<strong>Using the built-in Word template.</strong> Replace Word template to switch forms.')
+    + '</div>';
   h += '<div class="row noprint" style="margin-bottom:10px">'
     + '<button class="btn" type="button" onclick="replaceAdminScheduleTemplate()">Replace Word template</button>'
     + '<button class="btn" type="button" onclick="restoreBuiltInAdminScheduleTemplate()">Use built-in template</button>'
     + '<button class="btn danger" type="button" onclick="clearAdminPrintMap()">Clear all links</button></div>';
 
+  if (pruneAdminPrintRefs()) saveState();
   const postOptions = state.posts.filter((p) => !p.closed);
   const cells = cachedAdminPrintCells;
   if (!cells) {
@@ -8440,12 +8626,9 @@ function renderPrintMap() {
       const group = groupAt(cell.row, cell.idx);
       if (group) {
         const rowAssign = assignAt(cell.row, cell.idx);
-        /* printAssign already holds a row for every discovered group, empty ones included, so
-           the fallback is for a box that is not in that list at all. Passing it through stops
-           the fallback rebuilding the day for each of them. */
         const resolved = rowAssign
           ? { mode: rowAssign.mode, post: rowAssign.post, key: rowAssign.key }
-          : resolvedPrintMapPost(group, postOptions, printAssign);
+          : { mode: 'empty', post: null, key: adminPrintGroupKey(group.label) };
         /* The form's own label leads, always. Showing the matched post's name instead made four
            different corridor boxes all read "(C) Corridor Rovers", because they all match that
            one post by name -- which looks like four of the same post rather than four boxes.
@@ -8455,22 +8638,38 @@ function renderPrintMap() {
           && adminPrintGroupKey(resolved.post.name) !== adminPrintGroupKey(group.label);
         const name = esc(group.label)
           + (differs ? '<span class="afg-to"> &rarr; ' + esc(resolved.post.name) + '</span>' : '');
-        const cls = resolved.mode === 'mapped' ? 'afg-box mapped'
-          : (resolved.mode === 'auto' ? 'afg-box auto' : 'afg-box empty');
-        if (resolved.post && adminPrintGroupKey(resolved.post.name)
+        const ghost = !resolved.post;
+        const cls = ghost ? 'afg-box empty'
+          : (resolved.mode === 'mapped' ? 'afg-box mapped'
+            : (resolved.mode === 'auto' ? 'afg-box auto' : 'afg-box empty'));
+        if (ghost) {
+          linked.push(group.label + ' — on form only (not on Posts/Today)');
+        } else if (resolved.post && adminPrintGroupKey(resolved.post.name)
             !== adminPrintGroupKey(group.label)) {
           linked.push(group.label + ' → ' + resolved.post.name
             + (resolved.mode === 'auto' ? ' (auto)' : ''));
         }
+        const shown = ghost
+          ? (esc(group.label) + '<span class="afg-to"> (not on Posts)</span>')
+          : name;
         h += '<td' + span + ' class="' + cls + '"><button type="button" class="afg-btn"'
           + ' data-group="' + esc(group.label) + '"'
           + ' onclick="pickAdminPrintBox(this.dataset.group)"'
-          + ' title="' + esc(group.label) + ' — click to rename or link a post">'
-          + name + '</button></td>';
+          + ' title="' + esc(group.label)
+          + (ghost ? ' — not on Posts; click to add, link, or clear' : ' — click to rename or link a post') + '">'
+          + shown + '</button></td>';
         return;
       }
-      const taken = extras[extraKey(cell.row, cell.idx)]
-        ? post(extras[extraKey(cell.row, cell.idx)]) : null;
+      const extraId = extras[extraKey(cell.row, cell.idx)];
+      const taken = extraId ? post(extraId) : null;
+      if (extraId && !taken) {
+        linked.push('spare line — missing post (click to clear)');
+        h += '<td' + span + ' class="afg-box empty"><button type="button" class="afg-btn"'
+          + ' onclick="claimAdminPrintLine(' + cell.row + ',' + cell.idx + ')"'
+          + ' title="Linked post is gone — click to clear or pick another">'
+          + 'Missing post</button></td>';
+        return;
+      }
       if (taken) {
         linked.push('spare line → ' + taken.name);
         h += '<td' + span + ' class="afg-box mapped"><button type="button" class="afg-btn"'

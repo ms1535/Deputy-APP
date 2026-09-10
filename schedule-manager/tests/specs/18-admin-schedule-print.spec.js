@@ -470,11 +470,15 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
-  // ---- a box linked by hand does take the post's name --------------------------------------------
-  // The safety above cuts both ways: if the form's label always won, a supervisor who opens the
-  // print map and says "this box is the new rover" would watch the sheet keep printing the old
-  // name at them. A link is somebody deciding, so it prints. A score is the app guessing, so it
-  // does not.
+  // ---- a link fills a box; it does not rename it -------------------------------------------------
+  // This block used to assert the opposite: that linking a box made the printed sheet carry the
+  // post's name over the form's label. That turned out to be the cause of the worst bug this app
+  // has had -- a supervisor relabelled boxes in Word, uploaded the form, saw the new names on the
+  // print map, and printed the old ones. Two names for one box, and the half you could check was
+  // not the half that reached admin.
+  //
+  // The form's label owns the box. A link says whose deputies go in it, nothing more. Renaming a
+  // box is done to the form itself, where the map and the sheet both read it from -- spec 35.
   await withApp(base, {
     init: seed({
       posts: [{ name: 'Rover 4', min: 1 }],
@@ -484,7 +488,6 @@ exports.run = async (base, t) => {
     const text = await page.evaluate(async (d) => {
       current.date = d;
       await refreshAdminPrintGroups(false);
-      /* Link the form's "Male Programming (F4)" box to the new post, the way the print map does. */
       const group = (cachedAdminPrintGroups || [])
         .find((g) => /Male Programming/.test(g.label || ''));
       state.adminPrintMap = state.adminPrintMap || {};
@@ -497,10 +500,10 @@ exports.run = async (base, t) => {
         .documentElement.textContent;
     }, DAY);
 
-    t.soft(/Rover 4[\s\S]*1\.\u00A0ZALIPKSI/.test(text),
-      'a box linked by hand prints the post\'s name, with its deputy beside it');
-    t.soft(!/Male Programming \(F4\)/.test(text),
-      'and the form label it replaced is gone, so the sheet is not naming the box twice');
+    t.soft(/Male Programming \(F4\)[\s\S]*1\.\u00A0ZALIPKSI/.test(text),
+      'a linked box prints the form\'s own label with the linked post\'s deputy beside it');
+    t.soft(!/Rover 4/.test(text),
+      'and not the post\'s name -- the sheet names each box once, the way the form does');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };
