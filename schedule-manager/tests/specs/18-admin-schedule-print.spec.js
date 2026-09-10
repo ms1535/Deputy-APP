@@ -210,4 +210,103 @@ exports.run = async (base, t) => {
       'mark offs are filled in the original section');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+  // ---- a post's names go in that post's own box --------------------------------------------------
+  // F3 takes two deputies. The sheet used to write "1 SMITH" beside the F3 label and push
+  // "2 JONES" onto the next row down -- where the label column is blank, so the sheet read as a
+  // second post with no name. It also spent one row per deputy, and rows are exactly what runs
+  // out as more posts are opened on the form.
+  //
+  // Both names now go in F3's own box, numbered, and the row below stays free.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'Male Behavior Mgmt. 2 (F3)', min: 2 }],
+      deputies: [
+        { name: 'SMITH', group: 'M/T', post: 'Male Behavior Mgmt. 2 (F3)' },
+        { name: 'JONES', group: 'M/T', post: 'Male Behavior Mgmt. 2 (F3)' },
+      ],
+    }),
+  }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; showTab('today'); renderAll(); }, DAY);
+    const out = await page.evaluate(async () => {
+      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const built = await buildAdminTemplateBytes();
+      const parts = await unzipBytes(built.buffer);
+      const doc = new DOMParser().parseFromString(
+        new TextDecoder().decode(parts['word/document.xml']), 'application/xml');
+      const rows = wordTableRows(doc);
+      let at = -1;
+      rows.forEach((r, i) => {
+        const text = Array.from(r.children).filter((n) => n.localName === 'tc')
+          .map((c) => (c.textContent || '').trim());
+        if (text.some((t) => t.indexOf('SMITH') >= 0)) at = i;
+      });
+      const cellsOf = (i) => Array.from((rows[i] || { children: [] }).children)
+        .filter((n) => n.localName === 'tc');
+      const textOf = (i) => cellsOf(i).map((c) => (c.textContent || '').trim());
+      const spacing = at >= 0 ? rows[at].getElementsByTagNameNS(W, 'spacing')[0] : null;
+      return {
+        row: textOf(at),
+        nextRow: textOf(at + 1),
+        lineRule: spacing ? spacing.getAttributeNS(W, 'lineRule') : null,
+        noWrapCells: at >= 0
+          ? cellsOf(at).filter((c) => c.getElementsByTagNameNS(W, 'noWrap').length).length : -1,
+      };
+    });
+
+    const box = out.row.find((c) => c.indexOf('SMITH') >= 0) || '';
+    t.softEq(box, '1. SMITH / 2. JONES',
+      'both deputies are in the post\'s own box, numbered', JSON.stringify(out.row));
+    t.soft(out.row.some((c) => /F3/.test(c)),
+      'beside the label they belong to', JSON.stringify(out.row));
+    t.soft(!out.nextRow.some((c) => c.indexOf('JONES') >= 0),
+      'and the row below is left free rather than carrying a nameless second post',
+      JSON.stringify(out.nextRow));
+
+    /* The body rows are pinned to an exact line height so the sheet fits one page, which clips a
+       wrapped line rather than showing it. A packed box has to be allowed to wrap AND the row
+       allowed to grow, or the second name is simply cut off on paper -- invisibly, because the
+       app would still say it printed. */
+    t.softEq(out.lineRule, 'auto',
+      'the packed row sizes itself, so a long pair is not clipped', String(out.lineRule));
+    t.softEq(out.noWrapCells, 0,
+      'and the cell may wrap, which is what makes the extra height do anything',
+      String(out.noWrapCells));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- one deputy is left exactly as it was ------------------------------------------------------
+  // The common box on the sheet must not change appearance because of a feature for the rare one.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'Male Detox (E4)', min: 1 }],
+      deputies: [{ name: 'DETOX', group: 'M/T', post: 'Male Detox (E4)' }],
+    }),
+  }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; showTab('today'); renderAll(); }, DAY);
+    const out = await page.evaluate(async () => {
+      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const built = await buildAdminTemplateBytes();
+      const parts = await unzipBytes(built.buffer);
+      const doc = new DOMParser().parseFromString(
+        new TextDecoder().decode(parts['word/document.xml']), 'application/xml');
+      const rows = wordTableRows(doc);
+      let at = -1;
+      rows.forEach((r, i) => {
+        const text = Array.from(r.children).filter((n) => n.localName === 'tc')
+          .map((c) => (c.textContent || '').trim());
+        if (text.some((t) => t.indexOf('DETOX') >= 0)) at = i;
+      });
+      const sp = at >= 0 ? rows[at].getElementsByTagNameNS(W, 'spacing')[0] : null;
+      return {
+        cell: Array.from(rows[at].children).filter((n) => n.localName === 'tc')
+          .map((c) => (c.textContent || '').trim()).find((c) => c.indexOf('DETOX') >= 0),
+        lineRule: sp ? sp.getAttributeNS(W, 'lineRule') : null,
+        line: sp ? sp.getAttributeNS(W, 'line') : null,
+      };
+    });
+    t.softEq(out.cell, '1 DETOX', 'a single name prints exactly as it always did');
+    t.softEq(out.lineRule + ' ' + out.line, 'exact 192',
+      'on a row still pinned to the one-page line height');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
