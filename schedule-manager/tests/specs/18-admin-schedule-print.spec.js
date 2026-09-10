@@ -309,4 +309,72 @@ exports.run = async (base, t) => {
       'on a row still pinned to the one-page line height');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+
+  // ---- a number on the sheet means a deputy ------------------------------------------------------
+  // The issued form carries a stationary 1, 2, 3 down each post's lines. Packing puts all of a
+  // post's names on line one, so the numbers below it were left standing with nothing beside them.
+  // On paper that does not read as an empty line -- it reads as a deputy whose name failed to
+  // print, which is the report that came back from the first supervisor to try it.
+  //
+  // So when the app writes names into a box, it owns the whole box: one name, one number.
+  //
+  // The case that is deliberately NOT touched is the post with nobody on it. Its 1, 2, 3 are the
+  // blank lines a supervisor writes on, and every box the app does not fill still shows them.
+  // Stripping them from only the empty boxes the app happens to know about would make two
+  // identical-looking empty boxes print differently for no reason anybody could see.
+  await withApp(base, {
+    init: seed({
+      posts: [
+        // Six lines on the form, one deputy. Five stationary numbers to answer for.
+        { name: 'Control Center', min: 1 },
+        // Three lines, nobody on it. Left as the form draws it.
+        { name: 'Male Orientation 1 (B3)', min: 3 },
+      ],
+      deputies: [{ name: 'DETOX', group: 'M/T', post: 'Control Center', certified: true }],
+    }),
+  }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; showTab('today'); renderAll(); }, DAY);
+    const out = await page.evaluate(async () => {
+      const built = await buildAdminTemplateBytes();
+      const parts = await unzipBytes(built.buffer);
+      const doc = new DOMParser().parseFromString(
+        new TextDecoder().decode(parts['word/document.xml']), 'application/xml');
+      const rows = wordTableRows(doc);
+      const cells = (i) => Array.from((rows[i] || { children: [] }).children)
+        .filter((n) => n.localName === 'tc').map((c) => (c.textContent || '').trim());
+      // Where each label sits, and the blanks the form gives it underneath.
+      const find = (label) => {
+        for (let i = 0; i < rows.length; i++) {
+          const at = cells(i).indexOf(label);
+          if (at >= 0) return { row: i, col: at };
+        }
+        return null;
+      };
+      const filled = find('Control Center');
+      const empty = find('Male Orientation 1 (B3)');
+      const below = (spot, n) => {
+        const out = [];
+        for (let i = 1; i <= n; i++) out.push(cells(spot.row + i)[spot.col + 1]);
+        return out;
+      };
+      return {
+        filledLine1: filled ? cells(filled.row)[filled.col + 1] : null,
+        filledBelow: filled ? below(filled, 4) : null,
+        emptyLine1: empty ? cells(empty.row)[empty.col + 1] : null,
+        emptyBelow: empty ? below(empty, 2) : null,
+      };
+    });
+
+    t.softEq(out.filledLine1, '1 DETOX', 'the one deputy on the post is numbered 1');
+    t.softEq((out.filledBelow || []).join('|'), '|||',
+      'and the form\'s own 2, 3, 4, 5 underneath are cleared -- a bare number reads as a deputy '
+      + 'who failed to print', JSON.stringify(out.filledBelow));
+
+    t.softEq(out.emptyLine1, '1',
+      'a post with nobody on it keeps its first blank line', JSON.stringify(out.emptyLine1));
+    t.softEq((out.emptyBelow || []).join('|'), '2|3',
+      'and the rest of them, because those are the lines a supervisor writes on and every '
+      + 'unfilled box on the sheet still shows them', JSON.stringify(out.emptyBelow));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
