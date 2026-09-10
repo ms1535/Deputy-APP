@@ -117,6 +117,35 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tcFitText').length,
         noWrapCells: doc.getElementsByTagNameNS(
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'noWrap').length,
+        /* Of the cells carrying a name the app wrote, how many are NOT held to one line.
+           A packed box is allowed to wrap and is excluded -- it is the one cell that must.
+           Counting raw noWrap elements instead used to pass on cells the app had merely
+           emptied, so the number went up when the form was being restyled for nothing. */
+        wrappableFilled: (() => {
+          const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+          const written = /ALPHA|BRAVO|CONTROL|WATCH|RUNNER|OVERTIME/;
+          const loose = [];
+          rows.slice(5).forEach((row, i) => {
+            Array.from(row.children).filter((n) => n.localName === 'tc').forEach((cell) => {
+              const text = (cell.textContent || '').trim();
+              if (!written.test(text) || text.indexOf(' / ') >= 0) return;
+              if (!cell.getElementsByTagNameNS(W, 'noWrap').length) loose.push(text);
+            });
+          });
+          return loose;
+        })(),
+        /* Cells the app only emptied must come back exactly as the form drew them. */
+        blankNoWrap: (() => {
+          const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+          let n = 0;
+          rows.slice(5).forEach((row) => {
+            Array.from(row.children).filter((x) => x.localName === 'tc').forEach((cell) => {
+              if ((cell.textContent || '').trim()) return;
+              if (cell.getElementsByTagNameNS(W, 'noWrap').length) n += 1;
+            });
+          });
+          return n;
+        })(),
         fixedLayouts: Array.from(doc.getElementsByTagNameNS(
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
           .filter((node) => node.getAttributeNS(
@@ -178,9 +207,17 @@ exports.run = async (base, t) => {
     t.soft(result.sameParts,
       'every template package part except the filled document text is byte-for-byte unchanged');
     t.soft(result.rowCount === 67, 'the original 67-row form is still the form', String(result.rowCount));
-    t.soft(result.fittedCells === 0 && result.noWrapCells > 40,
-      'filled cells stay on one line without Word spreading letters across the cell',
-      result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
+    t.softEq(result.fittedCells, 0,
+      'Word is never asked to fit text by spreading letters across the cell');
+    t.softEq(result.wrappableFilled.join('; '), '',
+      'and every cell carrying a single name is held to one line',
+      JSON.stringify(result.wrappableFilled));
+    /* The issued form has no noWrap anywhere. Anything the app merely empties must still have
+       none: a property added to a cell we are deliberately leaving blank is the app restyling a
+       form the rule says passes through untouched apart from what it fills. */
+    t.softEq(result.blankNoWrap, 0,
+      'a cell the app only emptied is left exactly as the form drew it',
+      String(result.blankNoWrap));
     t.soft(result.fixedLayouts === 1,
       'the issued table keeps its fixed column widths so populated rows remain on one page');
     const exactCount = Object.keys(result.exactHeights)
@@ -226,21 +263,22 @@ exports.run = async (base, t) => {
     /* One cross-out, not one per line. The form's printed 1, 2, 3 come off every box now, so
        there are no longer separate lines to strike through -- and a closed unit reads the same
        either way. */
-    /* The label on the form is replaced by the live post's name, so a post renamed or newly
-       linked on the print map shows up on the printed sheet and not only on Today. These posts
-       are called JK-B1 and JK-B2 here, so that is what prints where the form says
-       "Female Orientation (B1)" and "Male Inmate Workers (B2)". */
-    t.soft(/JK-B1[\s\S]*XXXXXXXX/.test(result.text)
+    t.soft(/Female Orientation \(B1\)[\s\S]*XXXXXXXX/.test(result.text)
       && (result.text.match(/XXXXXXXX/g) || []).length === 1,
       'a closed housing unit is crossed out, once -- there are no separate printed lines to '
       + 'strike through any more', String((result.text.match(/XXXXXXXX/g) || []).length));
     // A non-breaking space holds "1." to its name so Word cannot wrap a pair between the two.
-    t.soft(/JK-B2[\s\S]*1\.\u00A0BRAVO/.test(result.text),
+    t.soft(/Male Inmate Workers \(B2\)[\s\S]*1\.\u00A0BRAVO/.test(result.text),
       'B2 is filled in its existing template cell');
-    t.soft(!/Male Inmate Workers \(B2\)/.test(result.text),
-      'under the live post name, which replaces the form\'s own label so a rename reaches paper');
-    t.soft(/Master Control[\s\S]*1\.\u00A0CONTROL/.test(result.text),
-      'the Control Center cell is filled, under the name the schedule calls that post');
+    /* A post matched to a box only by how close the two names score does NOT get to rename the
+       box. JK-B2 scores against "Male Inmate Workers (B2)" today; tomorrow a differently named
+       post may score higher, and the form would read as a different unit each morning with
+       nothing on the sheet saying why. The form's own label stands unless somebody linked it by
+       hand -- see the block below, where an explicit link does rename. */
+    t.soft(/Male Inmate Workers \(B2\)/.test(result.text) && !/JK-B2/.test(result.text),
+      'but the form keeps its own label -- a name match is not permission to rename the box');
+    t.soft(/Control Center[\s\S]*1\.\u00A0CONTROL/.test(result.text),
+      'Control Center is filled in its existing template cell');
     t.soft(/Hospital Watches[\s\S]*WATCH/.test(result.text),
       'hospital watches are filled in the original section');
     t.soft(/Outside Runs[\s\S]*Transport[\s\S]*RUNNER/.test(result.text),
@@ -429,6 +467,40 @@ exports.run = async (base, t) => {
       'nor on the lines below it -- the rule holds everywhere on the sheet, so a supervisor '
       + 'reading it never has to work out whether a number means a deputy or a blank line',
       JSON.stringify(out.emptyBelow));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- a box linked by hand does take the post's name --------------------------------------------
+  // The safety above cuts both ways: if the form's label always won, a supervisor who opens the
+  // print map and says "this box is the new rover" would watch the sheet keep printing the old
+  // name at them. A link is somebody deciding, so it prints. A score is the app guessing, so it
+  // does not.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'Rover 4', min: 1 }],
+      deputies: [{ name: 'ZALIPKSI', group: 'M/T', post: 'Rover 4' }],
+    }),
+  }, async (page, pageErrors) => {
+    const text = await page.evaluate(async (d) => {
+      current.date = d;
+      await refreshAdminPrintGroups(false);
+      /* Link the form's "Male Programming (F4)" box to the new post, the way the print map does. */
+      const group = (cachedAdminPrintGroups || [])
+        .find((g) => /Male Programming/.test(g.label || ''));
+      state.adminPrintMap = state.adminPrintMap || {};
+      state.adminPrintMap[adminPrintGroupKey(group.label)] =
+        state.posts.find((p) => p.name === 'Rover 4').id;
+      showTab('today'); renderAll();
+      const parts = await unzipBytes((await buildAdminTemplateBytes()).buffer);
+      return new DOMParser().parseFromString(
+        new TextDecoder().decode(parts['word/document.xml']), 'application/xml')
+        .documentElement.textContent;
+    }, DAY);
+
+    t.soft(/Rover 4[\s\S]*1\.\u00A0ZALIPKSI/.test(text),
+      'a box linked by hand prints the post\'s name, with its deputy beside it');
+    t.soft(!/Male Programming \(F4\)/.test(text),
+      'and the form label it replaced is gone, so the sheet is not naming the box twice');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };

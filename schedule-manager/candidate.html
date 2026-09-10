@@ -523,9 +523,11 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-10.20.00';
+const BUILD = 'Build 2026-09-10.24.00';
 const SCHEMA_VERSION = 4;
-/* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
+/* The print map is drawn from the Word form itself. It used to be a photograph of the sheet
+   with hardcoded click hotspots over it, which could not show a box the form had and the list
+   did not -- and every empty box on it was dead to the touch for that reason. */
 
 
 /* County Premium Pay project list. The value saved with an overtime assignment is the short
@@ -3485,13 +3487,15 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
   texts.slice(1).forEach((node) => { node.textContent = ''; });
 }
 
-/* Emptying a blank the form drew, without touching anything else about it.
+/* Emptying a box the form drew, without touching anything else about it.
 
-   setWordCell writes noWrap onto every cell it touches, which is right for a cell about to hold
-   a name and wrong for the hundred blanks we only want the printed "1", "2", "3" out of. Admin
-   issued this form and the rule here is that it passes through untouched apart from what we
-   fill; adding a property to a cell we are deliberately leaving empty is the app restyling the
-   form for no reason at all. */
+   setWordCell writes noWrap onto every cell it touches. That is right for a cell about to hold a
+   name and wrong for the blanks we only want the printed "1", "2", "3" out of. Admin issued this
+   form and the rule is that it passes through untouched apart from what we fill, so putting a
+   property into a cell we are deliberately leaving empty is the app restyling it for nothing.
+
+   Measured: the issued form has no noWrap at all. Clearing through setWordCell put 147 into it;
+   this leaves the 54 that belong to cells actually carrying a name. */
 function clearWordCell(doc, rows, rowIndex, cellIndex) {
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const row = rows[rowIndex];
@@ -3702,15 +3706,146 @@ function packNamesForWordSlots(names, slotCount) {
   return [];
 }
 
-function fillWordPostsByLabels(doc, rows, day) {
-  const groups = discoverWordPostGroups(rows);
-  /* Include every open post, even with nobody assigned — print map renames/links still
-     need to rewrite the Word label on export. */
-  const candidates = day.byPost.filter((b) => b && b.post && !skipLabelFillPost(b.post));
-  const usedPosts = new Set();
+function blankAdminTemplateFillables(doc, rows) {
+  /* Strip day-specific fill from a Word Admin Schedule (including a prefilled upload)
+     so the print map and the next export start from empty boxes. Keep section labels. */
+  if (!doc || !rows || !rows.length) return;
+  clearWordDeputyBlanks(doc, rows);
+  /* Supervisor name row under "Shift Commander". */
+  for (let r = 0; r < Math.min(rows.length, 8); r++) {
+    if (!/Shift\s*Commander/i.test(wordCellText(rows, r, 0))) continue;
+    const nameRow = r + 1;
+    if (!rows[nameRow]) break;
+    for (let c = 1; c <= 5; c++) clearWordCell(doc, rows, nameRow, c);
+    break;
+  }
+  /* Hospital Watches + Outside Runs (rows 49–54).
+     Row 54 cols 3–4 are printed "Tuesday and Thursday" / "Mental Health Run" labels — keep them. */
+  for (let i = 0; i < 6; i++) {
+    for (let c = 0; c < 3; c++) clearWordCell(doc, rows, 49 + i, c);
+    if (i === 5) {
+      clearWordCell(doc, rows, 49 + i, 5);
+      continue;
+    }
+    for (let c = 3; c < 6; c++) clearWordCell(doc, rows, 49 + i, c);
+  }
+  /* Approved Leave / Mark Offs / OT. */
+  for (let i = 0; i < 5; i++) {
+    for (let c = 0; c < 6; c++) clearWordCell(doc, rows, 56 + i, c);
+  }
+  /* Roll Call Notes body (not the header). */
+  if (rows[66]) clearWordCell(doc, rows, 66, 0);
+}
+
+function clearWordDeputyBlanks(doc, rows, skipSlots) {
+  const skip = skipSlots instanceof Set ? skipSlots : null;
+  const stopAt = rows.findIndex((row, index) => index >= 5
+    && /Hospital\s*Watches/i.test(wordCellText(rows, index, 0)));
+  const last = stopAt > 0 ? stopAt - 1 : Math.min(rows.length - 1, 46);
+  for (let r = 5; r <= last; r++) {
+    if ([0, 2].some((c) => isWordSectionHeader(wordCellText(rows, r, c)))) continue;
+    [1, 3].forEach((col) => {
+      if (skip && skip.has(r + '|' + col)) return;
+      clearWordCell(doc, rows, r, col);
+    });
+  }
+}
+
+function scrubBareWordSlotNumbers(doc, rows) {
+  /* Last pass over the post block: any cell left holding nothing but a number gets emptied.
+
+     clearWordDeputyBlanks already takes the form's printed numbers off, but it skips the lines
+     claimed as posts of their own so their names survive it -- and if a claimed line's post has
+     since been deleted, nothing else comes along to clear it. That is the hole this covers: one
+     bare number on the sheet, which reads as a deputy who failed to print. */
+  const stopAt = rows.findIndex((row, index) => index >= 5
+    && /Hospital\s*Watches/i.test(wordCellText(rows, index, 0)));
+  const last = stopAt > 0 ? stopAt - 1 : Math.min(rows.length - 1, 46);
+  for (let r = 5; r <= last; r++) {
+    [1, 3].forEach((col) => {
+      const text = wordCellText(rows, r, col);
+      if (/^\d+\.?$/.test(text)) clearWordCell(doc, rows, r, col);
+    });
+  }
+}
+
+function assignWordPrintGroups(groups, day) {
+  /* Shared by Print map and Word fill so both pick the same post for each box.
+     Explicit adminPrintMap links win first; leftover boxes auto-match with each
+     post used at most once (the map used to resolve every box independently, so
+     B3 could show test 33 while print had already given that post to another box). */
+  const list = (groups || []).map((g) => ({
+    group: g,
+    label: g.label || '',
+    key: adminPrintGroupKey(g.label),
+    post: null,
+    mode: 'empty',
+    assigned: [],
+  }));
+  const candidates = (day && day.byPost)
+    ? day.byPost.filter((b) => b && b.post && !skipLabelFillPost(b.post))
+    : [];
+  const postOptions = state.posts.filter((p) => !p.closed && !skipLabelFillPost(p));
   const printMap = (state.adminPrintMap && typeof state.adminPrintMap === 'object')
     ? state.adminPrintMap : {};
+  const usedPosts = new Set();
 
+  const byPostId = (id) => {
+    const hit = candidates.find((b) => b.post.id === id);
+    if (hit) return hit;
+    const p = post(id);
+    if (p && !skipLabelFillPost(p)) return { post: p, assigned: [] };
+    return null;
+  };
+
+  /* Pass 1: explicit links. */
+  list.forEach((row) => {
+    const mappedId = printMap[row.key] || '';
+    if (!mappedId || usedPosts.has(mappedId)) return;
+    const hit = byPostId(mappedId);
+    if (!hit) return;
+    row.post = hit.post;
+    row.assigned = hit.assigned || [];
+    row.mode = 'mapped';
+    usedPosts.add(hit.post.id);
+  });
+
+  /* Pass 2: auto-match unused posts. */
+  list.forEach((row) => {
+    if (row.post) return;
+    let best = null;
+    let bestScore = 0;
+    candidates.forEach((b) => {
+      if (usedPosts.has(b.post.id)) return;
+      const score = labelMatchScore(b.post.name, row.label);
+      if (score > bestScore) {
+        bestScore = score;
+        best = b;
+      }
+    });
+    if (!best || bestScore < 3) {
+      /* Still show an auto name on the map when nothing is on Today for that post. */
+      postOptions.forEach((p) => {
+        if (usedPosts.has(p.id)) return;
+        const score = labelMatchScore(p.name, row.label);
+        if (score > bestScore) {
+          bestScore = score;
+          best = { post: p, assigned: [] };
+        }
+      });
+    }
+    if (!best || bestScore < 3) return;
+    row.post = best.post;
+    row.assigned = best.assigned || [];
+    row.mode = 'auto';
+    usedPosts.add(best.post.id);
+  });
+
+  return list;
+}
+
+function fillWordPostsByLabels(doc, rows, day) {
+  const groups = discoverWordPostGroups(rows);
   /* Lines taken over as posts of their own. They belonged to the post above as its second or
      third name blank; packing put every name on line one, so they are genuinely spare. Take them
      out of their old group first, or the post above would write over the new post's name. */
@@ -3724,58 +3859,33 @@ function fillWordPostsByLabels(doc, rows, day) {
     group.slots = (group.slots || []).filter((sl) => !claimed.has(sl[0] + '|' + sl[1]));
   });
 
-  /* Strip the Word template's printed blank numbers ("1", "2", 3"). A number on this sheet means
-     a deputy: it is only written back beside a real one. Text only -- the blanks we leave empty
-     keep the form's own cell properties. */
-  groups.forEach((group) => {
-    (group.slots || []).forEach((slot) => clearWordCell(doc, rows, slot[0], slot[1]));
-  });
+  /* Clear every deputy blank in the post block (not only discovered slots). Claimed extra
+     lines are removed from groups before this, and used to leave template "2" behind.
+     Skip slots that extras own so spare-line posts keep their names after this pass. */
+  clearWordDeputyBlanks(doc, rows, claimed);
 
-  groups.forEach((group) => {
-    let best = null;
-    let bestScore = 0;
-    const mappedId = printMap[adminPrintGroupKey(group.label)];
-    if (mappedId) {
-      best = candidates.find((b) => b.post.id === mappedId) || null;
-      if (!best) {
-        /* Mapped post may be closed/filtered out of byPost — still resolve from state. */
-        const p = post(mappedId);
-        if (p && !skipLabelFillPost(p)) {
-          best = { post: p, assigned: [] };
-        }
-      }
-      if (best) bestScore = 100;
-    }
-    if (!best) {
-      candidates.forEach((b) => {
-        if (usedPosts.has(b.post.id)) return;
-        const score = labelMatchScore(b.post.name, group.label);
-        if (score > bestScore) {
-          bestScore = score;
-          best = b;
-        }
-      });
-    }
-    if (!best || bestScore < 3) return;
-    usedPosts.add(best.post.id);
-    /* Always write the live schedule post name onto the Word label cell so renames and
-       newly linked posts show on the printed Admin Schedule, not only on Today. */
-    if (typeof group.startRow === 'number' && typeof group.labelCol === 'number'
-      && best.post.name && String(best.post.name).trim()) {
-      const live = String(best.post.name).trim();
-      if (adminPrintGroupKey(live) !== adminPrintGroupKey(group.label)
-        || printMap[adminPrintGroupKey(group.label)]) {
+  const assigned = assignWordPrintGroups(groups, day);
+  assigned.forEach((row) => {
+    const group = row.group;
+    const bestPost = row.post;
+    if (!bestPost) return;
+    /* Only rewrite the Word label when the box is explicitly linked — auto-match must not
+       rename Male Orientation 2 (B3) to whatever post won the score that day. */
+    if (row.mode === 'mapped'
+      && typeof group.startRow === 'number' && typeof group.labelCol === 'number'
+      && bestPost.name && String(bestPost.name).trim()) {
+      const live = String(bestPost.name).trim();
+      if (adminPrintGroupKey(live) !== adminPrintGroupKey(group.label)) {
         setWordCell(doc, rows, group.startRow, group.labelCol, live);
       }
     }
-    const closed = !postIsOpen(best.post, current.date, current.shiftId);
+    const closed = !postIsOpen(bestPost, current.date, current.shiftId);
     const names = [];
-    (best.assigned || []).forEach((x) => {
+    (row.assigned || []).forEach((x) => {
       const suffix = x.ot ? ' (OT)' + (x.otHours ? ' (' + x.otHours + ')' : '')
         : (x.trainee ? ' (trainee)' : '');
       names.push(x.dep.name + suffix);
     });
-    /* Wipe this post's template blanks, then write only real deputies (with numbers). */
     group.slots.forEach((slot) => clearWordCell(doc, rows, slot[0], slot[1]));
     if (closed) {
       if (group.slots[0]) setWordCell(doc, rows, group.slots[0][0], group.slots[0][1], 'XXXXXXXX');
@@ -3815,9 +3925,8 @@ function fillWordExtraPosts(doc, rows, day) {
       names.push(x.dep.name + suffix);
     });
     setWordCell(doc, rows, row, labelCol, p.name);
-    /* A claimed line always gets its blank wiped, filled or not: the number sitting there is the
-       one the post ABOVE was counting with -- a 3 or a 4 -- so it means nothing beside a post of
-       its own. */
+    /* The number sitting on a claimed line is the one the post ABOVE was counting with -- a 3 or
+       a 4 -- so it means nothing beside a post of its own. Off it comes, filled or not. */
     clearWordCell(doc, rows, row, labelCol + 1);
     const packed = packNamesForWordSlots(names, 1);
     if (packed[0]) {
@@ -3852,6 +3961,7 @@ function fillWordSupervisorsByLabels(doc, rows, day) {
      [5, pick(['2nd floor Supervisor', 'Second floor Supervisor', 'E-F', 'EF'])]
     ].forEach((pair) => {
       if (pair[1]) setWordCell(doc, rows, nameRow, pair[0], pair[1]);
+      else clearWordCell(doc, rows, nameRow, pair[0]);
     });
     break;
   }
@@ -3897,6 +4007,8 @@ async function refreshAdminPrintGroups(force) {
     const doc = parser.parseFromString(new TextDecoder().decode(entries['word/document.xml']), 'application/xml');
     if (doc.querySelector('parsererror')) throw new Error('The Admin Schedule template could not be read.');
     const templateRows = wordTableRows(doc);
+    /* Prefills show leftover deputies on the map; blank fillables in-memory only. */
+    blankAdminTemplateFillables(doc, templateRows);
     cachedAdminPrintGroups = discoverWordPostGroups(templateRows);
     cachedAdminPrintCells = wordGridCells(templateRows);
     return cachedAdminPrintGroups;
@@ -3925,15 +4037,42 @@ async function replaceAdminScheduleTemplate() {
         'That file does not look like a Word document with a schedule table.');
       return;
     }
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(new TextDecoder().decode(entries['word/document.xml']), 'application/xml');
+    if (doc.querySelector('parsererror')) {
+      await alertBox('Not an Admin Schedule template',
+        'That Word file could not be read as a schedule table.');
+      return;
+    }
+    const templateRows = wordTableRows(doc);
+    let stripped = 0;
+    const sampleBefore = [];
+    for (let r = 5; r < Math.min(templateRows.length, 48); r++) {
+      [1, 3].forEach((c) => {
+        const text = wordCellText(templateRows, r, c);
+        if (text && !/^\d+\.?$/.test(text)) {
+          stripped += 1;
+          if (sampleBefore.length < 3) sampleBefore.push(text);
+        }
+      });
+    }
+    blankAdminTemplateFillables(doc, templateRows);
+    entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
+    const cleanBytes = zipStored(entries);
     const db = await getDB();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(bytes, ADMIN_TEMPLATE_STORE_KEY);
+      tx.objectStore(STORE_NAME).put(cleanBytes, ADMIN_TEMPLATE_STORE_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
     cachedAdminPrintGroups = null;
-    notice('Admin Schedule Word template replaced. Open Posts to rearrange the print map.');
+    cachedAdminPrintCells = null;
+    notice(stripped
+      ? ('Admin Schedule template replaced. Cleared ' + stripped
+        + ' prefilled name box' + (stripped === 1 ? '' : 'es')
+        + ' so the print map stays blank.')
+      : 'Admin Schedule Word template replaced. Open Print map to check the boxes.');
     if (current.tab === 'printmap') renderPrintMap();
     else if (current.tab === 'posts') renderPosts();
     else renderSettings();
@@ -4026,6 +4165,9 @@ async function buildAdminTemplateBytes() {
       });
     });
   }
+  /* Wipe any leftover names from a prefilled custom template before writing today. */
+  blankAdminTemplateFillables(doc, rows);
+
   const day = buildDay(current.date, current.shiftId);
   const selectedShift = shift(current.shiftId);
   const date = new Date(current.date + 'T12:00:00');
@@ -4034,11 +4176,14 @@ async function buildAdminTemplateBytes() {
   setWordCell(doc, rows, 1, 0, 'Day: ' + date.toLocaleDateString(undefined, { weekday: 'long' }));
   setWordCell(doc, rows, 1, 1, 'Date: ' + date.toLocaleDateString());
 
-  fillWordExtraPosts(doc, rows, day);
   fillWordSupervisorsByLabels(doc, rows, day);
   /* Housing, support, and reception blanks are discovered from the Word labels themselves, so a
      new labeled spot on the form can fill without a code change — look of the template is unchanged. */
   fillWordPostsByLabels(doc, rows, day);
+  /* Spare-line posts after the main clear/fill so their names are not wiped. */
+  fillWordExtraPosts(doc, rows, day);
+  /* Once, after both fills, rather than at the foot of each of them. */
+  scrubBareWordSlotNumbers(doc, rows);
 
   const hospitalDetails = dayRecord(current.date, false).hospitalWatches || {};
   const transportDetails = dayRecord(current.date, false).transportRuns || {};
@@ -4163,52 +4308,72 @@ async function buildAdminTemplateBytes() {
   const outsideRunCount = outside.reduce((n, row) => n + (row.deputyCount || 1), 0);
   for (let i = 0; i < 6; i++) {
     const watch = hospital[i];
-    setWordCell(doc, rows, 49 + i, 0, watch ? watch.inmateLine : '');
-    setWordCell(doc, rows, 49 + i, 1, watch ? watch.hospital : '');
-    setWordCell(doc, rows, 49 + i, 2, watch ? watch.deputy : '');
+    [[0, watch && watch.inmateLine], [1, watch && watch.hospital],
+     [2, watch && watch.deputy]].forEach((pair) => {
+      if (pair[1]) setWordCell(doc, rows, 49 + i, pair[0], pair[1]);
+      else clearWordCell(doc, rows, 49 + i, pair[0]);
+    });
     /* Row 54 keeps the printed Tuesday/Thursday Mental Health Run labels untouched.
-       MH Transport names go in the Outside Runs boxes above it. */
+       MH Transport names go in the Outside Runs boxes above it.
+       Always clear unused Outside Runs cells so a prefilled template cannot leave leftovers. */
     if (i >= 5) continue;
-    if (!outside[i]) continue;
-    setWordCell(doc, rows, 49 + i, 3, outside[i].inmate || '');
-    setWordCell(doc, rows, 49 + i, 4, outside[i].location);
-    setWordCell(doc, rows, 49 + i, 5, outside[i].deputy);
+    const run = outside[i];
+    [[3, run && run.inmate], [4, run && run.location], [5, run && run.deputy]].forEach((pair) => {
+      if (pair[1]) setWordCell(doc, rows, 49 + i, pair[0], pair[1]);
+      else clearWordCell(doc, rows, 49 + i, pair[0]);
+    });
   }
 
-  const approved = day.onLeave.filter((x) => x.leave.source !== 'daily mark-off')
-    .map((x) => ({ name: x.dep.name, code: x.leave.type }));
-  const marked = day.onLeave.filter((x) => x.leave.source === 'daily mark-off')
-    .map((x) => ({ name: x.dep.name, code: x.leave.type }))
-    .concat(day.markedOff.map((x) => ({
-      name: x.dep.name, code: x.leave ? x.leave.type : 'OFF'
-    })));
+  /* Book/hand leave goes under Approved Leave. Only call-in mark-offs go under Mark Offs.
+     (A leave type like VA that was logged via Mark Off still counts as mark-off.) */
+  /* Approved Leave vs Mark Offs: classify by leave CODE, not only source.
+     Leave-style codes (VA, CU, VHE, …) fill Approved Leave first — even if logged as mark-off.
+     Pure call-in codes (SK, FMS, PL, …) stay under Mark Offs. */
+  const leaveRows = day.onLeave.filter((x) => x.leave).map((x) => ({
+    name: x.dep.name, code: x.leave.type, source: x.leave.source || ''
+  })).concat(day.markedOff.map((x) => ({
+    name: x.dep.name, code: x.leave ? x.leave.type : 'OFF', source: 'daily mark-off'
+  })));
+  /* Dedupe by name (prefer first / leave-book entry). */
+  const seenLeave = new Set();
+  const uniqueLeave = [];
+  leaveRows.forEach((row) => {
+    const key = String(row.name || '').toUpperCase();
+    if (!key || seenLeave.has(key)) return;
+    seenLeave.add(key);
+    uniqueLeave.push(row);
+  });
+  const approved = uniqueLeave.filter((x) => printsInApprovedLeave(x.code))
+    .map((x) => ({ name: x.name, code: x.code }));
+  const marked = uniqueLeave.filter((x) => !printsInApprovedLeave(x.code))
+    .map((x) => ({ name: x.name, code: x.code }));
   const overtime = day.working.filter((x) => x.ot).map((x) => ({
     name: x.dep.name + ' (OT)', hours: x.otHours || '',
     projectCode: otCodesOnPrint ? x.otProjectCode || '' : ''
   }));
-  /* The Approved Leave header spans three name cells (0, 1, 2) and the app had been filling only
-     two of them, so a third of that box printed empty while names that would have fitted were
-     pushed onto the Roll Call Notes line.
-
-     Mark Offs has no third cell to gain. Its header spans cells 3, 4 and 5, but 5 is the column
-     the overtime names have always gone in -- it is the only place on the form they fit. Writing
-     mark-offs there costs the overtime list, which is worse. Ten stays ten. */
+  /* Approved Leave header spans three name cells (0,1,2). Fill all three across each row
+     before spilling into Roll Call Notes — that uses the page width instead of growing down. */
   const leaveLine = (x) => x.name + (x.code ? ' - ' + x.code : '');
+  /* Row-major across the three Approved Leave columns, then Mark Offs (2 cols), then OT. The
+     rows were already emptied by blankAdminTemplateFillables above, so this only writes. */
   for (let i = 0; i < 5; i++) {
     for (let c = 0; c < 3; c++) {
-      const leaveItem = approved[i * 3 + c];
-      setWordCell(doc, rows, 56 + i, c, leaveItem ? leaveLine(leaveItem) : '');
+      const item = approved[i * 3 + c];
+      if (item) setWordCell(doc, rows, 56 + i, c, leaveLine(item));
     }
-    setWordCell(doc, rows, 56 + i, 3, marked[i * 2] ? leaveLine(marked[i * 2]) : '');
-    setWordCell(doc, rows, 56 + i, 4, marked[i * 2 + 1] ? leaveLine(marked[i * 2 + 1]) : '');
-    setWordCell(doc, rows, 56 + i, 5, overtime[i]
-      ? overtime[i].name + (overtime[i].hours ? ' (' + overtime[i].hours + ')' : '')
-        + (overtime[i].projectCode ? ' [' + overtime[i].projectCode + ']' : '') : '');
+    const markedLeft = marked[i * 2];
+    const markedRight = marked[i * 2 + 1];
+    if (markedLeft) setWordCell(doc, rows, 56 + i, 3, leaveLine(markedLeft));
+    if (markedRight) setWordCell(doc, rows, 56 + i, 4, leaveLine(markedRight));
+    if (overtime[i]) {
+      setWordCell(doc, rows, 56 + i, 5, overtime[i].name
+        + (overtime[i].hours ? ' (' + overtime[i].hours + ')' : '')
+        + (overtime[i].projectCode ? ' [' + overtime[i].projectCode + ']' : ''));
+    }
   }
 
   const record = state.days[current.date] || {};
-  /* Fifteen approved-leave cells (5 rows x 3) and ten mark-off cells. Anything past that still
-     goes on the notes line, so a full leave book does not silently drop people off the sheet. */
+  /* Fifteen approved-leave cells (5 rows x 3), ten mark-off cells. Extra names still go on notes. */
   const approvedOverflow = approved.slice(15).map(leaveLine).join('; ');
   const markedOverflow = marked.slice(10).map(leaveLine).join('; ');
   const overtimeOverflow = overtime.slice(5).map((x) => x.name
@@ -4220,7 +4385,8 @@ async function buildAdminTemplateBytes() {
     markedOverflow ? 'MARK OFF CONTINUED: ' + markedOverflow : '',
     overtimeOverflow ? 'OT CONTINUED: ' + overtimeOverflow : '',
   ].filter(Boolean).join(' | ');
-  setWordCell(doc, rows, 66, 0, rollCallNotes);
+  if (rollCallNotes) setWordCell(doc, rows, 66, 0, rollCallNotes);
+  else clearWordCell(doc, rows, 66, 0);
   const deputiesOnDuty = day.working.filter((x) => !x.dep.supervisor).length;
   const outsideIds = new Set();
   hospital.forEach((row) => {
@@ -7952,31 +8118,51 @@ async function editCerts(id) {
 
 // ===== 11. POSTS =====================================================================
 
-function resolvedPrintMapPost(group, postOptions) {
+function resolvedPrintMapPost(group, postOptions, precomputed) {
+  /* Prefer the shared assigner when the full group list is cached — matches Word print.
+
+     `precomputed` is the assignment the caller already worked out. Without it this rebuilt the
+     whole day and re-ran the assigner on every call, and the print map calls it once per box:
+     drawing one map ran buildDay 47 times to produce 47 identical answers. */
+  const groups = cachedAdminPrintGroups;
+  if (groups && groups.length) {
+    const rows = precomputed
+      || assignWordPrintGroups(groups, buildDay(current.date, current.shiftId));
+    const hit = rows.find((r) => r.group === group
+      || adminPrintGroupKey(r.label) === adminPrintGroupKey(group.label || group));
+    if (hit) {
+      return {
+        mode: hit.mode,
+        post: hit.post,
+        key: hit.key,
+        assigned: hit.assigned || [],
+      };
+    }
+  }
   const map = (state.adminPrintMap && typeof state.adminPrintMap === 'object') ? state.adminPrintMap : {};
   const key = adminPrintGroupKey(group.label || group.key || group);
   const mappedId = map[key] || '';
   if (mappedId) {
-    const hit = postOptions.find((p) => p.id === mappedId);
-    if (hit) return { mode: 'mapped', post: hit, key: key };
+    const hit = (postOptions || []).find((p) => p.id === mappedId);
+    if (hit) return { mode: 'mapped', post: hit, key: key, assigned: [] };
   }
   const label = group.label || '';
   let best = null, bestScore = 0;
-  postOptions.forEach((p) => {
+  (postOptions || []).forEach((p) => {
     if (skipLabelFillPost(p)) return;
     const score = labelMatchScore(p.name, label);
     if (score > bestScore) { bestScore = score; best = p; }
   });
-  if (best && bestScore >= 3) return { mode: 'auto', post: best, key: key };
-  return { mode: 'empty', post: null, key: key };
+  if (best && bestScore >= 3) return { mode: 'auto', post: best, key: key, assigned: [] };
+  return { mode: 'empty', post: null, key: key, assigned: [] };
 }
 
 function hotspotGroupForKey(key) {
   const k = adminPrintGroupKey(key);
-  const fromCache = (cachedAdminPrintGroups || []).find((g) => adminPrintGroupKey(g.label) === k);
-  if (fromCache) return fromCache;
-  const fromHot = null;
-  return fromHot ? { label: fromHot.label, slots: [[0, 0]], key: k } : null;
+  /* Boxes come from the live Word form now. There used to be a second source here -- a list of
+     hardcoded hotspot coordinates over a photograph of the sheet -- and it is gone, along with
+     the photograph. Nothing to fall back to. */
+  return (cachedAdminPrintGroups || []).find((g) => adminPrintGroupKey(g.label) === k) || null;
 }
 
 async function pickAdminPrintBox(groupKey) {
@@ -8208,7 +8394,32 @@ function renderPrintMap() {
 
   const extras = adminPrintExtras();
   const groups = cachedAdminPrintGroups || [];
+  const day = buildDay(current.date, current.shiftId);
+  const printAssign = assignWordPrintGroups(groups, day);
+  const assignAt = (row, idx) => printAssign.find((a) => a.group
+    && a.group.startRow === row && a.group.labelCol === idx);
   const groupAt = (row, idx) => groups.find((g) => g.startRow === row && g.labelCol === idx);
+  const slotPreview = (rowIdx, colIdx) => {
+    /* Name blank beside a post label: show who will actually print, not leftover template text. */
+    const labelCol = colIdx - 1;
+    const a = assignAt(rowIdx, labelCol);
+    if (a && a.post) {
+      const names = [];
+      (a.assigned || []).forEach((x) => {
+        if (x && x.dep && x.dep.name) names.push(x.dep.name);
+      });
+      if (names.length) return names.join(' / ');
+      return '';
+    }
+    const taken = extras[extraKey(rowIdx, labelCol)]
+      ? post(extras[extraKey(rowIdx, labelCol)]) : null;
+    if (taken) {
+      const block = (day.byPost || []).find((b) => b.post && b.post.id === taken.id);
+      const names = ((block && block.assigned) || []).map((x) => x.dep.name).filter(Boolean);
+      return names.join(' / ');
+    }
+    return '';
+  };
   const linked = [];
 
   h += '<div class="tablewrap"><table class="afg">';
@@ -8222,12 +8433,19 @@ function renderPrintMap() {
       }
       /* Even cell indexes are the label column, odd ones the name blank beside it. */
       if (cell.idx % 2 === 1) {
-        h += '<td' + span + ' class="afg-slot">' + esc(cell.text) + '</td>';
+        const preview = slotPreview(cell.row, cell.idx);
+        h += '<td' + span + ' class="afg-slot">' + esc(preview) + '</td>';
         return;
       }
       const group = groupAt(cell.row, cell.idx);
       if (group) {
-        const resolved = resolvedPrintMapPost(group, postOptions);
+        const rowAssign = assignAt(cell.row, cell.idx);
+        /* printAssign already holds a row for every discovered group, empty ones included, so
+           the fallback is for a box that is not in that list at all. Passing it through stops
+           the fallback rebuilding the day for each of them. */
+        const resolved = rowAssign
+          ? { mode: rowAssign.mode, post: rowAssign.post, key: rowAssign.key }
+          : resolvedPrintMapPost(group, postOptions, printAssign);
         /* The form's own label leads, always. Showing the matched post's name instead made four
            different corridor boxes all read "(C) Corridor Rovers", because they all match that
            one post by name -- which looks like four of the same post rather than four boxes.
@@ -8289,11 +8507,6 @@ function renderPrintMap() {
     refreshAdminPrintGroups(false).catch((error) => console.error(error));
   }
 }
-
-function renderAdminPrintMapper(allPosts) {
-  return '';
-}
-
 
 function renderPosts() {
   let h = '';
@@ -8728,6 +8941,26 @@ async function addLeave() {
     + (end === v.start ? 'for ' + prettyDate(v.start) : 'from ' + prettyDate(v.start) + ' to ' + prettyDate(end))
     + '.');
 }
+
+function leaveCodeLetters(raw) {
+  const code = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!code) return '';
+  /* VA8 / VHE / SK → letters only (stop at first digit). */
+  const m = /^([A-Z][A-Z\-\/]*)/.exec(code);
+  return m ? m[1].replace(/[\-\/]/g, '') : code;
+}
+
+function printsInApprovedLeave(code) {
+  /* Admin Schedule Word: leave-book / scheduled-leave style codes fill Approved Leave
+     (even if logged via Mark Off / call-in). Pure sick/call-in codes stay under Mark Offs. */
+  const letters = leaveCodeLetters(code);
+  if (!letters || letters === 'OFF') return false;
+  const callInOnly = new Set(['SK', 'FMS', 'FMV', 'FMC', 'PL', 'EPL', 'IL', 'OFF']);
+  if (callInOnly.has(letters)) return false;
+  if (/^FM/.test(letters) && letters !== 'FMLA') return false; /* FMS/FMV/FMC already covered */
+  return true; /* VA, CU, ML, SVA, TIS, SP, SCU, RDO, VHE, BL, … */
+}
+
 
 function removeLeave(id) {
   state.leave = state.leave.filter((l) => l.id !== id);
