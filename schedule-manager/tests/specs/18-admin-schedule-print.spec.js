@@ -121,30 +121,52 @@ exports.run = async (base, t) => {
           'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'tblLayout'))
           .filter((node) => node.getAttributeNS(
             'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type') === 'fixed').length,
-        // Runs that carry text. The issued form has dozens of empty runs in its blank cells and
-        // they arrive with no <w:sz> of their own -- nothing to clip, and giving them one would
-        // be restyling the form this spec elsewhere requires to pass through untouched.
-        oversizedDetailRuns: rows.slice(3).flatMap((row) => Array.from(row.getElementsByTagNameNS(
-          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'r')))
-          .filter((run) => (run.textContent || '').trim())
-          .filter((run) => {
-            const size = run.getElementsByTagNameNS(
-              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'sz')[0];
-            return !size || Number(size.getAttributeNS(
-              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'val')) > 14;
-          }).length,
-        compactParagraphs: Array.from(doc.getElementsByTagNameNS(
-          'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'spacing'))
-          .filter((node) => node.getAttributeNS(
-            'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'lineRule') === 'exact'
-            && node.getAttributeNS(
-              'http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'line') === '160').length,
+        /* Names the app writes must be smaller than the line they sit on, or the row's exact
+           height clips them and the app still reports it printed.
+
+           This used to pin one magic number -- runs had to be 7pt or under -- which said nothing
+           about the height it had to fit inside. When the form went from a 160-twip line to a
+           192-twip one the names went to 8pt with it, still comfortably inside, and the check
+           failed anyway. So compare the two: a run's size in twips against its own row's. */
+        clippedNames: (() => {
+          const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+          const written = /ALPHA|BRAVO|CONTROL|WATCH|RUNNER|LEAVE|CALLED OFF|OVERTIME/;
+          const bad = [];
+          rows.forEach((row, i) => {
+            const spacing = row.getElementsByTagNameNS(W, 'spacing')[0];
+            if (!spacing || spacing.getAttributeNS(W, 'lineRule') !== 'exact') return;
+            const line = Number(spacing.getAttributeNS(W, 'line'));
+            Array.from(row.getElementsByTagNameNS(W, 'r')).forEach((run) => {
+              const text = (run.textContent || '').trim();
+              if (!written.test(text)) return;
+              const size = run.getElementsByTagNameNS(W, 'sz')[0];
+              // <w:sz> is half-points; a point is 20 twips, so twips = val * 10.
+              const twips = size ? Number(size.getAttributeNS(W, 'val')) * 10 : Infinity;
+              if (twips > line) bad.push('row ' + i + ' "' + text + '" ' + twips + ' > ' + line);
+            });
+          });
+          return bad;
+        })(),
+        /* How many paragraphs are pinned to an exact line height, and which heights are in use.
+           The count is what keeps the sheet on one page; the value it is pinned to is the form's
+           business and has already moved once (160 -> 192), so this no longer names one. */
+        exactHeights: (() => {
+          const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+          const tally = {};
+          Array.from(doc.getElementsByTagNameNS(W, 'spacing'))
+            .filter((node) => node.getAttributeNS(W, 'lineRule') === 'exact')
+            .forEach((node) => {
+              const line = node.getAttributeNS(W, 'line');
+              tally[line] = (tally[line] || 0) + 1;
+            });
+          return tally;
+        })(),
         printOptionCount: chooserDialog.options,
         printOptionCss: Array.from(document.styleSheets).some((sheet) =>
           Array.from(sheet.cssRules || []).some((rule) => rule.selectorText === '#modalActions.print-options')),
         text,
         hospitalPrompt: askHospitalWatchDetails.toString(),
-        chooser: chooserDialog.labels.indexOf('Exact admin template (Word)') >= 0,
+        chooser: chooserDialog.labels.indexOf('Admin Schedule') >= 0,
         printInNav: !!document.querySelector('#tabs #btnPrintSchedule'),
         printInTodayPane: !!document.querySelector('#pane-today button[onclick="choosePrint()"]'),
         shiftNames: state.shifts.map((item) => item.name),
@@ -161,10 +183,17 @@ exports.run = async (base, t) => {
       result.fittedCells + ' fitted / ' + result.noWrapCells + ' no-wrap');
     t.soft(result.fixedLayouts === 1,
       'the issued table keeps its fixed column widths so populated rows remain on one page');
-    t.soft(result.compactParagraphs > 100,
-      'the table uses exact compact line spacing so its final rows remain on page one');
-    t.soft(result.oversizedDetailRuns === 0,
-      'detail text is sized below the exact line height so capitals and descenders are not clipped');
+    const exactCount = Object.keys(result.exactHeights)
+      .reduce((n, k) => n + result.exactHeights[k], 0);
+    t.soft(exactCount > 100,
+      'the table uses exact compact line spacing so its final rows remain on page one',
+      JSON.stringify(result.exactHeights));
+    t.soft(Object.keys(result.exactHeights).length === 1,
+      'and one height throughout, so the sheet does not stretch in patches',
+      JSON.stringify(result.exactHeights));
+    t.softEq(result.clippedNames.join('; '), '',
+      'every name the app writes fits inside its own row height, so nothing is cut off on paper '
+      + 'while the app reports it printed');
     t.soft(/SGT ADMIN[\s\S]*SGT RECEPTION[\s\S]*SGT FIRST[\s\S]*SGT CG[\s\S]*SGT SECOND/.test(result.text),
       'all five supervisor positions populate the administrative form');
     /* Counted off the dialog the supervisor actually sees rather than off the source of the
@@ -173,8 +202,8 @@ exports.run = async (base, t) => {
     t.soft(result.printOptionCount === 3 && result.printOptionCss,
       'all three print choices are rendered with the same one-row option style',
       String(result.printOptionCount));
-    // The SO number carries its label on the form now -- "DOE, JOHN / SO# 123456".
-    t.soft(/DOE, JOHN \/ SO# 123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
+    // The SO number rides with the name on the form -- "DOE, JOHN - #123456".
+    t.soft(/DOE, JOHN - #123456[\s\S]*Grant Medical Center[\s\S]*WATCH/.test(result.text),
       'hospital, inmate, SO number, and deputy fill the Hospital Watches section');
     t.soft(result.hospitalPrompt.includes('watchHospital')
       && result.hospitalPrompt.includes('watchInmate') && result.hospitalPrompt.includes('watchSo'),
@@ -194,12 +223,24 @@ exports.run = async (base, t) => {
     t.soft(result.shiftNames.join('|') === 'A Company|B Company|C Company',
       'the three standard shifts use the Company names from the template',
       result.shiftNames.join(' | '));
-    t.soft(/Female Orientation \(B1\)[\s\S]*1 XXXXXXXX[\s\S]*2 XXXXXXXX/.test(result.text),
-      'every staffing box for a closed housing unit is crossed out');
-    t.soft(/Male Inmate Workers \(B2\)[\s\S]*1 BRAVO/.test(result.text),
+    /* One cross-out, not one per line. The form's printed 1, 2, 3 come off every box now, so
+       there are no longer separate lines to strike through -- and a closed unit reads the same
+       either way. */
+    /* The label on the form is replaced by the live post's name, so a post renamed or newly
+       linked on the print map shows up on the printed sheet and not only on Today. These posts
+       are called JK-B1 and JK-B2 here, so that is what prints where the form says
+       "Female Orientation (B1)" and "Male Inmate Workers (B2)". */
+    t.soft(/JK-B1[\s\S]*XXXXXXXX/.test(result.text)
+      && (result.text.match(/XXXXXXXX/g) || []).length === 1,
+      'a closed housing unit is crossed out, once -- there are no separate printed lines to '
+      + 'strike through any more', String((result.text.match(/XXXXXXXX/g) || []).length));
+    // A non-breaking space holds "1." to its name so Word cannot wrap a pair between the two.
+    t.soft(/JK-B2[\s\S]*1\.\u00A0BRAVO/.test(result.text),
       'B2 is filled in its existing template cell');
-    t.soft(/Control Center[\s\S]*1 CONTROL/.test(result.text),
-      'Control Center is filled in its existing template cell');
+    t.soft(!/Male Inmate Workers \(B2\)/.test(result.text),
+      'under the live post name, which replaces the form\'s own label so a rename reaches paper');
+    t.soft(/Master Control[\s\S]*1\.\u00A0CONTROL/.test(result.text),
+      'the Control Center cell is filled, under the name the schedule calls that post');
     t.soft(/Hospital Watches[\s\S]*WATCH/.test(result.text),
       'hospital watches are filled in the original section');
     t.soft(/Outside Runs[\s\S]*Transport[\s\S]*RUNNER/.test(result.text),
@@ -248,14 +289,21 @@ exports.run = async (base, t) => {
         row: textOf(at),
         nextRow: textOf(at + 1),
         lineRule: spacing ? spacing.getAttributeNS(W, 'lineRule') : null,
-        noWrapCells: at >= 0
-          ? cellsOf(at).filter((c) => c.getElementsByTagNameNS(W, 'noWrap').length).length : -1,
+        packedNoWrap: (() => {
+          const cell = cellsOf(at).find((c) => (c.textContent || '').indexOf('SMITH') >= 0);
+          return cell ? cell.getElementsByTagNameNS(W, 'noWrap').length : -1;
+        })(),
       };
     });
 
     const box = out.row.find((c) => c.indexOf('SMITH') >= 0) || '';
-    t.softEq(box, '1. SMITH / 2. JONES',
-      'both deputies are in the post\'s own box, numbered', JSON.stringify(out.row));
+    /* The space after each number is a non-breaking one. Word wraps this box when a pair is long,
+       and a normal space there lets it break between "2." and the name -- leaving a bare "2." at
+       the end of one line and the deputy on the next, which is the same misreading the stationary
+       numbers caused. */
+    t.softEq(box, '1.\u00A0SMITH / 2.\u00A0JONES',
+      'both deputies are in the post\'s own box, numbered, each number tied to its name',
+      JSON.stringify(out.row));
     t.soft(out.row.some((c) => /F3/.test(c)),
       'beside the label they belong to', JSON.stringify(out.row));
     t.soft(!out.nextRow.some((c) => c.indexOf('JONES') >= 0),
@@ -268,9 +316,11 @@ exports.run = async (base, t) => {
        app would still say it printed. */
     t.softEq(out.lineRule, 'auto',
       'the packed row sizes itself, so a long pair is not clipped', String(out.lineRule));
-    t.softEq(out.noWrapCells, 0,
+    /* Asked of the packed cell itself, not of every cell in its row. The row also holds the
+       other column's post, and whether THAT box may wrap says nothing about this one. */
+    t.softEq(out.packedNoWrap, 0,
       'and the cell may wrap, which is what makes the extra height do anything',
-      String(out.noWrapCells));
+      String(out.packedNoWrap));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 
@@ -304,7 +354,8 @@ exports.run = async (base, t) => {
         line: sp ? sp.getAttributeNS(W, 'line') : null,
       };
     });
-    t.softEq(out.cell, '1 DETOX', 'a single name prints exactly as it always did');
+    t.softEq(out.cell, '1.\u00A0DETOX',
+      'a single name is numbered the same way a packed pair is -- one box, one form of it');
     t.softEq(out.lineRule + ' ' + out.line, 'exact 192',
       'on a row still pinned to the one-page line height');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
@@ -316,18 +367,20 @@ exports.run = async (base, t) => {
   // On paper that does not read as an empty line -- it reads as a deputy whose name failed to
   // print, which is the report that came back from the first supervisor to try it.
   //
-  // So when the app writes names into a box, it owns the whole box: one name, one number.
+  // So every printed number comes off the form, and one is written back only beside a real
+  // deputy -- in a filled box and an empty one alike.
   //
-  // The case that is deliberately NOT touched is the post with nobody on it. Its 1, 2, 3 are the
-  // blank lines a supervisor writes on, and every box the app does not fill still shows them.
-  // Stripping them from only the empty boxes the app happens to know about would make two
-  // identical-looking empty boxes print differently for no reason anybody could see.
+  // The first version of this kept the numbers on posts with nobody assigned, on the reasoning
+  // that they are the blank lines a supervisor writes on. That was the wrong call: it means the
+  // same empty box prints with numbers or without depending on whether the app happens to have a
+  // post behind it, and a supervisor reading the sheet has no way to tell which they are looking
+  // at. One rule, no exception to learn.
   await withApp(base, {
     init: seed({
       posts: [
-        // Six lines on the form, one deputy. Five stationary numbers to answer for.
+        // Six lines on the form, one deputy. Five printed numbers to answer for.
         { name: 'Control Center', min: 1 },
-        // Three lines, nobody on it. Left as the form draws it.
+        // Three lines, nobody on it.
         { name: 'Male Orientation 1 (B3)', min: 3 },
       ],
       deputies: [{ name: 'DETOX', group: 'M/T', post: 'Control Center', certified: true }],
@@ -365,16 +418,17 @@ exports.run = async (base, t) => {
       };
     });
 
-    t.softEq(out.filledLine1, '1 DETOX', 'the one deputy on the post is numbered 1');
+    t.softEq(out.filledLine1, '1.\u00A0DETOX', 'the one deputy on the post is numbered 1');
     t.softEq((out.filledBelow || []).join('|'), '|||',
       'and the form\'s own 2, 3, 4, 5 underneath are cleared -- a bare number reads as a deputy '
       + 'who failed to print', JSON.stringify(out.filledBelow));
 
-    t.softEq(out.emptyLine1, '1',
-      'a post with nobody on it keeps its first blank line', JSON.stringify(out.emptyLine1));
-    t.softEq((out.emptyBelow || []).join('|'), '2|3',
-      'and the rest of them, because those are the lines a supervisor writes on and every '
-      + 'unfilled box on the sheet still shows them', JSON.stringify(out.emptyBelow));
+    t.softEq(out.emptyLine1, '',
+      'a post with nobody on it shows no number either', JSON.stringify(out.emptyLine1));
+    t.softEq((out.emptyBelow || []).join('|'), '|',
+      'nor on the lines below it -- the rule holds everywhere on the sheet, so a supervisor '
+      + 'reading it never has to work out whether a number means a deputy or a blank line',
+      JSON.stringify(out.emptyBelow));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };

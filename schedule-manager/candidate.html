@@ -2585,7 +2585,16 @@ function buildDay(dateStr, shiftId) {
     }
     if (gone.length) {
       /* Leave wins the board. A leftover moves[] entry is only where they were before leave
-         (Back today can put them there again) — not a second live placement. */
+         (Back today can put them there again) — not a second live placement.
+
+         Say so when there was one. Their standing post names them in its away list, but the post
+         somebody actually moved them to is not their standing post, so that post goes short with
+         nothing beside it explaining where its body went. The supervisor who made the move is the
+         one person certain to look there. */
+      if (move && move !== d.standingPostId) {
+        conflicts.push(d.name + ' was moved to ' + postName(move)
+          + ' but is now in the leave book (' + gone[0].type + '), so that post is uncovered.');
+      }
       people.push({ dep: d, status: 'leave', postId: null, moved: false, leave: gone[0], rdo });
       return;
     }
