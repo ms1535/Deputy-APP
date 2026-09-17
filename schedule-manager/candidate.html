@@ -265,6 +265,10 @@ footer.app{padding:18px 16px 40px; text-align:center; color:var(--ink-soft); fon
 .rc-cert{font-weight:400; color:#555; font-size:7pt; margin-left:.45em}
 body.no-ot-codes .ot-code{display:none}
 .banner.help-guide{background:var(--paper); border-color:var(--line)}
+/* A setup item that is optional and not done. Neither of the other two says that: green with a
+   tick reads as "this is sorted" beside words that say it is not, and yellow calls it a fault
+   and adds it to the count of things stopping the machine being ready. */
+.banner.spare{background:var(--paper); border-color:var(--line); color:var(--ink)}
 .help-list{margin:0 0 10px; padding-left:20px}
 .help-list li{margin:0 0 6px}
 .afg{border-collapse:collapse;width:100%;max-width:1100px;margin:0 auto;font-size:12px;background:#fff;color:#16191d}
@@ -523,7 +527,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.32.00';
+const BUILD = 'Build 2026-09-17.33.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -4259,10 +4263,54 @@ function setAdminPrintMapping(groupKey, postId) {
   else if (current.tab === 'posts') renderPosts();
 }
 
-function clearAdminPrintMap() {
+/* Throwing away every box a supervisor has pointed by hand.
+
+   This did it on one press, with no question asked, from a red button sitting between two harmless
+   ones on a page supervisors are being told to go and look at. Worse than losing the choices: a
+   post that was only printing because somebody pointed a box at it has nowhere to print once they
+   are gone, so the press can take deputies off the sheet without anything being said.
+
+   So it says what it will cost first, and names the posts that would stop printing. */
+async function clearAdminPrintMap() {
+  const map = (state.adminPrintMap && typeof state.adminPrintMap === 'object')
+    ? state.adminPrintMap : {};
+  const count = Object.keys(map).length;
+  if (!count) {
+    notice('Nothing to undo — no box has been pointed at a post by hand.');
+    return;
+  }
+
+  /* Who stops printing if these go. Worked out by asking the same question the sheet asks, with
+     the choices taken away. */
+  let stranded = [];
+  try {
+    const day = buildDay(current.date, current.shiftId);
+    const keep = state.adminPrintMap;
+    state.adminPrintMap = {};
+    const wouldPrint = new Set();
+    assignWordPrintGroups(cachedAdminPrintGroups || [], day)
+      .forEach((row) => { if (row.post) wouldPrint.add(row.post.id); });
+    state.adminPrintMap = keep;
+    const extras = adminPrintExtras();
+    Object.keys(extras).forEach((k) => { if (extras[k]) wouldPrint.add(extras[k]); });
+    stranded = (day.byPost || []).filter((b) => b.post && (b.assigned || []).length
+      && !wouldPrint.has(b.post.id) && !skipLabelFillPost(b.post))
+      .map((b) => b.post.name);
+  } catch (error) { /* nothing to warn about if the day will not build */ }
+
+  const ok = await confirmBox('Undo all ' + count + ' of your box choices?',
+    'Every box you pointed at a post by hand goes back to matching by name, on this computer and '
+    + 'on the shared schedule. You cannot get them back except by doing them again.'
+    + (stranded.length
+      ? ' ' + stranded.length + ' post' + (stranded.length === 1 ? '' : 's')
+        + ' filled today would have nowhere to print at all: ' + stranded.join(', ') + '.'
+      : ''),
+    'Undo them all', true);
+  if (!ok) return;
+
   state.adminPrintMap = {};
   saveState();
-  notice('Print map cleared — boxes will auto-match by name again.');
+  notice('Your box choices are undone. Boxes go by name again.');
   if (current.tab === 'printmap') renderPrintMap();
   else if (current.tab === 'posts') renderPosts();
 }
@@ -8598,7 +8646,8 @@ function renderPrintMap() {
   h += '<div class="row noprint" style="margin-bottom:10px">'
     + '<button class="btn" type="button" onclick="replaceAdminScheduleTemplate()">Replace Word template</button>'
     + '<button class="btn" type="button" onclick="restoreBuiltInAdminScheduleTemplate()">Use built-in template</button>'
-    + '<button class="btn danger" type="button" onclick="clearAdminPrintMap()">Clear all links</button></div>';
+    + '<button class="btn danger" type="button" onclick="clearAdminPrintMap()">'
+    + 'Undo all my box choices</button></div>';
 
   if (pruneAdminPrintRefs()) saveState();
   const postOptions = state.posts.filter((p) => !p.closed);
@@ -10359,9 +10408,11 @@ function setupChecks() {
         + 'is sorted, though the schedule itself is still being saved on this computer.',
       button: 'Choose backup folder', action: 'chooseAutoBackupFolder()' });
   } else if (/not set up/i.test(autoBackupStatus)) {
-    out.push({ ok: true, title: 'No automatic backup folder',
-      detail: 'Optional, but it is what gets the schedule back if this computer is wiped or '
-        + 'replaced. It writes a file each day and needs no thinking about afterwards.',
+    /* Not set up, and not a fault. A green tick beside the words "No automatic backup folder"
+       told a supervisor the opposite of what the words said. */
+    out.push({ ok: true, optional: true, title: 'No automatic backup folder yet',
+      detail: 'You do not have to have one. It is what gets the schedule back if this computer is '
+        + 'wiped or replaced — it writes a file each day and needs no thinking about afterwards.',
       button: 'Choose backup folder', action: 'chooseAutoBackupFolder()' });
   } else {
     out.push({ ok: true, title: 'Automatic backup is working', detail: autoBackupStatus + '.' });
@@ -10386,15 +10437,17 @@ const setupProblems = () => setupChecks().filter((c) => !c.ok).length;
 
 function renderSetupCheck() {
   const checks = setupChecks();
-  const bad = checks.filter((c) => !c.ok).length;
+  const bad = checks.filter((c) => !c.ok && !c.optional).length;
   let h = '<div class="card"><h2>Check this computer</h2>';
   h += '<p class="hint">' + (bad
     ? bad + (bad === 1 ? ' thing needs' : ' things need') + ' doing before this machine is ready.'
     : 'Everything this machine needs is in place.') + '</p>';
   h += '<div class="setup-checks">';
   checks.forEach((c) => {
-    h += '<div class="banner ' + (c.ok ? 'good' : 'warn') + '"><span><strong>'
-      + (c.ok ? '✓ ' : '') + esc(c.title) + '</strong><br>' + esc(c.detail) + '</span>'
+    const tone = c.optional ? 'spare' : (c.ok ? 'good' : 'warn');
+    h += '<div class="banner ' + tone + '"><span><strong>'
+      + (c.optional ? '' : (c.ok ? '✓ ' : '')) + esc(c.title) + '</strong><br>'
+      + esc(c.detail) + '</span>'
       + (c.button ? '<button class="btn small' + (c.ok ? '' : ' primary')
           + '" type="button" onclick="' + c.action + '">' + esc(c.button) + '</button>' : '')
       + '</div>';

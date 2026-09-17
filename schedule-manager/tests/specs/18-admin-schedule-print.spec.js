@@ -506,4 +506,63 @@ exports.run = async (base, t) => {
       'and not the post\'s name -- the sheet names each box once, the way the form does');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+
+  // ---- throwing away every box choice asks first ------------------------------------------------
+  // A red button between two harmless ones, on a page supervisors are being told to go and look at,
+  // that wiped every box anyone had pointed by hand -- on one press, with nothing asked.
+  //
+  // The cost is worse than losing the choices. A post that only prints because somebody pointed a
+  // box at it has nowhere to print once they are gone, so the press can take deputies off the sheet
+  // without a word. The question now says how many choices go and who stops printing.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'Rover 4', min: 1 }],
+      deputies: [{ name: 'ZALIPKSI', group: 'M/T', post: 'Rover 4' }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async (d) => {
+      current.date = d;
+      setupOpen = true; applySetupMode();
+      await refreshAdminPrintGroups(false);
+      const g = (cachedAdminPrintGroups || [])
+        .find((x) => /Male Programming/.test(x.label || ''));
+      state.adminPrintMap = {};
+      state.adminPrintMap[adminPrintGroupKey(g.label)] =
+        state.posts.find((p) => p.name === 'Rover 4').id;
+      showTab('printmap');
+      await new Promise((r) => setTimeout(r, 250));
+
+      const press = () => Array.from(document.querySelectorAll('#pane-printmap button'))
+        .find((b) => /Undo all my box choices/.test(b.textContent));
+      const label = press() ? press().textContent.trim() : null;
+      press().click();
+      await new Promise((r) => setTimeout(r, 250));
+      const asked = ((document.getElementById('modalBody') || {}).textContent || '')
+        + ' ' + ((document.getElementById('modalTitle') || {}).textContent || '');
+      Array.from(document.querySelectorAll('#modalActions button'))
+        .find((b) => b.textContent.trim() === 'Cancel').click();
+      await new Promise((r) => setTimeout(r, 150));
+      const keptAfterCancel = Object.keys(state.adminPrintMap).length;
+
+      press().click();
+      await new Promise((r) => setTimeout(r, 250));
+      Array.from(document.querySelectorAll('#modalActions button'))
+        .find((b) => /Undo them all/.test(b.textContent)).click();
+      await new Promise((r) => setTimeout(r, 200));
+      return { label, asked, keptAfterCancel,
+        keptAfterConfirm: Object.keys(state.adminPrintMap).length };
+    }, DAY);
+
+    t.softEq(out.label, 'Undo all my box choices',
+      'the button says what it undoes, in the words the rest of the page uses');
+    t.soft(/\b1\b/.test(out.asked),
+      'the question says how many choices it would throw away', out.asked);
+    t.soft(/Rover 4/.test(out.asked) && /nowhere to print/.test(out.asked),
+      'and names the post that would stop printing, which is the part that costs somebody '
+      + 'something', out.asked);
+    t.softEq(out.keptAfterCancel, 1,
+      'saying no keeps them -- this used to happen on the press, with nothing asked');
+    t.softEq(out.keptAfterConfirm, 0, 'and saying yes still does the thing');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
