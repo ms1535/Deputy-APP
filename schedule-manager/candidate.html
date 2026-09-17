@@ -523,7 +523,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.31.00';
+const BUILD = 'Build 2026-09-17.32.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -8353,14 +8353,13 @@ async function pickAdminPrintBox(groupKey) {
     + (group.slots.length === 1 ? '' : 's') + '</p>';
 
   if (alreadyOnSchedule) {
-    body += '<p class="hint">Already on the Posts list as <strong>' + esc(resolved.post.name)
-      + '</strong>' + (resolved.mode === 'auto' ? ' (matched by name)' : ' (linked)')
-      + '. <strong>Clear form label</strong> blanks this Word box (post stays on Posts). '
-      + '<strong>Unlink</strong> only drops the print-map link.</p>';
-    body += '<label for="apmRename">Post name</label>'
+    body += '<p class="hint"><strong>' + esc(resolved.post.name) + '</strong> prints in this box'
+      + (resolved.mode === 'auto' ? ', because the names are the same.' : '.')
+      + ' Change the name below, or swap it for a different post.</p>';
+    body += '<label for="apmRename">What this box is called</label>'
       + '<input id="apmRename" value="' + esc(currentName) + '">';
-    body += '<label for="apmPick">Or link a different post</label>'
-      + '<select id="apmPick"><option value="">Keep current</option>';
+    body += '<label for="apmPick">Or put a different post in this box</label>'
+      + '<select id="apmPick"><option value="">Leave it as it is</option>';
     postOptions.forEach((p) => {
       body += '<option value="' + esc(p.id) + '"'
         + (resolved.mode === 'mapped' && resolved.post.id === p.id ? ' selected' : '')
@@ -8368,13 +8367,12 @@ async function pickAdminPrintBox(groupKey) {
     });
     body += '</select>';
   } else {
-    body += '<p class="hint"><strong>Not on Posts or Today.</strong> This text is only on the Word '
-      + 'form (often left over from a rename or a prefilled upload). Add it as a real post, link an '
-      + 'existing one, or clear the label so the line becomes “+ add post” again.</p>';
-    body += '<label for="apmNewName">New post name</label>'
+    body += '<p class="hint">This box is on the form but nobody prints in it. Either make it a '
+      + 'post we can put people on, or point it at a post you already have.</p>';
+    body += '<label for="apmNewName">Make a new post called</label>'
       + '<input id="apmNewName" value="' + esc(group.label) + '">'
       + '<label for="apmNewArea">Area</label><input id="apmNewArea" placeholder="JAK">'
-      + '<label for="apmPick">Or link an existing post instead</label>'
+      + '<label for="apmPick">Or use a post I already have</label>'
       + '<select id="apmPick"><option value="">—</option>';
     postOptions.forEach((p) => {
       body += '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>';
@@ -8383,12 +8381,12 @@ async function pickAdminPrintBox(groupKey) {
   }
 
   const buttons = [{ label: 'Cancel', value: null }];
-  /* Clear is always available — blank the Word label so the line becomes “+ add post”.
-     Unlink only drops the adminPrintMap link and keeps the post on Posts/Today. */
-  buttons.push({ label: 'Clear form label', value: { action: 'clearLabel' } });
+  /* Said the way somebody reads them for the first time. "Clear form label" and "Unlink (keep
+     post)" described what the code does, not what the supervisor gets. */
+  buttons.push({ label: 'Take this box off the form', value: { action: 'clearLabel' } });
   if (alreadyOnSchedule) {
-    buttons.push({ label: 'Unlink (keep post)', value: { action: 'unlink' } });
-    buttons.push({ label: 'Add another post…', value: { action: 'add' } });
+    buttons.push({ label: 'Undo my choice', value: { action: 'unlink' } });
+    buttons.push({ label: 'Put a second post here', value: { action: 'add' } });
     buttons.push({ label: 'Save', primary: true, collect: () => ({
       action: 'rename',
       name: ($('apmRename') && $('apmRename').value.trim()) || '',
@@ -8396,16 +8394,17 @@ async function pickAdminPrintBox(groupKey) {
       linkId: ($('apmPick') && $('apmPick').value) || '',
     }) });
   } else {
-    buttons.push({ label: 'Link selected', collect: () => ({
+    buttons.push({ label: 'Use that post here', collect: () => ({
       action: 'set', postId: ($('apmPick') && $('apmPick').value) || '' }) });
-    buttons.push({ label: 'Add as post', primary: true, collect: () => ({
+    buttons.push({ label: 'Make the new post', primary: true, collect: () => ({
       action: 'addDirect',
       name: ($('apmNewName') && $('apmNewName').value.trim()) || group.label,
       area: ($('apmNewArea') && $('apmNewArea').value.trim()) || '',
     }) });
   }
 
-  const v = await showModal(alreadyOnSchedule ? 'Edit form box' : 'Not on Posts yet', body, buttons);
+  const v = await showModal(alreadyOnSchedule
+    ? 'This box: ' + group.label : 'Nobody prints in this box', body, buttons);
   if (!v) return;
   if (v.action === 'clearLabel') {
     if (typeof group.startRow === 'number' && typeof group.labelCol === 'number') {
@@ -8453,7 +8452,7 @@ async function pickAdminPrintBox(groupKey) {
   }
   if (v.action === 'set') {
     if (!v.postId) {
-      notice('Pick a post to link, or use Add as post.');
+      notice('Pick a post from the list first, or use Make the new post.');
       return;
     }
     setAdminPrintMapping(key, v.postId);
@@ -8495,13 +8494,14 @@ async function createAndLinkPostFromWord(name, area, groupKey) {
 }
 
 async function addPostFromWordLabel(label, groupKey) {
-  const body = '<label for="npName">Post name</label>'
+  const body = '<label for="npName">Call the new post</label>'
     + '<input id="npName" value="' + esc(label) + '">'
     + '<label for="npArea">Area</label><input id="npArea" placeholder="JAK">'
-    + '<p class="hint">Adds this post to the daily schedule and links it to this Word box.</p>';
-  const v = await showModal('Add post from form box', body, [
+    + '<p class="hint">It will show up on Today so you can put people on it, and they will print '
+    + 'in this box.</p>';
+  const v = await showModal('Make this box a post', body, [
     { label: 'Cancel', value: null },
-    { label: 'Add as post', primary: true, collect: () => ({
+    { label: 'Make the new post', primary: true, collect: () => ({
         name: $('npName').value.trim(), area: $('npArea').value.trim() }) },
   ]);
   if (!v || !v.name) return;
@@ -8523,24 +8523,24 @@ async function claimAdminPrintLine(row, labelCol) {
   const options = state.posts.filter((p) => !p.closed && !skipLabelFillPost(p))
     .slice().sort((a, b) => a.name.localeCompare(b.name));
 
-  let body = '<p class="hint">This is a spare name line on the form. Every name for a post prints '
-    + 'on its first line now, so this one is free to become a post of its own.</p>';
-  body += '<label for="apmLineName">Post name</label><input id="apmLineName" value="'
+  let body = '<p class="hint">This is a spare line on the form that nothing is using. You can turn '
+    + 'it into a post and put people on it.</p>';
+  body += '<label for="apmLineName">Call the new post</label><input id="apmLineName" value="'
     + esc(held ? held.name : '') + '" placeholder="Rover F Block">';
   body += '<label for="apmLineArea">Area</label><input id="apmLineArea" placeholder="JAK">';
-  body += '<label for="apmLinePick">Or use a post that already exists</label>'
+  body += '<label for="apmLinePick">Or use a post I already have</label>'
     + '<select id="apmLinePick"><option value="">&mdash;</option>'
     + options.map((p) => '<option value="' + esc(p.id) + '"'
         + (held && held.id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('')
     + '</select>';
 
   const buttons = [{ label: 'Cancel', value: null }];
-  if (held) buttons.push({ label: 'Give the line back', value: { action: 'clear' } });
+  if (held) buttons.push({ label: 'Stop using this line', value: { action: 'clear' } });
   buttons.push({ label: 'Save', primary: true, collect: () => ({ action: 'save',
     name: $('apmLineName').value.trim(), area: $('apmLineArea').value.trim(),
     pick: $('apmLinePick').value }) });
 
-  const v = await showModal('Spare line on the Admin Schedule', body, buttons);
+  const v = await showModal('Use this spare line', body, buttons);
   if (!v) return;
 
   if (v.action === 'clear') {
@@ -8584,7 +8584,12 @@ async function claimAdminPrintLine(row, labelCol) {
 
 function renderPrintMap() {
   let h = '<div class="card"><h2>Admin Schedule print map</h2>';
-  h += '<p class="hint">This is the real Admin Schedule page. Click a section to <strong>rename</strong> or <strong>add</strong> a post. Click any box to <strong>Add as post</strong> or rename it. Links are listed under the form. <b>Print schedule → Admin Schedule</b> writes them onto the Word file. Hospital Watch and Outside Runs stay on their special paths.</p>';
+  h += '<p class="hint">This is our Admin Schedule page. Every box below is a box on the paper '
+    + 'form, and the grey names are who prints there today. <strong>Click any box</strong> to '
+    + 'change what it is called, or to put a different post in it. Lines that say '
+    + '<strong>+ add post</strong> are spare &mdash; click one to start a new post on it. '
+    + 'Hospital watch, outside runs and the mental health run print further down the page and are '
+    + 'not shown here.</p>';
   h += '<div class="banner ' + (adminTemplateIsCustom ? 'ok' : 'warn') + '" style="margin-bottom:10px">'
     + (adminTemplateIsCustom
       ? '<strong>Using your uploaded Word template.</strong> Print schedule → Admin Schedule fills this form.'
