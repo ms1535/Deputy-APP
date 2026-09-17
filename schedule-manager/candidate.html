@@ -527,7 +527,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.33.00';
+const BUILD = 'Build 2026-09-17.34.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -8968,40 +8968,83 @@ async function freeAdminPrintBoxes() {
     .map((g) => ({ label: g.label, slots: (g.slots || []).length }));
 }
 
+/* The boxes offered while a post is being named. Set by addPost, read by the answer line. */
+let pendingFreeBoxes = [];
+
+/* The line under the post name that says where it will print, worked out as they type.
+
+   The first version put a dropdown in front of everyone, with a placeholder, a long option about
+   hospital watches, and then the boxes. Most people never needed it -- their post was named after
+   the box it prints in and the app already knew -- and the ones who did need it were looking at a
+   list that opened with two lines of instructions. So it answers the question itself where it can,
+   and only asks when it genuinely cannot. */
+function refreshPostPrintAnswer() {
+  const nameBox = $('npName');
+  const answer = $('npWhere');
+  const pick = $('npPickRow');
+  if (!nameBox || !answer) return;
+  const name = nameBox.value.trim();
+  const free = pendingFreeBoxes;
+  if (pick) pick.hidden = true;
+  if (!name) { answer.innerHTML = ''; return; }
+
+  if (skipLabelFillPost({ name, id: '' })) {
+    answer.innerHTML = '<p class="hint">Prints in its own section at the bottom of the sheet.</p>';
+    return;
+  }
+  let best = null, bestScore = 0;
+  free.forEach((b) => {
+    const score = labelMatchScore(name, b.label);
+    if (score > bestScore) { bestScore = score; best = b; }
+  });
+  if (best && bestScore >= 3) {
+    answer.innerHTML = '<p class="hint">&#10003; Prints in the <strong>' + esc(best.label)
+      + '</strong> box on the Admin Schedule.</p>';
+    return;
+  }
+  if (!free.length) {
+    answer.innerHTML = '<p class="hint">Every box on the Admin Schedule already has a post. To '
+      + 'give this one a place, open <strong>Print map</strong> and use <strong>+ add post</strong> '
+      + 'on a spare line.</p>';
+    return;
+  }
+  answer.innerHTML = '<p class="hint">Nothing on the Admin Schedule is called this. Pick the box '
+    + 'it should print in:</p>';
+  if (pick) pick.hidden = false;
+}
+
 async function addPost(kind) {
   const postKind = ['regular', 'certified', 'control'].includes(kind) ? kind : 'regular';
-  const free = await freeAdminPrintBoxes();
+  pendingFreeBoxes = await freeAdminPrintBoxes();
   const kindLabel = postKind === 'certified' ? 'certified post'
     : (postKind === 'control' ? 'Control Center-trained post' : 'regular deputy post');
 
-  let body = '<label for="npName">Post name</label><input id="npName" placeholder="E5 Housing">'
+  let body = '<label for="npName">Post name</label>'
+    + '<input id="npName" placeholder="E5 Housing" oninput="refreshPostPrintAnswer()">'
+    + '<div id="npWhere"></div>'
+    + '<div id="npPickRow" hidden>'
+    + '<select id="npBox"><option value="">Choose a box&hellip;</option>'
+    + pendingFreeBoxes.map((b) => '<option value="' + esc(b.label) + '">' + esc(b.label)
+      + '</option>').join('')
+    + '<option value="__none__">Skip &mdash; I will sort it out on Print map</option>'
+    + '</select></div>'
     + '<label for="npArea">Area</label><input id="npArea" placeholder="JAK">';
-  if (free.length) {
-    body += '<label for="npBox">Where it prints on the Admin Schedule</label>'
-      + '<select id="npBox"><option value="">&mdash; pick a box on the form &mdash;</option>'
-      + '<option value="__none__">Not on the form &mdash; hospital watch, outside runs, or the '
-      + 'mental health run</option>'
-      + free.map((b) => '<option value="' + esc(b.label) + '">' + esc(b.label)
-        + ' (' + b.slots + ' name blank' + (b.slots === 1 ? '' : 's') + ')</option>').join('')
-      + '</select>'
-      + '<p class="hint">Only boxes with nothing in them are listed. If the post is named after a '
-      + 'box the form already has, you can leave this alone &mdash; it will find that box on its '
-      + 'own. Pick one here when the names do not match.</p>';
-  }
 
   const v = await showModal('Add a ' + kindLabel, body, [
     { label: 'Cancel', value: null },
     { label: 'Add', primary: true, collect: () => ({
         name: $('npName').value.trim(), area: $('npArea').value.trim(),
-        box: ($('npBox') && $('npBox').value) || '' }) },
+        box: ($('npPickRow') && !$('npPickRow').hidden && $('npBox')) ? $('npBox').value : '' }) },
   ]);
   if (!v || !v.name) return;
 
-  /* Nothing chosen, and nothing on the form called what this is called. Say so before it is made
-     rather than leaving it to be noticed on the printed sheet -- or not noticed. */
+  /* They were shown the question and left it unanswered. Say what that costs before the post is
+     made, rather than leaving it to be noticed on the printed sheet -- or not noticed. */
   const draft = { name: v.name, id: '' };
-  const matchesByName = free.some((b) => labelMatchScore(v.name, b.label) >= 3);
-  if (free.length && !v.box && !matchesByName && !skipLabelFillPost(draft)) {
+  const matchesByName = pendingFreeBoxes.some((b) => labelMatchScore(v.name, b.label) >= 3);
+  const askedAndLeft = pendingFreeBoxes.length && !v.box && !matchesByName
+    && !skipLabelFillPost(draft);
+  if (askedAndLeft) {
     const ok = await confirmBox('Nothing on the form is called ' + v.name + '.',
       'The post will be made and can be filled on Today, but it has nowhere to print on the '
       + 'Admin Schedule, so whoever is on it will not appear on the sheet that goes to admin. '

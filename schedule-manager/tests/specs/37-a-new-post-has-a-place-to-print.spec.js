@@ -19,17 +19,25 @@ const roster = seed({
   deputies: [{ name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true }],
 });
 
-// Drive the real dialog: open Posts, press the add button, fill it in, press Add.
+// Drive the real dialog: open Posts, press the add button, type the name the way a person does
+// (so the line under it updates), read what that line says, choose a box if one is asked for,
+// press Add.
 const addPostVia = (page, name, choose) => page.evaluate(async (args) => {
   setupOpen = true; applySetupMode();
   showTab('posts');
   await new Promise((r) => setTimeout(r, 60));
   const opened = addPost('regular');
   await new Promise((r) => setTimeout(r, 250));
+  const nameBox = document.getElementById('npName');
+  nameBox.value = args.name;
+  nameBox.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 50));
+  const answer = (document.getElementById('npWhere') || {}).textContent || '';
+  const pickRow = document.getElementById('npPickRow');
+  const asked = !!(pickRow && !pickRow.hidden);
   const box = document.getElementById('npBox');
-  const seen = box ? Array.from(box.options).map((o) => o.textContent) : null;
-  document.getElementById('npName').value = args.name;
-  if (box && args.choose) {
+  const seen = asked && box ? Array.from(box.options).map((o) => o.textContent) : null;
+  if (asked && box && args.choose) {
     const hit = Array.from(box.options).find((o) => o.value === args.choose);
     if (hit) box.value = hit.value;
   }
@@ -44,7 +52,7 @@ const addPostVia = (page, name, choose) => page.evaluate(async (args) => {
   const warned = !!anyway;
   if (anyway) { anyway.click(); await new Promise((r) => setTimeout(r, 150)); }
   await opened;
-  return { seen, warned };
+  return { answer, asked, seen, warned };
 }, { name, choose: choose || '' });
 
 const printedText = (page) => page.evaluate(async () => new DOMParser().parseFromString(
@@ -60,14 +68,15 @@ exports.run = async (base, t) => {
     await page.evaluate((d) => { current.date = d; showTab('today'); renderAll(); }, DAY);
     const made = await addPostVia(page, 'Rover 4', 'Male Programming (F4)');
 
+    t.soft(made.asked && /Nothing on the Admin Schedule is called this/.test(made.answer),
+      'a name the form does not know gets one plain sentence and a list of boxes', made.answer);
     t.soft(Array.isArray(made.seen) && made.seen.length > 2,
-      'the dialog asks where the post prints, and lists the boxes that are free',
-      JSON.stringify((made.seen || []).slice(0, 4)));
-    t.soft((made.seen || []).some((o) => /Not on the form/.test(o)),
-      'with a way to say it prints on its own path, for a hospital watch or an outside run');
+      'and the list is the boxes that are free', JSON.stringify((made.seen || []).slice(0, 4)));
     t.soft(!(made.seen || []).some((o) => /Control Center/.test(o)),
-      'and the box that is already spoken for is not offered, so picking one cannot steal it',
+      'not the box that is already spoken for, so picking one cannot steal it',
       JSON.stringify((made.seen || []).filter((o) => /Control/.test(o))));
+    t.soft((made.seen || []).some((o) => /^Skip/.test(o)),
+      'with a way to skip it, said as skipping rather than as a category of post');
     t.soft(!made.warned, 'choosing a box is not second-guessed');
 
     // Put somebody on it and print.
@@ -112,9 +121,47 @@ exports.run = async (base, t) => {
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     await page.evaluate((d) => { current.date = d; showTab('today'); renderAll(); }, DAY);
     const made = await addPostVia(page, 'Male Programming (F4)');
-    t.soft(!made.warned,
-      'a post named after a box the form already has is not questioned -- it will find its own '
-      + 'way there, and asking would be noise on the ordinary case');
+    t.soft(!made.asked && /Prints in the Male Programming \(F4\) box/.test(made.answer),
+      'a post named after a box the form already has is TOLD where it prints, and shown no list '
+      + '-- the first version asked everybody, and most people had nothing to decide',
+      made.answer);
+    t.soft(!made.warned, 'and it is not questioned on Add either');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- a post that prints in its own section is told so, not asked ----------------------------
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    await page.evaluate((d) => { current.date = d; showTab('today'); renderAll(); }, DAY);
+    const made = await addPostVia(page, 'Hospital Watch');
+    t.soft(!made.asked && /own section/.test(made.answer),
+      'a hospital watch is told it prints in its own section, and shown no list of boxes to '
+      + 'choose from -- none of them is right', made.answer);
+    t.soft(!made.warned, 'and is not warned about having nowhere to print, because it has somewhere');
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
+
+  // ---- every box already has a post ------------------------------------------------------------
+  // This is what a real roster looks like after a few weeks: a post named after every box on the
+  // form. A list of boxes to choose from would be empty, so instead of an empty list the line says
+  // where the spare room actually is.
+  await withApp(base, { init: roster }, async (page, pageErrors) => {
+    await page.evaluate(async (d) => {
+      current.date = d;
+      await refreshAdminPrintGroups(false);
+      (cachedAdminPrintGroups || []).forEach((g) => {
+        if (/Control Center/.test(g.label)) return;
+        const min = {}; state.shifts.forEach((sh) => { min[sh.id] = 1; });
+        state.posts.push({ id: uid('po'), name: g.label, area: '', certs: [], min, order: {},
+          closed: false, days: [] });
+      });
+      saveState();
+      showTab('today'); renderAll();
+    }, DAY);
+    const made = await addPostVia(page, 'Rover 4');
+    t.soft(!made.asked && /Every box on the Admin Schedule already has a post/.test(made.answer)
+      && /\+ add post/.test(made.answer),
+      'when no box is free it says so and points at the spare lines on Print map, rather than '
+      + 'offering a list with nothing in it', made.answer);
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };
