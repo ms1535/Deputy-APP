@@ -621,4 +621,75 @@ exports.run = async (base, t) => {
       + 'admin\'s and only the line being used changes', JSON.stringify(out.otherSpare));
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+
+  // ---- a name never prints on grey ---------------------------------------------------------------
+  // The issued form shades some of its blanks D9D9D9 -- scattered rather than to a pattern: one
+  // name blank on a housing box, one of the supervisor boxes, the spare lines. A name written into
+  // one of those printed on grey while the identical name in the box beside it printed on white.
+  // Michael saw it as the words having a shaded background inside an otherwise white block.
+  //
+  // The rule is in setWordCell, so it holds everywhere the app writes rather than at the three
+  // places this was noticed. What it must NOT do is tidy up the form generally: a blank the app
+  // leaves blank keeps the shading, because there it still means what the form meant by it.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'Control Center', min: 1 }],
+      deputies: [
+        { name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true },
+        { name: 'FUNK', group: 'M/T' },
+      ],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async (d) => {
+      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      current.date = d;
+      await refreshAdminPrintGroups(false);
+      const min = {};
+      state.shifts.forEach((sh) => { min[sh.id] = 1; });
+      const p = { id: uid('po'), name: 'B1 ROVER', area: '', certs: [], min, order: {},
+        closed: false, days: [] };
+      state.posts.push(p);
+      /* Row 9's name blank is one the form shades. */
+      const box = (cachedAdminPrintGroups || [])
+        .find((x) => x.startRow === 9 && x.labelCol === 0);
+      state.adminPrintMap[adminPrintGroupKey(box.label)] = p.id;
+      dayRecord(d, true).moves[state.deputies.find((x) => x.name === 'FUNK').id] = p.id;
+      saveState(); renderAll();
+
+      const doc = new DOMParser().parseFromString(new TextDecoder().decode(
+        (await unzipBytes((await buildAdminTemplateBytes()).buffer))['word/document.xml']),
+        'application/xml');
+      const rows = wordTableRows(doc);
+      const look = (r, c) => {
+        const cell = Array.from(rows[r].children).filter((n) => n.localName === 'tc')[c];
+        const shd = cell.getElementsByTagNameNS(W, 'shd')[0];
+        return { text: (cell.textContent || '').trim(),
+          fill: shd ? shd.getAttributeNS(W, 'fill') : '' };
+      };
+      /* Every cell on the sheet that ends up carrying text, and whether any is left on grey. */
+      const onGrey = [];
+      rows.forEach((row, r) => {
+        Array.from(row.children).filter((n) => n.localName === 'tc').forEach((cell, c) => {
+          const text = (cell.textContent || '').trim();
+          const shd = cell.getElementsByTagNameNS(W, 'shd')[0];
+          const fill = shd ? shd.getAttributeNS(W, 'fill') : '';
+          if (text && fill === 'D9D9D9') onGrey.push(r + ':' + c + ' ' + text);
+        });
+      });
+      return { filled: look(9, 1), stillSpare: look(13, 0), header: look(55, 0), onGrey };
+    }, DAY);
+
+    t.softEq(out.filled.text, '1.\u00A0FUNK', 'the deputy prints in the box');
+    t.softEq(out.filled.fill, '',
+      'and not on the grey the form had drawn that blank with', JSON.stringify(out.filled));
+    t.softEq(out.onGrey.join('; '), '',
+      'and nothing anywhere on the sheet ends up printed on grey', JSON.stringify(out.onGrey));
+
+    t.softEq(out.stillSpare.fill, 'D9D9D9',
+      'a blank the app leaves blank keeps its shading -- the form means something by it and this '
+      + 'is not a licence to tidy the form up', JSON.stringify(out.stillSpare));
+    t.softEq(out.header.fill, 'BFBFBF',
+      'and the section headings keep theirs', JSON.stringify(out.header));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };

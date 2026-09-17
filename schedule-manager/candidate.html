@@ -530,7 +530,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.39.00';
+const BUILD = 'Build 2026-09-17.40.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -3566,6 +3566,26 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
       if (noWrap) properties.removeChild(noWrap);
     } else if (!noWrap) {
       properties.appendChild(doc.createElementNS(W, 'w:noWrap'));
+    }
+  }
+
+  /* A cell we are putting a name into stops looking like an empty one.
+
+     The issued form shades some of its blanks D9D9D9 -- scattered, not to a pattern: one name
+     blank on a housing box, one of the supervisor boxes, the spare lines. A name written into one
+     of those printed on grey while the identical name in the box beside it printed on white, which
+     reads as a mistake on the page rather than as the form's own shading. Michael saw it as the
+     words having a shaded background inside an otherwise white block.
+
+     Only when something is being written. A cell we empty keeps the form's own look, because there
+     it still means what the form meant by it. Headers are shaded a darker BFBFBF and are never
+     written to. */
+  if (String(value || '') !== '') {
+    const properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
+    if (properties) {
+      Array.from(properties.children)
+        .filter((node) => node.localName === 'shd')
+        .forEach((node) => properties.removeChild(node));
     }
   }
 
