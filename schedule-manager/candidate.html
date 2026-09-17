@@ -523,7 +523,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.29.00';
+const BUILD = 'Build 2026-09-17.30.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -8671,21 +8671,23 @@ function renderPrintMap() {
         const cls = ghost ? 'afg-box empty'
           : (resolved.mode === 'mapped' ? 'afg-box mapped'
             : (resolved.mode === 'auto' ? 'afg-box auto' : 'afg-box empty'));
-        if (ghost) {
-          linked.push(group.label + ' — on form only (not on Posts/Today)');
-        } else if (resolved.post && adminPrintGroupKey(resolved.post.name)
+        /* A box with no post behind it is NOT a change and not a fault. The form has about
+           fifty boxes and no company staffs them all, so the normal state of this page is most of
+           it empty. Listing every one of them under "anything you have changed" put forty lines
+           of red on a page a supervisor opens for the first time, and made a working sheet look
+           broken. It stays quiet. */
+        if (!ghost && resolved.post && adminPrintGroupKey(resolved.post.name)
             !== adminPrintGroupKey(group.label)) {
           linked.push(group.label + ' → ' + resolved.post.name
             + (resolved.mode === 'auto' ? ' (auto)' : ''));
         }
-        const shown = ghost
-          ? (esc(group.label) + '<span class="afg-to"> (not on Posts)</span>')
-          : name;
+        const shown = name;
         h += '<td' + span + ' class="' + cls + '"><button type="button" class="afg-btn"'
           + ' data-group="' + esc(group.label) + '"'
           + ' onclick="pickAdminPrintBox(this.dataset.group)"'
           + ' title="' + esc(group.label)
-          + (ghost ? ' — not on Posts; click to add, link, or clear' : ' — click to rename or link a post') + '">'
+          + (ghost ? ' — empty box; click to add a post, link one, or clear the label'
+            : ' — click to rename or link a post') + '">'
           + shown + '</button></td>';
         return;
       }
@@ -8720,10 +8722,36 @@ function renderPrintMap() {
   });
   h += '</table></div>';
 
+  /* The one thing on this page worth interrupting somebody about: a post that has deputies on it
+     today and no box anywhere on the form to print them in. They are on Today, they are counted as
+     working, and they come off the printer nowhere at all. Everything else here is a preference;
+     this is a deputy going missing between the screen and the sheet. */
+  const printingSomewhere = new Set();
+  printAssign.forEach((a) => { if (a.post) printingSomewhere.add(a.post.id); });
+  Object.keys(extras).forEach((k) => { if (extras[k]) printingSomewhere.add(extras[k]); });
+  const missingFromSheet = (day.byPost || []).filter((b) => b.post
+    && (b.assigned || []).length
+    && !printingSomewhere.has(b.post.id)
+    && !skipLabelFillPost(b.post));
+
+  if (missingFromSheet.length) {
+    h += '<div class="banner warn" style="margin-top:12px"><strong>'
+      + (missingFromSheet.length === 1
+        ? 'One post is filled today and has no box on this form.'
+        : missingFromSheet.length + ' posts are filled today and have no box on this form.')
+      + '</strong> Their deputies will not appear on the printed Admin Schedule. Click an empty '
+      + 'box above and link it, or use <b>+ add post</b> on a spare line.<ul>'
+      + missingFromSheet.map((b) => '<li>' + esc(b.post.name) + ' &mdash; '
+        + b.assigned.map((x) => esc(x.dep.name)).join(', ') + '</li>').join('')
+      + '</ul></div>';
+  }
+
   h += '<div style="margin-top:12px">';
-  h += '<h3 style="margin:0 0 6px;font-size:15px">Anything you have changed</h3>';
+  h += '<h3 style="margin:0 0 6px;font-size:15px">Boxes you have linked or renamed</h3>';
   if (!linked.length) {
-    h += '<p class="hint">Nothing yet &mdash; every box still matches a post by its own name.</p>';
+    h += '<p class="hint">None &mdash; every box is filling from the post whose name matches it. '
+      + 'Empty boxes on the form above are simply posts this company does not staff; they print '
+      + 'blank, the same as they do on the paper form.</p>';
   } else {
     h += '<ul>' + linked.sort().map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>';
   }
