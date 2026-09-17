@@ -530,7 +530,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.38.00';
+const BUILD = 'Build 2026-09-17.39.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -2000,6 +2000,36 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
     }));
   if (!supervisorSpotsSupplied) s.supervisorSpots = defaultSupervisorSpots();
 
+  /* Two posts sharing a place in the print order. It used to be possible to make one -- a new
+     post took state.posts.length + 1, which collides with a real number as soon as anything has
+     been removed -- so saved schedules are carrying these already. A tie makes the print order
+     arbitrary between the two, which is the one thing that column exists to stop.
+
+     Healed per shift, keeping the order they are in now and closing the gaps, so the numbering
+     reads 1..n the way the Posts tab presents it. Only touched when there is something wrong with
+     it: renumbering a sound list on every load would make one supervisor's copy differ from
+     another's for no reason. */
+  s.shifts.forEach((sh) => {
+    const seen = new Set();
+    let muddled = false;
+    s.posts.forEach((p) => {
+      const n = Number(p.order && p.order[sh.id]);
+      if (!Number.isFinite(n) || n < 1 || seen.has(n)) muddled = true;
+      seen.add(n);
+    });
+    if (!muddled) return;
+    s.posts.slice().sort((a, b) => {
+      const an = Number(a.order && a.order[sh.id]);
+      const bn = Number(b.order && b.order[sh.id]);
+      const av = Number.isFinite(an) && an > 0 ? an : s.posts.indexOf(a) + 1;
+      const bv = Number.isFinite(bn) && bn > 0 ? bn : s.posts.indexOf(b) + 1;
+      return av - bv || String(a.name).localeCompare(String(b.name));
+    }).forEach((p, i) => {
+      if (!p.order || typeof p.order !== 'object') p.order = {};
+      p.order[sh.id] = i + 1;
+    });
+  });
+
   const postIds = new Set(s.posts.map((p) => p.id));
   Object.keys(s.adminPrintMap || {}).forEach((k) => {
     if (!postIds.has(s.adminPrintMap[k])) delete s.adminPrintMap[k];
@@ -2514,6 +2544,21 @@ function effectivePostMinimum(p, dateStr, shiftId) {
 
 function postIsOpen(p, dateStr, shiftId) {
   return !!p && !p.closed && effectivePostMinimum(p, dateStr, shiftId) > 0;
+}
+
+/* Where a newly made post goes in the print order.
+
+   This used to be state.posts.length + 1, which is the same number as the last post's order only
+   while nothing has ever been removed. Remove one and the next post made takes a number something
+   else already has -- so two posts share a place in the order and which of them prints first is
+   whatever the sort happens to do with a tie. Michael ended up with two pairs of them. */
+function nextPostOrder(shiftId) {
+  let highest = 0;
+  state.posts.forEach((p) => {
+    const n = Number(p && p.order && p.order[shiftId]);
+    if (Number.isFinite(n) && n > highest) highest = n;
+  });
+  return highest + 1;
 }
 
 function postOrder(p, shiftId) {
@@ -8687,7 +8732,7 @@ async function createAndLinkPostFromWord(name, area, groupKey) {
   const min = {};
   state.shifts.forEach((s) => { min[s.id] = 1; });
   const order = {};
-  state.shifts.forEach((s) => { order[s.id] = state.posts.length + 1; });
+  state.shifts.forEach((s) => { order[s.id] = nextPostOrder(s.id); });
   const id = uid('po');
   state.posts.push({
     id: id, name: postName, area: area || '',
@@ -8775,7 +8820,7 @@ async function claimAdminPrintLine(row, labelCol) {
       const min = {};
       state.shifts.forEach((sh) => { min[sh.id] = 1; });
       const order = {};
-      state.shifts.forEach((sh) => { order[sh.id] = state.posts.length + 1; });
+      state.shifts.forEach((sh) => { order[sh.id] = nextPostOrder(sh.id); });
       target = { id: uid('po'), name: v.name, area: v.area || '',
                  certifiedOnly: false, controlOnly: false, certs: [],
                  min: min, order: order, closed: false, days: [] };
@@ -9256,7 +9301,7 @@ async function addPost(kind) {
   const min = {};
   state.shifts.forEach((s) => { min[s.id] = 1; });
   const order = {};
-  state.shifts.forEach((s) => { order[s.id] = state.posts.length + 1; });
+  state.shifts.forEach((s) => { order[s.id] = nextPostOrder(s.id); });
   const made = { id: uid('po'), name: v.name, area: v.area,
     certifiedOnly: postKind === 'certified', controlOnly: postKind === 'control',
     certs: [], min, order, closed: false, days: [] };
