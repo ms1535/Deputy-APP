@@ -127,4 +127,50 @@ exports.run = async (base, t) => {
 
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+
+  // ---- which names find this line, and which must not ------------------------------------------
+  // The post is recognised by its name, so the name is the one thing nobody should have to guess.
+  // "Mental Health Runs" used to miss because the test wanted the singular -- the worst way for
+  // this to fail, because the post looks right on Today and quietly prints somewhere else.
+  //
+  // The half that matters more is the half that must NOT match. The form has HOUSING units called
+  // "Male Acute Mental Health (E5)" and "Non-Acute Mental Health (F6)". Anything that took those
+  // for the run would empty a housing box near the top of the sheet and print its deputies at the
+  // bottom, under a heading about transport.
+  await withApp(base, { init: seed({ posts: [], deputies: [] }) }, async (page, pageErrors) => {
+    const got = await page.evaluate(() => {
+      const check = (list) => list.filter((n) => isMentalHealthRunPost({ name: n }));
+      const theSpot = ['Mental Health Run', 'Mental Health Runs', 'mental health runs',
+        'MENTAL HEALTH RUN', 'MH Run', 'MH Runs', 'MH Transport', 'Mental-Health Run',
+        'Mental Health Transport', 'Mental Health Transports', 'Tues/Thurs MH Run',
+        'Mental Health Run (Tues and Thurs)'];
+      const notTheSpot = ['Male Acute Mental Health (E5)', 'Non-Acute Mental Health (F6)',
+        'Mental Health', 'Transport', 'Medical Clinic', '(Tues and Fri) Medical Escort',
+        'Male Programming (F4)', 'Hospital Watch'];
+      return { missed: theSpot.filter((n) => !isMentalHealthRunPost({ name: n })),
+               stolen: check(notTheSpot) };
+    });
+
+    t.softEq(got.missed.join('; '), '',
+      'every reasonable way of naming the post finds the line -- singular, plural, MH, hyphenated',
+      JSON.stringify(got.missed));
+    t.softEq(got.stolen.join('; '), '',
+      'and the two housing units that have "Mental Health" in their own names are left where they '
+      + 'belong, which is the reason the name has to say run or transport as well',
+      JSON.stringify(got.stolen));
+
+    /* One rule, asked once. It used to be written out again inside skipLabelFillPost, so a name
+       the two copies disagreed about would be kept off this line AND filled into an ordinary post
+       box up the sheet -- printed twice, in the wrong place both times. */
+    const agree = await page.evaluate(() => {
+      const names = ['Mental Health Runs', 'MH Transport', 'Male Acute Mental Health (E5)'];
+      return names.filter((n) => isMentalHealthRunPost({ name: n })
+        !== skipLabelFillPost({ name: n, id: 'x' }));
+    });
+    t.softEq(agree.join('; '), '',
+      'and the rest of the sheet asks the same question and gets the same answer',
+      JSON.stringify(agree));
+
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
