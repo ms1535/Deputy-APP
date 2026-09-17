@@ -530,7 +530,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.40.00';
+const BUILD = 'Build 2026-09-17.41.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -3580,13 +3580,22 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
      Only when something is being written. A cell we empty keeps the form's own look, because there
      it still means what the form meant by it. Headers are shaded a darker BFBFBF and are never
      written to. */
-  if (String(value || '') !== '') {
+  const writing = String(value || '') !== '';
+  if (writing) {
     const properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
     if (properties) {
       Array.from(properties.children)
         .filter((node) => node.localName === 'shd')
         .forEach((node) => properties.removeChild(node));
     }
+    /* And the highlighter. The form greys its spare lines two ways at once: shading on the cell
+       and a darkGray <w:highlight> on the paragraph's run properties. setWordCell copies those run
+       properties onto the run it writes, so taking only the cell shading off left the cell white
+       with the name still sitting on a dark grey bar -- which is worse than before, and is what
+       Michael saw. Nothing in the issued form has highlighted text: all three cells carrying it
+       are blank ones. */
+    Array.from(cell.getElementsByTagNameNS(W, 'highlight'))
+      .forEach((node) => node.parentNode.removeChild(node));
   }
 
   const texts = Array.from(cell.getElementsByTagNameNS(W, 't'));

@@ -649,6 +649,12 @@ exports.run = async (base, t) => {
       const p = { id: uid('po'), name: 'B1 ROVER', area: '', certs: [], min, order: {},
         closed: false, days: [] };
       state.posts.push(p);
+      /* And a post taken over a spare line the form greys -- row 10 carries both the cell shading
+         and the darkGray highlighter. */
+      const spare = { id: uid('po'), name: 'SPARE ROVER', area: '', certs: [],
+        min: Object.assign({}, min), order: {}, closed: false, days: [] };
+      state.posts.push(spare);
+      adminPrintExtras()[extraKey(10, 0)] = spare.id;
       /* Row 9's name blank is one the form shades. */
       const box = (cachedAdminPrintGroups || [])
         .find((x) => x.startRow === 9 && x.labelCol === 0);
@@ -666,17 +672,24 @@ exports.run = async (base, t) => {
         return { text: (cell.textContent || '').trim(),
           fill: shd ? shd.getAttributeNS(W, 'fill') : '' };
       };
-      /* Every cell on the sheet that ends up carrying text, and whether any is left on grey. */
+      /* Every cell on the sheet that ends up carrying text, and whether any of it is printed on
+         grey -- by cell shading OR by the highlighter. The form greys its spare lines both ways at
+         once, and a sweep that only knew about one of them reported a clean sheet while the names
+         were still sitting on dark grey bars. */
       const onGrey = [];
       rows.forEach((row, r) => {
         Array.from(row.children).filter((n) => n.localName === 'tc').forEach((cell, c) => {
           const text = (cell.textContent || '').trim();
+          if (!text) return;
           const shd = cell.getElementsByTagNameNS(W, 'shd')[0];
           const fill = shd ? shd.getAttributeNS(W, 'fill') : '';
-          if (text && fill === 'D9D9D9') onGrey.push(r + ':' + c + ' ' + text);
+          const lit = cell.getElementsByTagNameNS(W, 'highlight').length;
+          if (fill === 'D9D9D9') onGrey.push(r + ':' + c + ' shaded "' + text + '"');
+          if (lit) onGrey.push(r + ':' + c + ' highlighted "' + text + '"');
         });
       });
-      return { filled: look(9, 1), stillSpare: look(13, 0), header: look(55, 0), onGrey };
+      return { filled: look(9, 1), stillSpare: look(13, 0), header: look(55, 0), onGrey,
+        sparePost: look(10, 0) };
     }, DAY);
 
     t.softEq(out.filled.text, '1.\u00A0FUNK', 'the deputy prints in the box');
@@ -684,6 +697,11 @@ exports.run = async (base, t) => {
       'and not on the grey the form had drawn that blank with', JSON.stringify(out.filled));
     t.softEq(out.onGrey.join('; '), '',
       'and nothing anywhere on the sheet ends up printed on grey', JSON.stringify(out.onGrey));
+
+    t.softEq(out.sparePost.text, 'SPARE ROVER',
+      'a post taken over a spare line carries its name');
+    t.softEq(out.sparePost.fill, '',
+      'without the grey the form drew that line with', JSON.stringify(out.sparePost));
 
     t.softEq(out.stillSpare.fill, 'D9D9D9',
       'a blank the app leaves blank keeps its shading -- the form means something by it and this '
