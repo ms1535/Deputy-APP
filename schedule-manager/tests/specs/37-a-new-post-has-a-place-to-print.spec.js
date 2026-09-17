@@ -5,8 +5,8 @@
 // on Today, counted as working, and absent from the sheet that goes to admin.
 //
 // That is the failure this whole app exists to prevent, arrived at from a direction nothing was
-// watching. The Print map now warns about it afterwards, but afterwards means somebody has to open
-// Print map, and the supervisor who added the post had no reason to.
+// watching. The layout page now warns about it afterwards, but afterwards means somebody has to open
+// Admin Schedule layout, and the supervisor who added the post had no reason to.
 //
 // So the question is asked while the post is being made.
 
@@ -160,7 +160,8 @@ exports.run = async (base, t) => {
     const made = await addPostVia(page, 'Rover 4');
     t.soft(!made.asked && /Every box on the Admin Schedule already has a post/.test(made.answer)
       && /\+ add post/.test(made.answer),
-      'when no box is free it says so and points at the spare lines on Print map, rather than '
+      'when no box is free it says so and points at the spare lines on the layout page, rather '
+      + 'than '
       + 'offering a list with nothing in it', made.answer);
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });

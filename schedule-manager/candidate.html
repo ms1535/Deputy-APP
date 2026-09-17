@@ -277,7 +277,10 @@ body.no-ot-codes .ot-code{display:none}
 .afg .afg-label{background:#fff;text-align:right;color:#48525b}
 .afg .afg-slot{background:#f2f4f6;width:26%;color:#6b757e}
 .afg .afg-box{padding:0}
-.afg .afg-box.mapped{background:#e6f2ea}
+/* A box with a post in it is white, whether the post was matched by name or put there by hand.
+   Tinting the hand-picked ones green showed a supervisor two different states where there is only
+   one thing worth knowing: is anybody printing in this box or not. */
+.afg .afg-box.mapped{background:#fff}
 .afg .afg-box.auto{background:#fff}
 .afg .afg-box.empty{background:#fdf1ef}
 .afg .afg-free{padding:0;background:#fafbfc}
@@ -484,11 +487,11 @@ body.no-ot-codes .ot-code{display:none}
   <span class="tab-spacer" aria-hidden="true"></span>
   <button type="button" id="btnSetupToggle" class="btn-setup-toggle noprint" aria-pressed="false"
     aria-label="Open schedule setup tools"
-    title="Open Realignment, Roster, Posts, Print map, Leave Book, and Settings">Schedule Setup</button>
+    title="Open Realignment, Roster, Posts, Admin Schedule layout, Leave Book, and Settings">Schedule Setup</button>
   <button role="tab" id="tab-alignment" class="tab-setup" aria-selected="false" type="button">Realignment</button>
   <button role="tab" id="tab-roster"    class="tab-setup" aria-selected="false" type="button">Roster</button>
   <button role="tab" id="tab-posts"     class="tab-setup" aria-selected="false" type="button">Posts</button>
-  <button role="tab" id="tab-printmap"  class="tab-setup" aria-selected="false" type="button">Print map</button>
+  <button role="tab" id="tab-printmap"  class="tab-setup" aria-selected="false" type="button">Admin Schedule layout</button>
   <button role="tab" id="tab-leave"     class="tab-setup" aria-selected="false" type="button">Leave book</button>
   <button role="tab" id="tab-settings"  class="tab-setup" aria-selected="false" type="button">Settings</button>
 </nav>
@@ -1860,6 +1863,11 @@ function blankState() {
     nameAliases: {},
     /* Word Admin Schedule box label -> post id. Empty/missing = auto-match by name. */
     adminPrintMap: {},
+    /* "row|col" -> the name the form gave that box before somebody renamed it. A rename writes
+       into the Word template, which is the only copy the map and the printed sheet both read, so
+       without this the original name is gone for good and a leftover name cannot be told from a
+       box the form always had. */
+    adminPrintRenames: {},
     days: {},
     otLog: [],
     overtimeHours: defaultOvertimeHours([
@@ -1953,6 +1961,16 @@ function validate(raw) {
     const k = String(key || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const postId = printMap[key];
     if (k && typeof postId === 'string' && isSafeId(postId)) s.adminPrintMap[k] = postId;
+  });
+  const renames = (s.adminPrintRenames && typeof s.adminPrintRenames === 'object')
+    ? s.adminPrintRenames : {};
+  s.adminPrintRenames = {};
+  Object.keys(renames).forEach((key) => {
+    const k = String(key || '').trim();
+    const was = renames[key];
+    if (/^\d+\|\d+$/.test(k) && typeof was === 'string' && was.trim()) {
+      s.adminPrintRenames[k] = was.trim().slice(0, 120);
+    }
   });
   s.posts = arr(s.posts).filter(
     (p) => p && isSafeId(p.id) &&
@@ -3279,7 +3297,8 @@ function showHelp() {
     + 'ranked it, or use the <b>Overtime</b> tab. Overtime is a list, not an order.</li>'
     + '<li><strong>Print</strong> &mdash; <b>Print schedule</b>, then pick roll call by name, by '
     + 'post, or Admin Schedule.</li>'
-    + '<li><strong>Print map</strong> &mdash; under Schedule Setup, open <b>Print map</b> for the '
+    + '<li><strong>Admin Schedule layout</strong> &mdash; under Schedule Setup, open '
+    + '<b>Admin Schedule layout</b> for the '
     + 'real Admin Schedule page. Click a section to change a post name or add a new post for the '
     + 'scheduler. Hospital Watch and Outside Runs stay on their special paths.</li>'
     + '</ol>'
@@ -3678,6 +3697,17 @@ async function patchStoredAdminTemplate(mutator) {
 async function renameWordFormLabel(row, labelCol, name, oldLabel) {
   const live = String(name || '').trim();
   if (!live || typeof row !== 'number' || typeof labelCol !== 'number') return;
+  /* Keep the name the form gave this box -- the first time it is renamed, and not after. Renaming
+     twice must still lead back to what admin issued, not to the previous rename. */
+  if (!state.adminPrintRenames || typeof state.adminPrintRenames !== 'object') {
+    state.adminPrintRenames = {};
+  }
+  const spot = row + '|' + labelCol;
+  const was = String(oldLabel || '').trim();
+  if (was && !state.adminPrintRenames[spot]
+    && adminPrintGroupKey(was) !== adminPrintGroupKey(live)) {
+    state.adminPrintRenames[spot] = was;
+  }
   await patchStoredAdminTemplate((doc, rows) => {
     setWordCell(doc, rows, row, labelCol, live);
   });
@@ -3696,11 +3726,41 @@ async function renameWordFormLabel(row, labelCol, name, oldLabel) {
   if (current.tab === 'printmap') renderPrintMap();
 }
 
+function currentWordLabelAt(row, labelCol) {
+  const g = (cachedAdminPrintGroups || [])
+    .find((x) => x.startRow === row && x.labelCol === labelCol);
+  return g ? g.label : '';
+}
+
+/* Put back the name the form gave a box, after somebody renamed it. */
+async function restoreWordFormLabel(row, labelCol) {
+  const spot = row + '|' + labelCol;
+  const was = (state.adminPrintRenames || {})[spot];
+  if (!was) return;
+  const renamedKey = adminPrintGroupKey(currentWordLabelAt(row, labelCol));
+  await patchStoredAdminTemplate((doc, rows) => {
+    setWordCell(doc, rows, row, labelCol, was);
+  });
+  /* The link was keyed on the name somebody typed. It moves back with the name, or it is orphaned
+     the moment the box is called something else. */
+  if (state.adminPrintMap && renamedKey && state.adminPrintMap[renamedKey]) {
+    state.adminPrintMap[adminPrintGroupKey(was)] = state.adminPrintMap[renamedKey];
+    delete state.adminPrintMap[renamedKey];
+  }
+  delete state.adminPrintRenames[spot];
+  saveState();
+  await refreshAdminPrintGroups(true);
+  if (current.tab === 'printmap') renderPrintMap();
+  notice('That box is called ' + was + ' again, the way the form has it.');
+}
+
 async function clearWordFormLabel(row, labelCol) {
   await patchStoredAdminTemplate((doc, rows) => {
     clearWordCell(doc, rows, row, labelCol);
     clearWordCell(doc, rows, row, labelCol + 1);
   });
+  /* The box is gone, so there is nowhere left to put its old name back onto. */
+  if (state.adminPrintRenames) delete state.adminPrintRenames[row + '|' + labelCol];
   await refreshAdminPrintGroups(true);
   if (current.tab === 'printmap') renderPrintMap();
   notice('Cleared that form box. It is a spare line again (+ add post).');
@@ -8432,6 +8492,11 @@ async function pickAdminPrintBox(groupKey) {
   /* Said the way somebody reads them for the first time. "Clear form label" and "Unlink (keep
      post)" described what the code does, not what the supervisor gets. */
   buttons.push({ label: 'Take this box off the form', value: { action: 'clearLabel' } });
+  const wasCalled = (typeof group.startRow === 'number' && typeof group.labelCol === 'number')
+    ? (state.adminPrintRenames || {})[group.startRow + '|' + group.labelCol] : '';
+  if (wasCalled) {
+    buttons.push({ label: 'Call it ' + wasCalled + ' again', value: { action: 'restore' } });
+  }
   if (alreadyOnSchedule) {
     buttons.push({ label: 'Undo my choice', value: { action: 'unlink' } });
     buttons.push({ label: 'Put a second post here', value: { action: 'add' } });
@@ -8454,6 +8519,10 @@ async function pickAdminPrintBox(groupKey) {
   const v = await showModal(alreadyOnSchedule
     ? 'This box: ' + group.label : 'Nobody prints in this box', body, buttons);
   if (!v) return;
+  if (v.action === 'restore') {
+    await restoreWordFormLabel(group.startRow, group.labelCol);
+    return;
+  }
   if (v.action === 'clearLabel') {
     if (typeof group.startRow === 'number' && typeof group.labelCol === 'number') {
       if (state.adminPrintMap) delete state.adminPrintMap[key];
@@ -8631,7 +8700,7 @@ async function claimAdminPrintLine(row, labelCol) {
 }
 
 function renderPrintMap() {
-  let h = '<div class="card"><h2>Admin Schedule print map</h2>';
+  let h = '<div class="card"><h2>Admin Schedule layout</h2>';
   h += '<p class="hint">This is our Admin Schedule page. Every box below is a box on the paper '
     + 'form, and the grey names are who prints there today. <strong>Click any box</strong> to '
     + 'change what it is called, or to put a different post in it. Lines that say '
@@ -8787,6 +8856,38 @@ function renderPrintMap() {
     && (b.assigned || []).length
     && !printingSomewhere.has(b.post.id)
     && !skipLabelFillPost(b.post));
+
+  /* Boxes renamed by hand that now have no post at all. The name on them was typed by somebody
+     here -- it is not one of admin's -- so it prints on the sheet as a post that does not exist,
+     and there is nothing on the Posts tab to delete because it was never a post. Left alone it is
+     a box nobody can account for. This is the only way back to the name the form gave it. */
+  const leftovers = [];
+  Object.keys(state.adminPrintRenames || {}).forEach((spot) => {
+    const parts = spot.split('|');
+    const row = Number(parts[0]);
+    const col = Number(parts[1]);
+    const hit = printAssign.find((a) => a.group
+      && a.group.startRow === row && a.group.labelCol === col);
+    if (!hit || hit.post) return;
+    leftovers.push({ now: hit.label, was: state.adminPrintRenames[spot], row: row, col: col });
+  });
+
+  if (leftovers.length) {
+    h += '<div class="banner warn" style="margin-top:12px"><strong>'
+      + (leftovers.length === 1 ? 'One box carries a name' : leftovers.length + ' boxes carry names')
+      + ' that nobody is printing in.</strong> '
+      + (leftovers.length === 1 ? 'It was' : 'They were') + ' renamed here rather than coming off '
+      + 'the form, and there is no post by that name any more &mdash; so '
+      + (leftovers.length === 1 ? 'it prints' : 'they print')
+      + ' on the Admin Schedule as a post that does not exist.<ul>'
+      + leftovers.map((x) => '<li><strong>' + esc(x.now) + '</strong> &mdash; the form calls this '
+        + 'box ' + esc(x.was) + '. <button class="btn small" type="button" onclick="'
+        + 'restoreWordFormLabel(' + x.row + ',' + x.col + ')">Call it ' + esc(x.was)
+        + ' again</button> <button class="btn small" type="button" onclick="'
+        + 'clearWordFormLabel(' + x.row + ',' + x.col + ')">Take the box off the form</button>'
+        + '</li>').join('')
+      + '</ul></div>';
+  }
 
   if (missingFromSheet.length) {
     h += '<div class="banner warn" style="margin-top:12px"><strong>'
@@ -9006,7 +9107,8 @@ function refreshPostPrintAnswer() {
   }
   if (!free.length) {
     answer.innerHTML = '<p class="hint">Every box on the Admin Schedule already has a post. To '
-      + 'give this one a place, open <strong>Print map</strong> and use <strong>+ add post</strong> '
+      + 'give this one a place, open <strong>Admin Schedule layout</strong> and use '
+      + '<strong>+ add post</strong> '
       + 'on a spare line.</p>';
     return;
   }
@@ -9028,7 +9130,7 @@ async function addPost(kind) {
     + '<select id="npBox"><option value="">Choose a box&hellip;</option>'
     + pendingFreeBoxes.map((b) => '<option value="' + esc(b.label) + '">' + esc(b.label)
       + '</option>').join('')
-    + '<option value="__none__">Skip &mdash; I will sort it out on Print map</option>'
+    + '<option value="__none__">Skip &mdash; I will sort it out on the layout page</option>'
     + '</select></div>'
     + '<label for="npArea">Area</label><input id="npArea" placeholder="JAK">';
 
@@ -9050,7 +9152,7 @@ async function addPost(kind) {
     const ok = await confirmBox('Nothing on the form is called ' + v.name + '.',
       'The post will be made and can be filled on Today, but it has nowhere to print on the '
       + 'Admin Schedule, so whoever is on it will not appear on the sheet that goes to admin. '
-      + 'You can point it at a box now, or later from Print map.', 'Add it anyway');
+      + 'You can point it at a box now, or later from Admin Schedule layout.', 'Add it anyway');
     if (!ok) { renderAll(); return; }
   }
 
