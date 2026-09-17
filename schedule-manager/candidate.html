@@ -530,7 +530,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.35.00';
+const BUILD = 'Build 2026-09-17.37.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -3466,6 +3466,25 @@ function wordTableRows(doc) {
   return Array.from(table.children).filter((node) => node.localName === 'tr');
 }
 
+/* Take the grey off a cell the form had drawn as a spare line.
+
+   The issued form shades its unused lines D9D9D9 so they read as "nothing here". When one of them
+   is taken over as a post, the name lands in a grey box sitting among white ones, and on paper it
+   reads as a line nobody filled in -- the opposite of what just happened. A box with a post in it
+   should look like a box with a post in it. */
+function clearWordCellShading(doc, rows, rowIndex, cellIndex) {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const row = rows[rowIndex];
+  if (!row) return;
+  const cell = Array.from(row.children).filter((node) => node.localName === 'tc')[cellIndex];
+  if (!cell) return;
+  const properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
+  if (!properties) return;
+  Array.from(properties.children)
+    .filter((node) => node.localName === 'shd')
+    .forEach((node) => properties.removeChild(node));
+}
+
 function clearWordCell(doc, rows, rowIndex, cellIndex) {
   /* Empty a cell's text only. Do not touch tcPr / noWrap — setWordCell restyles for filled
      names, and clearing through it was stuffing ~147 noWrap flags into an issued form that
@@ -4069,6 +4088,9 @@ function fillWordExtraPosts(doc, rows, day) {
       names.push(x.dep.name + suffix);
     });
     setWordCell(doc, rows, row, labelCol, p.name);
+    /* The form drew this line as spare and shaded it grey. It is a post box now. */
+    clearWordCellShading(doc, rows, row, labelCol);
+    clearWordCellShading(doc, rows, row, labelCol + 1);
     clearWordCell(doc, rows, row, labelCol + 1);
     const packed = packNamesForWordSlots(names, 1);
     if (packed[0]) {

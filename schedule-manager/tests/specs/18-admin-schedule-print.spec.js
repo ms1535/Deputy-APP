@@ -565,4 +565,60 @@ exports.run = async (base, t) => {
     t.softEq(out.keptAfterConfirm, 0, 'and saying yes still does the thing');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+
+  // ---- a spare line taken over as a post stops looking spare ------------------------------------
+  // The issued form shades its unused lines grey, so they read as "nothing here". Turning one into
+  // a post put the name in a grey box sitting among white ones, and on paper that reads as a line
+  // nobody filled in -- the opposite of what had just happened. Michael saw it on a printed sheet.
+  //
+  // The rest of the form's shading is admin's and is left alone: only the line being taken over
+  // changes, and only because it is no longer a spare line.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'Control Center', min: 1 }],
+      deputies: [
+        { name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true },
+        { name: 'ZALIPKSI', group: 'M/T' },
+      ],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async (d) => {
+      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      current.date = d;
+      await refreshAdminPrintGroups(false);
+      const min = {};
+      state.shifts.forEach((sh) => { min[sh.id] = 1; });
+      const p = { id: uid('po'), name: 'ROVER F BLOCK', area: '', certs: [], min, order: {},
+        closed: false, days: [] };
+      state.posts.push(p);
+      /* Row 13, column 0 is one of the lines the form draws spare and shades. */
+      adminPrintExtras()[extraKey(13, 0)] = p.id;
+      const dep = state.deputies.find((x) => x.name === 'ZALIPKSI');
+      dayRecord(d, true).moves[dep.id] = p.id;
+      saveState(); renderAll();
+
+      const doc = new DOMParser().parseFromString(new TextDecoder().decode(
+        (await unzipBytes((await buildAdminTemplateBytes()).buffer))['word/document.xml']),
+        'application/xml');
+      const rows = wordTableRows(doc);
+      const look = (r, c) => {
+        const cell = Array.from(rows[r].children).filter((n) => n.localName === 'tc')[c];
+        const shd = cell.getElementsByTagNameNS(W, 'shd')[0];
+        return { text: (cell.textContent || '').trim(),
+          fill: shd ? shd.getAttributeNS(W, 'fill') : '' };
+      };
+      return { label: look(13, 0), blank: look(13, 1), otherSpare: look(15, 0) };
+    }, DAY);
+
+    t.softEq(out.label.text, 'ROVER F BLOCK', 'the spare line carries the post name');
+    t.softEq(out.blank.text, '1.\u00A0ZALIPKSI', 'and the deputy on it');
+    t.softEq(out.label.fill, '',
+      'and the grey is off the name box, because it is a post box now and not a spare line',
+      JSON.stringify(out.label));
+    t.softEq(out.blank.fill, '', 'off the deputy box beside it too', JSON.stringify(out.blank));
+    t.softEq(out.otherSpare.fill, 'D9D9D9',
+      'while a spare line nobody has taken keeps the grey the form gave it -- the shading is '
+      + 'admin\'s and only the line being used changes', JSON.stringify(out.otherSpare));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
