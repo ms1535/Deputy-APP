@@ -523,7 +523,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-10.27.00';
+const BUILD = 'Build 2026-09-17.28.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -4361,11 +4361,6 @@ async function buildAdminTemplateBytes() {
      been given a run for today. Both belong in this block -- a court run recorded this morning
      is exactly what the sheet is asking for. The run carries its time, because the whole point
      of writing it down was that somebody has to be somewhere by then. */
-  const isMentalHealthTransportPost = (postName) => {
-    const name = String(postName || '');
-    return /mental\s*health\s*transport/i.test(name)
-      || (/mental\s*health/i.test(name) && /\b(transport|run)\b/i.test(name));
-  };
   const outsideSurname = (name) => {
     const raw = String(name || '').trim();
     if (!raw) return '';
@@ -4378,38 +4373,20 @@ async function buildAdminTemplateBytes() {
       deputyCount: 1 }));
   const onRun = new Set(runToday.map((x) => x.deputy));
   const outside = [];
-  /* Mental Health Transport goes in the regular Outside Runs block (above the printed
-     Tuesday/Thursday Mental Health Run line), with both deputies sharing one deputy box. */
-  day.byPost.filter((b) => isMentalHealthTransportPost(b.post.name)).forEach((b) => {
-    const assigned = b.assigned.filter((x) => !onRun.has(x.dep.name));
-    if (!assigned.length) return;
-    const deputies = [];
-    let inmate = '';
-    let location = 'Mental Health Transport';
-    assigned.forEach((x) => {
+  /* The mental health run has a line of its own printed on the form -- "Tuesday and Thursday /
+     Mental Health Run" at the foot of the block -- so its deputies go THERE, not into one of the
+     five numbered run rows above it.
+
+     It used to take one of those rows and label it "Mental Health Transport", which spent a row
+     the sheet needs for real runs and printed a heading the form was already carrying two lines
+     below. It is a spot, not a journey: however many deputies are put on it, no inmate, no
+     destination, because whoever is on it will make several runs that day. */
+  const mentalHealthDeputies = [];
+  day.byPost.filter((b) => isMentalHealthRunPost(b.post)).forEach((b) => {
+    b.assigned.filter((x) => !onRun.has(x.dep.name)).forEach((x) => {
       const label = outsideSurname(x.dep.name);
-      if (label && deputies.indexOf(label) < 0) deputies.push(label);
+      if (label && mentalHealthDeputies.indexOf(label) < 0) mentalHealthDeputies.push(label);
       onRun.add(x.dep.name);
-      const detail = transportDetails[x.dep.id];
-      if (detail) {
-        if (!inmate) {
-          inmate = [detail.inmateName, detail.soNumber ? 'SO# ' + detail.soNumber : '']
-            .filter(Boolean).join(' / ');
-        }
-        const locationParts = [
-          detail.time ? prettyTime(detail.time) : '',
-          detail.pickupLocation ? 'FROM ' + detail.pickupLocation : '',
-          detail.destination ? 'TO ' + detail.destination : '',
-        ].filter(Boolean);
-        if (locationParts.length) location = locationParts.join(' ');
-      }
-    });
-    if (!deputies.length) return;
-    outside.push({
-      deputy: deputies.join('/'),
-      deputyCount: deputies.length,
-      inmate: inmate,
-      location: location,
     });
   });
   runToday.forEach((x) => outside.push(x));
@@ -4417,7 +4394,7 @@ async function buildAdminTemplateBytes() {
     const label = b.post.name + ' ' + (b.post.area || '');
     if (/hospital\s*watch/i.test(b.post.name)) return false;
     if (/medical escort/i.test(b.post.name)) return false;
-    if (isMentalHealthTransportPost(b.post.name)) return false;
+    if (isMentalHealthRunPost(b.post)) return false;
     return /transport|outside|escort|mental\s*health/i.test(label);
   }).forEach((b) => {
     const assigned = b.assigned.filter((x) => !onRun.has(x.dep.name));
@@ -4437,7 +4414,10 @@ async function buildAdminTemplateBytes() {
       onRun.add(x.dep.name);
     });
   });
-  const outsideRunCount = outside.reduce((n, row) => n + (row.deputyCount || 1), 0);
+  /* Deputies on the mental health run are out of the building like anybody else on this block,
+     so they count here even though they print on the form's own line rather than a numbered row. */
+  const outsideRunCount = outside.reduce((n, row) => n + (row.deputyCount || 1), 0)
+    + mentalHealthDeputies.length;
   for (let i = 0; i < 6; i++) {
     const watch = hospital[i];
     if (watch) {
@@ -4449,10 +4429,22 @@ async function buildAdminTemplateBytes() {
       clearWordCell(doc, rows, 49 + i, 1);
       clearWordCell(doc, rows, 49 + i, 2);
     }
-    /* Row 54 keeps the printed Tuesday/Thursday Mental Health Run labels untouched.
-       MH Transport names go in the Outside Runs boxes above it.
-       Always clear unused Outside Runs cells so a prefilled template cannot leave leftovers. */
-    if (i >= 5) continue;
+    /* Row 54 keeps its printed "Tuesday and Thursday" and "Mental Health Run" labels -- they are
+       the form's, and they are what names this line. Only the deputy box beside them is ours.
+       Everything else is cleared so a prefilled template cannot leave leftovers behind. */
+    if (i >= 5) {
+      if (mentalHealthDeputies.length) {
+        const packed = packNamesForWordSlots(mentalHealthDeputies, 1)[0] || '';
+        const text = mentalHealthDeputies.length > 1
+          ? packed : formatWordDeputyEntry(1, packed);
+        /* The box is about an inch and a quarter wide, so a second name has to be allowed to wrap
+           and the row has to be allowed the height to show it -- the same pair of permissions a
+           packed post box needs, for the same reason. */
+        setWordCell(doc, rows, 49 + i, 5, text, mentalHealthDeputies.length > 1);
+        if (mentalHealthDeputies.length > 1) letWordRowGrow(doc, rows, 49 + i);
+      }
+      continue;
+    }
     const run = outside[i];
     if (run) {
       /* A run with no inmate named still has to leave that cell as the form drew it -- writing
@@ -4548,7 +4540,7 @@ async function buildAdminTemplateBytes() {
       if (label) outsideIds.add(label);
     });
   });
-  day.byPost.filter((b) => isMentalHealthTransportPost(b.post.name)).forEach((b) => {
+  day.byPost.filter((b) => isMentalHealthRunPost(b.post)).forEach((b) => {
     b.assigned.forEach((x) => { if (x.dep && x.dep.name) outsideIds.add(x.dep.name); });
   });
   const inBuilding = day.working.filter((x) => !outsideIds.has(x.dep.name)).length;
@@ -5243,8 +5235,23 @@ function isHospitalWatchPost(value) {
   return !!p && /hospital\s*watch/i.test(p.name || '');
 }
 
+/* The Tuesday/Thursday mental health run. The form prints it as its own line at the foot of
+   Outside Runs, and it is a standing spot rather than a single journey: whoever is on it will
+   most likely make several runs that day, so there is no one inmate and no one destination to
+   write against it. */
+function isMentalHealthRunPost(value) {
+  const p = typeof value === 'string' ? post(value) : value;
+  const name = String((p && p.name) || (typeof value === 'string' ? '' : value) || '');
+  return /mental\s*health\s*transport/i.test(name)
+    || (/mental\s*health/i.test(name) && /\b(transport|run)\b/i.test(name));
+}
+
 function isTransportPost(value) {
   const p = typeof value === 'string' ? post(value) : value;
+  /* The mental health run is not one of these. Asking who the inmate is and where they are going
+     has no answer on a day that is several runs, and refusing to place a deputy until it gets one
+     is how a spot on the form ends up being filled in by hand. */
+  if (isMentalHealthRunPost(p)) return false;
   return !!p && /transport/i.test(p.name || '');
 }
 
