@@ -530,7 +530,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.37.00';
+const BUILD = 'Build 2026-09-17.38.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -3745,6 +3745,68 @@ async function renameWordFormLabel(row, labelCol, name, oldLabel) {
   if (current.tab === 'printmap') renderPrintMap();
 }
 
+/* A post that was printing in a box somebody has just taken off the form.
+
+   Removing the box leaves the post on the Posts list with whoever is on it still on it -- on
+   Today, counted as working, and printing nowhere. Michael made a test post from the layout,
+   staffed it, removed it from the layout, and found it still on Today with somebody scheduled to
+   it. The two are separate things, and they should be: a form box is not a post. But the person
+   who just removed the box is the person to ask. */
+async function offerToRemoveStrandedPost(postId) {
+  const p = post(postId);
+  if (!p || skipLabelFillPost(p)) return;
+  await refreshAdminPrintGroups(true);
+  let prints = false;
+  try {
+    const day = buildDay(current.date, current.shiftId);
+    assignWordPrintGroups(cachedAdminPrintGroups || [], day)
+      .forEach((rowAssign) => { if (rowAssign.post && rowAssign.post.id === p.id) prints = true; });
+  } catch (error) { /* if the day will not build, say nothing rather than guess */ return; }
+  const extras = adminPrintExtras();
+  Object.keys(extras).forEach((k) => { if (extras[k] === p.id) prints = true; });
+  if (prints) return;
+
+  let onIt = [];
+  try {
+    const day = buildDay(current.date, current.shiftId);
+    const block = (day.byPost || []).find((b) => b.post && b.post.id === p.id);
+    onIt = ((block && block.assigned) || []).map((x) => x.dep.name);
+  } catch (error) { onIt = []; }
+  const standing = state.deputies.filter((d) => d.standingPostId === p.id).length;
+
+  const ok = await confirmBox(p.name + ' is still on the Posts list.',
+    'The box is off the form, but the post is not. '
+    + (onIt.length
+      ? onIt.join(', ') + (onIt.length === 1 ? ' is' : ' are') + ' on it today and will print '
+        + 'nowhere. '
+      : 'Nobody is on it today. ')
+    + (standing ? standing + ' ' + (standing === 1 ? 'person has' : 'people have')
+        + ' it as their standing post and would be left without one. ' : '')
+    + 'Remove the post as well, or keep it and give it a box later?',
+    'Remove the post too', true);
+  if (!ok) {
+    notice(p.name + ' is still on Posts. It has nowhere to print until you give it a box.');
+    return;
+  }
+  state.posts = state.posts.filter((x) => x.id !== p.id);
+  state.deputies.forEach((d) => { if (d.standingPostId === p.id) d.standingPostId = ''; });
+  Object.keys(state.days).forEach((k) => {
+    const rec = state.days[k];
+    Object.keys(rec.moves || {}).forEach((dep) => {
+      if (rec.moves[dep] === p.id) delete rec.moves[dep];
+    });
+    if (rec.minOverrides) delete rec.minOverrides[p.id];
+  });
+  if (state.adminPrintMap) {
+    Object.keys(state.adminPrintMap).forEach((k) => {
+      if (state.adminPrintMap[k] === p.id) delete state.adminPrintMap[k];
+    });
+  }
+  saveState();
+  notice(p.name + ' removed from Posts as well.');
+  renderAll();
+}
+
 function currentWordLabelAt(row, labelCol) {
   const g = (cachedAdminPrintGroups || [])
     .find((x) => x.startRow === row && x.labelCol === labelCol);
@@ -4092,6 +4154,13 @@ function fillWordExtraPosts(doc, rows, day) {
     clearWordCellShading(doc, rows, row, labelCol);
     clearWordCellShading(doc, rows, row, labelCol + 1);
     clearWordCell(doc, rows, row, labelCol + 1);
+    /* Closed, or a minimum of nobody: crossed out, the same as any other post on the sheet. A
+       post taken over a spare line was printing its name beside an empty box instead, which reads
+       as a post that needs somebody and has not got one -- the opposite of what it means. */
+    if (!postIsOpen(p, current.date, current.shiftId)) {
+      setWordCell(doc, rows, row, labelCol + 1, 'XXXXXXXX');
+      return;
+    }
     const packed = packNamesForWordSlots(names, 1);
     if (packed[0]) {
       const text = names.length > 1 ? packed[0] : formatWordDeputyEntry(1, packed[0]);
@@ -8547,9 +8616,13 @@ async function pickAdminPrintBox(groupKey) {
   }
   if (v.action === 'clearLabel') {
     if (typeof group.startRow === 'number' && typeof group.labelCol === 'number') {
+      const wasHere = resolved.post ? resolved.post.id : '';
       if (state.adminPrintMap) delete state.adminPrintMap[key];
       saveState();
       await clearWordFormLabel(group.startRow, group.labelCol);
+      /* The box is gone; the post is not. Ask, rather than leaving it on Today with deputies on
+         it and nowhere to print. */
+      if (wasHere) await offerToRemoveStrandedPost(wasHere);
     }
     return;
   }
@@ -8683,9 +8756,11 @@ async function claimAdminPrintLine(row, labelCol) {
   if (!v) return;
 
   if (v.action === 'clear') {
+    const wasHere = extras[key];
     delete extras[key];
     saveState();
     renderAll();
+    if (wasHere) await offerToRemoveStrandedPost(wasHere);
     return;
   }
 
