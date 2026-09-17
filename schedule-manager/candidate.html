@@ -527,7 +527,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.34.00';
+const BUILD = 'Build 2026-09-17.35.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -8793,8 +8793,10 @@ function renderPrintMap() {
       + (missingFromSheet.length === 1
         ? 'One post is filled today and has no box on this form.'
         : missingFromSheet.length + ' posts are filled today and have no box on this form.')
-      + '</strong> Their deputies will not appear on the printed Admin Schedule. Click an empty '
-      + 'box above and link it, or use <b>+ add post</b> on a spare line.<ul>'
+      + '</strong> The deputies on '
+      + (missingFromSheet.length === 1 ? 'it' : 'them')
+      + ' will not appear on the printed Admin Schedule. Click an empty box above and choose '
+      + '<b>Use that post here</b>, or click a <b>+ add post</b> line.<ul>'
       + missingFromSheet.map((b) => '<li>' + esc(b.post.name) + ' &mdash; '
         + b.assigned.map((x) => esc(x.dep.name)).join(', ') + '</li>').join('')
       + '</ul></div>';
