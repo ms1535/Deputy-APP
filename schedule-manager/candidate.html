@@ -523,7 +523,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.30.00';
+const BUILD = 'Build 2026-09-17.31.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -8891,26 +8891,83 @@ async function removeSupervisorSpot(id) {
   renderAll();
 }
 
+/* Which boxes on the Admin Schedule form have nothing printing in them yet.
+
+   Adding a post and adding a place for it to print were two separate jobs, and only one of them
+   was obvious. A post added here matched a form box by name or it did not, nothing said which,
+   and if it did not its deputies came off the printer nowhere at all -- on Today, counted as
+   working, absent from the sheet that goes to admin. */
+async function freeAdminPrintBoxes() {
+  try {
+    await refreshAdminPrintGroups(false);
+  } catch (error) {
+    return [];
+  }
+  const groups = cachedAdminPrintGroups || [];
+  if (!groups.length) return [];
+  const taken = new Set();
+  try {
+    assignWordPrintGroups(groups, buildDay(current.date, current.shiftId))
+      .forEach((row) => { if (row.post) taken.add(adminPrintGroupKey(row.label)); });
+  } catch (error) { /* no day to build yet -- every box counts as free */ }
+  return groups.filter((g) => g.label && !taken.has(adminPrintGroupKey(g.label)))
+    .map((g) => ({ label: g.label, slots: (g.slots || []).length }));
+}
+
 async function addPost(kind) {
   const postKind = ['regular', 'certified', 'control'].includes(kind) ? kind : 'regular';
-  const body = '<label for="npName">Post name</label><input id="npName" placeholder="E5 Housing">'
-    + '<label for="npArea">Area</label><input id="npArea" placeholder="JAK">';
+  const free = await freeAdminPrintBoxes();
   const kindLabel = postKind === 'certified' ? 'certified post'
     : (postKind === 'control' ? 'Control Center-trained post' : 'regular deputy post');
+
+  let body = '<label for="npName">Post name</label><input id="npName" placeholder="E5 Housing">'
+    + '<label for="npArea">Area</label><input id="npArea" placeholder="JAK">';
+  if (free.length) {
+    body += '<label for="npBox">Where it prints on the Admin Schedule</label>'
+      + '<select id="npBox"><option value="">&mdash; pick a box on the form &mdash;</option>'
+      + '<option value="__none__">Not on the form &mdash; hospital watch, outside runs, or the '
+      + 'mental health run</option>'
+      + free.map((b) => '<option value="' + esc(b.label) + '">' + esc(b.label)
+        + ' (' + b.slots + ' name blank' + (b.slots === 1 ? '' : 's') + ')</option>').join('')
+      + '</select>'
+      + '<p class="hint">Only boxes with nothing in them are listed. If the post is named after a '
+      + 'box the form already has, you can leave this alone &mdash; it will find that box on its '
+      + 'own. Pick one here when the names do not match.</p>';
+  }
+
   const v = await showModal('Add a ' + kindLabel, body, [
     { label: 'Cancel', value: null },
     { label: 'Add', primary: true, collect: () => ({
-        name: $('npName').value.trim(), area: $('npArea').value.trim() }) },
+        name: $('npName').value.trim(), area: $('npArea').value.trim(),
+        box: ($('npBox') && $('npBox').value) || '' }) },
   ]);
   if (!v || !v.name) return;
+
+  /* Nothing chosen, and nothing on the form called what this is called. Say so before it is made
+     rather than leaving it to be noticed on the printed sheet -- or not noticed. */
+  const draft = { name: v.name, id: '' };
+  const matchesByName = free.some((b) => labelMatchScore(v.name, b.label) >= 3);
+  if (free.length && !v.box && !matchesByName && !skipLabelFillPost(draft)) {
+    const ok = await confirmBox('Nothing on the form is called ' + v.name + '.',
+      'The post will be made and can be filled on Today, but it has nowhere to print on the '
+      + 'Admin Schedule, so whoever is on it will not appear on the sheet that goes to admin. '
+      + 'You can point it at a box now, or later from Print map.', 'Add it anyway');
+    if (!ok) { renderAll(); return; }
+  }
+
   const min = {};
   state.shifts.forEach((s) => { min[s.id] = 1; });
   const order = {};
   state.shifts.forEach((s) => { order[s.id] = state.posts.length + 1; });
-  state.posts.push({ id: uid('po'), name: v.name, area: v.area,
+  const made = { id: uid('po'), name: v.name, area: v.area,
     certifiedOnly: postKind === 'certified', controlOnly: postKind === 'control',
-    certs: [], min, order, closed: false, days: [] });
+    certs: [], min, order, closed: false, days: [] };
+  state.posts.push(made);
   saveState();
+  if (v.box && v.box !== '__none__') {
+    setAdminPrintMapping(v.box, made.id);
+    notice(made.name + ' will print in the ' + v.box + ' box.');
+  }
   renderAll();
 }
 
