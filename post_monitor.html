@@ -1238,7 +1238,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.211 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.212 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1512,6 +1512,7 @@
       <div class="log-title">Shift Activity History</div>
       <div class="util-row">
         <button class="util-link excel-btn" id="exportBtn">📊 Export CSV</button>
+        <button class="util-link backup-btn" onclick="printPassOn()" title="Print what the next deputy is taking on -- works with the share down">🖨️ Print Pass-On</button>
         <button class="util-link backup-btn" id="handoffSaveBtn" style="display:none;" onclick="saveHandoff(false)" title="Save shift state to the shared folder for the next deputy">🔁 Save Handoff</button>
         <button class="util-link clear-btn" id="clearBtn">Reset Shift</button>
         <button class="util-link clear-btn" onclick="factoryReset()" title="Wipe everything and start over as a brand-new install">🧹 Start Fresh</button>
@@ -1545,7 +1546,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.211</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.212</div>
 
 </div>
 
@@ -4233,6 +4234,86 @@
   }
 
   let emptySaveWarned = false;
+  // What the next deputy is taking on. The relief dialog and the printed pass-on sheet both
+  // read from here on purpose: two lists of the same thing drift, and the one that drifts is
+  // always the one nobody is looking at. The share is never touched, so this works with the
+  // network down -- which is the shift when a sheet of paper is the whole handover.
+  function carryingList() {
+    const carrying = [];
+    activeEscorts.forEach(e => carrying.push(`${e.name} (${e.cell}) is out -- ${e.destination || 'destination not recorded'}`));
+    activeRec.forEach(r => carrying.push(`${r.name} (${r.cell}) is out for rec`));
+    Object.entries(lockdowns).forEach(([cell, l]) => carrying.push(`${l.name || 'Unknown'} (${cell}) is locked down -- ${l.reason}`));
+    // The next deputy inherits somebody else's clock. This is the first thing on the list
+    // that has a time attached to it, so it goes above the open-ended ones.
+    appointments.forEach(a => carrying.push(
+      `${a.name} (${a.cell}) is due at ${a.where} ${apptWhen(a.dueMs)}`));
+    asks.forEach(a => carrying.push(`Still to do: ${a.cell ? a.cell + ' -- ' : ''}${a.what}`));
+    // Not a mistake and not fixable from this post -- but the next deputy is the one who gets
+    // asked about it, so they hear it from the app rather than from a man at the door.
+    viapathIssues.forEach(v => carrying.push(
+      `${viapathLabel(v)} is out ${viapathOutFor(v.atMs)} -- with Viapath` +
+      (v.ticket ? ` (ticket ${v.ticket})` : '')));
+    archibusJobs.forEach(j => carrying.push(
+      `${archibusLabel(j)} -- Archibus ${j.wo}, open ${viapathOutFor(j.atMs)}` +
+      (j.note ? ` (${j.note})` : '')));
+    return carrying;
+  }
+
+  // A pass-on that goes on paper. Every other way out of this app needs the share: the handoff
+  // file, the backup folder, the completed forms. When the network is down none of those reach
+  // the next deputy, and what is left is the thing the unit has always run on -- a sheet handed
+  // over with the keys. Nothing here reads or writes a folder.
+  window.printPassOn = function() {
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    const who = (officerInput.value || '').trim();
+    const now = new Date();
+    const esc = escapeHTML;
+
+    const carrying = carryingList();
+    const rows = carrying.length
+      ? `<table><thead><tr><th>Handed over</th><th>Seen</th></tr></thead><tbody>`
+        + carrying.map(c => `<tr><td>${esc(c)}</td><td>&#9744;</td></tr>`).join('')
+        + `</tbody></table>`
+      // Not the same as an empty post. Say which it is, so a blank sheet cannot be read as
+      // "nothing was recorded" by somebody holding it at 0600.
+      : '<div class="ps-none">Nothing outstanding at the time of printing &mdash; nobody off the '
+        + 'floor, no lockdowns, no appointments due, nothing still to do.</div>';
+
+    // The timer is the one thing on the sheet the next deputy is answerable for straight away.
+    // timerLeftAtHandoff gives minutes as a number, and a raw 23.5 on a handover sheet is not
+    // a time anybody reads -- so it is said the way the relief dialog says it.
+    let timerLine = 'Round timer: not running';
+    try {
+      const left = timerLeftAtHandoff();
+      if (typeof left === 'number' && isFinite(left)) {
+        const mins = Math.max(0, Math.round(left));
+        timerLine = `Round timer at relief: ${mins} minute${mins === 1 ? '' : 's'} until the first round is due`;
+      }
+    } catch (e) { /* a timer that cannot be read is not worth losing the sheet over */ }
+
+    const sharpsOut = activeSharps.map(s => `${s.item} signed out to ${s.name} (${s.cell})`);
+
+    document.getElementById('printSheet').innerHTML =
+      `<h1>${esc(unit)} &mdash; Shift Pass-On</h1>`
+      + `<div class="ps-sub">Printed ${esc(now.toLocaleString())}`
+      + `${who ? ' by ' + esc(who) : ''} &middot; ${esc(timerLine)}</div>`
+      + rows
+      + (sharpsOut.length
+          ? `<h2>Still signed out</h2><table><tbody>`
+            + sharpsOut.map(s => `<tr><td>${esc(s)}</td><td>&#9744;</td></tr>`).join('')
+            + `</tbody></table>`
+          : '')
+      + `<div class="ps-foot">This sheet is the handover when the share is down. `
+      + `Off-going <span class="ps-write"></span> &middot; on-coming <span class="ps-write"></span> `
+      + `&middot; time <span class="ps-write"></span></div>`;
+
+    log.push({ type: 'event', time: now,
+      text: `SHIFT PASS-ON SHEET PRINTED: ${carrying.length} item${carrying.length === 1 ? '' : 's'} handed over`
+          + (sharpsOut.length ? `, ${sharpsOut.length} still signed out` : '') });
+    renderLog(); saveState();
+    window.print();
+  };
+
   async function saveHandoff(silent) {
     if (postRole === 'viewer') {
       if (!silent) await appAlert("You're viewing this post, not running it. Take over first if you mean to save.");
@@ -4257,23 +4338,7 @@
       if (!handoffDirHandle) fix.push('Unit folder is not linked -- the handoff cannot be saved');
       else if (linkedIsWrongFolder()) fix.push('The wrong unit folder is linked');
 
-      const carrying = [];
-      activeEscorts.forEach(e => carrying.push(`${e.name} (${e.cell}) is out -- ${e.destination || 'destination not recorded'}`));
-      activeRec.forEach(r => carrying.push(`${r.name} (${r.cell}) is out for rec`));
-      Object.entries(lockdowns).forEach(([cell, l]) => carrying.push(`${l.name || 'Unknown'} (${cell}) is locked down -- ${l.reason}`));
-      // The next deputy inherits somebody else's clock. This is the first thing on the list
-      // that has a time attached to it, so it goes above the open-ended ones.
-      appointments.forEach(a => carrying.push(
-        `${a.name} (${a.cell}) is due at ${a.where} ${apptWhen(a.dueMs)}`));
-      asks.forEach(a => carrying.push(`Still to do: ${a.cell ? a.cell + ' -- ' : ''}${a.what}`));
-      // Not a mistake and not fixable from this post -- but the next deputy is the one who gets
-      // asked about it, so they hear it from the app rather than from a man at the door.
-      viapathIssues.forEach(v => carrying.push(
-        `${viapathLabel(v)} is out ${viapathOutFor(v.atMs)} -- with Viapath` +
-        (v.ticket ? ` (ticket ${v.ticket})` : '')));
-      archibusJobs.forEach(j => carrying.push(
-        `${archibusLabel(j)} -- Archibus ${j.wo}, open ${viapathOutFor(j.atMs)}` +
-        (j.note ? ` (${j.note})` : '')));
+      const carrying = carryingList();
 
       if (fix.length) {
         const ok = await appConfirm(
