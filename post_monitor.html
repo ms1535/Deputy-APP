@@ -1238,7 +1238,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.210 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.211 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1545,7 +1545,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.210</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.211</div>
 
 </div>
 
@@ -3089,14 +3089,65 @@
     });
   }
 
+  // ---- When the share itself is gone ---------------------------------------------------
+  // Everything below assumed the unit folder was reachable and only the browser permission
+  // was ever in doubt. The county network going down is a third state, and it behaves worse
+  // than either: a handle to a dead mapped drive does not fail, it *waits*, because Windows
+  // keeps retrying SMB until it times out on its own schedule. A form that reads five
+  // candidate blank names then sits through five of those looks to the deputy like an app
+  // that has frozen -- on the shift where they most need to print something by hand.
+  //
+  // So every folder call the deputy is standing in front of gets a stopwatch. Four seconds is
+  // long enough for a share that is merely slow and short enough that nobody walks away.
+  const FOLDER_TIMEOUT_MS = 4000;
+  let folderUnreachable = false;
+
+  function folderOp(promise, ms) {
+    let timer;
+    return Promise.race([
+      Promise.resolve(promise).finally(() => clearTimeout(timer)),
+      new Promise((_, rej) => {
+        timer = setTimeout(() => {
+          const e = new Error('The unit folder did not answer');
+          e.name = 'FolderTimeoutError';
+          rej(e);
+        }, ms || FOLDER_TIMEOUT_MS);
+      }),
+    ]);
+  }
+
+  // Told once, plainly, and left on screen -- not raised per file. A deputy printing four
+  // forms in a row does not need four dialogs saying the share is down.
+  function noteFolderUnreachable(e) {
+    if (!(e && e.name === 'FolderTimeoutError')) return false;
+    if (!folderUnreachable) {
+      folderUnreachable = true;
+      log.push({ type: 'event', time: new Date(),
+        text: 'UNIT FOLDER UNREACHABLE -- forms and sheets are going to Downloads' });
+      try { renderLog(); } catch (e2) { /* the log may not be up yet at startup */ }
+    }
+    try { updateReconnectBar(); } catch (e2) { /* ditto */ }
+    return true;
+  }
+
+  // A reachable folder clears it again, so the bar goes away by itself when the share returns.
+  function noteFolderReachable() {
+    if (!folderUnreachable) return;
+    folderUnreachable = false;
+    log.push({ type: 'event', time: new Date(), text: 'UNIT FOLDER IS BACK' });
+    try { renderLog(); } catch (e) {}
+    try { updateReconnectBar(); } catch (e) {}
+  }
+
+
   async function handoffPermission(handle, write) {
     if (!handle) return false;
     const opts = { mode: write ? 'readwrite' : 'read' };
     let ok = false;
     try {
-      ok = (await handle.queryPermission(opts)) === 'granted'
-        || (await handle.requestPermission(opts)) === 'granted';
-    } catch (e) { ok = false; }
+      ok = (await folderOp(handle.queryPermission(opts))) === 'granted'
+        || (await folderOp(handle.requestPermission(opts))) === 'granted';
+    } catch (e) { ok = false; noteFolderUnreachable(e); }
     // A permission lost part way through a shift -- the share dropped, the profile was
     // switched -- shows up here first, on a save that quietly failed. Say so on screen
     // rather than letting the next hour of paperwork go nowhere.
@@ -3126,6 +3177,18 @@
   // the two look identical from in here, and only one of them is the user's fault.
   let subfoldersUnreadable = false;
 
+  // A for-await over a dead share hangs on the first pull, and there is no way to put a
+  // stopwatch on a for-await itself -- so the iterator is stepped by hand with one on each
+  // next().
+  async function* folderEntries(dir) {
+    const it = dir.entries();
+    for (;;) {
+      const step = await folderOp(it.next());
+      if (step.done) return;
+      yield step.value;
+    }
+  }
+
   async function resolveUnitSubfolders() {
     formsDirHandle = null; outDirHandle = null; doneDirHandle = null;
     linkedHoldsApp = null;    // unknown until we've actually looked
@@ -3138,13 +3201,15 @@
 
     const dirs = [];
     try {
-      for await (const [name, handle] of handoffDirHandle.entries()) {
+      for await (const [name, handle] of folderEntries(handoffDirHandle)) {
         if (handle && handle.kind === 'directory') dirs.push([String(name).toLowerCase(), handle]);
       }
+      noteFolderReachable();
     } catch (e) {
       // Listing needs permission, and this runs before the Allow prompt is answered. Leaving
       // the verdict at "unknown" here is what let a folder called Completed Forms be linked
       // with nothing said. The name on its own is enough to raise it.
+      noteFolderUnreachable(e);
       linkedHoldsApp = !nameReadsInner;
       subfoldersUnreadable = true;
       return;
@@ -3216,9 +3281,16 @@
     // Exact names first: cheap, and it still works where the folder can't be listed.
     for (const name of spec.names) {
       try {
-        const fh = await dir.getFileHandle(name);
-        return new Uint8Array(await (await fh.getFile()).arrayBuffer());
-      } catch (e) { /* try the next candidate name */ }
+        const fh = await folderOp(dir.getFileHandle(name));
+        const buf = new Uint8Array(await (await folderOp(fh.getFile())).arrayBuffer());
+        noteFolderReachable();
+        return buf;
+      } catch (e) {
+        // A dead share answers nothing, not "no such file". Stop walking the candidate names
+        // rather than waiting out the timeout once per name.
+        if (noteFolderUnreachable(e)) return null;
+        /* otherwise: try the next candidate name */
+      }
     }
     if (typeof dir.entries !== 'function') return null;
     try {
@@ -3601,6 +3673,24 @@
   function updateReconnectBar(appIsEmpty) {
     const bar = document.getElementById('reconnectBar');
     if (!bar) return;
+    // An unreachable folder outranks a lapsed permission: pressing Allow cannot fix a share
+    // that is not there, and sending a deputy to press it is the wrong instruction twice.
+    if (folderUnreachable && !!handoffDirHandle) {
+      bar.style.display = 'block';
+      bar.classList.remove('recover');
+      const lead = document.getElementById('reconnectLead');
+      const rest = document.getElementById('reconnectRest');
+      const btn = document.getElementById('reconnectBtn');
+      if (lead) lead.innerHTML = 'The unit folder is not answering.';
+      if (rest) rest.innerHTML = 'The network or the share is down &mdash; this is not something you '
+        + 'did and nothing has been lost. Keep working: your shift is saved on this computer, forms '
+        + 'and sheets go to <strong>Downloads</strong>, and a blank you pick by hand is remembered. '
+        + 'When the share is back, press the button to point at it again and then <strong>SAVE '
+        + 'HANDOFF</strong>. If it will be down a while, press it now and pick a folder on this '
+        + 'computer instead.';
+      if (btn) btn.textContent = 'Pick a folder';
+      return;
+    }
     const show = !!handoffDirHandle && handoffNeedsReallow && !linkedIsWrongFolder();
     bar.style.display = show ? 'block' : 'none';
     if (show) {
@@ -3656,6 +3746,10 @@
   }
 
   window.reconnectHandoffFolder = async function() {
+    // A share that is not answering cannot be re-granted -- the permission was never the
+    // problem. Go straight to the picker so the deputy can put the folder somewhere that
+    // exists, which on a network outage means somewhere on this computer.
+    if (folderUnreachable) { await changeHandoffFolder(); return; }
     if (!await regrantHandoffFolder()) {
       await appAlert('The browser didn\'t give the folder back. Press the button again and choose '
         + 'Allow, or use CHANGE in Post Settings to pick the Deputy APP folder again.');
@@ -3741,9 +3835,17 @@
   }
 
   async function pickHandoffFolder() {
-    const handle = await window.showDirectoryPicker({ id: 'postMonitorHandoff', mode: 'readwrite' });
+    // The picker reopens wherever it was last used. When that place is a share that has gone
+    // down, the dialog itself sits there trying to list it -- which is what "it won't let me
+    // switch to a local folder" turns out to be. Drop the remembered starting point and the
+    // dialog opens somewhere that answers.
+    const opts = folderUnreachable
+      ? { mode: 'readwrite' }
+      : { id: 'postMonitorHandoff', mode: 'readwrite' };
+    const handle = await window.showDirectoryPicker(opts);
     const first = !handoffDirHandle;
     handoffDirHandle = handle;
+    folderUnreachable = false;          // whatever was just picked, the picker could read it
     handoffNeedsReallow = false;        // just picked it, so the grant is live
     setHandoffStatus(handle.name);      // resolveUnitSubfolders below clears the old subfolders
     updateSettingsHint();
@@ -6064,13 +6166,19 @@
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
         const dest = forceDir || paperDir();
-        const fh = await dest.getFileHandle(fileName, { create: true });
-        const w = await fh.createWritable();
-        await w.write(bytes); await w.close();
+        const fh = await folderOp(dest.getFileHandle(fileName, { create: true }));
+        const w = await folderOp(fh.createWritable());
+        await folderOp(w.write(bytes)); await folderOp(w.close());
+        noteFolderReachable();
         // A month folder is called "2026-08", which on its own tells nobody where it is.
         return { where: whereLabel || dest.name, note: '' };
       } catch (e) {
         downloadBytes(bytes, fileName, mime);
+        if (noteFolderUnreachable(e)) {
+          return { where: 'Downloads',
+                   note: '\n\nThe unit folder is not answering -- the network or the share is down. '
+                       + 'It went to Downloads instead, and it is yours to move across once the share is back.' };
+        }
         return { where: 'Downloads',
                  note: `\n\nThe share folder wouldn't take it (${e && e.message ? e.message : e}), so it went to Downloads.` };
       }
