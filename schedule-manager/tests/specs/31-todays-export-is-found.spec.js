@@ -24,21 +24,28 @@ exports.name = 'a linked folder yields this morning\'s eDocs export without anyb
 exports.run = async (base, t) => {
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     // ---- what is remembered ---------------------------------------------------------------------
+    /* What comes back is a comparison key, not a display name: folded to lower case with
+       underscores read as spaces. That is deliberate -- the same export saved by hand can come
+       back as "Calendar List", and a key that says those are different files sends a supervisor
+       back to importing by hand for a reason nobody could see. */
     const stems = await page.evaluate(() => ({
       today: linkedFileStem('Calendar_List_82126__111526.xlsx'),
       tomorrow: linkedFileStem('Calendar_List_90126__120126.xlsx'),
+      spaced: linkedFileStem('Calendar List 90126__120126.xlsx'),
       book: linkedFileStem('2026_Leave_Book.xlsx'),
       aco: linkedFileStem('Aco Leave Book.xlsx'),
       grid: linkedFileStem('eDocsGridViewExport.xlsx'),
     }));
 
-    t.softEq(stems.today, 'Calendar_List', 'the dates are dropped off the export name');
-    t.softEq(stems.tomorrow, 'Calendar_List',
+    t.softEq(stems.today, 'calendar list', 'the dates are dropped off the export name');
+    t.softEq(stems.tomorrow, 'calendar list',
       'so two pulls taken on different days reduce to the same thing');
-    t.softEq(stems.book, '2026_Leave_Book',
+    t.softEq(stems.spaced, 'calendar list',
+      'and so does the same export saved with spaces instead of underscores');
+    t.softEq(stems.book, '2026 leave book',
       'a name that opens with a year is left whole -- there is nothing moving about it');
-    t.softEq(stems.aco, 'Aco Leave Book', 'and so is a name with no digits in it at all');
-    t.softEq(stems.grid, 'eDocsGridViewExport', 'including the other export eDocs offers');
+    t.softEq(stems.aco, 'aco leave book', 'and so is a name with no digits in it at all');
+    t.softEq(stems.grid, 'edocsgridviewexport', 'including the other export eDocs offers');
 
     // ---- which file gets read -------------------------------------------------------------------
     const picked = await page.evaluate(async () => {

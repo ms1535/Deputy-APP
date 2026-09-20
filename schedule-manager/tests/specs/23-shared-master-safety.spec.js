@@ -209,8 +209,14 @@ exports.run = async (base, t) => {
       'a copy that is behind is told so', out.banner.slice(0, 140));
     t.soft(/2099-01-01\.99\.99/.test(out.banner) && /2026/.test(out.banner),
       'naming the build that wrote the file and the one reading it', out.banner.slice(0, 200));
-    t.soft(/nothing is at risk/i.test(out.banner),
-      'and saying plainly that it is a notice, not a fault', out.banner.slice(0, 200));
+    /* This used to require the words "nothing is at risk". The banner says something more
+       useful now -- what will happen, why, and what to do about it -- so this asks for that
+       instead of a phrase. A notice a supervisor cannot act on is just an alarm. */
+    t.soft(/will not write/i.test(out.banner) && /strip fields/i.test(out.banner),
+      'told what this copy will and will not do, and why', out.banner.slice(0, 240));
+    t.soft(/open the copy in/i.test(out.banner),
+      'and where to go to carry on working, which is the part they can act on',
+      out.banner.slice(0, 240));
     t.soft(!out.blocked, 'it is not the blocking out-of-date banner');
     t.soft(out.connected, 'the shift can carry on working', String(out.connected));
     t.softEq(out.rev, 2, 'and the schedule came through');

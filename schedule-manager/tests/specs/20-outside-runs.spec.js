@@ -182,21 +182,30 @@ exports.run = async (base, t) => {
       const doc = new DOMParser().parseFromString(
         new TextDecoder().decode(parts['word/document.xml']), 'application/xml');
       const rows = wordTableRows(doc);
-      const out = [];
-      for (let i = 0; i < 6; i++) {
-        const cells = Array.from(rows[49 + i].children).filter((n) => n.localName === 'tc');
+      const cellsOf = (i) => Array.from(rows[i].children).filter((n) => n.localName === 'tc');
+      const line = (i) => {
+        const cells = cellsOf(i);
         const loc = ((cells[4] || {}).textContent || '').trim();
         const dep = ((cells[5] || {}).textContent || '').trim();
-        if (loc || dep) out.push(loc + ' | ' + dep);
-      }
-      return out;
+        return (loc || dep) ? loc + ' | ' + dep : '';
+      };
+      /* Five fillable rows, 49 to 53. Row 54 is not one of them: the form prints the standing
+         Tuesday/Thursday Mental Health Run on it, and the app leaves that alone. */
+      const out = [];
+      for (let i = 49; i <= 53; i++) { const l = line(i); if (l) out.push(l); }
+      return { out, printedLine: line(54) };
     });
 
-    t.soft(block.some((r) => /8:30am Court \| ALPHA/.test(r)),
-      'a run given this morning lands under Outside Runs, with its time', block.join(' / '));
-    t.soft(block.some((r) => /Transport \| RUNNER/.test(r)),
-      'and the deputy who holds an outside post all day is still there too', block.join(' / '));
-    t.softEq(block.length, 2, 'nobody is listed twice', block.join(' / '));
+    t.soft(block.out.some((r) => /8:30am Court \| ALPHA/.test(r)),
+      'a run given this morning lands under Outside Runs, with its time', block.out.join(' / '));
+    t.soft(block.out.some((r) => /Transport \| RUNNER/.test(r)),
+      'and the deputy who holds an outside post all day is still there too', block.out.join(' / '));
+    t.softEq(block.out.length, 2, 'nobody is listed twice', block.out.join(' / '));
+    /* The form's own standing run. Filling over it would take a fixed part of the sheet off,
+       and it is the one line on this block that is true whether anybody is scheduled or not. */
+    t.softEq(block.printedLine, 'Mental Health Run | ',
+      'and the printed Tuesday/Thursday run is left on the form, not written over',
+      block.printedLine);
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 

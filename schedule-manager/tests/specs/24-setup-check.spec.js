@@ -426,4 +426,46 @@ exports.run = async (base, t) => {
     t.softEq(out.row, 'Save a backup', 'the check offers the way to protect the work');
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
+
+  // ---- something optional and not done is neither a tick nor a fault ----------------------------
+  // "✓ No automatic backup folder" in green. The tick says this is sorted; the words say it is not.
+  // A supervisor reading that has been told two opposite things by the same line, and the one they
+  // believe is the green.
+  //
+  // Nor is it a fault: nobody has to have a backup folder, and colouring it yellow would add it to
+  // the count of things stopping this machine being ready when it stops nothing.
+  //
+  // So there is a third state, and this is it.
+  await withApp(base, {
+    init: seed({
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ALPHA', group: 'M/T', post: 'E5' }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(() => {
+      setupOpen = true; applySetupMode(); showTab('settings'); renderAll();
+      const rows = Array.from(document.querySelectorAll('.setup-checks .banner')).map((b) => ({
+        tone: b.className.replace('banner', '').trim(),
+        text: (b.querySelector('strong') || {}).textContent || '',
+      }));
+      return { rows, counted: setupProblems() };
+    });
+
+    const backup = out.rows.find((r) => /backup folder/i.test(r.text));
+    t.soft(!!backup, 'the backup folder is on the list', JSON.stringify(out.rows.map((r) => r.text)));
+    t.softEq((backup || {}).tone, 'spare',
+      'a thing that is optional and not done is neither green nor a warning',
+      JSON.stringify(backup));
+    t.soft(!/✓/.test((backup || {}).text || ''),
+      'and carries no tick, because a tick beside "no backup folder" says the opposite of the words',
+      JSON.stringify((backup || {}).text));
+
+    /* Every other line is one or the other. The third state is for the genuinely optional, not a
+       way of going quiet about things that do need doing. */
+    const muddled = out.rows.filter((r) => r.tone === 'spare' && !/backup folder/i.test(r.text));
+    t.softEq(muddled.length, 0, 'nothing else has gone quiet behind it',
+      JSON.stringify(muddled));
+
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
+  });
 };
