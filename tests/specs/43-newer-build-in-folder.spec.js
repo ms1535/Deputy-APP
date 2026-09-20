@@ -225,4 +225,56 @@ exports.run = async (base, t) => {
     t.soft(paced.gap >= 10 * 60000, 'and the gap between looks is measured in tens of minutes',
       String(paced.gap));
   });
+
+// ---- The same sentence, four times, in two minutes ---------------------------------------------
+// From a real shift log: 08:14, 08:14, 08:14, 08:15, all saying the folder had a newer app.
+// It was meant to say that once. The cause was two things reading as the same thing: a folder
+// read that timed out returned null, exactly like a folder with no app in it -- so a flapping
+// share cleared what the window knew, then found it again, and announced it again. The shift
+// log is a record and it does not get to fill up with one sentence.
+  const SHARE = (build, failEvery) => `
+    let calls = 0;
+    window.__mk = (b) => ({
+      name: 'Deputy APP', kind: 'directory',
+      queryPermission: async () => 'granted', requestPermission: async () => 'granted',
+      getFileHandle: async () => {
+        calls++;
+        if (${failEvery} && calls % ${failEvery} === 0) throw new Error('share went away');
+        return { getFile: async () => ({
+          lastModified: calls, size: 100,
+          slice: () => ({ text: async () => 'Build ' + b }),
+          text: async () => 'Build ' + b }) };
+      },
+    });
+    window.__share = window.__mk('${build}');
+  `;
+
+  // A share that drops every other look, which is what a flapping network does.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');`
+                              + SHARE('2099-01-01.9', 2) }, async (page) => {
+    const out = await page.evaluate(async () => {
+      handoffDirHandle = window.__share; outDirHandle = null;
+      for (let i = 0; i < 8; i++) await checkFolderBuild();
+      return { said: log.filter((e) => /NEWER APP/.test(e.text || '')).length,
+               bar: document.getElementById('staleBuildBar').style.display };
+    });
+    t.eq(out.said, 1, 'the newer copy is announced once, however often the share flaps');
+    t.soft(out.bar === 'block',
+      'and the bar stays up through a read that failed, rather than blinking away', out.bar);
+  });
+
+  // A different newer build genuinely appearing later is still worth saying.
+  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');`
+                              + SHARE('2099-01-01.9', 0) }, async (page) => {
+    const said = await page.evaluate(async () => {
+      handoffDirHandle = window.__share; outDirHandle = null;
+      await checkFolderBuild();
+      await checkFolderBuild();
+      handoffDirHandle = window.__mk('2099-02-02.1');   // somebody drops a newer one in
+      await checkFolderBuild();
+      return log.filter((e) => /NEWER APP/.test(e.text || '')).map((e) => e.text);
+    });
+    t.eq(said.length, 2, 'a genuinely different build is still announced');
+    t.soft(/2099-02-02\.1/.test(said[1]), 'naming the new one', said[1]);
+  });
 };
