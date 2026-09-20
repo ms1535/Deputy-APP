@@ -68,7 +68,15 @@ exports.run = async (base, t) => {
     // Meds
     await page.click('#btnNurse'); await page.waitForTimeout(200);
     await page.click('#btnNurse'); await page.waitForTimeout(300);
-    t.soft((await last()) === 'MED PASS COMPLETED', 'med pass closes plainly', await last());
+    // Finishing the pass asks who refused before it lets go of the screen. Nobody did here --
+    // that is its own log line, checked in spec 53; what this spec is reading is the wording of
+    // the pass itself, which sits under it.
+    await page.click('#medRefusalOverlay .cs-actions button'); await page.waitForTimeout(200);
+    t.soft((await last()) === 'MED PASS -- NO REFUSALS',
+      'and the refusal question is answered on the log either way', await last());
+    const medLine = await page.evaluate(() =>
+      log.filter((e) => e.type === 'event').map((e) => e.text).slice(-2)[0]);
+    t.soft(medLine === 'MED PASS COMPLETED', 'med pass closes plainly', medLine);
 
     // Tray pass -- floor cards, second head count, then the trays coming back
     await page.click('#btnTrays'); await page.waitForTimeout(250);
