@@ -516,6 +516,30 @@
       font-size: 9pt; color: #333; }
     #printSheet .ps-write { border-bottom: 1px solid #999; display: inline-block;
       min-width: 150px; }
+    /* The three unit sheets are forms rather than lists: every cell boxed, because they get
+       written on by hand and an unboxed line is one somebody writes straight across. Colour is
+       not available on the unit's printer, so weight and borders carry everything. */
+    #printSheet table.ps-grid { border: 1.2px solid #000; margin-bottom: 2px; }
+    #printSheet table.ps-grid th, #printSheet table.ps-grid td {
+      border: 1px solid #000; padding: 2px 4px; font-size: 8.5pt; vertical-align: middle;
+      line-height: 1.15; }
+    #printSheet table.ps-grid th { background: #ddd; text-align: center; font-size: 8pt; }
+    #printSheet table.ps-grid td.c { text-align: center; }
+    #printSheet table.ps-grid tr.gap td { border-left: none; border-right: none;
+      height: 6pt; background: #fff; }
+    /* A closed cell reads as closed with the ink a mono printer actually has. */
+    #printSheet table.ps-grid td.shut { background: #000; color: #fff; font-weight: 700;
+      text-align: center; }
+    #printSheet .ps-formhead { text-align: center; font-weight: 700; line-height: 1.25;
+      margin-bottom: 6px; }
+    #printSheet .ps-formhead .big { font-size: 13pt; }
+    #printSheet .ps-boards { display: flex; gap: 6px; align-items: flex-start;
+      margin-bottom: 10px; }
+    #printSheet .ps-boards > div { flex: 1; }
+    #printSheet .ps-podname { font-size: 7.5pt; font-weight: 700; text-align: center;
+      border: 1px solid #000; border-bottom: none; padding: 2px; background: #ddd; }
+    #printSheet .ps-rot { display: flex; justify-content: space-between; font-size: 8.5pt;
+      margin-top: 8px; }
   }
   /* A blank app in front of an unread folder is not housekeeping. The bar carries its ordinary
      amber inline, so this has to out-rank it -- and a class that changes nothing on screen is
@@ -1224,6 +1248,15 @@
       <button class="quick-btn" style="width:100%; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportRecSheetXLSX()">📥 Recreation Sheet (.xlsx)</button>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportFloorboardXLSX()">📥 Housing Floorboard (.xlsx)</button>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="exportMovementSheetDOCX()">📥 Movement Sheet (.docx)</button>
+      <!-- The same three on paper. Separate buttons rather than a mode on the ones above,
+           because the share being down is not the only reason to want one printed, and a
+           button that does two different things depending on the network is worse than two. -->
+      <div class="log-empty" style="margin:7px 0 3px; font-size:10px;">Or print them — for paper, or to save as PDF on a thumb drive when the share is down.</div>
+      <div style="display:flex; gap:4px;">
+        <button class="quick-btn" style="flex:1;" onclick="printRecSheet()" title="Recreation Accountability, on paper">🖨️ Rec</button>
+        <button class="quick-btn" style="flex:1;" onclick="printFloorboard()" title="Housing Floorboard, on paper (landscape)">🖨️ Floorboard</button>
+        <button class="quick-btn" style="flex:1;" onclick="printMovementSheet()" title="Inmate Movement Sheet, on paper">🖨️ Movement</button>
+      </div>
       <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Cell Searches (attach the saved PDFs)</button>
       <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder -- open them from there to print. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
       <div class="log-empty" style="margin-top:4px;">Starting a <i>fresh</i> rec sheet or movement sheet is still done in its own panel. The shift log spreadsheet is <b>EXPORT CSV</b>, up by the Shift Activity History.</div>
@@ -1238,7 +1271,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.212 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.213 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1304,6 +1337,18 @@
       </div>
       <div class="alert-style-caption" id="handoffCaption" style="display:none; color:var(--muted);">
         Pick the folder that <b>holds your blank-forms and Backup-Handoff folders</b> &mdash; not one of those folders. The app finds everything from there.
+      </div>
+
+      <div class="interval-row" id="localRow" style="display:none;">
+        <label>If the share is down, save here</label>
+        <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+          <span id="localStatus" style="font-size:10px; color:var(--muted);">Not set &mdash; falls back to Downloads</span>
+          <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="linkLocalFolder()">Set</button>
+          <button class="quick-btn" id="localClearBtn" style="width:auto; padding:6px 10px; display:none;" onclick="clearLocalFolder()">Clear</button>
+        </div>
+      </div>
+      <div class="alert-style-caption" id="localCaption" style="display:none; color:var(--muted);">
+        A folder <b>on this computer</b> &mdash; make one like <b>C:\PostMonitorLocal</b>. Nothing goes here on a normal day. When the network is down it is where forms land instead of Downloads, so there is one place to look and one place to copy to a thumb drive.
       </div>
 
       <div class="interval-row">
@@ -1546,7 +1591,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.212</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.213</div>
 
 </div>
 
@@ -3067,15 +3112,15 @@
       req.onerror = () => reject(req.error);
     });
   }
-  async function storeDirHandle(handle) {
+  async function storeDirHandle(handle, key) {
     const db = await handoffDB();
     await new Promise((res, rej) => {
       const tx = db.transaction('handles', 'readwrite');
-      tx.objectStore('handles').put(handle, 'dir');
+      tx.objectStore('handles').put(handle, key || 'dir');
       tx.oncomplete = res; tx.onerror = () => rej(tx.error);
     });
   }
-  async function readDirHandle() {
+  async function readDirHandle(key) {
     // Opening the database can fail outright -- an InPrivate window, a policy that blocks
     // site data, a full disk. This already resolves null when the *read* fails, so it has to
     // do the same when the open fails: startup calls it unguarded, and a rejection there
@@ -3084,11 +3129,24 @@
     if (!db) return null;
     return new Promise((res) => {
       const tx = db.transaction('handles', 'readonly');
-      const rq = tx.objectStore('handles').get('dir');
+      const rq = tx.objectStore('handles').get(key || 'dir');
       rq.onsuccess = () => res(rq.result || null);
       rq.onerror = () => res(null);
     });
   }
+
+  // ---- The second place a file can land --------------------------------------------------
+  // The share is the right place and the only place anybody else can read from, so nothing
+  // below changes where a file goes on a normal day. But when the network is down the app
+  // used to fall back to the browser's Downloads folder, and on a shared county profile that
+  // is a junk drawer -- the deputy is hunting for today's form among a year of everybody's.
+  //
+  // A folder picked once, on this machine's own disk, is somewhere you can be told to look:
+  // "it is in C:\PostMonitorLocal". Deliberately a folder on the PC rather than the thumb
+  // drive itself -- a drive that is not plugged in is a handle that fails, on the shift where
+  // the fallback is the whole point.
+  let localDirHandle = null;
+  const LOCAL_DIR_KEY = 'local';
 
   // ---- When the share itself is gone ---------------------------------------------------
   // Everything below assumed the unit folder was reachable and only the browser permission
@@ -3948,6 +4006,50 @@
     }
   }
 
+  // ---- The local fallback folder ---------------------------------------------------------
+  window.linkLocalFolder = async function() {
+    if (!HANDOFF_SUPPORTED) { await appAlert("This browser can't link a folder."); return; }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      // Picking the unit folder here would mean the fallback is the thing that just failed.
+      if (handoffDirHandle && handle.isSameEntry && await handle.isSameEntry(handoffDirHandle)) {
+        await appAlert('That is the unit folder on the share.\n\nThis one has to be a folder on '
+          + 'this computer -- somewhere that still works when the network does not. Make one like '
+          + 'C:\\PostMonitorLocal and pick that.', 'Pick a Local Folder');
+        return;
+      }
+      localDirHandle = handle;
+      await storeDirHandle(handle, LOCAL_DIR_KEY);
+      setLocalStatus();
+      await appAlert(`Set. If the share is down, forms will land in "${handle.name}" instead of `
+        + `Downloads.\n\nNothing goes there on a normal day.`, 'Local Folder Set');
+    } catch (e) {
+      if (e && e.name !== 'AbortError') await appAlert("Couldn't set that folder: " + (e && e.message ? e.message : e));
+    }
+  };
+
+  window.clearLocalFolder = async function() {
+    if (!await appConfirm('Stop using the local folder?\n\nIf the share is down after this, forms '
+      + 'go to Downloads again.', 'Local Folder', true, 'Stop using it', 'Keep it')) return;
+    localDirHandle = null;
+    await storeDirHandle(null, LOCAL_DIR_KEY).catch(() => {});
+    setLocalStatus();
+  };
+
+  function setLocalStatus() {
+    const row = document.getElementById('localRow');
+    const cap = document.getElementById('localCaption');
+    const el = document.getElementById('localStatus');
+    const clear = document.getElementById('localClearBtn');
+    if (!row || !el) return;
+    // Shown only where a folder can be linked at all, next to the share row it backs up.
+    row.style.display = HANDOFF_SUPPORTED ? 'flex' : 'none';
+    if (cap) cap.style.display = HANDOFF_SUPPORTED ? 'block' : 'none';
+    el.textContent = localDirHandle ? localDirHandle.name : 'Not set — falls back to Downloads';
+    el.style.color = localDirHandle ? 'var(--ok)' : 'var(--muted)';
+    if (clear) clear.style.display = localDirHandle ? 'inline-block' : 'none';
+  }
+
   // ==========================================
   // ONE POST, ONE DRIVER
   // ==========================================
@@ -4558,6 +4660,10 @@
   async function checkForHandoff() {
     if (!HANDOFF_SUPPORTED) return;
     if (!handoffDirHandle) handoffDirHandle = await readDirHandle();
+    // Before the early return below: a post with no share linked at all is exactly the one
+    // that needs somewhere for its files to land.
+    if (!localDirHandle) localDirHandle = await readDirHandle(LOCAL_DIR_KEY);
+    setLocalStatus();
     if (!handoffDirHandle) return;
     // Permission can't be requested without a click, so only auto-peek when already granted.
     // Asked for readwrite, not read: read alone lists the folder and then fails on every save,
@@ -6227,6 +6333,37 @@
       dir ? `${handoffDirHandle.name}\\Sheets\\${dir.name}` : undefined);
   }
 
+  // Tries the local folder. Returns its name when the file landed, null when there is no
+  // local folder, permission has lapsed, or the folder itself has gone (somebody deleted it,
+  // or it was on a drive that is no longer there). Never throws: this is the path that runs
+  // when something has already gone wrong, so it must not be the thing that goes wrong next.
+  async function saveToLocalFolder(bytes, fileName) {
+    if (!localDirHandle) return null;
+    try {
+      if (!(await handoffPermission(localDirHandle, true))) return null;
+      const fh = await folderOp(localDirHandle.getFileHandle(fileName, { create: true }));
+      const w = await folderOp(fh.createWritable());
+      await folderOp(w.write(bytes)); await folderOp(w.close());
+      return localDirHandle.name;
+    } catch (e) {
+      console.error('The local folder would not take the file', e);
+      return null;
+    }
+  }
+
+  // Where a file goes when the share will not take it. The local folder first, because it is
+  // somewhere the deputy was told to look; Downloads only when there isn't one.
+  async function saveAwayFromShare(bytes, fileName, mime, reason) {
+    const landed = await saveToLocalFolder(bytes, fileName);
+    if (landed) return { where: landed, note: '\n\n' + reason + ' It went to your local folder ('
+                         + landed + ') instead, and it is yours to move across once the share is back.' };
+    downloadBytes(bytes, fileName, mime);
+    return { where: 'Downloads',
+             note: '\n\n' + reason + ' It went to Downloads instead, and it is yours to move across '
+                 + 'once the share is back.\n\nSet a local folder in Post Settings and these will land '
+                 + 'somewhere you can find them.' };
+  }
+
   async function saveFormFile(bytes, fileName, mime, forceDir, whereLabel) {
     if (handoffDirHandle && await handoffPermission(handoffDirHandle, true)) {
       try {
@@ -6238,21 +6375,18 @@
         // A month folder is called "2026-08", which on its own tells nobody where it is.
         return { where: whereLabel || dest.name, note: '' };
       } catch (e) {
-        downloadBytes(bytes, fileName, mime);
         if (noteFolderUnreachable(e)) {
-          return { where: 'Downloads',
-                   note: '\n\nThe unit folder is not answering -- the network or the share is down. '
-                       + 'It went to Downloads instead, and it is yours to move across once the share is back.' };
+          return saveAwayFromShare(bytes, fileName, mime,
+            'The unit folder is not answering -- the network or the share is down.');
         }
-        return { where: 'Downloads',
-                 note: `\n\nThe share folder wouldn't take it (${e && e.message ? e.message : e}), so it went to Downloads.` };
+        return saveAwayFromShare(bytes, fileName, mime,
+          `The share folder wouldn't take it (${e && e.message ? e.message : e}).`);
       }
     }
-    downloadBytes(bytes, fileName, mime);
-    return { where: 'Downloads',
-             note: handoffDirHandle
-               ? '\n\nThe browser needs permission for the share folder again -- press LINK in Post Settings.'
-               : '\n\nNo share folder is linked -- press LINK in Post Settings so these save to the unit folder.' };
+    return saveAwayFromShare(bytes, fileName, mime,
+      handoffDirHandle
+        ? 'The browser needs permission for the share folder again -- press LINK in Post Settings.'
+        : 'No share folder is linked -- press LINK in Post Settings so these save to the unit folder.');
   }
 
   // ---- Keeping the screen up -----------------------------------------------------------
@@ -6568,6 +6702,160 @@
     const buffer = await wb.xlsx.writeBuffer();
     return saveSheetFile(new Uint8Array(buffer), filename, XLSX_MIME);
   }
+
+  // ---- The same three sheets, on paper ---------------------------------------------------
+  // .xlsx and .docx are the right formats for the share: they get worked on, saved back, and
+  // read by people who are not standing at this post. But a printer reading a thumb drive sees
+  // PDFs and nothing else -- and the day you need a thumb drive is the day the share is down,
+  // which is also the day nobody can open a spreadsheet anyway.
+  //
+  // There is no converter in here and there is not going to be one: converting a workbook
+  // means a library that renders one, and this stays one file. So these build the same sheet
+  // from the same data, laid out for paper. Print to PDF and the thumb drive has something the
+  // HP can read; send it to a printer and it is just the sheet.
+
+  // @page cannot be switched by class, so the rule itself is rewritten before each print.
+  function printOrientation(mode) {
+    let el = document.getElementById('printOrient');
+    if (!el) { el = document.createElement('style'); el.id = 'printOrient'; document.head.appendChild(el); }
+    el.textContent = '@page { size: ' + (mode === 'landscape' ? 'landscape' : 'portrait') + '; margin: 10mm; }';
+  }
+
+  // The header block the three sheets share: who, where, when.
+  function sheetHead(title, sub) {
+    const esc = escapeHTML;
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    return `<div class="ps-formhead">FRANKLIN COUNTY SHERIFF'S OFFICE`
+      + `<div class="big">${esc(title)}</div>`
+      + `<div>HOUSING UNIT ${esc(unit)} &nbsp;&nbsp; ${esc(new Date().toLocaleDateString('en-US'))}</div>`
+      + (sub ? `<div>${esc(sub)}</div>` : '') + `</div>`;
+  }
+
+  function dutyPair() {
+    const names = dedupePeople((dutyNamesInput.value || '').split(/\s*[\/,&]\s*|\s+and\s+/i)).join('/');
+    const onBco = currentShiftColumn() === 2;
+    return { aco: onBco ? '' : names, bco: onBco ? names : '' };
+  }
+
+  window.printRecSheet = function() {
+    const esc = escapeHTML;
+    const groups = {};
+    currentRoster.forEach(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      (groups[pod] || (groups[pod] = [])).push({ ...r, letter });
+    });
+    const pods = Object.keys(groups).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    let body = '';
+    pods.forEach((pod, i) => {
+      groups[pod].sort((a, b) => a.letter.localeCompare(b.letter)).forEach(r => {
+        const e = recRoundLog[r.cell] || {};
+        body += `<tr><td class="c">${esc(r.cell)}</td><td>${esc(r.name)}</td>`
+          + `<td>${esc(e.reason || '')}</td><td class="c">${esc(e.timeOut || '')}</td>`
+          + `<td class="c">${esc(e.timeIn || '')}</td></tr>`;
+      });
+      // The blank line between pods is on the paper sheet, and it is what makes it scannable.
+      if (i < pods.length - 1) body += '<tr class="gap"><td colspan="5"></td></tr>';
+    });
+
+    const d = dutyPair();
+    printOrientation('portrait');
+    document.getElementById('printSheet').innerHTML =
+      sheetHead('RECREATION ACCOUNTABILITY', `Aco - ${d.aco}    Bco - ${d.bco}`)
+      + (body
+        ? `<table class="ps-grid"><thead><tr><th style="width:9%">Cell</th><th style="width:26%">Name</th>`
+          + `<th style="width:41%">Remarks / Precautions</th><th style="width:12%">Time Out</th>`
+          + `<th style="width:12%">Time In</th></tr></thead><tbody>${body}</tbody></table>`
+          + `<div class="ps-rot"><span><b>TUES/THUR/SAT</b> &nbsp; ACO: B/D/F/G &nbsp; BCO: A/C/E</span>`
+          + `<span><b>SUN/MON/WED/FRI</b> &nbsp; ACO: A/C/E &nbsp; BCO: B/D/F/G</span></div>`
+        : '<div class="ps-none">Roster is empty — import or add inmates first.</div>');
+    log.push({ type: 'event', time: new Date(), text: 'REC SHEET PRINTED' });
+    renderLog(); saveState();
+    window.print();
+  };
+
+  window.printFloorboard = function() {
+    const esc = escapeHTML;
+    const layout = floorboardLayout();
+    const KEYWORD_TEXT = { LOCK: '(LOCKDOWN)', NOREC: '(NO REC)', WM: '(WORKS)', '2DM': '(2 DEP)',
+                           NR: '(NO RAZOR)', DIET: '(DIET)', SP: '(SP)', PC: '(PC)' };
+    const KEYWORD_ORDER = ['LOCK', 'NOREC', 'WM', '2DM', 'NR', 'DIET', 'SP', 'PC'];
+
+    const podMap = {}, closedMap = {};
+    currentRoster.forEach(r => {
+      const { pod, letter } = splitCellId(r.cell);
+      let marks = r.tags || [];
+      if (recLossFor(r.cell, r.name)) marks = ['NOREC'].concat(marks);
+      if (lockdowns[r.cell] && lockdowns[r.cell].name === r.name) marks = ['LOCK'].concat(marks);
+      const suffix = KEYWORD_ORDER.filter(t => marks.includes(t)).map(t => KEYWORD_TEXT[t]).join(' ');
+      (podMap[pod] || (podMap[pod] = {}))[letter] = {
+        so: (r.id && r.id !== 'IMPORTED' && r.id !== 'N/A') ? r.id : '',
+        name: r.name + (suffix ? ' ' + suffix : ''),
+      };
+    });
+    offlineCells.forEach(c => {
+      if (!isClosedStatus(c.status)) return;
+      const { pod, letter } = splitCellId(c.cell);
+      (closedMap[pod] || (closedMap[pod] = {}))[letter] = c.status === 'DEEPCLEAN'
+        ? (c.archibus ? `CLOSED - Deep Clean (${c.archibus})` : 'CLOSED - Deep Clean')
+        : (c.archibus ? `CLOSED Archibus # ${c.archibus}` : 'CLOSED - No Archibus #');
+    });
+
+    let count = 0;
+    const html = layout.blocks().map(block => '<div class="ps-boards">' + block.pods.map(pod => {
+      const rows = pod.letters.map(L => {
+        const shut = (closedMap[pod.id] || {})[L];
+        if (shut) return `<tr><td class="c">${esc(L)}</td><td class="shut" colspan="2">${esc(shut)}</td></tr>`;
+        const man = (podMap[pod.id] || {})[L];
+        if (man) count++;
+        return `<tr><td class="c">${esc(L)}</td><td class="c" style="width:22%">${esc(man ? man.so : '')}</td>`
+          + `<td>${esc(man ? man.name : '')}</td></tr>`;
+      }).join('');
+      return `<div><div class="ps-podname">${esc(pod.label)}</div>`
+        + `<table class="ps-grid"><tbody>${rows}</tbody></table></div>`;
+    }).join('') + '</div>').join('');
+
+    const d = dutyPair();
+    // Wider than it is tall -- four pods across will not fit portrait, and a board that spills
+    // onto a second page is not a board.
+    printOrientation('landscape');
+    document.getElementById('printSheet').innerHTML =
+      sheetHead('HOUSING FLOORBOARD', `Aco - ${d.aco}    Bco - ${d.bco}`)
+      + (currentRoster.length ? html : '<div class="ps-none">Roster is empty — import or add inmates first.</div>')
+      + `<div class="ps-foot"><b>${count} on the unit</b> &middot; closed cells are not counted. `
+      + `Printed ${esc(new Date().toLocaleString())}</div>`;
+    log.push({ type: 'event', time: new Date(), text: `FLOORBOARD PRINTED: ${count} on the unit` });
+    renderLog(); saveState();
+    window.print();
+  };
+
+  window.printMovementSheet = function() {
+    const esc = escapeHTML;
+    const [d1, d2] = onDutyNames();
+    // The same 25 lines the .docx has. The blanks are the point: movement carries on after the
+    // sheet is printed, and it gets written on by hand for the rest of the shift.
+    const ROWS = 25;
+    let body = '';
+    for (let i = 0; i < ROWS; i++) {
+      const e = movementLog[i];
+      const c = e ? [moveTimeText(e, 'out'), moveTimeText(e, 'in'), e.destination,
+                     movementName(e), e.cell, e.remarks] : ['', '', '', '', '', ''];
+      body += '<tr>' + c.map((v, j) => `<td class="${j < 2 || j === 4 ? 'c' : ''}" `
+        + `style="height:15pt">${esc(v || '')}</td>`).join('') + '</tr>';
+    }
+    printOrientation('portrait');
+    document.getElementById('printSheet').innerHTML =
+      sheetHead('INMATE MOVEMENT SHEET',
+        `${d1}${d2 ? ' / ' + d2 : ''}    Count on: ${shiftStartRosterCount ?? currentRoster.length}`
+        + `    Count off: ${currentRoster.length}`)
+      + `<table class="ps-grid"><thead><tr><th style="width:9%">Out</th><th style="width:9%">In</th>`
+      + `<th style="width:24%">Destination</th><th style="width:24%">Name</th>`
+      + `<th style="width:9%">Cell</th><th style="width:25%">Remarks</th></tr></thead>`
+      + `<tbody>${body}</tbody></table>`;
+    log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' });
+    renderLog(); saveState();
+    window.print();
+  };
 
   window.exportRecSheetXLSX = async function() {
     if (!ensureExcelJS()) { await appAlert("Export engine failed to start. Please reload the page and try again."); return; }
