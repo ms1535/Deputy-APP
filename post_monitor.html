@@ -1271,7 +1271,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.214 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.1 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1593,7 +1593,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.214</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.1</div>
 
 </div>
 
@@ -3744,8 +3744,11 @@
   // string would be its own problem -- with a full read kept as a fallback in case the
   // marker ever moves past the window.
   const BUILD_HEAD_BYTES = 900000;
+  // Three answers, not two: a build string, null for "read it, no marker in it", and undefined
+  // for "could not read it at all". Collapsing the last two is what made the bar flap -- a
+  // share that times out looked exactly like a folder with no app in it.
   async function buildInFile(dir) {
-    if (!dir || typeof dir.getFileHandle !== 'function') return null;
+    if (!dir || typeof dir.getFileHandle !== 'function') return undefined;
     try {
       const fh = await dir.getFileHandle(APP_FILE_NAME);
       const file = await fh.getFile();
@@ -3762,23 +3765,32 @@
       const build = m ? m[1] : null;
       buildFileSeen[key] = { at: file.lastModified || 0, build };
       return build;
-    } catch (e) { return null; }
+    } catch (e) { return undefined; }
   }
 
+  const announcedBuilds = new Set();
   async function checkFolderBuild() {
     lastBuildCheck = Date.now();
     const mine = myBuild();
     if (!mine) return;
     // Both places a unit keeps it: the unit folder itself, and the backup/handoff folder --
     // which is where E5 actually runs it from.
-    let newest = null;
+    let newest = null, anyRead = false;
     for (const dir of [outDirHandle, handoffDirHandle]) {
       const b = await buildInFile(dir);
+      if (b === undefined) continue;          // could not look; learned nothing
+      anyRead = true;
       if (b && (!newest || buildNewer(b, newest))) newest = b;
     }
-    const was = folderBuild;
+    // Nothing could be read this time round. Leave the bar saying whatever it last knew rather
+    // than clearing it, or a share that drops for a moment takes the notice down with it.
+    if (!anyRead) return;
     folderBuild = (newest && buildNewer(newest, mine)) ? newest : null;
-    if (folderBuild && folderBuild !== was) {
+    // Once per build string, for the life of this window. It used to log whenever the value
+    // changed, and a share that flaps changes it from a build to null and back -- so the same
+    // sentence went into the shift log four times in two minutes. The log is a record.
+    if (folderBuild && !announcedBuilds.has(folderBuild)) {
+      announcedBuilds.add(folderBuild);
       log.push({ type: 'event', time: new Date(),
         text: `NEWER APP IN THE UNIT FOLDER: this window is ${mine}, the folder has ${folderBuild}` });
       renderLog(); saveState();
