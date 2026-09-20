@@ -1271,7 +1271,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.213 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-07-26.214 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1510,6 +1510,8 @@
 
   <div class="log-empty main-col" id="shiftEndAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
 
+  <div class="log-empty main-col" id="floorboardAlert" style="display:none; background:#332715; border:1px solid var(--warn); color: var(--warn); padding:8px 10px; border-radius:8px; font-weight:600; font-style: normal; font-size:12px; line-height:1.4; margin-bottom:12px;"></div>
+
   <div class="actions-grid sidebar-col">
     <!-- One full-width row and then everything else three-up. This block had grown to eleven
          rows, nine of them full width, and ran off the bottom of a post computer's screen --
@@ -1591,7 +1593,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.213</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-07-26.214</div>
 
 </div>
 
@@ -1766,6 +1768,26 @@
      later in the document so they would paint on top anyway, but "it works because of the
      order somebody happened to write the markup in" is how the sergeant list ended up behind
      the move list. Said out loud instead. -->
+<div class="cs-overlay stacked" id="medRefusalOverlay">
+  <div class="cs-panel" style="max-width:620px;">
+    <div class="cs-head">💊 Medication Refusals</div>
+    <div class="cs-body">
+      <div class="vio-note" style="margin-bottom:8px;">
+        Did anyone who was offered medication refuse it? Select every inmate who refused.
+      </div>
+      <div class="cs-field">
+        <label>Inmates who refused medication</label>
+        <div class="vio-check" id="medRefusalList" style="max-height:360px; overflow-y:auto;"></div>
+      </div>
+      <div class="vio-note" id="medRefusalCount" style="margin-top:7px;">No inmates selected.</div>
+    </div>
+    <div class="cs-actions">
+      <button class="modal-btn" onclick="finishMedRefusalPicker(false)">No Refusals</button>
+      <button class="modal-btn primary" id="medRefusalSave" onclick="finishMedRefusalPicker(true)" disabled>Record 0 Refusals</button>
+    </div>
+  </div>
+</div>
+
 <div class="cs-overlay stacked" id="ksPickerOverlay">
   <div class="cs-panel" style="max-width:620px;">
     <div class="cs-head">🔒 Choose Keep Separates</div>
@@ -2106,6 +2128,57 @@
                        showCancel: true, okText: 'OK' });
   }
 
+  // ---- Who refused their meds ------------------------------------------------------------
+  // Nursing gives the meds; the deputy watches it happen. Taking them is routine and stays in
+  // the app -- a refusal is the fact medical may need later, so it goes on the shift log by
+  // name. Asked once when the pass is finished rather than per inmate as it runs, because the
+  // deputy is walking with the nurse, not standing at the screen.
+  //
+  // An empty selection is still a useful entry: "NO REFUSALS" records that the question was
+  // asked and everybody took them, which is different from nobody having recorded anything.
+  let medRefusalResolve = null;
+
+  function updateMedRefusalCount() {
+    const checked = document.querySelectorAll('#medRefusalList input:checked').length;
+    const count = document.getElementById('medRefusalCount');
+    const save = document.getElementById('medRefusalSave');
+    count.textContent = checked
+      ? `${checked} refusal${checked === 1 ? '' : 's'} selected.`
+      : 'No inmates selected. Choose \u201cNo Refusals\u201d if everyone accepted.';
+    count.style.color = checked ? 'var(--warn)' : 'var(--muted)';
+    save.disabled = checked === 0;
+    save.textContent = `Record ${checked} Refusal${checked === 1 ? '' : 's'}`;
+  }
+
+  function promptMedRefusals() {
+    return new Promise(resolve => {
+      medRefusalResolve = resolve;
+      const list = document.getElementById('medRefusalList');
+      list.innerHTML = currentRoster.length
+        ? currentRoster.map((r, i) =>
+            `<label class="vio-cb" style="display:flex; gap:9px; align-items:flex-start; padding:8px 5px;">`
+            + `<input type="checkbox" value="${i}" onchange="updateMedRefusalCount()">`
+            + `<span><b>${escapeHTML(r.cell)} — ${escapeHTML(r.name)}</b></span></label>`).join('')
+        : '<div class="log-empty" style="padding:10px 5px;">No inmates are currently on the roster.</div>';
+      updateMedRefusalCount();
+      document.getElementById('medRefusalOverlay').classList.add('open');
+    });
+  }
+
+  window.updateMedRefusalCount = updateMedRefusalCount;
+  window.finishMedRefusalPicker = function(hasRefusals) {
+    if (!medRefusalResolve) return;
+    const picked = hasRefusals
+      ? Array.from(document.querySelectorAll('#medRefusalList input:checked'))
+          .map(cb => currentRoster[Number(cb.value)]).filter(Boolean)
+      : [];
+    if (hasRefusals && !picked.length) return;
+    document.getElementById('medRefusalOverlay').classList.remove('open');
+    const resolve = medRefusalResolve;
+    medRefusalResolve = null;
+    resolve(picked);
+  };
+
   // ==========================================
   // 2. AUDIO & VISUAL ALARM SYSTEM
   // ==========================================
@@ -2444,6 +2517,20 @@
   // Every title write repaints the taskbar, which is why the other states are written once and
   // then left alone. This one is a repaint on purpose, once a second, and only while a round
   // is actually overdue.
+  // An appointment the deputy is going to miss is worth the taskbar too, not just the round
+  // timer. Late outranks soon, and both are outranked by an overdue round below -- one title,
+  // so it has to say the most urgent thing rather than the most recent.
+  function appointmentTitleState() {
+    if (!appointments.length) return '';
+    let soon = false;
+    for (const a of appointments) {
+      const mins = apptMinsLeft(a);
+      if (mins < 0) return 'APPT LATE';
+      if (mins <= APPT_WARN_MINS) soon = true;
+    }
+    return soon ? 'APPT SOON' : '';
+  }
+
   function setTitleState(s) {
     if (s === 'OVERDUE') {
       lastTitleState = s;
@@ -6087,12 +6174,45 @@
   // list independently of the roster so importing tomorrow's worksheet cannot erase it.
   let haircutDay = '';
   let haircutList = [];
+  // Guards the roster sync below. Before the list has been read back, haircutList is [] and
+  // the roster may be [] too -- syncing in that state would write an empty list over a real one.
+  let haircutsLoaded = false;
   function loadHaircuts() {
     haircutDay = storageGet('jail_haircut_day') || '';
     try { haircutList = JSON.parse(storageGet('jail_haircut_list') || '[]'); }
     catch (e) { haircutList = []; }
     if (!Array.isArray(haircutList)) haircutList = [];
+    haircutsLoaded = true;
   }
+  // A man who has left the unit, or moved cell, must not still be on the haircut list -- you
+  // walk to a cell he is not in. Matched on SO number where there is one, and on name plus
+  // cell where there isn't, so a re-import does not scatter the list.
+  function syncHaircutsWithRoster() {
+    if (!haircutsLoaded) return;
+    const realId = r => {
+      const id = String(r.id || '').trim().toUpperCase();
+      return id && id !== 'IMPORTED' && id !== 'N/A' ? id : '';
+    };
+    const name = r => String(r.name || '').trim().toUpperCase();
+    const next = [];
+    for (const request of haircutList) {
+      if (!request || typeof request !== 'object') continue;
+      const id = realId(request);
+      let inmate = id ? currentRoster.find(r => realId(r) === id) : null;
+      if (!inmate) {
+        const matches = currentRoster.filter(r =>
+          !(id && realId(r)) && name(request) && name(r) === name(request));
+        inmate = matches.find(r => r.cell === request.cell)
+          || (matches.length === 1 ? matches[0] : null);
+      }
+      if (inmate) next.push({ ...request, id: inmate.id, name: inmate.name, cell: inmate.cell });
+    }
+    if (JSON.stringify(next) !== JSON.stringify(haircutList)) {
+      haircutList = next;
+      saveHaircuts();
+    }
+  }
+
   function saveHaircuts() { storageSet('jail_haircut_list', JSON.stringify(haircutList)); }
   window.saveHaircutDay = function() {
     haircutDay = document.getElementById('haircutDay').value;
@@ -6114,6 +6234,7 @@
     saveHaircuts(); renderHaircuts();
   };
   function renderHaircuts() {
+    syncHaircutsWithRoster();
     const day = document.getElementById('haircutDay');
     const select = document.getElementById('haircutInmate');
     const list = document.getElementById('haircutList');
@@ -6129,6 +6250,7 @@
     setListHTML(list, haircutList.length ? haircutList.map(x => `<div class="item-row"><div class="item-content"><div class="title-text">${escapeHTML(x.cell)} — ${escapeHTML(x.name)}</div><div class="sub-text">Added ${escapeHTML(new Date(x.addedAt).toLocaleDateString())}</div></div><button class="quick-btn" style="width:auto;padding:3px 9px;font-size:9px;" onclick="removeHaircutInmate('${escapeHTML(String(x.id))}')">REMOVE</button></div>`).join('') : '<div class="log-empty" style="text-align:center;">Nobody is waiting for a haircut.</div>');
   }
   window.printHaircutList = async function() {
+    syncHaircutsWithRoster();
     if (!haircutDay) { await appAlert('Choose the unit haircut day before printing.', 'Haircut Day Needed'); return; }
     const esc = escapeHTML;
     const unit = (postInput.value || '').trim() || 'Unit not set';
@@ -6154,6 +6276,10 @@
   // different figures -- count coming on duty vs. going off -- so the starting number has
   // to be captured at the time; the live roster only ever knows the current one.
   let shiftStartRosterCount = null;
+  // Count as of the last time they saved a floorboard this shift. A reprint is owed when the
+  // live count has moved since coming on duty AND they have not saved one at the current
+  // number -- saving at 40, then taking one in, still needs a new board.
+  let floorboardSavedAtCount = null;
   // Whether the shift is actually underway (vs. still doing initial roster setup).
   // Derived from live timer state rather than a stored flag, so it reads correctly for a
   // session that was already running before this feature existed, and correctly resets to
@@ -7470,6 +7596,11 @@
     const post3 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
     const fbName = `Floorboard_${post3}_${new Date().toISOString().split('T')[0]}.xlsx`;
     const fbSaved = await downloadWorkbook(wb, fbName);
+    // They pressed save and it went out. That is what the end-of-shift reminder watches --
+    // a failed export never reaches here.
+    floorboardSavedAtCount = currentRoster.length;
+    saveState();
+    updateFloorboardReminder();
 
     const unplaced = currentRoster.filter(r => {
       const { pod, letter } = splitCellId(r.cell);
@@ -9811,6 +9942,16 @@
     const r = rosterAt(index); if (r) moveInmateCell(r.cell);
   };
 
+  // Resolves the tag by its position on the row before handing over, so nothing about the
+  // tag's text has to survive a trip through an HTML attribute.
+  window.removeTagFromInmateAt = function(index, tagIndex) {
+      const inmate = currentRoster[index];
+      if (!inmate) return;
+      const tagValue = (inmate.tags || [])[tagIndex];
+      if (!tagValue) return;
+      return removeTagFromInmate(index, tagValue);
+  };
+
   window.removeTagFromInmate = async function(index, tagValue) {
       let inmate = currentRoster[index];
       if (tagValue === KS_TAG && ksList(inmate).length) {
@@ -9925,8 +10066,14 @@
     list.innerHTML = filtered.map((r, i) => {
       const realIndex = currentRoster.indexOf(r);
       
-      let tagsHtml = (r.tags || []).map(t => {
-          return `<span class="status-tag tag-${t}" onclick="removeTagFromInmate(${realIndex}, '${t}')" title="Click to remove tag">${t} ✕</span>`;
+      // The tag goes in by position, not by value. An inline handler is JS source inside an
+      // HTML attribute, so a tag carrying a quote would end the string literal and kill every
+      // button on the row -- the same way an apostrophe in a name once did. And the class is
+      // only set for tags that have one, rather than inventing tag-<anything>.
+      let tagsHtml = (r.tags || []).map((t, ti) => {
+          const tag = String(t);
+          const cls = /^(WM|2DM|NR|SP|DIET|MEDS|KS|PC|NOREC|LOCK)$/.test(tag) ? ` tag-${tag}` : '';
+          return `<span class="status-tag${cls}" onclick="removeTagFromInmateAt(${realIndex}, ${ti})" title="Click to remove tag">${escapeHTML(tag)} ✕</span>`;
       }).join('');
 
       let dietString = '';
@@ -11541,7 +11688,7 @@
   function saveState() {
     scheduleStateSave();
     pruneLog();
-    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, traysAwaitingPickup, shiftStartRosterCount };
+    const state = { intervalMinutes, isOnRound, deadline, roundStartTime, lastRoundCompleteTime, heldOverShiftMs, log, roundHasTrays, roundHasMeds, roundHasCount, isTraysActive, isMedsActive, isCountActive, traysAwaitingPickup, shiftStartRosterCount, floorboardSavedAtCount };
     storageSet('jail_timer_state_final', JSON.stringify(state));
     lastLocalSaveMs = Date.now();
     // Kept in storage, not just in memory. It was in memory only, so every reopen reported
@@ -11612,6 +11759,8 @@
 
       const cnt = finiteOrNull(state.shiftStartRosterCount);
       shiftStartRosterCount = (cnt === null || cnt < 0) ? null : Math.round(cnt);
+      const savedFb = finiteOrNull(state.floorboardSavedAtCount);
+      floorboardSavedAtCount = (savedFb === null || savedFb < 0) ? null : Math.round(savedFb);
 
       // A log line without a usable time can't be placed on the shift, so it goes rather
       // than sitting in the record as an entry nobody can date.
@@ -11781,7 +11930,7 @@
     });
   }
 
-  window.handleToggle = function(type) {
+  window.handleToggle = async function(type) {
       const act = ROUND_ACTIVITIES[type];
       if (!act) return;
       const btn = document.getElementById(act.btnId);
@@ -11817,6 +11966,19 @@
           // finishing one activity would end the round and clear the others' buttons.
           if (isOnRound && !otherActivityStillRunning(type)) {
             toggleRound({ skipInventoryPrompt: true });
+          }
+          if (type === 'MEDS') {
+            // Persist the completed pass before waiting on the checklist, so closing or
+            // refreshing while it is open cannot turn the Meds button active again.
+            renderLog();
+            saveState();
+            const refused = await promptMedRefusals();
+            if (refused.length) {
+              refused.forEach(r => log.push({ type: 'event', time: new Date(),
+                text: `MEDICATION REFUSAL -- ${r.cell} ${r.name}` }));
+            } else {
+              log.push({ type: 'event', time: new Date(), text: 'MED PASS -- NO REFUSALS' });
+            }
           }
       }
       renderLog();
@@ -14355,6 +14517,7 @@
     // Whatever they typed is the count they took the post with, and the post inventory form
     // asks for exactly that figure later on.
     shiftStartRosterCount = parseInt(countRaw, 10);
+    floorboardSavedAtCount = null;
     // A fresh shift doesn't inherit the last one's trays sitting on the unit.
     traysAwaitingPickup = false;
     refreshActivityButtons();
@@ -14637,6 +14800,7 @@
     if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
       checkFolderBuild().catch(() => {});
     }
+    updateFloorboardReminder();
     updateShiftEndAlert();
     updateRoundsRemaining();
     updateHeldNote();
@@ -14647,7 +14811,7 @@
       const elapsedSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       clockDisplay.textContent = fmtClock(elapsedSeconds);
       clockDisplay.className = "clock active-round";
-      setTitleState('');            // out walking it: nothing is owed
+      setTitleState(appointmentTitleState());  // walking it: nothing owed but the appointment
       statusLabel.textContent = "ACTIVE FLOOR ROUND";
       masterBtn.textContent = "Complete Round (Sit Down)";
       masterBtn.className = "action-btn touring";
@@ -14663,7 +14827,7 @@
       clockPanel.classList.remove('overdue-glow');
       clockDisplay.textContent = fmtClock(remainingSeconds);
       clockDisplay.className = 'clock held';
-      setTitleState('');            // rounds done, or held over: the relief's round, not ours
+      setTitleState(appointmentTitleState());  // the relief's round, but the appointment still flashes
       statusLabel.textContent = remainingSeconds <= 0
         ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
         : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
@@ -14713,7 +14877,13 @@
       // The window title reaches the Windows taskbar and alt-tab, which is the one place a
       // deputy can see this app while it is behind something else. Sound can be suspended, muted
       // at the mixer, or turned down here; the title cannot.
-      setTitleState(state === 'over' ? 'OVERDUE' : state === 'warn' ? 'due soon' : '');
+      {
+        const apptT = appointmentTitleState();
+        setTitleState(state === 'over' ? 'OVERDUE'
+          : (apptT === 'APPT LATE' ? 'APPT LATE'
+          : (state === 'warn' ? 'due soon'
+          : (apptT || ''))));
+      }
 
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
       const startup = shiftStartupStage();
@@ -14733,7 +14903,7 @@
       masterBtn.textContent = "Start Your Shift";
       masterBtn.className = "action-btn";
       clockSub.textContent = "Pending shift start";
-      setTitleState('');
+      setTitleState(appointmentTitleState());
     }
   }
 
@@ -14768,7 +14938,10 @@
       // held over or the next deputy who hasn't set their shift yet. Either way the alarm
       // should be live again, without anyone having to find the button for it.
       if (shiftIsOver()) keepTimerLive();
-      if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
+      if (!shiftIsUnderway()) {
+        shiftStartRosterCount = currentRoster.length;
+        floorboardSavedAtCount = null;
+      }
       isOnRound = true;
       roundStartTime = now;
       roundHasTrays = false;
@@ -14852,6 +15025,7 @@
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
       heldOverShiftMs = null;
       roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
+      floorboardSavedAtCount = null;
       
       isTraysActive = false; isMedsActive = false; isCountActive = false; traysAwaitingPickup = false;
       refreshActivityButtons();
@@ -15125,6 +15299,33 @@
     return (d - end.getTime()) / 60000;
   }
 
+  // The floorboard on the wall is the next shift's picture of the unit. If the count moved and
+  // nobody printed a new one, they inherit yesterday's. Only raised while wrapping up, because
+  // mid-shift the number is going to change again anyway.
+  let lastFloorboardAlertKey = null;
+  function updateFloorboardReminder() {
+    const el = document.getElementById('floorboardAlert');
+    if (!el) return;
+    const wrappingUp = timerHeld() || shiftIsOver();
+    const from = shiftStartRosterCount;
+    const to = floorCount();
+    const needed = wrappingUp
+      && from !== null && Number.isFinite(from)
+      && to !== from
+      && floorboardSavedAtCount !== to;
+    const key = needed ? from + '>' + to : '';
+    if (key === lastFloorboardAlertKey) return;
+    lastFloorboardAlertKey = key;
+    if (!needed) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = 'block';
+    el.innerHTML =
+      'Count changed this shift (was ' + from + ', N/C is ' + to + '). '
+      + 'Print a new floorboard before you leave -- it is in End of Shift Paperwork.'
+      + ' <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px; '
+      + 'background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" '
+      + 'onclick="exportFloorboardXLSX()">Save floorboard now</button>';
+  }
+
   function updateShiftEndAlert() {
     const alertEl = document.getElementById('shiftEndAlert');
     if (!alertEl) return;
@@ -15187,7 +15388,10 @@
     if (!timeVal) { await appAlert("Enter the time the previous shift last completed a round."); return; }
     const handoffTime = timeStringToDate(timeVal);
 
-    if (!shiftIsUnderway()) shiftStartRosterCount = currentRoster.length;
+    if (!shiftIsUnderway()) {
+      shiftStartRosterCount = currentRoster.length;
+      floorboardSavedAtCount = null;
+    }
     log.push({ type: 'handoff', time: handoffTime });
     lastRoundCompleteTime = handoffTime;
     heldOverShiftMs = null;         // taking the post from the last shift, not working past ours
