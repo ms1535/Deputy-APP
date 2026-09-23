@@ -191,6 +191,18 @@
      nobody has taken the timer, silence is not fine -- it goes red without making noise. */
   .held-note.late { color: var(--over); background: #331a1a; border-color: var(--over); }
   .held-note button { margin-top: 6px; }
+  /* Body camera. Blue, not amber or red: it is a reminder about kit, not a warning about the
+     round, and it must not be mistaken for either of the two colours that mean "late". */
+  .bodycam-note { font-size: 12px; font-weight: 700; line-height: 1.4; color: #dbeafe;
+    background: var(--info-dim); border: 2px solid var(--info); border-radius: 8px;
+    padding: 8px 10px; margin-top: 10px; text-align: left;
+    display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .bodycam-note button { width: auto; padding: 8px 14px; flex-shrink: 0; font-weight: 800;
+    background: var(--info); color: #fff; border-color: var(--info); }
+  /* Pulses a few times when it appears, then holds still -- enough to catch the eye of
+     somebody already turning away from the desk, without becoming wallpaper. */
+  .bodycam-note.fresh { animation: bodycamPulse 0.8s ease-in-out 4; }
+  @keyframes bodycamPulse { 50% { box-shadow: 0 0 0 4px rgba(59,130,246,0.55); } }
   .clock.pulse { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.6; } }
 
@@ -742,6 +754,12 @@
         <span id="shiftHeldText"></span>
         <button class="quick-btn" style="width:auto; padding:5px 10px;" onclick="resumeAfterShiftEnd()">Still on post</button>
       </div>
+      <!-- Body camera reminder: before a round (while the countdown is warning or overdue) and
+           as the round starts, until it is answered. Turned off in Post Settings. -->
+      <div class="bodycam-note" id="bodyCamNote" role="status" aria-live="polite" style="display:none;">
+        <span id="bodyCamText"></span>
+        <button class="quick-btn" id="bodyCamAck" onclick="ackBodyCam()">It's on</button>
+      </div>
     </div>
     <!-- One line, directly under the clock, for the questions asked most often and currently
          answered by opening three panels: how many rounds are owed, who is off the floor, what
@@ -1271,7 +1289,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.1 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.2 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1326,6 +1344,17 @@
         </select>
       </div>
       <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+      <div class="interval-row">
+        <label>Body Camera Reminder</label>
+        <select id="bodyCamToggle" class="custom-select">
+          <option value="on" selected>On (Recommended)</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="alert-style-caption" style="display:block; color:var(--muted);">
+        Every time you get up for a round, a blue box under the clock asks whether your body camera is on you and powered on. Press IT'S ON to clear it.
+      </div>
 
       <div class="interval-row" id="handoffRow" style="display:none;">
         <label>Unit Folder (the one holding this app)</label>
@@ -1593,7 +1622,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.1</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.2</div>
 
 </div>
 
@@ -14903,6 +14932,12 @@
 
   function tickClock(now) {
     const apptTitle = () => tickSafe(appointmentTitleState, '');
+    let countdownState = '';     // for the body camera line, which is not allowed to stop this
+    try { tickClockFace(now, apptTitle, (st) => { countdownState = st; }); }
+    finally { tickSafe(() => renderBodyCam(countdownState)); }
+  }
+
+  function tickClockFace(now, apptTitle, noteState) {
     if (isOnRound) {
       document.body.classList.remove('flash-bg');
       clockPanel.classList.remove('overdue-glow');
@@ -14946,6 +14981,7 @@
       }
 
       clockDisplay.className = `clock ${state}`;
+      noteState(state);
       
       if(state === 'over') {
         clockDisplay.classList.add('pulse');
@@ -15032,6 +15068,7 @@
       }
       isOnRound = true;
       roundStartTime = now;
+      bodyCamAsk = true;
       roundHasTrays = false;
       roundHasMeds = false;
       const beginningHeadcount = !!(opts && opts.beginningHeadcount);
@@ -15049,6 +15086,7 @@
       finishedFinalHeadcount = roundHasCount && !finishedBeginningHeadcount;
       isOnRound = false;
       lastRoundCompleteTime = now;
+      bodyCamAsk = false;
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
@@ -15075,6 +15113,61 @@
       openImacsCount();
     }
   }
+
+  // ---- Body camera ---------------------------------------------------------------------
+  // "Remind us each time we get up that we have a body camera and it's powered on."
+  //
+  // Two moments, because one of them is too late on its own. The reminder that matters is the
+  // one before the deputy is on their feet, so it shows while the countdown is warning or
+  // overdue -- that is when they are reaching for keys and radio. Then it asks once more as
+  // the round is stamped, and stays until IT'S ON is pressed or the round is finished, so a
+  // deputy who was already walking sees it on the way back past the desk.
+  //
+  // Deliberately not a dialog. A box that has to be answered before the round starts would
+  // put the round's start time on whenever it got answered, and the tray and med buttons open
+  // a round without going through a click at all. And deliberately not written to the shift
+  // log: this is a prompt for the deputy, not a record kept about them.
+  let bodyCamReminder = true;
+  let bodyCamAsk = false;          // asked at the start of this round, not yet answered
+  let bodyCamShown = '';
+  const bodyCamToggle = document.getElementById('bodyCamToggle');
+  function loadBodyCamPref() {
+    bodyCamReminder = storageGet('jail_bodycam_reminder') !== 'off';
+    if (bodyCamToggle) bodyCamToggle.value = bodyCamReminder ? 'on' : 'off';
+    renderBodyCam();
+  }
+  if (bodyCamToggle) {
+    bodyCamToggle.addEventListener('change', () => {
+      bodyCamReminder = bodyCamToggle.value !== 'off';
+      storageSet('jail_bodycam_reminder', bodyCamReminder ? 'on' : 'off');
+      renderBodyCam();
+    });
+  }
+  // 'ask' at the start of a round, 'before' while one is coming due, '' for nothing.
+  function bodyCamMode(countdownState) {
+    if (!bodyCamReminder) return '';
+    if (isOnRound) return bodyCamAsk ? 'ask' : '';
+    return (countdownState === 'warn' || countdownState === 'over') ? 'before' : '';
+  }
+  function renderBodyCam(countdownState) {
+    const box = document.getElementById('bodyCamNote');
+    if (!box) return;
+    const mode = bodyCamMode(countdownState);
+    if (mode === bodyCamShown) return;          // called every second; touch the DOM on change only
+    bodyCamShown = mode;
+    box.style.display = mode ? 'flex' : 'none';
+    if (!mode) { box.classList.remove('fresh'); return; }
+    document.getElementById('bodyCamText').textContent = mode === 'ask'
+      ? '\u{1F4F9} BODY CAMERA -- on you and powered on?'
+      : '\u{1F4F9} Round coming up -- body camera on you and powered on before you get up.';
+    document.getElementById('bodyCamAck').style.display = mode === 'ask' ? '' : 'none';
+    // Restarted each time it changes, so the pulse is on the new question, not the old one.
+    box.classList.remove('fresh'); void box.offsetWidth; box.classList.add('fresh');
+  }
+  window.ackBodyCam = function() {
+    bodyCamAsk = false;
+    renderBodyCam();
+  };
 
   masterBtn.addEventListener('click', () => {
     const startup = shiftStartupStage();
@@ -15742,6 +15835,7 @@
     loadState();
     loadShiftInfo();
     loadAlertStyle();
+    loadBodyCamPref();
     loadAlarmVolume();
     loadNotifySetting();
     armNotifyRegrant();      // put it back on the first touch, like the folder
