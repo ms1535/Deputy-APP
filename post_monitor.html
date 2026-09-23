@@ -203,6 +203,44 @@
      somebody already turning away from the desk, without becoming wallpaper. */
   .bodycam-note.fresh { animation: bodycamPulse 0.8s ease-in-out 4; }
   @keyframes bodycamPulse { 50% { box-shadow: 0 0 0 4px rgba(59,130,246,0.55); } }
+
+  /* Body camera in the overdue alarm. With the reminder on, blue joins the alarm's own
+     colours: the strobe runs red / white / blue, the glow alternates red and blue. Same
+     alarm, same urgency -- the blue is there so "get up" and "camera" arrive as one thought. */
+  body.cam-on.flash-bg #strobeLayer { animation: bg-strobe-cam 0.6s steps(1, end) infinite; }
+  @keyframes bg-strobe-cam {
+    0%, 32% { background-color: rgba(204, 0, 0, 0.55); }
+    33%, 65% { background-color: rgba(255, 255, 255, 0.22); }
+    66%, 100% { background-color: rgba(37, 99, 235, 0.6); }
+  }
+  body.cam-on .clock-panel.overdue-glow { animation: overdue-glow-cam 2.2s ease-in-out infinite; }
+  @keyframes overdue-glow-cam {
+    0%, 50%, 100% { box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 0 rgba(0,0,0,0); border-color: var(--panel-edge); }
+    25% { box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 45px 12px rgba(217,83,79,0.55); border-color: var(--over); }
+    75% { box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 45px 12px rgba(59,130,246,0.6); border-color: var(--info); }
+  }
+  /* The round button flashes blue while a round is coming due, and says "Body cam on". */
+  .action-btn.cam-due { animation: cam-btn 1s steps(1, end) infinite; }
+  @keyframes cam-btn {
+    0%, 49% { background: var(--ok); color: #08150e; }
+    50%, 100% { background: var(--info); color: #fff; }
+  }
+
+  /* The full-screen stop. Above every dialog, below the strobe (which is never running while
+     this is up -- the round has just started). One button, and it is the only way out. */
+  .bodycam-stop { position: fixed; inset: 0; z-index: 1300; display: none; align-items: center;
+    justify-content: center; padding: 20px; background: #0b1f4d;
+    animation: bodycam-stop-bg 1.2s ease-in-out infinite; }
+  .bodycam-stop.open { display: flex; }
+  @keyframes bodycam-stop-bg { 50% { background: #1d4ed8; } }
+  .bodycam-stop-card { text-align: center; color: #fff; max-width: 520px; }
+  .bodycam-stop-icon { font-size: 72px; line-height: 1; }
+  .bodycam-stop-title { font: 800 44px/1.1 'JetBrains Mono', monospace; letter-spacing: 0.06em; margin-top: 10px; }
+  .bodycam-stop-q { font-size: 24px; font-weight: 700; margin-top: 10px; }
+  .bodycam-stop button { margin-top: 26px; width: 100%; padding: 22px; border-radius: 12px;
+    border: 3px solid #fff; background: #fff; color: #0b1f4d; font-size: 22px; font-weight: 900;
+    text-transform: uppercase; cursor: pointer; }
+  .bodycam-stop-sub { font-size: 12px; opacity: 0.8; margin-top: 14px; }
   .clock.pulse { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.6; } }
 
@@ -214,11 +252,14 @@
      full-field red/white flash is the exact pattern this preference exists to ask for less of. */
   @media (prefers-reduced-motion: reduce) {
     .clock.pulse, .visit-item.over, .rec-item.over { animation: none; }
-    .clock-panel.overdue-glow {
+    .clock-panel.overdue-glow, body.cam-on .clock-panel.overdue-glow {
       animation: none;
       border-color: var(--over);
       box-shadow: 0 8px 24px rgba(0,0,0,0.9), 0 0 45px 12px rgba(217,83,79,0.55);
     }
+    /* Still, but still blue: a steady blue ring says the same thing without the movement. */
+    .action-btn.cam-due { animation: none; box-shadow: 0 0 0 4px var(--info), 0 8px 20px rgba(0,0,0,0.85); }
+    .bodycam-stop { animation: none; background: #1d4ed8; }
     /* The strobe is deliberately NOT stilled here, and that is a change of mind. Nobody gets
        a strobe they didn't ask for -- the glow is the default and it goes static above. But
        the strobe is chosen by hand, in Post Settings, next to a warning about what it does.
@@ -665,6 +706,17 @@
 <!-- The overdue strobe. Sits over everything and is never interactive; hidden until the
      body carries .flash-bg. -->
 <div id="strobeLayer" aria-hidden="true"></div>
+
+<!-- Body camera: the full-screen stop that comes up the moment a round starts. -->
+<div id="bodyCamStop" class="bodycam-stop" role="alertdialog" aria-modal="true" aria-labelledby="bodyCamStopTitle">
+  <div class="bodycam-stop-card">
+    <div class="bodycam-stop-icon" aria-hidden="true">&#128249;</div>
+    <div class="bodycam-stop-title" id="bodyCamStopTitle">BODY CAMERA</div>
+    <div class="bodycam-stop-q">On you and powered on?</div>
+    <button id="bodyCamStopBtn" onclick="ackBodyCam()">I have it on</button>
+    <div class="bodycam-stop-sub">Your round started at <span id="bodyCamStopTime"></span> &mdash; that time is already logged.</div>
+  </div>
+</div>
 
 <!-- Paper, for the deputies who don't use the app. A dead phone and an open work order are
      the two things a relief gets asked about at the door, and both live only inside this
@@ -1289,7 +1341,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.2 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.3 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1348,12 +1400,14 @@
       <div class="interval-row">
         <label>Body Camera Reminder</label>
         <select id="bodyCamToggle" class="custom-select">
-          <option value="on" selected>On (Recommended)</option>
+          <option value="full" selected>Full screen + spoken (Recommended)</option>
+          <option value="quiet">Full screen, no voice</option>
+          <option value="box">Blue box only</option>
           <option value="off">Off</option>
         </select>
       </div>
       <div class="alert-style-caption" style="display:block; color:var(--muted);">
-        Every time you get up for a round, a blue box under the clock asks whether your body camera is on you and powered on. Press IT'S ON to clear it.
+        When a round is coming due, the round button flashes blue and says BODY CAM ON, and blue joins the overdue flashing. When you get up, a full blue screen asks whether your camera is on you and powered on, and the computer says "Body camera" out loud. Press I HAVE IT ON to clear it.
       </div>
 
       <div class="interval-row" id="handoffRow" style="display:none;">
@@ -1622,7 +1676,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.2</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.3</div>
 
 </div>
 
@@ -14923,11 +14977,13 @@
 
   function startupButtonText() {
     const startup = tickSafe(shiftStartupStage, '');
+    // The two presses that put the deputy on their feet carry the camera with them.
+    const cam = tickSafe(bodyCamOn, false) ? '\u{1F4F9} Body cam on \u00b7 ' : '';
     return startup === 'inventory' ? "Continue: Complete Post Inventory"
-      : startup === 'headcount' ? "Start Beginning Physical Headcount"
+      : startup === 'headcount' ? cam + "Start Beginning Physical Headcount"
       : startup === 'imacs' ? "Clear Beginning Count in IMACS"
       : startup === 'imacs-final' ? "Clear Final Count in IMACS"
-      : "Start Next Round (Get Up)";
+      : cam + "Start Next Round (Get Up)";
   }
 
   function tickClock(now) {
@@ -15016,7 +15072,8 @@
 
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
       masterBtn.textContent = startupButtonText();
-      masterBtn.className = "action-btn";
+      // One assignment, so an unchanged class does not restart the flash every second.
+      masterBtn.className = (state !== 'ok' && tickSafe(bodyCamOn, false)) ? "action-btn cam-due" : "action-btn";
       clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
     } else {
       document.body.classList.remove('flash-bg');
@@ -15081,12 +15138,15 @@
       log.push({ type: 'start', time: now });
       if (roundHasCount) log.push({ type: 'event', time: now,
         text: countLogText(false, beginningHeadcount ? 'BEGINNING COUNT' : 'FINAL COUNT') });
+      // After the stamp, never before it: the round's time is the press, not the answer.
+      tickSafe(() => bodyCamOnRoundStart(now));
     } else {
       finishedBeginningHeadcount = shiftStartupStage() === 'headcount-active' && roundHasCount;
       finishedFinalHeadcount = roundHasCount && !finishedBeginningHeadcount;
       isOnRound = false;
       lastRoundCompleteTime = now;
       bodyCamAsk = false;
+      tickSafe(closeBodyCamStop);
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
@@ -15116,37 +15176,53 @@
 
   // ---- Body camera ---------------------------------------------------------------------
   // "Remind us each time we get up that we have a body camera and it's powered on."
+  // And then, from the same deputy: "it's not enough for me though, I have ADHD."
   //
-  // Two moments, because one of them is too late on its own. The reminder that matters is the
-  // one before the deputy is on their feet, so it shows while the countdown is warning or
-  // overdue -- that is when they are reaching for keys and radio. Then it asks once more as
-  // the round is stamped, and stays until IT'S ON is pressed or the round is finished, so a
-  // deputy who was already walking sees it on the way back past the desk.
+  // A reminder that can be glanced past is not a reminder for somebody whose attention is
+  // already out the door, so this comes at them from every side, at the two moments that count:
   //
-  // Deliberately not a dialog. A box that has to be answered before the round starts would
-  // put the round's start time on whenever it got answered, and the tray and med buttons open
-  // a round without going through a click at all. And deliberately not written to the shift
-  // log: this is a prompt for the deputy, not a record kept about them.
-  let bodyCamReminder = true;
+  //   Coming due  -- the round button flashes blue and reads BODY CAM ON; blue joins the
+  //                  overdue strobe and glow; a blue line under the clock says it in words.
+  //   Getting up  -- a full-screen blue stop that only I HAVE IT ON clears, and the computer
+  //                  says "Body camera" out loud.
+  //
+  // The stop comes up AFTER the round is stamped. A box answered first would put the round's
+  // start on whenever it was answered -- and the tray and med buttons open a round with no
+  // click on this button at all. Nothing about the camera goes in the shift log: this is a
+  // prompt for the deputy, not a record kept about them.
+  //
+  // Settings: full (stop + voice, the default), quiet (stop, no voice), box (the blue line
+  // only, the first version of this), off. A stored 'on' is from that first version.
+  const BODYCAM_MODES = ['full', 'quiet', 'box', 'off'];
+  let bodyCamSetting = 'full';
   let bodyCamAsk = false;          // asked at the start of this round, not yet answered
   let bodyCamShown = '';
   const bodyCamToggle = document.getElementById('bodyCamToggle');
-  function loadBodyCamPref() {
-    bodyCamReminder = storageGet('jail_bodycam_reminder') !== 'off';
-    if (bodyCamToggle) bodyCamToggle.value = bodyCamReminder ? 'on' : 'off';
+  function bodyCamOn() { return bodyCamSetting !== 'off'; }
+  function applyBodyCamSetting() {
+    document.body.classList.toggle('cam-on', bodyCamOn());
+    if (bodyCamToggle) bodyCamToggle.value = bodyCamSetting;
     renderBodyCam();
+  }
+  function loadBodyCamPref() {
+    const v = storageGet('jail_bodycam_reminder');
+    bodyCamSetting = BODYCAM_MODES.indexOf(v) !== -1 ? v : 'full';
+    applyBodyCamSetting();
   }
   if (bodyCamToggle) {
     bodyCamToggle.addEventListener('change', () => {
-      bodyCamReminder = bodyCamToggle.value !== 'off';
-      storageSet('jail_bodycam_reminder', bodyCamReminder ? 'on' : 'off');
-      renderBodyCam();
+      bodyCamSetting = BODYCAM_MODES.indexOf(bodyCamToggle.value) !== -1 ? bodyCamToggle.value : 'full';
+      storageSet('jail_bodycam_reminder', bodyCamSetting);
+      if (!bodyCamOn()) { bodyCamAsk = false; closeBodyCamStop(); }
+      applyBodyCamSetting();
     });
   }
-  // 'ask' at the start of a round, 'before' while one is coming due, '' for nothing.
+
+  // The line under the clock: 'before' while a round is coming due, 'ask' once it has started
+  // (box mode only -- the full-screen stop asks in the other two), '' otherwise.
   function bodyCamMode(countdownState) {
-    if (!bodyCamReminder) return '';
-    if (isOnRound) return bodyCamAsk ? 'ask' : '';
+    if (!bodyCamOn()) return '';
+    if (isOnRound) return (bodyCamAsk && bodyCamSetting === 'box') ? 'ask' : '';
     return (countdownState === 'warn' || countdownState === 'over') ? 'before' : '';
   }
   function renderBodyCam(countdownState) {
@@ -15164,10 +15240,83 @@
     // Restarted each time it changes, so the pulse is on the new question, not the old one.
     box.classList.remove('fresh'); void box.offsetWidth; box.classList.add('fresh');
   }
+
+  function bodyCamOnRoundStart(when) {
+    if (!bodyCamOn()) return;
+    bodyCamAsk = true;
+    if (bodyCamSetting === 'box') { renderBodyCam(); return; }
+    const stop = document.getElementById('bodyCamStop');
+    if (!stop) return;
+    document.getElementById('bodyCamStopTime').textContent = fmtTime(when);
+    stop.classList.add('open');
+    try { document.getElementById('bodyCamStopBtn').focus(); } catch (e) {}
+    if (bodyCamSetting === 'full') sayBodyCam();
+  }
+  function closeBodyCamStop() {
+    const stop = document.getElementById('bodyCamStop');
+    if (stop) stop.classList.remove('open');
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+  }
   window.ackBodyCam = function() {
     bodyCamAsk = false;
+    closeBodyCamStop();
     renderBodyCam();
   };
+
+  // ---- Said out loud ---------------------------------------------------------------------
+  // Only ever with a voice that lives on this computer. Chrome also lists voices that are
+  // spoken by a server somewhere -- "Google US English" -- and using one of those would be a
+  // network request from an app that must never make one. Windows ships its own (David, Zira,
+  // Mark), and those report localService. No local voice: a two-note chime instead, which
+  // sounds nothing like the overdue alarm so the ear learns it means the camera.
+  let bodyCamVoice = null;
+  function pickBodyCamVoice() {
+    try {
+      if (!window.speechSynthesis) return;
+      const local = speechSynthesis.getVoices().filter(v => v.localService);
+      bodyCamVoice = local.find(v => /^en[-_]US/i.test(v.lang)) || local.find(v => /^en/i.test(v.lang)) || null;
+    } catch (e) { bodyCamVoice = null; }
+  }
+  try {
+    if (window.speechSynthesis) {
+      pickBodyCamVoice();
+      speechSynthesis.addEventListener('voiceschanged', pickBodyCamVoice);
+    }
+  } catch (e) { /* no speech on this browser; the chime covers it */ }
+
+  function sayBodyCam() {
+    if (alarmVolume <= 0) return;
+    if (!bodyCamVoice) pickBodyCamVoice();
+    if (bodyCamVoice) {
+      try {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance('Body camera. Is it on?');
+        u.voice = bodyCamVoice;
+        u.lang = bodyCamVoice.lang;
+        u.volume = Math.max(0, Math.min(1, alarmVolume));
+        u.rate = 1;
+        speechSynthesis.speak(u);
+        return;
+      } catch (e) { /* fall through to the chime */ }
+    }
+    bodyCamChime();
+  }
+  function bodyCamChime() {
+    try {
+      if (!audioCtx) initAudio();
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const t0 = audioCtx.currentTime;
+      [[660, 0], [990, 0.18]].forEach(([f, at]) => {
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, t0 + at);
+        gain.gain.setValueAtTime(0.35 * alarmVolume, t0 + at);
+        gain.gain.linearRampToValueAtTime(0, t0 + at + 0.3);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(t0 + at); osc.stop(t0 + at + 0.3);
+      });
+    } catch (e) { /* a chime is a nicety; the screen already says it */ }
+  }
 
   masterBtn.addEventListener('click', () => {
     const startup = shiftStartupStage();

@@ -108,6 +108,16 @@ const autoAnswer = (which) => `
   }, 40);
 `;
 
+// Presses I HAVE IT ON whenever the body camera stop is up -- which is what the deputy does
+// between getting up and sitting down. For specs that walk rounds with the round button and
+// are about something else; spec 56 is the one that checks the stop itself.
+const answerBodyCam = `
+  setInterval(() => {
+    const s = document.getElementById('bodyCamStop');
+    if (s && s.classList.contains('open')) document.getElementById('bodyCamStopBtn').click();
+  }, 40);
+`;
+
 // A stand-in for the unit's folder on the share, with the three subfolders the app looks for.
 // Returned handles remember what was written, so a spec can assert where a file landed.
 const FAKE_SHARE = () => {
@@ -150,4 +160,4 @@ async function linkFakeShare(page) {
   });
 }
 
-module.exports = { serve, withApp, makeT, Failure, autoAnswer, FAKE_SHARE, linkFakeShare, ROOT };
+module.exports = { serve, withApp, makeT, Failure, autoAnswer, answerBodyCam, FAKE_SHARE, linkFakeShare, ROOT };
