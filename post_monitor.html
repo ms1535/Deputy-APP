@@ -2238,18 +2238,33 @@
   // the shift and nothing on screen said so.
   //
   // Now a suspended context is resumed and the tone follows it, rather than being dropped.
+  // How long a sleeping context gets to wake before the backup beep goes instead. A resume that
+  // is going to work lands in a few milliseconds; one that is not can hang for good.
+  const RESUME_WAIT_MS = 300;
   function playTone(type) {
-    if (!audioCtx) initAudio();
-    if (!audioCtx) return;
     if (alarmVolume <= 0) return;
+    if (!audioCtx) initAudio();
+    // No WebAudio at all -- blocked by policy, or a browser without it. Same answer as below.
+    if (!audioCtx) { playFallbackTone(); return; }
     if (audioCtx.state === 'suspended') {
-      // resume() is a promise; the tone goes out when it lands. If the browser refuses -- which
-      // it can, without a recent gesture -- the visual alarm is still running, and the health
-      // line says the sound is off.
-      audioCtx.resume().then(() => emitTone(type)).catch(() => {});
+      // Wake the context and play the proper tone -- but if it will not wake, the backup beep
+      // goes out instead, and exactly one of the two sounds.
+      //
+      // This used to wait on resume() and do nothing if it was refused -- which a browser can
+      // do without a recent click, and can also do by never answering at all. Either way the
+      // overdue alarm made no sound whatsoever, while the <audio> fallback that exists for
+      // exactly this case sat unused: it was only reached from inside emitTone, which a
+      // refused resume never got to. Measured: 6.5 seconds overdue, zero tones of either kind.
+      let sounded = false;
+      const backup = () => { if (sounded) return; sounded = true; playFallbackTone(); };
+      const waited = setTimeout(backup, RESUME_WAIT_MS);
+      audioCtx.resume().then(
+        () => { clearTimeout(waited); if (sounded) return; sounded = true; emitTone(type); },
+        () => { clearTimeout(waited); backup(); });
       return;
     }
-    if (audioCtx.state !== 'running') return;
+    // 'closed', or Safari's 'interrupted': not a context that will play. The other path will.
+    if (audioCtx.state !== 'running') { playFallbackTone(); return; }
     emitTone(type);
   }
 
@@ -2641,6 +2656,40 @@
       storageReadFailed = true;
       return null;
     }
+  }
+
+  // A saved list, coming back as a list of records whatever state it was left in.
+  //
+  // `JSON.parse(saved) || []` was the pattern here, and spec 47 is the story of why it is not
+  // enough: an object is truthy, so it sails through, and so does a list with a hole in it. A
+  // `[null]` in the requests list was enough to throw on the first line of the once-a-second
+  // tick -- which is the same function that sounds the overdue alarm, so a round five seconds
+  // late read TIMER PENDING and made no noise. A damaged value costs that list, and only the
+  // damaged entries of it.
+  function savedList(key) {
+    const saved = storageGet(key);
+    if (!saved) return [];
+    try {
+      const v = JSON.parse(saved);
+      return Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
+    } catch (e) { return []; }
+  }
+  // The keyed version. `recordsOnly` is for maps whose every value is somebody's entry (a
+  // lockdown, a loss of rec) and gets read as one; a map of counts leaves it off.
+  function savedMap(key, recordsOnly) {
+    const saved = storageGet(key);
+    if (!saved) return {};
+    try {
+      const v = JSON.parse(saved);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+      if (!recordsOnly) return v;
+      const out = {};
+      Object.keys(v).forEach(k => {
+        const e = v[k];
+        if (e && typeof e === 'object' && !Array.isArray(e)) out[k] = e;
+      });
+      return out;
+    } catch (e) { return {}; }
   }
 
   // Browser storage is finite and setItem throws once it's full. Unguarded, a full quota
@@ -5161,8 +5210,7 @@
   let viapathIssues = [];
 
   function loadViapath() {
-    const saved = storageGet('jail_viapath');
-    if (saved) { try { viapathIssues = JSON.parse(saved) || []; } catch (e) { viapathIssues = []; } }
+    viapathIssues = savedList('jail_viapath');
   }
   function saveViapath() { storageSet('jail_viapath', JSON.stringify(viapathIssues)); }
 
@@ -5532,8 +5580,7 @@
   let diets = [];
 
   function loadDiets() {
-    const saved = storageGet('jail_diets');
-    if (saved) { try { diets = JSON.parse(saved) || []; } catch (e) { diets = []; } }
+    diets = savedList('jail_diets');
     // Anything stored by a build that did not know about the snack rule is cleaned on the way
     // in. The filter used to run only at the door, so a list imported before the rule existed
     // kept its snacks -- and then the next build put them on the roster, which is exactly what
@@ -6020,8 +6067,7 @@
   // until somebody says it is done.
   let archibusJobs = [];
   function loadArchibus() {
-    const saved = storageGet('jail_archibus');
-    if (saved) { try { archibusJobs = JSON.parse(saved) || []; } catch (e) { archibusJobs = []; } }
+    archibusJobs = savedList('jail_archibus');
   }
   function saveArchibus() { storageSet('jail_archibus', JSON.stringify(archibusJobs)); }
 
@@ -7766,8 +7812,7 @@
   let asks = [];
 
   function loadAsks() {
-    const saved = storageGet('jail_asks');
-    if (saved) { try { asks = JSON.parse(saved) || []; } catch (e) { asks = []; } }
+    asks = savedList('jail_asks');
   }
   function saveAsks() { storageSet('jail_asks', JSON.stringify(asks)); }
 
@@ -8321,8 +8366,7 @@
   let recLoss = {};
 
   function loadRecLoss() {
-    const saved = storageGet('jail_rec_loss');
-    if (saved) { try { recLoss = JSON.parse(saved) || {}; } catch (e) { recLoss = {}; } }
+    recLoss = savedMap('jail_rec_loss', true);
   }
   function saveRecLoss() { storageSet('jail_rec_loss', JSON.stringify(recLoss)); }
 
@@ -8444,8 +8488,7 @@
   let lockdowns = {};
 
   function loadLockdowns() {
-    const saved = storageGet('jail_lockdowns');
-    if (saved) { try { lockdowns = JSON.parse(saved) || {}; } catch (e) { lockdowns = {}; } }
+    lockdowns = savedMap('jail_lockdowns', true);
   }
   function saveLockdowns() { storageSet('jail_lockdowns', JSON.stringify(lockdowns)); }
 
@@ -8566,8 +8609,7 @@
   let activeSharps = [];
 
   function loadSharpsData() {
-    const saved = storageGet('jail_active_sharps');
-    if (saved) { try { activeSharps = JSON.parse(saved) || []; } catch (e) { activeSharps = []; } }
+    activeSharps = savedList('jail_active_sharps');
   }
   function saveSharpsData() { storageSet('jail_active_sharps', JSON.stringify(activeSharps)); }
 
@@ -12051,8 +12093,7 @@
   }
 
   function loadSupply() {
-    const saved = storageGet('jail_supply_stock');
-    if (saved) { try { supplyStock = JSON.parse(saved) || {}; } catch (e) { supplyStock = {}; } }
+    supplyStock = savedMap('jail_supply_stock');
     migrateSupplyNames();
   }
   function saveSupply() { storageSet('jail_supply_stock', JSON.stringify(supplyStock)); }
@@ -13763,8 +13804,7 @@
   // the same day to day, so they carry over like the assigned counts rather than being
   // retyped every shift. A bottle that has actually dropped gets edited on the spot.
   function loadInvExtras() {
-    const saved = storageGet('jail_inventory_extras');
-    try { return saved ? (JSON.parse(saved) || {}) : {}; } catch (e) { return {}; }
+    return savedMap('jail_inventory_extras');
   }
   function saveInvExtras() {
     const map = loadInvExtras();
@@ -13777,9 +13817,7 @@
   }
 
   function loadInvAssigned() {
-    const saved = storageGet('jail_inventory_assigned');
-    let map = {};
-    if (saved) { try { map = JSON.parse(saved) || {}; } catch (e) { map = {}; } }
+    const map = savedMap('jail_inventory_assigned');
     INV_ALL_ROWS().forEach(r => { if (map[r.l] == null) map[r.l] = r.a; });
     INVENTORY.counts.forEach(r => { if (map[r.l] == null) map[r.l] = r.a; });
     return map;
@@ -14776,11 +14814,32 @@
     startTickWatchdog();
   }
 
+  // Everything the tick does besides the clock goes through here. One panel that throws -- a
+  // damaged saved entry, a field an older build never wrote -- costs that panel, and is said
+  // once in the console rather than 86,400 times a day.
+  const tickJobsFailed = new Set();
+  function tickJob(name, fn) {
+    try { fn(); }
+    catch (e) {
+      if (!tickJobsFailed.has(name)) { tickJobsFailed.add(name); console.error('Tick job failed: ' + name, e); }
+    }
+  }
+  // A helper the clock reads, which must not be able to take the clock down with it.
+  function tickSafe(fn, fallback) { try { return fn(); } catch (e) { return fallback; } }
+
+  // The clock goes first and runs on its own. It used to run last, after a dozen panel
+  // renders, all in one unguarded function -- so any one of them throwing meant the countdown
+  // never got reached, every second, for the rest of the shift. A requests list with one empty
+  // entry in it was enough: a round five seconds overdue read TIMER PENDING, with no tone, no
+  // flash and nothing on the taskbar. The alarm is the one thing on this page nobody else is
+  // watching, so nothing else on the page gets to stand in front of it.
   function tick() {
     const now = Date.now();
     lastTickMs = now;
-    maybeAutoBackup().catch(() => {});
-    renderPostStrip();
+    try { tickClock(now); } catch (e) { console.error('Round clock tick failed', e); }
+
+    tickJob('auto backup', () => { maybeAutoBackup().catch(() => {}); });
+    tickJob('post strip', renderPostStrip);
 
     // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app was
     // never reloaded (loadRecRoundLog/loadRecData only check the date at load time). Rec is
@@ -14790,40 +14849,58 @@
       currentAppDate = todayKey();
       recRoundLog = {};
       activeRec = [];
-      saveRecRoundLog();
-      sweepRecLoss();          // anybody whose days are up goes free on the new date
-      saveRecLossToSheet();    // and the rest get today's line written for them
-      sweepLockdowns();        // yesterday's early lockdowns are not today's
-      saveRecData();
-      filterRoster();
-      renderRecTracker();
+      tickJob('midnight rec sheet', saveRecRoundLog);
+      tickJob('midnight loss of rec', () => {
+        sweepRecLoss();          // anybody whose days are up goes free on the new date
+        saveRecLossToSheet();    // and the rest get today's line written for them
+      });
+      tickJob('midnight lockdowns', sweepLockdowns);   // yesterday's early lockdowns are not today's
+      tickJob('midnight rec data', saveRecData);
+      tickJob('midnight roster', filterRoster);
+      tickJob('midnight rec tracker', renderRecTracker);
     }
 
-    updateVisitHeader();   // the badge is the whole point when the section is closed
-    if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
-    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
-    
-    renderAsks();
-    renderAppointments();
-    checkAppointments();
+    tickJob('visit header', updateVisitHeader);   // the badge is the whole point when the section is closed
+    tickJob('visits', () => { if (document.getElementById('visitContent').style.display === 'flex') renderVisits(); });
+    tickJob('floor tracker', () => {
+      if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
+    });
+
+    tickJob('requests', renderAsks);
+    tickJob('appointments', renderAppointments);
+    tickJob('appointment alerts', checkAppointments);
     // Off the tick rather than only at startup: a window left open since Monday has to notice
     // Tuesday's update too. Gated on the folder being readable, and it skips the read entirely
     // when the file has not been touched since the last look.
-    if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
-      checkFolderBuild().catch(() => {});
-    }
-    updateFloorboardReminder();
-    updateShiftEndAlert();
-    updateRoundsRemaining();
-    updateHeldNote();
+    tickJob('folder build check', () => {
+      if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
+        checkFolderBuild().catch(() => {});
+      }
+    });
+    tickJob('floorboard reminder', updateFloorboardReminder);
+    tickJob('shift end alert', updateShiftEndAlert);
+    tickJob('rounds remaining', updateRoundsRemaining);
+    tickJob('held note', updateHeldNote);
+  }
 
+  function startupButtonText() {
+    const startup = tickSafe(shiftStartupStage, '');
+    return startup === 'inventory' ? "Continue: Complete Post Inventory"
+      : startup === 'headcount' ? "Start Beginning Physical Headcount"
+      : startup === 'imacs' ? "Clear Beginning Count in IMACS"
+      : startup === 'imacs-final' ? "Clear Final Count in IMACS"
+      : "Start Next Round (Get Up)";
+  }
+
+  function tickClock(now) {
+    const apptTitle = () => tickSafe(appointmentTitleState, '');
     if (isOnRound) {
       document.body.classList.remove('flash-bg');
       clockPanel.classList.remove('overdue-glow');
       const elapsedSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       clockDisplay.textContent = fmtClock(elapsedSeconds);
       clockDisplay.className = "clock active-round";
-      setTitleState(appointmentTitleState());  // walking it: nothing owed but the appointment
+      setTitleState(apptTitle());  // walking it: nothing owed but the appointment
       statusLabel.textContent = "ACTIVE FLOOR ROUND";
       masterBtn.textContent = "Complete Round (Sit Down)";
       masterBtn.className = "action-btn touring";
@@ -14839,16 +14916,11 @@
       clockPanel.classList.remove('overdue-glow');
       clockDisplay.textContent = fmtClock(remainingSeconds);
       clockDisplay.className = 'clock held';
-      setTitleState(appointmentTitleState());  // the relief's round, but the appointment still flashes
+      setTitleState(apptTitle());  // the relief's round, but the appointment still flashes
       statusLabel.textContent = remainingSeconds <= 0
         ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
         : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
-      const startup = shiftStartupStage();
-      masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
-        : startup === 'headcount' ? "Start Beginning Physical Headcount"
-        : startup === 'imacs' ? "Clear Beginning Count in IMACS"
-        : startup === 'imacs-final' ? "Clear Final Count in IMACS"
-        : "Start Next Round (Get Up)";
+      masterBtn.textContent = startupButtonText();
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime
         ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : 'Rounds complete';
@@ -14890,7 +14962,7 @@
       // deputy can see this app while it is behind something else. Sound can be suspended, muted
       // at the mixer, or turned down here; the title cannot.
       {
-        const apptT = appointmentTitleState();
+        const apptT = apptTitle();
         setTitleState(state === 'over' ? 'OVERDUE'
           : (apptT === 'APPT LATE' ? 'APPT LATE'
           : (state === 'warn' ? 'due soon'
@@ -14898,12 +14970,7 @@
       }
 
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
-      const startup = shiftStartupStage();
-      masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
-        : startup === 'headcount' ? "Start Beginning Physical Headcount"
-        : startup === 'imacs' ? "Clear Beginning Count in IMACS"
-        : startup === 'imacs-final' ? "Clear Final Count in IMACS"
-        : "Start Next Round (Get Up)";
+      masterBtn.textContent = startupButtonText();
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
     } else {
@@ -14915,7 +14982,7 @@
       masterBtn.textContent = "Start Your Shift";
       masterBtn.className = "action-btn";
       clockSub.textContent = "Pending shift start";
-      setTitleState(appointmentTitleState());
+      setTitleState(apptTitle());
     }
   }
 
