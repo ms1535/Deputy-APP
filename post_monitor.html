@@ -3184,15 +3184,19 @@
     if (!autoBackupEnabled || autoBackupInProgress) return;
     const shiftEnd = getShiftEndDate();
     if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
-    // Nothing worth saving. The same test the handoff uses, rather than a looser one of its
-    // own: an app that is empty by that measure has nothing to snapshot, and writing a
-    // snapshot of nothing into a unit's folder is worse than not writing one.
-    if (isEmptyPayload(currentAppData())) return;
     // One snapshot per shift, keyed by that shift's end time -- also covers the case where
     // the app was closed at shift end and is only reopened later.
     const shiftId = shiftEnd.toISOString();
     if (storageGet('jail_last_auto_backup') === shiftId) return;
     if (Date.now() < autoBackupRetryAt) return;
+    // Nothing worth saving. The same test the handoff uses, rather than a looser one of its
+    // own: an app that is empty by that measure has nothing to snapshot, and writing a
+    // snapshot of nothing into a unit's folder is worse than not writing one.
+    //
+    // Last of the checks, not first: it reads and parses the whole of storage, and the tick
+    // calls this once a second from shift end until the shift times are next changed -- hours
+    // of re-reading everything to decide about a snapshot that was already written.
+    if (isEmptyPayload(currentAppData())) return;
     autoBackupInProgress = true;
     try {
       const post = ((postInput.value || '').trim() || 'UnnamedPost').replace(/[^a-zA-Z0-9]/g, '');
@@ -3211,7 +3215,9 @@
         text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share'
           ? ' TO THE SHARE FOLDER'
           : ' TO DOWNLOADS -- CHECK IT ARRIVED, THE APP CANNOT') });
-      renderLog();
+      // Saved, not just drawn: this is usually the last line of a shift, and the app is often
+      // closed within the minute.
+      renderLog(); saveState();
     } catch (e) {
       autoBackupRetryAt = Date.now() + AUTO_BACKUP_RETRY_MS;
       console.error('Automatic end-of-shift backup failed; will try again shortly', e);
@@ -4779,7 +4785,10 @@
     // prevent, arriving through the one door that reaches past them.
     const theirPost = String(meta.post || '').trim().toUpperCase().replace(/\s+/g, '');
     const mine = postName();
-    if (theirPost && mine && theirPost !== mine) {
+    // Compared as units, not as spellings -- the same test the folder stamp uses. "E5 ROSTER"
+    // and "E5" are one unit, and asking "take another unit's shift?" at every relief on it
+    // teaches people to press through the one time it is really another unit.
+    if (theirPost && mine && !samePost(theirPost, mine)) {
       const ok = await appConfirm(
         `That handoff was saved on ${theirPost}, and this post is ${mine}.\n\n`
         + `Taking it replaces this unit's roster, log and rec sheet with ${theirPost}'s. `
@@ -15100,7 +15109,10 @@
     if(await appConfirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)", "Confirm", true,
         'Wipe the log', 'Keep it')) {
       storageSet('jail_timer_state_final', JSON.stringify({}));
-      if (tickHandle) clearInterval(tickHandle);
+      // Nulled as well as cleared. A cleared handle that is still set reads as "the ticker is
+      // running" to the watchdog, which then drives the page every five seconds instead of the
+      // clock driving it every one -- appointment alerts and all -- until the next round.
+      if (tickHandle) { clearInterval(tickHandle); tickHandle = null; }
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
       heldOverShiftMs = null;
       roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
