@@ -13,7 +13,7 @@
 //
 // Both have been reverted once by an outside edit.
 
-const { withApp, FAKE_SHARE, linkFakeShare } = require('../lib');
+const { withApp, FAKE_SHARE, linkFakeShare, answerBodyCam } = require('../lib');
 
 exports.name = 'the shift-start flow, first headcount, and tray pass';
 
@@ -30,7 +30,9 @@ exports.run = async (base, t) => {
   }));
 
   // ---- the opening handoff leads to inventory before any round is stamped ---------------
-  await withApp(base, { init: `(${FAKE_SHARE.toString()})();` }, async (page) => {
+  // answerBodyCam: every round now starts with the full-screen body camera stop, and the deputy
+  // answers it before the next press of the round button can reach anything (spec 56).
+  await withApp(base, { init: `(${FAKE_SHARE.toString()})();` + answerBodyCam }, async (page) => {
     await linkFakeShare(page);
     await page.click('#masterBtn');
     await page.waitForTimeout(200);
@@ -98,7 +100,7 @@ exports.run = async (base, t) => {
   });
 
   // ---- a shift that opens with a tray pass ---------------------------------------------
-  await withApp(base, {}, async (page) => {
+  await withApp(base, { init: answerBodyCam }, async (page) => {
     await page.evaluate(() => localStorage.setItem('jail_inventory_done', 'skip'));
     await page.click('#btnTrays');
     await page.waitForTimeout(600);

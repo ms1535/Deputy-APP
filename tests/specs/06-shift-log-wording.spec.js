@@ -3,12 +3,14 @@
 // wording is not cosmetic. This walks a standard E5 day and checks each line reads the way the
 // unit's procedure says it should.
 
-const { withApp, autoAnswer } = require('../lib');
+const { withApp, autoAnswer, answerBodyCam } = require('../lib');
 
 exports.name = 'a standard shift reads correctly in the log';
 
 exports.run = async (base, t) => {
-  await withApp(base, { init: autoAnswer('cancel') }, async (page, pageErrors) => {
+  // answerBodyCam: every round now starts with the full-screen body camera stop, answered before
+  // the round button is pressed again (spec 56).
+  await withApp(base, { init: autoAnswer('cancel') + answerBodyCam }, async (page, pageErrors) => {
     await page.evaluate(() => {
       localStorage.setItem('jail_inventory_done', 'skip');
       document.getElementById('officerInput').value = 'Dep. Smith #402';
