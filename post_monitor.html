@@ -191,6 +191,18 @@
      nobody has taken the timer, silence is not fine -- it goes red without making noise. */
   .held-note.late { color: var(--over); background: #331a1a; border-color: var(--over); }
   .held-note button { margin-top: 6px; }
+  /* Body camera. Blue, not amber or red: it is a reminder about kit, not a warning about the
+     round, and it must not be mistaken for either of the two colours that mean "late". */
+  .bodycam-note { font-size: 12px; font-weight: 700; line-height: 1.4; color: #dbeafe;
+    background: var(--info-dim); border: 2px solid var(--info); border-radius: 8px;
+    padding: 8px 10px; margin-top: 10px; text-align: left;
+    display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .bodycam-note button { width: auto; padding: 8px 14px; flex-shrink: 0; font-weight: 800;
+    background: var(--info); color: #fff; border-color: var(--info); }
+  /* Pulses a few times when it appears, then holds still -- enough to catch the eye of
+     somebody already turning away from the desk, without becoming wallpaper. */
+  .bodycam-note.fresh { animation: bodycamPulse 0.8s ease-in-out 4; }
+  @keyframes bodycamPulse { 50% { box-shadow: 0 0 0 4px rgba(59,130,246,0.55); } }
   .clock.pulse { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.6; } }
 
@@ -742,6 +754,12 @@
         <span id="shiftHeldText"></span>
         <button class="quick-btn" style="width:auto; padding:5px 10px;" onclick="resumeAfterShiftEnd()">Still on post</button>
       </div>
+      <!-- Body camera reminder: before a round (while the countdown is warning or overdue) and
+           as the round starts, until it is answered. Turned off in Post Settings. -->
+      <div class="bodycam-note" id="bodyCamNote" role="status" aria-live="polite" style="display:none;">
+        <span id="bodyCamText"></span>
+        <button class="quick-btn" id="bodyCamAck" onclick="ackBodyCam()">It's on</button>
+      </div>
     </div>
     <!-- One line, directly under the clock, for the questions asked most often and currently
          answered by opening three panels: how many rounds are owed, who is off the floor, what
@@ -1271,7 +1289,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.1 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.2 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1326,6 +1344,17 @@
         </select>
       </div>
       <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+      <div class="interval-row">
+        <label>Body Camera Reminder</label>
+        <select id="bodyCamToggle" class="custom-select">
+          <option value="on" selected>On (Recommended)</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="alert-style-caption" style="display:block; color:var(--muted);">
+        Every time you get up for a round, a blue box under the clock asks whether your body camera is on you and powered on. Press IT'S ON to clear it.
+      </div>
 
       <div class="interval-row" id="handoffRow" style="display:none;">
         <label>Unit Folder (the one holding this app)</label>
@@ -1593,7 +1622,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.1</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.2</div>
 
 </div>
 
@@ -2238,18 +2267,33 @@
   // the shift and nothing on screen said so.
   //
   // Now a suspended context is resumed and the tone follows it, rather than being dropped.
+  // How long a sleeping context gets to wake before the backup beep goes instead. A resume that
+  // is going to work lands in a few milliseconds; one that is not can hang for good.
+  const RESUME_WAIT_MS = 300;
   function playTone(type) {
-    if (!audioCtx) initAudio();
-    if (!audioCtx) return;
     if (alarmVolume <= 0) return;
+    if (!audioCtx) initAudio();
+    // No WebAudio at all -- blocked by policy, or a browser without it. Same answer as below.
+    if (!audioCtx) { playFallbackTone(); return; }
     if (audioCtx.state === 'suspended') {
-      // resume() is a promise; the tone goes out when it lands. If the browser refuses -- which
-      // it can, without a recent gesture -- the visual alarm is still running, and the health
-      // line says the sound is off.
-      audioCtx.resume().then(() => emitTone(type)).catch(() => {});
+      // Wake the context and play the proper tone -- but if it will not wake, the backup beep
+      // goes out instead, and exactly one of the two sounds.
+      //
+      // This used to wait on resume() and do nothing if it was refused -- which a browser can
+      // do without a recent click, and can also do by never answering at all. Either way the
+      // overdue alarm made no sound whatsoever, while the <audio> fallback that exists for
+      // exactly this case sat unused: it was only reached from inside emitTone, which a
+      // refused resume never got to. Measured: 6.5 seconds overdue, zero tones of either kind.
+      let sounded = false;
+      const backup = () => { if (sounded) return; sounded = true; playFallbackTone(); };
+      const waited = setTimeout(backup, RESUME_WAIT_MS);
+      audioCtx.resume().then(
+        () => { clearTimeout(waited); if (sounded) return; sounded = true; emitTone(type); },
+        () => { clearTimeout(waited); backup(); });
       return;
     }
-    if (audioCtx.state !== 'running') return;
+    // 'closed', or Safari's 'interrupted': not a context that will play. The other path will.
+    if (audioCtx.state !== 'running') { playFallbackTone(); return; }
     emitTone(type);
   }
 
@@ -2641,6 +2685,40 @@
       storageReadFailed = true;
       return null;
     }
+  }
+
+  // A saved list, coming back as a list of records whatever state it was left in.
+  //
+  // `JSON.parse(saved) || []` was the pattern here, and spec 47 is the story of why it is not
+  // enough: an object is truthy, so it sails through, and so does a list with a hole in it. A
+  // `[null]` in the requests list was enough to throw on the first line of the once-a-second
+  // tick -- which is the same function that sounds the overdue alarm, so a round five seconds
+  // late read TIMER PENDING and made no noise. A damaged value costs that list, and only the
+  // damaged entries of it.
+  function savedList(key) {
+    const saved = storageGet(key);
+    if (!saved) return [];
+    try {
+      const v = JSON.parse(saved);
+      return Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
+    } catch (e) { return []; }
+  }
+  // The keyed version. `recordsOnly` is for maps whose every value is somebody's entry (a
+  // lockdown, a loss of rec) and gets read as one; a map of counts leaves it off.
+  function savedMap(key, recordsOnly) {
+    const saved = storageGet(key);
+    if (!saved) return {};
+    try {
+      const v = JSON.parse(saved);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+      if (!recordsOnly) return v;
+      const out = {};
+      Object.keys(v).forEach(k => {
+        const e = v[k];
+        if (e && typeof e === 'object' && !Array.isArray(e)) out[k] = e;
+      });
+      return out;
+    } catch (e) { return {}; }
   }
 
   // Browser storage is finite and setItem throws once it's full. Unguarded, a full quota
@@ -3135,15 +3213,19 @@
     if (!autoBackupEnabled || autoBackupInProgress) return;
     const shiftEnd = getShiftEndDate();
     if (!shiftEnd || Date.now() < shiftEnd.getTime()) return;
-    // Nothing worth saving. The same test the handoff uses, rather than a looser one of its
-    // own: an app that is empty by that measure has nothing to snapshot, and writing a
-    // snapshot of nothing into a unit's folder is worse than not writing one.
-    if (isEmptyPayload(currentAppData())) return;
     // One snapshot per shift, keyed by that shift's end time -- also covers the case where
     // the app was closed at shift end and is only reopened later.
     const shiftId = shiftEnd.toISOString();
     if (storageGet('jail_last_auto_backup') === shiftId) return;
     if (Date.now() < autoBackupRetryAt) return;
+    // Nothing worth saving. The same test the handoff uses, rather than a looser one of its
+    // own: an app that is empty by that measure has nothing to snapshot, and writing a
+    // snapshot of nothing into a unit's folder is worse than not writing one.
+    //
+    // Last of the checks, not first: it reads and parses the whole of storage, and the tick
+    // calls this once a second from shift end until the shift times are next changed -- hours
+    // of re-reading everything to decide about a snapshot that was already written.
+    if (isEmptyPayload(currentAppData())) return;
     autoBackupInProgress = true;
     try {
       const post = ((postInput.value || '').trim() || 'UnnamedPost').replace(/[^a-zA-Z0-9]/g, '');
@@ -3162,7 +3244,9 @@
         text: 'AUTOMATIC END-OF-SHIFT BACKUP SAVED' + (where === 'share'
           ? ' TO THE SHARE FOLDER'
           : ' TO DOWNLOADS -- CHECK IT ARRIVED, THE APP CANNOT') });
-      renderLog();
+      // Saved, not just drawn: this is usually the last line of a shift, and the app is often
+      // closed within the minute.
+      renderLog(); saveState();
     } catch (e) {
       autoBackupRetryAt = Date.now() + AUTO_BACKUP_RETRY_MS;
       console.error('Automatic end-of-shift backup failed; will try again shortly', e);
@@ -4730,7 +4814,10 @@
     // prevent, arriving through the one door that reaches past them.
     const theirPost = String(meta.post || '').trim().toUpperCase().replace(/\s+/g, '');
     const mine = postName();
-    if (theirPost && mine && theirPost !== mine) {
+    // Compared as units, not as spellings -- the same test the folder stamp uses. "E5 ROSTER"
+    // and "E5" are one unit, and asking "take another unit's shift?" at every relief on it
+    // teaches people to press through the one time it is really another unit.
+    if (theirPost && mine && !samePost(theirPost, mine)) {
       const ok = await appConfirm(
         `That handoff was saved on ${theirPost}, and this post is ${mine}.\n\n`
         + `Taking it replaces this unit's roster, log and rec sheet with ${theirPost}'s. `
@@ -5161,8 +5248,7 @@
   let viapathIssues = [];
 
   function loadViapath() {
-    const saved = storageGet('jail_viapath');
-    if (saved) { try { viapathIssues = JSON.parse(saved) || []; } catch (e) { viapathIssues = []; } }
+    viapathIssues = savedList('jail_viapath');
   }
   function saveViapath() { storageSet('jail_viapath', JSON.stringify(viapathIssues)); }
 
@@ -5532,8 +5618,7 @@
   let diets = [];
 
   function loadDiets() {
-    const saved = storageGet('jail_diets');
-    if (saved) { try { diets = JSON.parse(saved) || []; } catch (e) { diets = []; } }
+    diets = savedList('jail_diets');
     // Anything stored by a build that did not know about the snack rule is cleaned on the way
     // in. The filter used to run only at the door, so a list imported before the rule existed
     // kept its snacks -- and then the next build put them on the roster, which is exactly what
@@ -6020,8 +6105,7 @@
   // until somebody says it is done.
   let archibusJobs = [];
   function loadArchibus() {
-    const saved = storageGet('jail_archibus');
-    if (saved) { try { archibusJobs = JSON.parse(saved) || []; } catch (e) { archibusJobs = []; } }
+    archibusJobs = savedList('jail_archibus');
   }
   function saveArchibus() { storageSet('jail_archibus', JSON.stringify(archibusJobs)); }
 
@@ -7766,8 +7850,7 @@
   let asks = [];
 
   function loadAsks() {
-    const saved = storageGet('jail_asks');
-    if (saved) { try { asks = JSON.parse(saved) || []; } catch (e) { asks = []; } }
+    asks = savedList('jail_asks');
   }
   function saveAsks() { storageSet('jail_asks', JSON.stringify(asks)); }
 
@@ -8321,8 +8404,7 @@
   let recLoss = {};
 
   function loadRecLoss() {
-    const saved = storageGet('jail_rec_loss');
-    if (saved) { try { recLoss = JSON.parse(saved) || {}; } catch (e) { recLoss = {}; } }
+    recLoss = savedMap('jail_rec_loss', true);
   }
   function saveRecLoss() { storageSet('jail_rec_loss', JSON.stringify(recLoss)); }
 
@@ -8444,8 +8526,7 @@
   let lockdowns = {};
 
   function loadLockdowns() {
-    const saved = storageGet('jail_lockdowns');
-    if (saved) { try { lockdowns = JSON.parse(saved) || {}; } catch (e) { lockdowns = {}; } }
+    lockdowns = savedMap('jail_lockdowns', true);
   }
   function saveLockdowns() { storageSet('jail_lockdowns', JSON.stringify(lockdowns)); }
 
@@ -8566,8 +8647,7 @@
   let activeSharps = [];
 
   function loadSharpsData() {
-    const saved = storageGet('jail_active_sharps');
-    if (saved) { try { activeSharps = JSON.parse(saved) || []; } catch (e) { activeSharps = []; } }
+    activeSharps = savedList('jail_active_sharps');
   }
   function saveSharpsData() { storageSet('jail_active_sharps', JSON.stringify(activeSharps)); }
 
@@ -12051,8 +12131,7 @@
   }
 
   function loadSupply() {
-    const saved = storageGet('jail_supply_stock');
-    if (saved) { try { supplyStock = JSON.parse(saved) || {}; } catch (e) { supplyStock = {}; } }
+    supplyStock = savedMap('jail_supply_stock');
     migrateSupplyNames();
   }
   function saveSupply() { storageSet('jail_supply_stock', JSON.stringify(supplyStock)); }
@@ -13763,8 +13842,7 @@
   // the same day to day, so they carry over like the assigned counts rather than being
   // retyped every shift. A bottle that has actually dropped gets edited on the spot.
   function loadInvExtras() {
-    const saved = storageGet('jail_inventory_extras');
-    try { return saved ? (JSON.parse(saved) || {}) : {}; } catch (e) { return {}; }
+    return savedMap('jail_inventory_extras');
   }
   function saveInvExtras() {
     const map = loadInvExtras();
@@ -13777,9 +13855,7 @@
   }
 
   function loadInvAssigned() {
-    const saved = storageGet('jail_inventory_assigned');
-    let map = {};
-    if (saved) { try { map = JSON.parse(saved) || {}; } catch (e) { map = {}; } }
+    const map = savedMap('jail_inventory_assigned');
     INV_ALL_ROWS().forEach(r => { if (map[r.l] == null) map[r.l] = r.a; });
     INVENTORY.counts.forEach(r => { if (map[r.l] == null) map[r.l] = r.a; });
     return map;
@@ -14776,11 +14852,32 @@
     startTickWatchdog();
   }
 
+  // Everything the tick does besides the clock goes through here. One panel that throws -- a
+  // damaged saved entry, a field an older build never wrote -- costs that panel, and is said
+  // once in the console rather than 86,400 times a day.
+  const tickJobsFailed = new Set();
+  function tickJob(name, fn) {
+    try { fn(); }
+    catch (e) {
+      if (!tickJobsFailed.has(name)) { tickJobsFailed.add(name); console.error('Tick job failed: ' + name, e); }
+    }
+  }
+  // A helper the clock reads, which must not be able to take the clock down with it.
+  function tickSafe(fn, fallback) { try { return fn(); } catch (e) { return fallback; } }
+
+  // The clock goes first and runs on its own. It used to run last, after a dozen panel
+  // renders, all in one unguarded function -- so any one of them throwing meant the countdown
+  // never got reached, every second, for the rest of the shift. A requests list with one empty
+  // entry in it was enough: a round five seconds overdue read TIMER PENDING, with no tone, no
+  // flash and nothing on the taskbar. The alarm is the one thing on this page nobody else is
+  // watching, so nothing else on the page gets to stand in front of it.
   function tick() {
     const now = Date.now();
     lastTickMs = now;
-    maybeAutoBackup().catch(() => {});
-    renderPostStrip();
+    try { tickClock(now); } catch (e) { console.error('Round clock tick failed', e); }
+
+    tickJob('auto backup', () => { maybeAutoBackup().catch(() => {}); });
+    tickJob('post strip', renderPostStrip);
 
     // Midnight sweep: a fresh calendar day means a fresh rec sheet, even if the app was
     // never reloaded (loadRecRoundLog/loadRecData only check the date at load time). Rec is
@@ -14790,40 +14887,64 @@
       currentAppDate = todayKey();
       recRoundLog = {};
       activeRec = [];
-      saveRecRoundLog();
-      sweepRecLoss();          // anybody whose days are up goes free on the new date
-      saveRecLossToSheet();    // and the rest get today's line written for them
-      sweepLockdowns();        // yesterday's early lockdowns are not today's
-      saveRecData();
-      filterRoster();
-      renderRecTracker();
+      tickJob('midnight rec sheet', saveRecRoundLog);
+      tickJob('midnight loss of rec', () => {
+        sweepRecLoss();          // anybody whose days are up goes free on the new date
+        saveRecLossToSheet();    // and the rest get today's line written for them
+      });
+      tickJob('midnight lockdowns', sweepLockdowns);   // yesterday's early lockdowns are not today's
+      tickJob('midnight rec data', saveRecData);
+      tickJob('midnight roster', filterRoster);
+      tickJob('midnight rec tracker', renderRecTracker);
     }
 
-    updateVisitHeader();   // the badge is the whole point when the section is closed
-    if (document.getElementById('visitContent').style.display === 'flex') renderVisits();
-    if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
-    
-    renderAsks();
-    renderAppointments();
-    checkAppointments();
+    tickJob('visit header', updateVisitHeader);   // the badge is the whole point when the section is closed
+    tickJob('visits', () => { if (document.getElementById('visitContent').style.display === 'flex') renderVisits(); });
+    tickJob('floor tracker', () => {
+      if (document.getElementById('recContent').style.display === 'flex') { renderRecTracker(); renderActiveEscorts(); renderCleanTracker(); renderSharpsTracker(); }
+    });
+
+    tickJob('requests', renderAsks);
+    tickJob('appointments', renderAppointments);
+    tickJob('appointment alerts', checkAppointments);
     // Off the tick rather than only at startup: a window left open since Monday has to notice
     // Tuesday's update too. Gated on the folder being readable, and it skips the read entirely
     // when the file has not been touched since the last look.
-    if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
-      checkFolderBuild().catch(() => {});
-    }
-    updateFloorboardReminder();
-    updateShiftEndAlert();
-    updateRoundsRemaining();
-    updateHeldNote();
+    tickJob('folder build check', () => {
+      if (handoffDirHandle && !handoffNeedsReallow && now - lastBuildCheck > BUILD_CHECK_MS) {
+        checkFolderBuild().catch(() => {});
+      }
+    });
+    tickJob('floorboard reminder', updateFloorboardReminder);
+    tickJob('shift end alert', updateShiftEndAlert);
+    tickJob('rounds remaining', updateRoundsRemaining);
+    tickJob('held note', updateHeldNote);
+  }
 
+  function startupButtonText() {
+    const startup = tickSafe(shiftStartupStage, '');
+    return startup === 'inventory' ? "Continue: Complete Post Inventory"
+      : startup === 'headcount' ? "Start Beginning Physical Headcount"
+      : startup === 'imacs' ? "Clear Beginning Count in IMACS"
+      : startup === 'imacs-final' ? "Clear Final Count in IMACS"
+      : "Start Next Round (Get Up)";
+  }
+
+  function tickClock(now) {
+    const apptTitle = () => tickSafe(appointmentTitleState, '');
+    let countdownState = '';     // for the body camera line, which is not allowed to stop this
+    try { tickClockFace(now, apptTitle, (st) => { countdownState = st; }); }
+    finally { tickSafe(() => renderBodyCam(countdownState)); }
+  }
+
+  function tickClockFace(now, apptTitle, noteState) {
     if (isOnRound) {
       document.body.classList.remove('flash-bg');
       clockPanel.classList.remove('overdue-glow');
       const elapsedSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       clockDisplay.textContent = fmtClock(elapsedSeconds);
       clockDisplay.className = "clock active-round";
-      setTitleState(appointmentTitleState());  // walking it: nothing owed but the appointment
+      setTitleState(apptTitle());  // walking it: nothing owed but the appointment
       statusLabel.textContent = "ACTIVE FLOOR ROUND";
       masterBtn.textContent = "Complete Round (Sit Down)";
       masterBtn.className = "action-btn touring";
@@ -14839,16 +14960,11 @@
       clockPanel.classList.remove('overdue-glow');
       clockDisplay.textContent = fmtClock(remainingSeconds);
       clockDisplay.className = 'clock held';
-      setTitleState(appointmentTitleState());  // the relief's round, but the appointment still flashes
+      setTitleState(apptTitle());  // the relief's round, but the appointment still flashes
       statusLabel.textContent = remainingSeconds <= 0
         ? (shiftIsOver() ? 'SHIFT COMPLETE — ROUND NOW DUE' : 'ROUNDS DONE — ROUND NOW DUE')
         : (shiftIsOver() ? 'SHIFT COMPLETE — TIMER HELD' : 'ROUNDS DONE — TIMER HELD');
-      const startup = shiftStartupStage();
-      masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
-        : startup === 'headcount' ? "Start Beginning Physical Headcount"
-        : startup === 'imacs' ? "Clear Beginning Count in IMACS"
-        : startup === 'imacs-final' ? "Clear Final Count in IMACS"
-        : "Start Next Round (Get Up)";
+      masterBtn.textContent = startupButtonText();
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime
         ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : 'Rounds complete';
@@ -14865,6 +14981,7 @@
       }
 
       clockDisplay.className = `clock ${state}`;
+      noteState(state);
       
       if(state === 'over') {
         clockDisplay.classList.add('pulse');
@@ -14890,7 +15007,7 @@
       // deputy can see this app while it is behind something else. Sound can be suspended, muted
       // at the mixer, or turned down here; the title cannot.
       {
-        const apptT = appointmentTitleState();
+        const apptT = apptTitle();
         setTitleState(state === 'over' ? 'OVERDUE'
           : (apptT === 'APPT LATE' ? 'APPT LATE'
           : (state === 'warn' ? 'due soon'
@@ -14898,12 +15015,7 @@
       }
 
       statusLabel.textContent = state === 'over' ? 'MANDATORY CHECK OVERDUE' : 'NEXT SEC CHECK COUNTDOWN';
-      const startup = shiftStartupStage();
-      masterBtn.textContent = startup === 'inventory' ? "Continue: Complete Post Inventory"
-        : startup === 'headcount' ? "Start Beginning Physical Headcount"
-        : startup === 'imacs' ? "Clear Beginning Count in IMACS"
-        : startup === 'imacs-final' ? "Clear Final Count in IMACS"
-        : "Start Next Round (Get Up)";
+      masterBtn.textContent = startupButtonText();
       masterBtn.className = "action-btn";
       clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
     } else {
@@ -14915,7 +15027,7 @@
       masterBtn.textContent = "Start Your Shift";
       masterBtn.className = "action-btn";
       clockSub.textContent = "Pending shift start";
-      setTitleState(appointmentTitleState());
+      setTitleState(apptTitle());
     }
   }
 
@@ -14956,6 +15068,7 @@
       }
       isOnRound = true;
       roundStartTime = now;
+      bodyCamAsk = true;
       roundHasTrays = false;
       roundHasMeds = false;
       const beginningHeadcount = !!(opts && opts.beginningHeadcount);
@@ -14973,6 +15086,7 @@
       finishedFinalHeadcount = roundHasCount && !finishedBeginningHeadcount;
       isOnRound = false;
       lastRoundCompleteTime = now;
+      bodyCamAsk = false;
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
@@ -14999,6 +15113,61 @@
       openImacsCount();
     }
   }
+
+  // ---- Body camera ---------------------------------------------------------------------
+  // "Remind us each time we get up that we have a body camera and it's powered on."
+  //
+  // Two moments, because one of them is too late on its own. The reminder that matters is the
+  // one before the deputy is on their feet, so it shows while the countdown is warning or
+  // overdue -- that is when they are reaching for keys and radio. Then it asks once more as
+  // the round is stamped, and stays until IT'S ON is pressed or the round is finished, so a
+  // deputy who was already walking sees it on the way back past the desk.
+  //
+  // Deliberately not a dialog. A box that has to be answered before the round starts would
+  // put the round's start time on whenever it got answered, and the tray and med buttons open
+  // a round without going through a click at all. And deliberately not written to the shift
+  // log: this is a prompt for the deputy, not a record kept about them.
+  let bodyCamReminder = true;
+  let bodyCamAsk = false;          // asked at the start of this round, not yet answered
+  let bodyCamShown = '';
+  const bodyCamToggle = document.getElementById('bodyCamToggle');
+  function loadBodyCamPref() {
+    bodyCamReminder = storageGet('jail_bodycam_reminder') !== 'off';
+    if (bodyCamToggle) bodyCamToggle.value = bodyCamReminder ? 'on' : 'off';
+    renderBodyCam();
+  }
+  if (bodyCamToggle) {
+    bodyCamToggle.addEventListener('change', () => {
+      bodyCamReminder = bodyCamToggle.value !== 'off';
+      storageSet('jail_bodycam_reminder', bodyCamReminder ? 'on' : 'off');
+      renderBodyCam();
+    });
+  }
+  // 'ask' at the start of a round, 'before' while one is coming due, '' for nothing.
+  function bodyCamMode(countdownState) {
+    if (!bodyCamReminder) return '';
+    if (isOnRound) return bodyCamAsk ? 'ask' : '';
+    return (countdownState === 'warn' || countdownState === 'over') ? 'before' : '';
+  }
+  function renderBodyCam(countdownState) {
+    const box = document.getElementById('bodyCamNote');
+    if (!box) return;
+    const mode = bodyCamMode(countdownState);
+    if (mode === bodyCamShown) return;          // called every second; touch the DOM on change only
+    bodyCamShown = mode;
+    box.style.display = mode ? 'flex' : 'none';
+    if (!mode) { box.classList.remove('fresh'); return; }
+    document.getElementById('bodyCamText').textContent = mode === 'ask'
+      ? '\u{1F4F9} BODY CAMERA -- on you and powered on?'
+      : '\u{1F4F9} Round coming up -- body camera on you and powered on before you get up.';
+    document.getElementById('bodyCamAck').style.display = mode === 'ask' ? '' : 'none';
+    // Restarted each time it changes, so the pulse is on the new question, not the old one.
+    box.classList.remove('fresh'); void box.offsetWidth; box.classList.add('fresh');
+  }
+  window.ackBodyCam = function() {
+    bodyCamAsk = false;
+    renderBodyCam();
+  };
 
   masterBtn.addEventListener('click', () => {
     const startup = shiftStartupStage();
@@ -15033,7 +15202,10 @@
     if(await appConfirm("Wipe all saved shift activity logs and reset the timer? (Your Roster, Cell Status, and Directory will stay intact)", "Confirm", true,
         'Wipe the log', 'Keep it')) {
       storageSet('jail_timer_state_final', JSON.stringify({}));
-      if (tickHandle) clearInterval(tickHandle);
+      // Nulled as well as cleared. A cleared handle that is still set reads as "the ticker is
+      // running" to the watchdog, which then drives the page every five seconds instead of the
+      // clock driving it every one -- appointment alerts and all -- until the next round.
+      if (tickHandle) { clearInterval(tickHandle); tickHandle = null; }
       log = []; deadline = null; roundStartTime = null; lastRoundCompleteTime = null; isOnRound = false;
       heldOverShiftMs = null;
       roundHasTrays = false; roundHasMeds = false; roundHasCount = false; shiftStartRosterCount = null;
@@ -15663,6 +15835,7 @@
     loadState();
     loadShiftInfo();
     loadAlertStyle();
+    loadBodyCamPref();
     loadAlarmVolume();
     loadNotifySetting();
     armNotifyRegrant();      // put it back on the first touch, like the folder
