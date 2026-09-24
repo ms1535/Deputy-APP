@@ -1341,7 +1341,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.3 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.4 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1386,6 +1386,35 @@
           <option value="3">3 Minutes Prior</option>
           <option value="0">Off (No Warning)</option>
         </select>
+      </div>
+
+      <div class="interval-row">
+        <label>Early Warning Sound</label>
+        <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+          <select id="warningSoundSelect" class="custom-select" onchange="setWarningSound(this.value)">
+            <option value="voice" selected>Says the time (Recommended)</option>
+            <option value="beep">Beep</option>
+          </select>
+          <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="testWarningSound()">Hear it</button>
+        </div>
+      </div>
+
+      <div class="interval-row">
+        <label>Overdue Alarm Sound</label>
+        <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+          <select id="overdueSoundSelect" class="custom-select" onchange="setOverdueSound(this.value)">
+            <option value="beep" selected>Beep (as before)</option>
+            <option value="voice">Voice</option>
+            <option value="both">Voice and beep</option>
+          </select>
+          <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="testOverdueSound()">Hear it</button>
+        </div>
+      </div>
+      <div class="alert-style-caption" style="display:block; color:var(--muted);">
+        The warning says how long is left and the time it is due: &ldquo;Security round due in 4 minutes, at 14:32.&rdquo;
+        The overdue voice says &ldquo;Security round overdue, 3 minutes&rdquo; every 10 seconds (every 30 with the beep).
+        If the computer cannot speak, it beeps instead &mdash; the alarm never goes silent.
+        <span id="voiceStatus"></span>
       </div>
 
       <div class="interval-row">
@@ -1676,7 +1705,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.3</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.4</div>
 
 </div>
 
@@ -2407,18 +2436,44 @@
   // instead, so a missed tick delays a beep rather than cancelling it.
   const OVERDUE_TONE_MS = 5000;
   const WARNING_TONE_MS = 60000;
-  let lastToneMs = 0, lastToneKind = '';
-  function maybeAlarm(kind, remainingSeconds) {
+  // A voice needs room between lines to be understood, and a sentence every five seconds is
+  // noise rather than an alarm. Voice alone repeats every ten; with the beep underneath it,
+  // every thirty -- the beep is doing the five-second job.
+  const OVERDUE_VOICE_MS = 10000;
+  const OVERDUE_VOICE_WITH_BEEP_MS = 30000;
+  let lastToneMs = 0, lastToneKind = '', lastVoiceMs = 0;
+  function maybeAlarm(kind, remainingSeconds, dueMs) {
     const now = Date.now();
-    const gap = kind === 'overdue' ? OVERDUE_TONE_MS : WARNING_TONE_MS;
     // Crossing from warning into overdue sounds at once rather than waiting out the gap.
-    if (kind !== lastToneKind) { lastToneKind = kind; lastToneMs = 0; }
-    if (now - lastToneMs < gap) return;
-    lastToneMs = now;
-    playTone(kind);
+    if (kind !== lastToneKind) { lastToneKind = kind; lastToneMs = 0; lastVoiceMs = 0; }
+    if (kind === 'warning') {
+      if (now - lastToneMs < WARNING_TONE_MS) return;
+      lastToneMs = now;
+      if (warningSound === 'voice') {
+        speakAlarm(warningPhrase(remainingSeconds, dueMs || (now + remainingSeconds * 1000)),
+                   () => playTone('warning'));
+      } else {
+        playTone('warning');
+      }
+      return;
+    }
+    // No voice on this computer at all: the old alarm, at the old five-second pace, rather than
+    // a beep every ten seconds standing in for a voice that is never coming.
+    const mode = (overdueSound !== 'beep' && !alarmVoice) ? 'beep' : overdueSound;
+    if (mode !== 'voice' && now - lastToneMs >= OVERDUE_TONE_MS) {
+      lastToneMs = now;
+      playTone('overdue');
+    }
+    const voiceGap = mode === 'both' ? OVERDUE_VOICE_WITH_BEEP_MS : OVERDUE_VOICE_MS;
+    if (mode !== 'beep' && now - lastVoiceMs >= voiceGap) {
+      lastVoiceMs = now;
+      // Voice alone: if it cannot speak, the beep goes instead -- never nothing.
+      speakAlarm(overduePhrase(remainingSeconds), () => playTone('overdue'));
+    }
   }
   function resetAlarmCadence() {
-    lastToneMs = 0; lastToneKind = '';
+    lastToneMs = 0; lastToneKind = ''; lastVoiceMs = 0;
+    stopSpeaking();     // getting up ends the alarm, the spoken one included
     if (overdueNote) { try { overdueNote.close(); } catch (e) {} overdueNote = null; }
     notedOverdueAt = 0;
   }
@@ -2724,6 +2779,130 @@
       playFallbackTone();
     }
   }
+
+  // ---- Spoken alarms --------------------------------------------------------------------
+  // "I'd like to make the early warning alert say the time instead of a sound alert, and test
+  //  switching the round alert to a vocal alarm."
+  //
+  // Only ever with a voice that lives on this computer. Chrome also lists voices spoken by a
+  // server somewhere -- "Google US English" -- and using one would be a network request from an
+  // app that must never make one. Windows ships its own (David, Zira, Mark), which report
+  // localService.
+  //
+  // A spoken alarm is still an alarm, so it is never allowed to be the thing that goes quiet.
+  // Every call carries a fallback, and the fallback sounds if there is no voice, if speaking
+  // throws or errors, or if the speech has not actually STARTED within a second and a half --
+  // which catches a speech engine that accepts the request and then does nothing with it.
+  let alarmVoice = null;
+  function pickAlarmVoice() {
+    try {
+      if (!window.speechSynthesis) { alarmVoice = null; return; }
+      const local = speechSynthesis.getVoices().filter(v => v.localService);
+      alarmVoice = local.find(v => /^en[-_]US/i.test(v.lang)) || local.find(v => /^en/i.test(v.lang)) || null;
+    } catch (e) { alarmVoice = null; }
+  }
+  try {
+    if (window.speechSynthesis) {
+      pickAlarmVoice();
+      speechSynthesis.addEventListener('voiceschanged', () => { pickAlarmVoice(); showVoiceStatus(); });
+    }
+  } catch (e) { /* no speech on this browser; every spoken alarm falls back to its sound */ }
+
+  const SPEECH_START_MS = 1500;
+  function speakAlarm(text, fallback) {
+    const backup = typeof fallback === 'function' ? fallback : () => {};
+    if (alarmVolume <= 0) return;
+    if (!alarmVoice) pickAlarmVoice();
+    if (!alarmVoice) { backup(); return; }
+    let settled = false;
+    const failed = () => { if (settled) return; settled = true; backup(); };
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = alarmVoice;
+      u.lang = alarmVoice.lang;
+      u.volume = Math.max(0, Math.min(1, alarmVolume));
+      u.rate = 1;
+      u.onstart = () => { settled = true; };
+      // An error after it started is a cancel -- the next line taking over -- not a failure.
+      u.onerror = () => failed();
+      setTimeout(() => {
+        if (settled) return;
+        // Never started. Stop it from starting late, over the top of the fallback.
+        try { speechSynthesis.cancel(); } catch (e) {}
+        failed();
+      }, SPEECH_START_MS);
+      speechSynthesis.speak(u);
+    } catch (e) { failed(); }
+  }
+  function stopSpeaking() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} }
+
+  // How the two alarms sound. The warning speaks by default -- that was the ask. The overdue
+  // alarm keeps the beep by default and the voice is there to try: a round that is overdue is
+  // the one moment the app cannot afford to find out the voice was a bad idea.
+  //   warning: 'voice' | 'beep'
+  //   overdue: 'beep' | 'voice' | 'both'
+  let warningSound = 'voice';
+  let overdueSound = 'beep';
+  function loadAlarmSounds() {
+    const w = storageGet('jail_warning_sound');
+    warningSound = (w === 'beep') ? 'beep' : 'voice';
+    const o = storageGet('jail_overdue_sound');
+    overdueSound = (o === 'voice' || o === 'both') ? o : 'beep';
+    const ws = document.getElementById('warningSoundSelect');
+    const os = document.getElementById('overdueSoundSelect');
+    if (ws) ws.value = warningSound;
+    if (os) os.value = overdueSound;
+    showVoiceStatus();
+  }
+  window.setWarningSound = function(v) {
+    warningSound = (v === 'beep') ? 'beep' : 'voice';
+    storageSet('jail_warning_sound', warningSound);
+  };
+  window.setOverdueSound = function(v) {
+    overdueSound = (v === 'voice' || v === 'both') ? v : 'beep';
+    storageSet('jail_overdue_sound', overdueSound);
+  };
+  function showVoiceStatus() {
+    const el = document.getElementById('voiceStatus');
+    if (!el) return;
+    el.textContent = alarmVoice
+      ? 'Voice: ' + alarmVoice.name + ' (on this computer).'
+      : 'No voice found on this computer, so the spoken alarms will beep instead. Press a Hear button to check again.';
+  }
+
+  // Said the way it is read off the wall clock: 14:32, not two thirty-two.
+  function sayClock(ms) {
+    const d = new Date(ms);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function warningPhrase(remainingSeconds, dueMs) {
+    const m = Math.max(1, Math.ceil(remainingSeconds / 60));
+    return `Security round due in ${m} minute${m === 1 ? '' : 's'}, at ${sayClock(dueMs)}.`;
+  }
+  function overduePhrase(remainingSeconds) {
+    const m = Math.floor(-remainingSeconds / 60);
+    return m < 1 ? 'Security round due now.'
+                 : `Security round overdue. ${m} minute${m === 1 ? '' : 's'}.`;
+  }
+
+  // Post Settings: hear each one before trusting a shift to it. The same paths the real alarm
+  // takes, fallbacks included, so what is heard here is what the post will hear.
+  window.testWarningSound = function() {
+    initAudio(); pickAlarmVoice(); showVoiceStatus();
+    const due = Date.now() + 4 * 60000;
+    if (warningSound === 'voice') speakAlarm(warningPhrase(240, due), () => playTone('warning'));
+    else playTone('warning');
+  };
+  window.testOverdueSound = function() {
+    initAudio(); pickAlarmVoice(); showVoiceStatus();
+    if (overdueSound !== 'voice') playTone('overdue');
+    if (overdueSound !== 'beep') {
+      // After the beep, not over it, when both are chosen.
+      setTimeout(() => speakAlarm(overduePhrase(-180), () => playTone('overdue')),
+                 overdueSound === 'both' ? 700 : 0);
+    }
+  };
 
   // ==========================================
   // 3. LOCAL STORAGE HELPERS
@@ -15048,12 +15227,12 @@
           clockPanel.classList.add('overdue-glow');
           document.body.classList.remove('flash-bg');
         }
-        maybeAlarm('overdue', remainingSeconds);
+        maybeAlarm('overdue', remainingSeconds, deadline);
         notifyOverdue(Math.floor(-remainingSeconds / 60));
       } else if (state === 'warn') {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
-        maybeAlarm('warning', remainingSeconds);
+        maybeAlarm('warning', remainingSeconds, deadline);
       } else {
         document.body.classList.remove('flash-bg');
         clockPanel.classList.remove('overdue-glow');
@@ -15263,43 +15442,12 @@
     renderBodyCam();
   };
 
-  // ---- Said out loud ---------------------------------------------------------------------
-  // Only ever with a voice that lives on this computer. Chrome also lists voices that are
-  // spoken by a server somewhere -- "Google US English" -- and using one of those would be a
-  // network request from an app that must never make one. Windows ships its own (David, Zira,
-  // Mark), and those report localService. No local voice: a two-note chime instead, which
-  // sounds nothing like the overdue alarm so the ear learns it means the camera.
-  let bodyCamVoice = null;
-  function pickBodyCamVoice() {
-    try {
-      if (!window.speechSynthesis) return;
-      const local = speechSynthesis.getVoices().filter(v => v.localService);
-      bodyCamVoice = local.find(v => /^en[-_]US/i.test(v.lang)) || local.find(v => /^en/i.test(v.lang)) || null;
-    } catch (e) { bodyCamVoice = null; }
-  }
-  try {
-    if (window.speechSynthesis) {
-      pickBodyCamVoice();
-      speechSynthesis.addEventListener('voiceschanged', pickBodyCamVoice);
-    }
-  } catch (e) { /* no speech on this browser; the chime covers it */ }
-
+  // Said out loud through the shared speaker (section 2), with a two-note chime when there is
+  // no voice on this computer -- a sound nothing like the overdue alarm, so the ear learns it
+  // means the camera.
   function sayBodyCam() {
     if (alarmVolume <= 0) return;
-    if (!bodyCamVoice) pickBodyCamVoice();
-    if (bodyCamVoice) {
-      try {
-        speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance('Body camera. Is it on?');
-        u.voice = bodyCamVoice;
-        u.lang = bodyCamVoice.lang;
-        u.volume = Math.max(0, Math.min(1, alarmVolume));
-        u.rate = 1;
-        speechSynthesis.speak(u);
-        return;
-      } catch (e) { /* fall through to the chime */ }
-    }
-    bodyCamChime();
+    speakAlarm('Body camera. Is it on?', bodyCamChime);
   }
   function bodyCamChime() {
     try {
@@ -15985,6 +16133,7 @@
     loadShiftInfo();
     loadAlertStyle();
     loadBodyCamPref();
+    loadAlarmSounds();
     loadAlarmVolume();
     loadNotifySetting();
     armNotifyRegrant();      // put it back on the first touch, like the folder
