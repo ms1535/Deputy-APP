@@ -23,7 +23,7 @@ const roster = seed({
   deputies: [
     { name: 'J HARGER', group: 'M/T', shift: 0 },
     { name: 'S HARGER', group: 'M/T', shift: 0 },
-    { name: 'ADKINS', group: 'T/W', shift: 0 },
+    { name: 'ORLOWE', group: 'T/W', shift: 0 },
     { name: 'BRAVO', group: 'W/R', shift: 1 },
   ],
 });
@@ -44,16 +44,16 @@ exports.run = async (base, t) => {
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     // ---- what counts and what does not ---------------------------------------------------------
     const got = await read(page, [
-      row('ADKINS, DILLON', 'RFL', '2026-08-21 07:00', '2026-08-21 15:00', 'COMP', 'Recommended', '1', 8),
+      row('ORLOWE, DILLON', 'RFL', '2026-08-21 07:00', '2026-08-21 15:00', 'COMP', 'Recommended', '1', 8),
       row('BRAVO, ANNE', 'RFL', '2026-08-21 07:00', '2026-08-21 15:00', 'VACATION', 'InProgress', '2', 8),
       row('HARGER, STEPHEN', 'InternalTraining', '2026-09-25 07:30', '2026-09-25 15:30',
           '2026 LE In-Service', 'Scheduled', '1', ''),
-      row('ADKINS, DILLON', 'ExternalTraining', '2026-09-28 07:00', '2026-09-28 17:00',
+      row('ORLOWE, DILLON', 'ExternalTraining', '2026-09-28 07:00', '2026-09-28 17:00',
           'Conference', 'Archived', '1', 16),
     ]);
 
     const names = got.rows.map((r) => r.name);
-    t.soft(names.includes('ADKINS, DILLON'), 'a Recommended request is read in', names.join(' | '));
+    t.soft(names.includes('ORLOWE, DILLON'), 'a Recommended request is read in', names.join(' | '));
     t.soft(names.includes('HARGER, STEPHEN'), 'so is a Scheduled training');
     t.soft(!names.includes('BRAVO, ANNE'),
       'a request nobody has actioned is NOT read in as leave -- it may come back denied');
@@ -79,8 +79,8 @@ exports.run = async (base, t) => {
 
     // ---- hours: the column is a total, not a daily figure ---------------------------------------
     const hours = await read(page, [
-      row('ADKINS, DILLON', 'RFL', '2026-08-21 07:00', '2026-08-21 11:00', 'COMP', 'Recommended', '1', 4),
-      row('ADKINS, DILLON', 'RFL', '2026-10-19 07:00', '2026-10-25 15:00', 'VACATION', 'Recommended', '1', 40),
+      row('ORLOWE, DILLON', 'RFL', '2026-08-21 07:00', '2026-08-21 11:00', 'COMP', 'Recommended', '1', 4),
+      row('ORLOWE, DILLON', 'RFL', '2026-10-19 07:00', '2026-10-25 15:00', 'VACATION', 'Recommended', '1', 40),
     ]);
     const halfDay = hours.rows.filter((r) => r.date === '2026-08-21');
     t.softEq(halfDay.length, 1, 'a single day is one row');
@@ -94,7 +94,7 @@ exports.run = async (base, t) => {
 
     // ---- a long absence carries its ledger, and a roll call sheet cannot ------------------------
     const ledger = await read(page, [
-      row('ADKINS, DILLON', 'RFL', '2026-08-21 07:00', '2026-08-21 15:00',
+      row('ORLOWE, DILLON', 'RFL', '2026-08-21 07:00', '2026-08-21 15:00',
           ' SICK LEAVE FAMILY 270.00 | VACATION 110.00 | COMP 44.00 ', 'Recommended', '1', 8),
     ]);
     t.softEq(ledger.rows[0] && ledger.rows[0].type, 'SICK LEAVE FAMILY',
@@ -113,7 +113,7 @@ exports.run = async (base, t) => {
   // every historical entry, every morning, with nothing on screen to say so.
   await withApp(base, { init: roster }, async (page, pageErrors) => {
     const out = await page.evaluate(() => {
-      const dep = state.deputies.find((d) => d.name === 'ADKINS');
+      const dep = state.deputies.find((d) => d.name === 'ORLOWE');
       state.leave = [
         { id: 'old', deputyId: dep.id, type: 'VA8', start: '2026-02-10', end: '2026-02-12',
           hours: 8, note: '', source: 'last year\'s book' },
@@ -123,8 +123,8 @@ exports.run = async (base, t) => {
       // The export runs 21st to 26th, so the 25th is inside the span it is replacing and
       // February is nowhere near it.
       importJakLeaveRows([
-        { name: 'ADKINS, DILLON', type: 'COMP', hours: 8, date: '2026-08-21', section: 'leave' },
-        { name: 'ADKINS, DILLON', type: 'COMP', hours: 8, date: '2026-08-26', section: 'leave' },
+        { name: 'ORLOWE, DILLON', type: 'COMP', hours: 8, date: '2026-08-21', section: 'leave' },
+        { name: 'ORLOWE, DILLON', type: 'COMP', hours: 8, date: '2026-08-26', section: 'leave' },
       ], 'eDocs', state.shifts[0].id);
       return {
         kept: state.leave.map((l) => l.id + '@' + l.start).sort(),

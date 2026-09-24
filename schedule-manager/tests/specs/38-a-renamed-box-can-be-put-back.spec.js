@@ -20,7 +20,7 @@ const DAY = '2026-08-12';
 
 const roster = seed({
   posts: [{ name: 'Control Center', min: 1 }],
-  deputies: [{ name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true }],
+  deputies: [{ name: 'KESTREL', group: 'M/T', post: 'Control Center', certified: true }],
 });
 
 exports.name = 'a box renamed by hand can be put back to the name the form gave it';

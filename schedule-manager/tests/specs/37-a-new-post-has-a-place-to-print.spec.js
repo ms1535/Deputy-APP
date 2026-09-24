@@ -16,7 +16,7 @@ const DAY = '2026-08-12';
 
 const roster = seed({
   posts: [{ name: 'Control Center', min: 1 }],
-  deputies: [{ name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true }],
+  deputies: [{ name: 'KESTREL', group: 'M/T', post: 'Control Center', certified: true }],
 });
 
 // Drive the real dialog: open Posts, press the add button, type the name the way a person does
@@ -82,7 +82,7 @@ exports.run = async (base, t) => {
     // Put somebody on it and print.
     const sheet = await page.evaluate(async (d) => {
       const p = state.posts.find((x) => x.name === 'Rover 4');
-      const dep = state.deputies.find((x) => x.name === 'MARLETTE');
+      const dep = state.deputies.find((x) => x.name === 'KESTREL');
       dayRecord(d, true).moves[dep.id] = p.id;
       renderAll();
       return new DOMParser().parseFromString(new TextDecoder().decode(
@@ -92,7 +92,7 @@ exports.run = async (base, t) => {
     /* Under the form's own label, not the post's name -- a link says whose deputies go in the
        box, it does not rename it (spec 35). What matters here is that the deputy is on the sheet
        at all, in the box that was chosen for them. */
-    t.soft(/Male Programming \(F4\)[\s\S]*1\.\u00A0MARLETTE/.test(sheet),
+    t.soft(/Male Programming \(F4\)[\s\S]*1\.\u00A0KESTREL/.test(sheet),
       'the deputy put on the new post prints in the box it was pointed at -- which is the whole '
       + 'of what this is for');
     t.soft(!/Rover 4/.test(sheet),
