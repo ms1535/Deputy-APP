@@ -15,4 +15,6 @@ The short version:
   pull request unless asked. Finished work must not be left unpushed at the end of a turn; the
   container it lives in gets reclaimed.
 
-Claude's branch is `claude/app-appearance-vwgy0x`.
+Every chat works on its **own** branch — the one it was given when it started — and never pushes
+to another chat's. One app per chat, and nothing kept local. See *One chat, one app, one branch*
+in AGENTS.md.
