@@ -18,7 +18,7 @@ const DAY = '2026-08-12';
 const roster = seed({
   posts: [{ name: 'Control Center', min: 1 }],
   deputies: [
-    { name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true },
+    { name: 'KESTREL', group: 'M/T', post: 'Control Center', certified: true },
     { name: 'ZALIPKSI', group: 'M/T' },
   ],
 });

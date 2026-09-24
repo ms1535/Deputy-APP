@@ -17,7 +17,7 @@ const { withApp, seed } = require('../lib');
 const roster = seed({
   posts: [{ name: 'E5', min: 1 }],
   deputies: [
-    { name: 'CHRISTIE', group: 'M/T', slot: 40 },
+    { name: 'HALVARD', group: 'M/T', slot: 40 },
     { name: 'J HARGER', group: 'T/W', slot: 88 },
     { name: 'S HARGER', group: 'W/R', slot: 5 },
     { name: 'GONE AWAY', group: 'R/F', slot: 1 },
@@ -26,7 +26,7 @@ const roster = seed({
 
 const LIST = [
   ['JAK A CO. SENIORITY LIST - 08/24/2026'],
-  [1, 'CHRISTIE', 'MICHAEL', 725, 'DEPUTY 2 POTC RET.'],
+  [1, 'HALVARD', 'MICHAEL', 725, 'DEPUTY 2 POTC RET.'],
   [2, 'HARGER', 'JAMES', 1444, 'DEPUTY 2 POTC'],
   [3, 'HARGER', 'STEPHEN', 1725, 'DEPUTY 2 POTC'],
   [4, 'NJIFOR-FONTEM', 'CHRISTIAN', 1741, 'DEPUTY 1'],
@@ -63,7 +63,7 @@ exports.run = async (base, t) => {
       const out = applySeniority(p, true);
       const find = (n) => state.deputies.find((d) => d.name === n);
       return { out,
-               christie: (() => { const d = find('CHRISTIE');
+               christie: (() => { const d = find('HALVARD');
                  return d.slot + '|' + d.badge + '|' + d.rank; })(),
                harger: (() => { const d = find('J HARGER'); return d.slot + '|' + d.badge; })(),
                added: state.deputies.filter((d) => /NJIFOR|MATNEY/.test(d.name))

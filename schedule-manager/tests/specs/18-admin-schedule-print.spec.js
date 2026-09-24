@@ -577,7 +577,7 @@ exports.run = async (base, t) => {
     init: seed({
       posts: [{ name: 'Control Center', min: 1 }],
       deputies: [
-        { name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true },
+        { name: 'KESTREL', group: 'M/T', post: 'Control Center', certified: true },
         { name: 'ZALIPKSI', group: 'M/T' },
       ],
     }),
@@ -635,8 +635,8 @@ exports.run = async (base, t) => {
     init: seed({
       posts: [{ name: 'Control Center', min: 1 }],
       deputies: [
-        { name: 'MARLETTE', group: 'M/T', post: 'Control Center', certified: true },
-        { name: 'FUNK', group: 'M/T' },
+        { name: 'KESTREL', group: 'M/T', post: 'Control Center', certified: true },
+        { name: 'TAMBLYN', group: 'M/T' },
       ],
     }),
   }, async (page, pageErrors) => {
@@ -659,7 +659,7 @@ exports.run = async (base, t) => {
       const box = (cachedAdminPrintGroups || [])
         .find((x) => x.startRow === 9 && x.labelCol === 0);
       state.adminPrintMap[adminPrintGroupKey(box.label)] = p.id;
-      dayRecord(d, true).moves[state.deputies.find((x) => x.name === 'FUNK').id] = p.id;
+      dayRecord(d, true).moves[state.deputies.find((x) => x.name === 'TAMBLYN').id] = p.id;
       saveState(); renderAll();
 
       const doc = new DOMParser().parseFromString(new TextDecoder().decode(
@@ -692,7 +692,7 @@ exports.run = async (base, t) => {
         sparePost: look(10, 0) };
     }, DAY);
 
-    t.softEq(out.filled.text, '1.\u00A0FUNK', 'the deputy prints in the box');
+    t.softEq(out.filled.text, '1.\u00A0TAMBLYN', 'the deputy prints in the box');
     t.softEq(out.filled.fill, '',
       'and not on the grey the form had drawn that blank with', JSON.stringify(out.filled));
     t.softEq(out.onGrey.join('; '), '',

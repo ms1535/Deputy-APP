@@ -263,7 +263,7 @@ exports.run = async (base, t) => {
         + '1,ALPHA,BRAVO,CHARLIE,DELTA,ECHO,FOXTROT,GOLF\n'
         + '2,HOTEL,INDIA,JULIET,KILO,LIMA,MIKE,NOVEMBER\n',
       'the list.csv': 'JAK A CO. SENIORITY LIST\n'
-        + '1,CHRISTIE,MICHAEL,725,DEPUTY 2 POTC\n'
+        + '1,HALVARD,MICHAEL,725,DEPUTY 2 POTC\n'
         + '2,HARGER,JAMES,1444,DEPUTY 2 POTC\n'
         + '3,MATNEY,JAZMINE,1790,DEPUTY 1 NON POTC\n',
       'phone extensions.csv': 'Name,Extension\nFront desk,4410\nKitchen,4415\n',

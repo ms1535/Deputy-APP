@@ -48,7 +48,7 @@ exports.run = async (base, t) => {
       deputies: [
         { name: 'SMITH', group: 'M/T', post: 'Mental Health Run', certified: true },
         { name: 'JONES', group: 'M/T', post: 'Mental Health Run', certified: true },
-        { name: 'ADKINS', group: 'M/T', post: 'Transport', certified: true },
+        { name: 'ORLOWE', group: 'M/T', post: 'Transport', certified: true },
       ],
     }),
   }, async (page, pageErrors) => {
@@ -67,7 +67,7 @@ exports.run = async (base, t) => {
     t.softEq(out.mhRowGrows, 'auto',
       'and the row sizes itself, which is what makes the wrapping show');
 
-    t.softEq(out.runRows.join(' ;; '), '||||Transport|ADKINS',
+    t.softEq(out.runRows.join(' ;; '), '||||Transport|ORLOWE',
       'the five numbered rows above are left for actual runs -- the mental health run no longer '
       + 'spends one of them repeating a heading the form prints two lines down',
       JSON.stringify(out.runRows));

@@ -131,7 +131,18 @@ td input,td select{width:100%; padding:6px 7px; border:1px solid var(--line); bo
 .today-workspace{display:grid;grid-template-columns:minmax(340px,.9fr) minmax(560px,1.35fr);gap:14px;align-items:start}
 .today-workspace>.card{margin:0}
 @media (min-width:1500px){main{max-width:1540px}.today-workspace{grid-template-columns:minmax(460px,.85fr) minmax(760px,1.4fr)}}
-@media (max-width:1050px){.today-workspace{grid-template-columns:1fr}.today-workspace>.card{margin-bottom:0}}
+@media (max-width:1050px){.today-workspace{grid-template-columns:minmax(0,1fr)}.today-workspace>.card{margin-bottom:0}}
+/* Narrow screens: grid children may shrink below their content, so a wide table scrolls inside
+   its own box instead of pushing the whole page sideways; post cards shrink to the screen; and a
+   long shortage label wraps instead of being cut off. */
+.today-workspace>*{min-width:0}
+.posts{grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr))}
+.post > header .tag.gap{white-space:normal}
+@media (max-width:600px){
+  .post li .who{min-width:0}
+  .namecell{white-space:normal}
+  .supervisor-grid{grid-template-columns:minmax(0,1fr)}
+}
 
 .banner{border-radius:8px; padding:10px 12px; margin:0 0 12px; border:1px solid}
 .banner.gap{background:var(--gap-soft); border-color:#e9b8b4; color:#7a1a12}
@@ -530,7 +541,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-17.41.00';
+const BUILD = 'Build 2026-09-24.35.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -767,6 +778,75 @@ let leaveBookNeedsPermission = false;
 let lastLeaveBookUpdate = '';
 let autoBackupStatus = 'Not set up';
 let autoBackupTimer = null;
+let savesPending = 0;
+/* Counts edits. A save records the number it wrote, and only a save that covered the LATEST
+   edit may clear the unsent marker -- otherwise a slow first save finishing after a second edit
+   cleared the marker for work that had not reached the master yet. */
+let editGeneration = 0;
+let masterCheckInFlight = false;
+let masterWatchTimer = null;
+let lastMasterStamp = '';
+/* Set when the supervisor chose "Stay Here" on a conflict. While it matches the master's
+   revision, later saves park the work in the conflict draft quietly instead of asking again on
+   every click, and the background check leaves the screen alone. */
+let conflictStayRevision = null;
+
+/* Work saved on this computer that has not reached the shared master yet. It lives in
+   localStorage beside the schedule so it survives a closed browser, and it carries the master
+   revision the work was built on. On the next reload that tells the two cases apart: the master
+   has not moved, so the work is simply sent; or somebody else saved in between, so the work is
+   kept as a draft rather than overwritten. Before this, a reload silently replaced it. */
+const UNSYNCED_KEY = 'sm_state_unsynced';
+const SYNCED_REV_KEY = 'sm_state_synced_rev';
+
+function readUnsynced() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(UNSYNCED_KEY) || 'null');
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch (e) { return null; }
+}
+
+function markUnsynced() {
+  try {
+    if (!localStorage.getItem(UNSYNCED_KEY)) {
+      localStorage.setItem(UNSYNCED_KEY, JSON.stringify({
+        baseRevision: currentRevision, at: new Date().toISOString() }));
+    }
+  } catch (e) { /* the save banner already covers a browser that refuses storage */ }
+}
+
+function clearUnsynced() {
+  try { localStorage.removeItem(UNSYNCED_KEY); } catch (e) {}
+}
+
+/* A save reached the master (or local mode stored it) with the work up to `coveredGeneration`.
+   If nothing was edited since, nothing is unsent. If something was, it is still unsent -- and it
+   is now built on the revision just written, so the marker moves forward to that. */
+function settleUnsynced(coveredGeneration, writtenRevision) {
+  if (coveredGeneration === editGeneration) { clearUnsynced(); return; }
+  try {
+    localStorage.setItem(UNSYNCED_KEY, JSON.stringify({
+      baseRevision: writtenRevision, at: new Date().toISOString() }));
+  } catch (e) {}
+}
+
+function rememberSyncedRevision(rev) {
+  try { localStorage.setItem(SYNCED_REV_KEY, String(rev)); } catch (e) {}
+}
+
+function forgetSyncedRevision() {
+  try { localStorage.removeItem(SYNCED_REV_KEY); } catch (e) {}
+}
+
+async function deleteFileHandle(key) {
+  const db = await getDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
 
 const leaveBookHandleKey = (shiftId) => 'liveLeaveBook_' + (shiftId || current.shiftId || 'unknown');
 const leaveBookFolderHandleKey = (shiftId) => 'liveLeaveBookFolder_' + (shiftId || current.shiftId || 'unknown');
@@ -871,6 +951,12 @@ function rememberLeaveBookUiState(shiftId) {
 }
 
 async function writeAutoBackup(showResult) {
+  /* Today's backup file is overwritten on every save, so a copy that is not allowed to save (a
+     blank seed under a newer build's schedule, a draft under review) must not write it either. */
+  if (!canWriteState()) {
+    if (showResult) await alertBox('Backup not written', 'This copy is not allowed to save right now, so it did not overwrite today\'s backup.');
+    return false;
+  }
   const folder = await getFileHandle('autoBackupFolder');
   if (!folder) {
     autoBackupStatus = 'Not set up';
@@ -960,7 +1046,12 @@ function saveState() {
   /* Land on this computer first, before any async master read/write. Closing or crashing during
      the master round-trip used to lose the latest edit because saveLocal only ran on some
      failure paths (or after the master write finished). */
+  editGeneration += 1;
   saveLocal();
+  /* Marked before the master round-trip and cleared only when the master (or plain local mode)
+     accepted it, so a crash, a closed page or an offline share all leave the marker behind. */
+  markUnsynced();
+  savesPending += 1;
 
   /* The backup is queued whatever the master did. saveStateToMaster throws when the share is
      unreachable, when another supervisor got there first, or when the browser has dropped its
@@ -981,15 +1072,66 @@ function saveState() {
       console.error('Queued save failed:', error);
       queueAutoBackup();
       return { ok: false, error: error };
+    })
+    .then((result) => {
+      savesPending = Math.max(0, savesPending - 1);
+      /* A failed save leaves work unsent, whatever an earlier save did to the marker. A conflict
+         is the exception: its own path either kept the marker or moved the work to a draft. */
+      if (!result || (result.ok === false && !result.conflict && !result.blocked)) markUnsynced();
+      return result;
     });
 
   return saveQueue;
 }
 
-function createNetworkPayload(nextRevision) {
+/* Lost-save detection.
+
+   A shared file cannot be locked: two computers can both read revision 5, both pass the check,
+   and both write revision 6 -- and OneDrive keeps whichever lands last. The app cannot stop that
+   without a server. What it can do is notice. Every save carries an id, and the master keeps the
+   ids of its recent saves in `saveHistory`. A computer that finds its own last save missing from
+   that history knows it was overwritten, and keeps its work as a draft instead of quietly
+   loading the other computer's version over it. */
+const LAST_SAVE_KEY = 'sm_state_last_save';
+
+function readLastSave() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAST_SAVE_KEY) || 'null');
+    return raw && typeof raw.saveId === 'string' && Number.isInteger(raw.revision) ? raw : null;
+  } catch (e) { return null; }
+}
+
+function rememberLastSave(saveId, revision) {
+  try { localStorage.setItem(LAST_SAVE_KEY, JSON.stringify({ saveId, revision })); } catch (e) {}
+}
+
+function forgetLastSave() {
+  try { localStorage.removeItem(LAST_SAVE_KEY); } catch (e) {}
+}
+
+const historyEntries = (payload) => (payload && Array.isArray(payload.saveHistory) ? payload.saveHistory : [])
+  .filter((e) => e && typeof e.id === 'string' && Number.isInteger(e.rev));
+
+/* True only when there is proof: the history holds a DIFFERENT save at this computer's revision
+   number. Missing from the history is not proof -- the history keeps the last 100 saves, so a
+   computer that has been away a while simply falls out of it. That case is "too old to verify",
+   and it is not reported as an overwrite. This detects and recovers from collisions; it cannot
+   guarantee one is never missed (a copy of the app older than this build writes no history). */
+function myLastSaveWasLost(payload) {
+  const mine = readLastSave();
+  if (!mine || !payload || !Number.isInteger(payload.revision) || payload.revision < mine.revision) return false;
+  const entries = historyEntries(payload);
+  if (entries.some((e) => e.id === mine.saveId)) return false;
+  return entries.some((e) => e.rev === mine.revision);
+}
+
+function createNetworkPayload(nextRevision, saveId, historyBase) {
   return {
     revision: nextRevision,
     lastModified: new Date().toISOString(),
+    saveId,
+    saveHistory: historyEntries({ saveHistory: historyBase })
+      .concat([{ id: saveId, rev: nextRevision }]).slice(-100),
     state,
   };
 }
@@ -1034,6 +1176,11 @@ async function readMasterPayload(handle) {
         stale.outOfDate = true;
         throw stale;
       }
+      // An envelope around something that is not a schedule is refused here, before a folder
+      // scan can adopt it as the master or a reload can put it on screen.
+      if (!looksLikeSchedule(raw.state)) {
+        throw new Error('The master schedule file does not contain a schedule.');
+      }
       return raw;
     }
 
@@ -1062,7 +1209,93 @@ async function reloadFromMaster() {
     if (!validated) throw new Error('Data validation failed.');
 
     let revision = payload.revision;
+    const incomingBuildNewer = buildIsNewerThanMine((payload.state || {}).build);
+
+    /* This computer's last save was overwritten by another computer saving at the same moment.
+       What is on screen still holds that work, so it goes to the draft before theirs loads. */
+    if (!draftReviewMode && state && !savedByNewerBuild && myLastSaveWasLost(payload)) {
+      try {
+        const existingDraft = localStorage.getItem(STORAGE_KEY + '_draft');
+        if (existingDraft) localStorage.setItem(STORAGE_KEY + '_draft_previous', existingDraft);
+        localStorage.setItem(STORAGE_KEY + '_draft', JSON.stringify({
+          savedAt: new Date().toISOString(),
+          basedOnRevision: (readLastSave() || {}).revision || currentRevision,
+          masterRevision: payload.revision,
+          state: state,
+        }));
+        forgetLastSave();
+        clearUnsynced();
+        alertBox('Another computer saved over your changes',
+          'You and another supervisor saved at almost the same moment, and the shared schedule '
+          + 'kept theirs. Your changes were not thrown away: press Review Draft in the yellow '
+          + 'bar to see them and put back anything still needed.');
+      } catch (error) {
+        console.error('Overwritten work could not be kept as a draft:', error);
+        await alertBox('The shared schedule was not loaded',
+          'Another computer saved over your last changes, and there was no room to keep them as '
+          + 'a draft. Nothing was replaced. Use Settings → Save a backup file, then Reconnect Master.');
+        return false;
+      }
+    }
+
+    /* Work on this computer that never reached the master. Decide what happens to it before the
+       master's copy replaces anything. */
+    const unsynced = readUnsynced();
+    if (unsynced && draftReviewMode) {
+      // The work under review is already the draft; nothing on screen is new.
+      clearUnsynced();
+    } else if (unsynced && state && !savedByNewerBuild) {
+      const sameBase = !payload.backupNeedsMasterWrapper
+        && Number(unsynced.baseRevision) === payload.revision;
+      if (sameBase && !incomingBuildNewer && canWriteState()) {
+        /* Nobody else saved in between: the master is exactly what this work was built on, so
+           the work is simply sent on. Nothing to review, nothing lost. */
+        currentRevision = payload.revision;
+        sharedMasterConfigured = true;
+        masterWrittenByNewer = '';
+        conflictStayRevision = null;
+        syncStatus = `Connected — Rev ${currentRevision}`;
+        const pushed = await saveState();
+        renderAll();
+        if (pushed && pushed.ok) {
+          notice('Changes made while the shared schedule was out of reach have been saved to it.');
+          return true;
+        }
+        return false;
+      }
+      /* Somebody else saved in between. Keep this computer's work as a draft -- the same place a
+         conflict puts it -- and then load theirs. */
+      try {
+        const existingDraft = localStorage.getItem(STORAGE_KEY + '_draft');
+        if (existingDraft) localStorage.setItem(STORAGE_KEY + '_draft_previous', existingDraft);
+        localStorage.setItem(STORAGE_KEY + '_draft', JSON.stringify({
+          savedAt: new Date().toISOString(),
+          basedOnRevision: Number(unsynced.baseRevision) || 0,
+          masterRevision: payload.revision,
+          state: state,
+        }));
+        clearUnsynced();
+        // Not awaited: this can run at start-up or from the background check.
+        alertBox('Your unsent changes were kept as a draft',
+          'Changes on this computer had not reached the shared schedule, and another supervisor '
+          + 'saved it in the meantime. Their version is now on screen. Yours is kept: press '
+          + 'Review Draft in the yellow bar to see it and re-apply anything still needed.');
+      } catch (error) {
+        console.error('Unsynced work could not be kept as a draft:', error);
+        syncStatus = 'Master reachable — local changes not yet saved to it';
+        renderGlobalBanners();
+        await alertBox('The shared schedule was not loaded',
+          'This computer has changes the shared schedule does not, and there was no room to keep '
+          + 'them as a draft. Nothing was replaced. Use Settings → Save a backup file, then '
+          + 'Reconnect Master.');
+        return false;
+      }
+    }
+
     if (payload.backupNeedsMasterWrapper) {
+      if (!canWriteState()) {
+        throw new Error('This copy is not allowed to save, so it cannot turn a backup into the master schedule.');
+      }
       const hasWritePermission = await verifyPermission(handle, 'readwrite');
       if (!hasWritePermission) {
         throw new Error('Write permission is needed to turn this backup into the master schedule.');
@@ -1078,15 +1311,21 @@ async function reloadFromMaster() {
     }
 
     state = validated;
-    masterWrittenByNewer = buildIsNewerThanMine((payload.state || {}).build)
+    masterWrittenByNewer = incomingBuildNewer
       ? String((payload.state || {}).build).slice(0, 60) : '';
     currentRevision = revision;
     sharedMasterConfigured = true;
     draftReviewMode = false;
+    conflictStayRevision = null;
     syncStatus = `Connected — Rev ${currentRevision}`;
     saveFailed = false;
     saveFailAnnounced = false;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (saveLocal()) rememberSyncedRevision(currentRevision);
+    /* Once the master has moved past this computer's last save, that save has either been
+       confirmed or can no longer be checked; either way there is nothing left to watch for. */
+    const lastSave = readLastSave();
+    if (lastSave && currentRevision > lastSave.revision) forgetLastSave();
+    invalidateAdminTemplateCache();
     renderAll();
     return true;
   } catch (error) {
@@ -1140,7 +1379,9 @@ async function saveStateToMaster() {
       saveLocal();
       throw new Error('The shared master was configured but is currently unavailable.');
     }
+    const coveredGeneration = editGeneration;
     if (!saveLocal()) return { ok: false, localOnly: true };
+    settleUnsynced(coveredGeneration, currentRevision);
     saveFailed = false;
     saveFailAnnounced = false;
     syncStatus = 'Local';
@@ -1163,7 +1404,9 @@ async function saveStateToMaster() {
     throw error;
   }
 
-  if (masterPayload.revision !== currentRevision) {
+  /* A matching revision number is not enough: if another computer overwrote this one's last
+     save at the same revision, writing now would put this computer's copy over theirs. */
+  if (masterPayload.revision !== currentRevision || myLastSaveWasLost(masterPayload)) {
     saveFailed = true;
     syncStatus = `Conflict — master is Rev ${masterPayload.revision}`;
     /* Keep the blocked work on this computer before any choice. "Stay Here" used to leave it
@@ -1177,16 +1420,6 @@ async function saveStateToMaster() {
       return { ok: false, conflict: true };
     }
     renderGlobalBanners();
-
-    const action = await showModal(
-      '⚠ MASTER CHANGED',
-      '<p>Another workstation saved a newer revision.</p><p>Your changes have NOT been written to '
-        + 'the shared master. They are saved on this computer.</p>',
-      [
-        { label: 'Stay Here', value: 'stay' },
-        { label: 'Save Draft & Reload Master', primary: true, value: 'draft' }
-      ]
-    );
 
     const writeConflictDraft = () => {
       try {
@@ -1203,6 +1436,23 @@ async function saveStateToMaster() {
       }
     };
 
+    /* They already chose to stay on this computer for this conflict. Asking again on every
+       click is what made the conflict screen feel broken; keep the draft current instead. */
+    if (conflictStayRevision === masterPayload.revision) {
+      writeConflictDraft();
+      return { ok: false, conflict: true };
+    }
+
+    const action = await showModal(
+      '⚠ MASTER CHANGED',
+      '<p>Another workstation saved a newer revision.</p><p>Your changes have NOT been written to '
+        + 'the shared master. They are saved on this computer.</p>',
+      [
+        { label: 'Stay Here', value: 'stay' },
+        { label: 'Save Draft & Reload Master', primary: true, value: 'draft' }
+      ]
+    );
+
     if (action === 'draft') {
       if (!writeConflictDraft()) {
         await alertBox('Draft could not be stored',
@@ -1211,6 +1461,10 @@ async function saveStateToMaster() {
           + 'Save a backup file, then try again.');
         return { ok: false, conflict: true };
       }
+      // The work is in the draft now. Clearing the markers first also keeps reloadFromMaster
+      // from trying to send it again (or re-drafting it) from inside this save.
+      clearUnsynced();
+      forgetLastSave();
       const reloaded = await reloadFromMaster();
       if (reloaded) {
         await alertBox('Draft Saved & Master Reloaded',
@@ -1224,6 +1478,7 @@ async function saveStateToMaster() {
       }
     } else {
       /* Stay Here — also park a conflict draft so Review Draft can recover after a refresh. */
+      conflictStayRevision = masterPayload.revision;
       if (!writeConflictDraft()) {
         await alertBox('Saved on this computer only',
           'Your changes stay in the normal local schedule save. A separate conflict draft could '
@@ -1244,10 +1499,13 @@ async function saveStateToMaster() {
   }
 
   /* Second look immediately before writing. Still not a true atomic CAS on a shared file, but it
-     catches another workstation that landed between the first revision check and this write. */
+     catches another workstation that landed between the first revision check and this write.
+     A collision that slips past it is caught afterwards by the save-id history. */
+  let historyBase = [];
   try {
     const freshPayload = await readMasterPayload(handle);
-    if (freshPayload.revision !== currentRevision) {
+    historyBase = Array.isArray(freshPayload.saveHistory) ? freshPayload.saveHistory : [];
+    if (freshPayload.revision !== currentRevision || myLastSaveWasLost(freshPayload)) {
       masterPayload = freshPayload;
       saveFailed = true;
       syncStatus = `Conflict — master is Rev ${masterPayload.revision}`;
@@ -1268,21 +1526,25 @@ async function saveStateToMaster() {
   }
 
   const nextRevision = currentRevision + 1;
-  const payload = createNetworkPayload(nextRevision);
+  const saveId = uid('sv');
+  const payload = createNetworkPayload(nextRevision, saveId, historyBase);
 
+  let coveredGeneration = editGeneration;
   try {
     const writable = await handle.createWritable();
+    // Taken at the moment the schedule is turned into text: that is exactly what gets written.
+    coveredGeneration = editGeneration;
     await writable.write(JSON.stringify(payload, null, 2));
     await writable.close();
 
     currentRevision = nextRevision;
     sharedMasterConfigured = true;
+    conflictStayRevision = null;
     syncStatus = `Connected — Rev ${currentRevision}`;
     saveFailed = false;
-
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    renderGlobalBanners();
-    return { ok: true };
+    saveFailAnnounced = false;
+    settleUnsynced(coveredGeneration, nextRevision);
+    rememberLastSave(saveId, nextRevision);
   } catch (error) {
     saveFailed = true;
     syncStatus = 'Master save failed';
@@ -1290,6 +1552,70 @@ async function saveStateToMaster() {
     renderGlobalBanners();
     throw new Error(`Could not write the shared master schedule: ${error.message}`);
   }
+
+  /* Outside the try: the master has the work. A local storage refusal here is reported by
+     saveLocal's own banner, not dressed up as the master write failing. */
+  if (saveLocal()) rememberSyncedRevision(currentRevision);
+  renderGlobalBanners();
+  return { ok: true };
+}
+
+/* Checks, quietly, whether another supervisor has saved the shared master since this computer
+   last read it, and loads their version when it is safe to. Before this the app only ever read
+   the master at start-up, so two supervisors working at once collided on every other save --
+   and every workstation's automatic Leave Book refresh writes the master too.
+
+   "Safe" means nothing is in the middle of happening here: no save in flight, no dialog open,
+   nobody typing in a field, and no conflict the supervisor chose to sit on. Unsent work is
+   never overwritten -- reloadFromMaster sends it or keeps it as a draft. It never asks for
+   permission; a background timer cannot, and the Reconnect button already does. */
+function modalIsOpen() {
+  const overlay = $('modalOverlay');
+  return !!(overlay && overlay.classList.contains('open'));
+}
+
+function userIsTyping() {
+  const el = document.activeElement;
+  return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
+    && !(el.closest && el.closest('#modalBox'));
+}
+
+async function checkMasterForUpdates(force) {
+  if (draftReviewMode || savesPending > 0 || masterCheckInFlight) return false;
+  if (conflictStayRevision !== null) return false;
+  if (!force && (document.hidden || modalIsOpen() || userIsTyping())) return false;
+  let handle = null;
+  try { handle = await getFileHandle('masterSchedule'); } catch (error) { return false; }
+  if (!handle) return false;
+  masterCheckInFlight = true;
+  try {
+    if ((await handle.queryPermission({ mode: 'read' })) !== 'granted') return false;
+    const unsynced = readUnsynced();
+    let file;
+    try { file = await handle.getFile(); } catch (error) { return false; }
+    const stamp = file.lastModified + '|' + file.size;
+    if (!unsynced && sharedMasterConfigured && stamp === lastMasterStamp) return false;
+    let raw;
+    try { raw = JSON.parse(await file.text()); } catch (error) { return false; }
+    lastMasterStamp = stamp;
+    const rev = raw && Number.isInteger(raw.revision) ? raw.revision : null;
+    if (rev === null) return false;
+    // Same revision number is not proof of the same save: two computers can both write rev N.
+    if (!unsynced && sharedMasterConfigured && rev === currentRevision && !myLastSaveWasLost(raw)) return false;
+    // Re-check: a save may have started while the file was being read.
+    if (savesPending > 0 || draftReviewMode) return false;
+    return await reloadFromMaster();
+  } catch (error) {
+    console.error('Background master check failed:', error);
+    return false;
+  } finally {
+    masterCheckInFlight = false;
+  }
+}
+
+function startMasterWatch() {
+  if (masterWatchTimer) clearInterval(masterWatchTimer);
+  masterWatchTimer = setInterval(() => { checkMasterForUpdates(false); }, 60 * 1000);
 }
 
 /* One folder, granted once.
@@ -1385,11 +1711,29 @@ async function chooseDetectedFolderFile(title, prompt, items, selectId) {
 /* A stray .json must never be adopted as the master and then written over, so a candidate is
    only accepted if it actually reads as one. The named file is tried first. */
 async function findMasterInFolder(folder, files) {
+  /* The named file is the master, full stop. If it is there but will not read -- OneDrive still
+     bringing it down, a lock, a half-copied file -- that is reported, not worked around: falling
+     through to another .json is how an automatic backup got adopted as the master and rewritten,
+     and "create one" on top of the unreadable file would have overwritten everybody's schedule. */
   const exact = files.find((c) => c.name.toLowerCase() === MASTER_FILE_NAME);
-  const order = exact ? [exact].concat(files.filter((c) => c !== exact)) : files;
-  for (const c of order) {
-    try { await readMasterPayload(c.entry); return c.entry; }
-    catch (error) { if (error && error.outOfDate) throw error; }
+  if (exact) {
+    try { await readMasterPayload(exact.entry); return exact.entry; }
+    catch (error) {
+      if (error && error.outOfDate) throw error;
+      const unreadable = new Error(MASTER_FILE_NAME + ' is in ' + (folder.name || 'the folder')
+        + ' but could not be read (' + String((error && error.message) || error) + '). OneDrive '
+        + 'may still be downloading it. Nothing was changed -- wait a minute and try again.');
+      unreadable.masterUnreadable = true;
+      throw unreadable;
+    }
+  }
+  /* No file by that name. Only a file that is already a master (the revision envelope) is
+     accepted -- a renamed master is plausible; a plain backup or an auto-backup is not. */
+  for (const c of files) {
+    try {
+      const payload = await readMasterPayload(c.entry);
+      if (!payload.backupNeedsMasterWrapper) return c.entry;
+    } catch (error) { if (error && error.outOfDate) throw error; }
   }
   return null;
 }
@@ -1413,8 +1757,15 @@ async function useScheduleFolder(userInitiated) {
     return { ok: false, why: 'permission' };
   }
 
-  const { json } = await folderContents(folder, false);
-  const master = await findMasterInFolder(folder, json);
+  let master = null;
+  try {
+    const { json } = await folderContents(folder, false);
+    master = await findMasterInFolder(folder, json);
+  } catch (error) {
+    if (error && error.outOfDate) return { ok: false, why: 'out of date', error };
+    if (error && error.masterUnreadable) return { ok: false, why: 'master unreadable', error };
+    return { ok: false, why: 'folder unreadable', error };
+  }
   if (!master) return { ok: false, why: 'no master' };
   await saveFileHandle('masterSchedule', master);
   const connected = await reloadFromMaster();
@@ -1443,6 +1794,10 @@ async function linkScheduleFolder() {
   try { master = await findMasterInFolder(folder, found.json); }
   catch (error) {
     if (error && error.outOfDate) { await alertBox('This copy is out of date', error.message); return; }
+    if (error && error.masterUnreadable) {
+      await alertBox('The shared schedule could not be read', error.message);
+      return;
+    }
     throw error;
   }
 
@@ -1467,11 +1822,22 @@ async function linkScheduleFolder() {
       'Create it', false);
     if (!make) return;
     try {
+      /* Last check before creating: a master that appeared since the scan is never overwritten. */
+      let alreadyThere = null;
+      try { alreadyThere = await folder.getFileHandle(MASTER_FILE_NAME); } catch (e) { alreadyThere = null; }
+      if (alreadyThere) {
+        await alertBox('A shared schedule is already there',
+          MASTER_FILE_NAME + ' appeared in the folder while this was running. Nothing was '
+          + 'overwritten. Link the folder again to join it.');
+        return;
+      }
       master = await folder.getFileHandle(MASTER_FILE_NAME, { create: true });
       const writable = await master.createWritable();
       await writable.write(JSON.stringify({ revision: 1,
         lastModified: new Date().toISOString(), state: state }, null, 2));
       await writable.close();
+      // The new master IS this computer's schedule, so nothing on it is unsent any more.
+      clearUnsynced();
     } catch (error) {
       await alertBox('It could not be created',
         'The folder would not accept a new file. ' + String((error && error.message) || error));
@@ -1575,9 +1941,8 @@ async function unlinkScheduleFolder() {
     'The shared schedule and the leave book stay linked as they are. Only the one-press folder '
     + 'connection is forgotten.', 'Forget it', true);
   if (!ok) return;
-  const db = await getDB();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  tx.objectStore(STORE_NAME).delete(SCHEDULE_FOLDER_KEY);
+  try { await deleteFileHandle(SCHEDULE_FOLDER_KEY); }
+  catch (error) { await alertBox('The folder was not forgotten', String((error && error.message) || error)); }
   renderAll();
 }
 
@@ -1592,19 +1957,22 @@ async function connectMasterSchedule() {
     await saveFileHandle('masterSchedule', fileHandle);
     const connected = await reloadFromMaster();
     if (!connected) {
-      const db = await getDB();
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete('masterSchedule');
+      try { await deleteFileHandle('masterSchedule'); } catch (e) {}
       sharedMasterConfigured = false;
       syncStatus = 'Local';
       renderAll();
-      throw new Error('The selected file could not be used as a master schedule.');
+      const unusable = new Error('The selected file could not be used as a master schedule. '
+        + 'Nothing on this computer was changed.');
+      unusable.shown = true;
+      throw unusable;
     }
   } catch (error) {
-    if (error.name !== 'AbortError') {
-      console.error(error);
-      alertBox('Connection Failed', 'Could not link the file. Your browser may not support the File System Access API.');
-    }
+    if (!error || error.name === 'AbortError') return;
+    console.error(error);
+    await alertBox('Connection Failed', error.shown ? error.message
+      : (typeof window.showOpenFilePicker !== 'function'
+        ? 'This browser cannot link to a file. Microsoft Edge and Google Chrome can.'
+        : 'Could not link the file: ' + String(error.message || error)));
   }
 }
 
@@ -1618,6 +1986,11 @@ async function reconnectMaster() {
      leave the leave book still needing its own Allow a moment later. */
   const viaFolder = await useScheduleFolder(true);
   if (viaFolder.ok) { await syncLiveLeaveBook(false); renderAll(); return; }
+  if (viaFolder.why === 'out of date' || viaFolder.why === 'master unreadable') {
+    await alertBox(viaFolder.why === 'out of date' ? 'This copy is out of date'
+      : 'The shared schedule could not be read', viaFolder.error.message);
+    return;
+  }
   if (await reloadFromMaster()) return;
   const chooseAgain = await confirmBox('Master still unavailable',
     'The saved master-file connection could not be opened. Choose the shared master JSON file again, or press Cancel to switch this computer to Local mode?',
@@ -1632,13 +2005,21 @@ async function disconnectMaster(skipConfirmation) {
     if (!ok) return;
   }
   
-  const db = await getDB();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  tx.objectStore(STORE_NAME).delete('masterSchedule');
-  
+  try { await deleteFileHandle('masterSchedule'); }
+  catch (error) {
+    await alertBox('Could not disconnect', String((error && error.message) || error));
+    return;
+  }
+
   sharedMasterConfigured = false;
   syncStatus = 'Local';
   currentRevision = 0;
+  conflictStayRevision = null;
+  // Local mode has nothing to send to, so nothing on this computer is "unsent" any more.
+  clearUnsynced();
+  forgetSyncedRevision();
+  forgetLastSave();
+  saveFailed = false;
   renderAll();
 }
 
@@ -1690,7 +2071,13 @@ async function recoverDraft() {
     return;
   }
 
-  state = validate(JSON.parse(JSON.stringify(draft.state)));
+  const reviewed = validate(JSON.parse(JSON.stringify(draft.state)));
+  if (!reviewed) {
+    await alertBox('Draft Error',
+      'The saved draft was written by a newer copy of the app and cannot be opened here.');
+    return;
+  }
+  state = reviewed;
 
   const basedOnRevision = Number.isInteger(draft.basedOnRevision)
     ? draft.basedOnRevision
@@ -1868,6 +2255,8 @@ function blankState() {
        without this the original name is gone for good and a leftover name cannot be told from a
        box the form always had. */
     adminPrintRenames: {},
+    adminPrintExtras: {},
+    adminTemplate: null,
     days: {},
     otLog: [],
     overtimeHours: defaultOvertimeHours([
@@ -1879,8 +2268,23 @@ function blankState() {
   };
 }
 
+/* Is this actually a schedule? Checked before anything fills in defaults, because validate()
+   happily turns ANY object -- an empty {} or some unrelated settings file -- into a blank
+   schedule. That blank was then offered as a restore, or read as an old backup sitting in the
+   master's place and written back over the master. Every schedule this app has ever saved,
+   from the first build on, has a deputies list and a posts or shifts list. */
+function looksLikeSchedule(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  if (!Array.isArray(raw.deputies)) return false;
+  if (!Array.isArray(raw.posts) && !Array.isArray(raw.shifts)) return false;
+  if (raw.days !== undefined && (typeof raw.days !== 'object' || Array.isArray(raw.days))) return false;
+  if (raw.leave !== undefined && !Array.isArray(raw.leave)) return false;
+  if (raw.schemaVersion !== undefined && !Number.isFinite(Number(raw.schemaVersion))) return false;
+  return true;
+}
+
 function migrateState(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!looksLikeSchedule(raw)) return null;
 
   const migrated = Object.assign({}, raw);
   let version = Number(migrated.schemaVersion || 1);
@@ -2034,6 +2438,25 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
   Object.keys(s.adminPrintMap || {}).forEach((k) => {
     if (!postIds.has(s.adminPrintMap[k])) delete s.adminPrintMap[k];
   });
+  /* Spare form lines claimed as posts: "row|labelColumn" -> post id. */
+  const rawExtras = (raw.adminPrintExtras && typeof raw.adminPrintExtras === 'object')
+    ? raw.adminPrintExtras : {};
+  s.adminPrintExtras = {};
+  Object.keys(rawExtras).forEach((k) => {
+    const pid = rawExtras[k];
+    if (/^\d{1,3}\|\d{1,2}$/.test(k) && isSafeId(pid) && postIds.has(pid)) s.adminPrintExtras[k] = pid;
+  });
+  /* The Admin Schedule Word form, shared with everybody through the schedule so the print map
+     links (which are keyed by the form's own labels and rows) mean the same on every computer. */
+  const tpl = raw.adminTemplate;
+  if (tpl && typeof tpl === 'object' && typeof tpl.b64 === 'string'
+      && tpl.b64.length > 0 && tpl.b64.length < 4000000 && /^[A-Za-z0-9+/=]+$/.test(tpl.b64)) {
+    s.adminTemplate = { b64: tpl.b64, savedAt: String(tpl.savedAt || '').slice(0, 40) };
+  } else if (tpl && typeof tpl === 'object' && tpl.builtIn === true) {
+    s.adminTemplate = { builtIn: true, savedAt: String(tpl.savedAt || '').slice(0, 40) };
+  } else {
+    s.adminTemplate = null;
+  }
   const shiftIds = new Set(s.shifts.map((x) => x.id));
   const groupIds = new Set(s.groups.map((g) => g.id));
   const groupSlotsSupplied = arr(s.deputies).some((d) => d
@@ -2094,7 +2517,9 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
   s.leave = arr(s.leave).filter((l) => l && depIds.has(l.deputyId) && isDate(l.start)).map((l) => {
     const h = Number(l.hours);
     return {
-      id: l.id || uid('lv'), deputyId: l.deputyId, type: l.type || 'Leave',
+      // Leave ids are written into onclick attributes, so they get the same check as every
+      // other id. A malformed one is replaced rather than trusted.
+      id: isSafeId(l.id) ? l.id : uid('lv'), deputyId: l.deputyId, type: l.type || 'Leave',
       start: l.start, end: isDate(l.end) && l.end >= l.start ? l.end : l.start,
       hours: (Number.isFinite(h) && h > 0) ? h : FULL_SHIFT_HOURS,
       note: l.note || '', source: l.source || 'manual',
@@ -2113,9 +2538,14 @@ certifiedOnly: typeof p.certifiedOnly === 'boolean' ? p.certifiedOnly
       if (v === 'OFF' || postIds.has(v)) moves[depId] = v;
     });
     const mo = {};
-    Object.keys(d.minOverrides || {}).forEach((pid) => {
-      const n = Number(d.minOverrides[pid]);
-      if (postIds.has(pid) && Number.isFinite(n) && n >= 0) mo[pid] = n;
+    Object.keys(d.minOverrides || {}).forEach((key) => {
+      const n = Number(d.minOverrides[key]);
+      if (!Number.isFinite(n) || n < 0) return;
+      // "shiftId::postId" (one company) or a bare post id (older entries, every company).
+      const parts = key.split('::');
+      const ok = parts.length === 2 ? (shiftIds.has(parts[0]) && postIds.has(parts[1]))
+        : postIds.has(key);
+      if (ok) mo[key] = n;
     });
     const trainerOverrides = {};
     Object.keys(d.trainerOverrides || {}).forEach((traineeId) => {
@@ -2270,6 +2700,12 @@ function loadState() {
     }
   }
   state = validate(raw) || seedState();
+  /* The revision this local copy was last in step with. It is stored alongside the schedule on
+     every successful master read or write, so if the share is out of reach at start-up the next
+     save can still tell whether the master has moved -- and send the work if it has not. */
+  let syncedRev = 0;
+  try { syncedRev = Number(localStorage.getItem(SYNCED_REV_KEY) || 0); } catch (e) { syncedRev = 0; }
+  currentRevision = Number.isInteger(syncedRev) && syncedRev > 0 ? syncedRev : 0;
 }
 
 function seedState() {
@@ -2486,9 +2922,15 @@ function catchUpDaysOff(s) {
   return moved.size;
 }
 
-function requiresCertified(p) {
-  return !!p && (p.certifiedOnly || /off[- ]?site|outside/i.test(p.area || '')
+/* Posts that are certified because of what they are -- off the premises, or a watch or a
+   transport -- rather than because somebody ticked it. */
+function certifiedByWhatItIs(p) {
+  return !!p && (/off[- ]?site|outside/i.test(p.area || '')
     || /hospital\s*watch|transport|outside\s*run/i.test(p.name || ''));
+}
+
+function requiresCertified(p) {
+  return !!p && (p.certifiedOnly || certifiedByWhatItIs(p));
 }
 
 /* Named Control Center here, Master Control on the older paperwork -- the admin form lists both
@@ -2533,10 +2975,42 @@ function postDaysLabel(p) {
   if (days.length === 7) return 'every day';
   return days.map((d) => WD_SHORT[d]).join('/');
 }
+/* A day's "Need today" number belongs to one company. It used to be stored by post alone, so
+   closing Kitchen for A Company closed it for B and C Company that day too. New entries are
+   "shiftId::postId"; an old entry keyed by the post alone still reads as applying to every
+   company (what it always did) until somebody edits that post for that day, when it is split
+   into one entry per company. */
+const minOverrideKey = (shiftId, postId) => shiftId + '::' + postId;
+
+function dailyMinOverride(rec, shiftId, postId) {
+  const mo = (rec && rec.minOverrides) || {};
+  const key = minOverrideKey(shiftId, postId);
+  if (key in mo) return mo[key];
+  if (postId in mo) return mo[postId];
+  return undefined;
+}
+
+function splitLegacyMinOverride(rec, postId) {
+  if (!rec.minOverrides || !(postId in rec.minOverrides)) return;
+  const legacy = rec.minOverrides[postId];
+  state.shifts.forEach((sh) => {
+    const key = minOverrideKey(sh.id, postId);
+    if (!(key in rec.minOverrides)) rec.minOverrides[key] = legacy;
+  });
+  delete rec.minOverrides[postId];
+}
+
+function clearDailyMinOverride(rec, shiftId, postId) {
+  if (!rec.minOverrides) return;
+  splitLegacyMinOverride(rec, postId);
+  delete rec.minOverrides[minOverrideKey(shiftId, postId)];
+}
+
 function effectivePostMinimum(p, dateStr, shiftId) {
   const rec = dayRecord(dateStr, false);
-  if (rec.minOverrides && p.id in rec.minOverrides) {
-    return Number(rec.minOverrides[p.id]) || 0;
+  const override = dailyMinOverride(rec, shiftId, p.id);
+  if (override !== undefined) {
+    return Number(override) || 0;
   }
   if (!postRunsOn(p, dateStr)) return 0;
   return basePostMinimum(p, shiftId);
@@ -2551,11 +3025,15 @@ function postIsOpen(p, dateStr, shiftId) {
    This used to be state.posts.length + 1, which is the same number as the last post's order only
    while nothing has ever been removed. Remove one and the next post made takes a number something
    else already has -- so two posts share a place in the order and which of them prints first is
-   whatever the sort happens to do with a tie. Michael ended up with two pairs of them. */
+   whatever the sort happens to do with a tie. */
 function nextPostOrder(shiftId) {
+  /* Read each post's order the way the Posts tab and the printed sheet do -- postOrder() -- so a
+     post with no stored number counts at its list position. The starter posts on a fresh setup
+     have no stored numbers at all, and reading only stored ones answered 1, putting the new post
+     at the top of the sheet instead of the bottom. */
   let highest = 0;
   state.posts.forEach((p) => {
-    const n = Number(p && p.order && p.order[shiftId]);
+    const n = postOrder(p, shiftId);
     if (Number.isFinite(n) && n > highest) highest = n;
   });
   return highest + 1;
@@ -2778,18 +3256,34 @@ function buildDay(dateStr, shiftId) {
       if (x.otHours !== otHalves[0] && x.otHours !== otHalves[1]) return true;
       return x.otHours === label;
     };
-    const firstFilled = staffingAssigned.filter((x) => coversHalf(x, otHalves[0])).length;
-    const secondFilled = staffingAssigned.filter((x) => coversHalf(x, otHalves[1])).length;
-    const shortHalves = [];
+    /* Part-day leave takes hours off the post the same way a four-hour overtime body only fills
+       four. A deputy out four hours or more is not counted as covering EITHER half: the leave
+       book does not say which hours they are out, so neither half can be confirmed. Spreading
+       them across the halves was still a guess -- two deputies both out the same morning would
+       have shown the post as covered. So they stay on the post (they are coming in), the post
+       shows short, and the label tells the supervisor to check the times. A shorter appointment
+       (two hours) still counts as the whole shift; it shows as a tag beside the name. */
+    const partLeaveHours = (x) => (x.partLeave || []).reduce((n, l) => n + leaveHours(l), 0);
+    const halfOnly = (x) => !x.ot && partLeaveHours(x) >= FULL_SHIFT_HOURS / 2;
+    const wholeBodies = staffingAssigned.filter((x) => !halfOnly(x));
+    const halfBodies = staffingAssigned.length - wholeBodies.length;
+    const firstFilled = wholeBodies.filter((x) => coversHalf(x, otHalves[0])).length;
+    const secondFilled = wholeBodies.filter((x) => coversHalf(x, otHalves[1])).length;
+    let shortHalves = [];
     if (required - firstFilled > 0) shortHalves.push(otHalves[0]);
     if (required - secondFilled > 0) shortHalves.push(otHalves[1]);
+    /* Only worth naming when one half is covered and the other is not. A post nobody has
+       touched is short for the whole shift and saying so twice is noise. */
+    let partHalf = shortHalves.length === 1 ? shortHalves[0] : '';
+    if (halfBodies && shortHalves.length) {
+      // Either half could be the open one, so neither half's overtime volunteers are ruled out.
+      shortHalves = otHalves.slice();
+      partHalf = 'part-day leave, check times';
+    }
     const covered = Math.min(firstFilled, secondFilled);
 
     return { post: p, assigned, required, filled: covered,
-             bodies: staffingAssigned.length, shortHalves,
-             /* Only worth naming when one half is covered and the other is not. A post nobody has
-                touched is short for the whole shift and saying so twice is noise. */
-             partHalf: shortHalves.length === 1 ? shortHalves[0] : '',
+             bodies: staffingAssigned.length, shortHalves, partHalf,
              gap: Math.max(0, required - covered), away };
   });
 
@@ -2821,7 +3315,19 @@ function buildDay(dateStr, shiftId) {
   };
 }
 
+/* Set only while a screen is being drawn, when nothing changes the schedule. Drawing Today asks
+   "is this deputy working another shift?" once per deputy per short post, and each answer
+   rebuilt every shift's whole day. */
+let usedUpRenderCache = null;
+
 function usedUpOn(dateStr) {
+  if (usedUpRenderCache && usedUpRenderCache.has(dateStr)) return usedUpRenderCache.get(dateStr);
+  const used = computeUsedUpOn(dateStr);
+  if (usedUpRenderCache) usedUpRenderCache.set(dateStr, used);
+  return used;
+}
+
+function computeUsedUpOn(dateStr) {
   const used = new Map();
   state.shifts.forEach((sh) => {
     buildDay(dateStr, sh.id).people.forEach((x) => {
@@ -3154,7 +3660,8 @@ function renderGlobalBanners() {
 
   if (syncStatus.includes('Offline') || syncStatus.includes('unavailable') || syncStatus.includes('Conflict')) {
     h += '<div class="banner gap" role="alert"><span><strong>⚠ MASTER SCHEDULE OFFLINE:</strong> '
-       + esc(syncStatus) + '. Your recent changes are saved locally as an unsynced draft.</span>'
+       + esc(syncStatus) + '. Your recent changes are saved on this computer. They are sent to '
+       + 'the shared schedule when it is back, or kept as a draft if someone else saved first.</span>'
        + '<button class="btn small primary" type="button" onclick="reconnectMaster()">Reconnect Master</button></div>';
   } else if (saveFailed && !draftReviewMode) {
     h += '<div id="saveFailBanner" class="banner gap" role="alert"><span><strong>This did not save.</strong> '
@@ -3518,7 +4025,6 @@ function wordTableRows(doc) {
    reads as a line nobody filled in -- the opposite of what just happened. A box with a post in it
    should look like a box with a post in it. */
 function clearWordCellShading(doc, rows, rowIndex, cellIndex) {
-  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const row = rows[rowIndex];
   if (!row) return;
   const cell = Array.from(row.children).filter((node) => node.localName === 'tc')[cellIndex];
@@ -3545,8 +4051,21 @@ function clearWordCell(doc, rows, rowIndex, cellIndex) {
   texts.slice(1).forEach((node) => { node.textContent = ''; });
 }
 
+/* The lower half of the form -- Hospital Watches, Outside Runs, Approved Leave, the counts --
+   is addressed by row number, laid out as on the built-in form where the Hospital Watches
+   heading is row 47. An uploaded form with more or fewer post rows above it shifts all of
+   those, so the numbers are taken relative to wherever its heading actually is. */
+const BUILT_IN_HOSPITAL_ROW = 47;
+function adminLowerRowOffset(rows) {
+  const at = rows.findIndex((row, index) => index >= 5
+    && /Hospital\s*Watches/i.test(wordCellText(rows, index, 0)));
+  return at > 0 ? at - BUILT_IN_HOSPITAL_ROW : 0;
+}
+
 function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  // A form laid out differently from the built-in one may not have this row at all.
+  if (!rows[rowIndex]) return;
   const cells = Array.from(rows[rowIndex].children).filter((node) => node.localName === 'tc');
   const cell = cells[cellIndex];
   if (!cell) return;
@@ -3574,26 +4093,24 @@ function setWordCell(doc, rows, rowIndex, cellIndex, value, allowWrap) {
      The issued form shades some of its blanks D9D9D9 -- scattered, not to a pattern: one name
      blank on a housing box, one of the supervisor boxes, the spare lines. A name written into one
      of those printed on grey while the identical name in the box beside it printed on white, which
-     reads as a mistake on the page rather than as the form's own shading. Michael saw it as the
-     words having a shaded background inside an otherwise white block.
+     reads as a mistake on the page rather than as the form's own shading.
 
      Only when something is being written. A cell we empty keeps the form's own look, because there
      it still means what the form meant by it. Headers are shaded a darker BFBFBF and are never
      written to. */
   const writing = String(value || '') !== '';
   if (writing) {
-    const properties = Array.from(cell.children).find((node) => node.localName === 'tcPr');
-    if (properties) {
-      Array.from(properties.children)
+    const shadingProps = Array.from(cell.children).find((node) => node.localName === 'tcPr');
+    if (shadingProps) {
+      Array.from(shadingProps.children)
         .filter((node) => node.localName === 'shd')
-        .forEach((node) => properties.removeChild(node));
+        .forEach((node) => shadingProps.removeChild(node));
     }
     /* And the highlighter. The form greys its spare lines two ways at once: shading on the cell
        and a darkGray <w:highlight> on the paragraph's run properties. setWordCell copies those run
        properties onto the run it writes, so taking only the cell shading off left the cell white
-       with the name still sitting on a dark grey bar -- which is worse than before, and is what
-       Michael saw. Nothing in the issued form has highlighted text: all three cells carrying it
-       are blank ones. */
+       with the name still sitting on a dark grey bar. Nothing in the issued form has highlighted
+       text: all three cells carrying it are blank ones. */
     Array.from(cell.getElementsByTagNameNS(W, 'highlight'))
       .forEach((node) => node.parentNode.removeChild(node));
   }
@@ -3765,7 +4282,31 @@ async function patchStoredAdminTemplate(mutator) {
   const rows = wordTableRows(doc);
   const result = mutator(doc, rows);
   entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
-  const cleanBytes = zipStored(entries);
+  await storeCustomAdminTemplate(zipStored(entries));
+  invalidateAdminTemplateCache();
+  return result;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function invalidateAdminTemplateCache() {
+  adminPrintGroupsGeneration += 1;
+  cachedAdminPrintGroups = null;
+  cachedAdminPrintCells = null;
+  adminPrintGroupsLoading = null;
+}
+
+/* A custom form is kept in the shared schedule, not only on this computer. The print map's links
+   are keyed by the form's labels and row numbers, and those links are shared -- so a form that
+   lived on one computer meant a rename there broke the link on everybody else's. The local copy
+   is still written as a fallback for a computer that is not sharing. */
+async function storeCustomAdminTemplate(cleanBytes) {
   const storeBuf = cleanBytes.buffer.slice(cleanBytes.byteOffset, cleanBytes.byteOffset + cleanBytes.byteLength);
   const db = await getDB();
   await new Promise((resolve, reject) => {
@@ -3774,12 +4315,9 @@ async function patchStoredAdminTemplate(mutator) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-  adminPrintGroupsGeneration += 1;
+  state.adminTemplate = { b64: bytesToBase64(cleanBytes), savedAt: new Date().toISOString() };
   adminTemplateIsCustom = true;
-  cachedAdminPrintGroups = null;
-  cachedAdminPrintCells = null;
-  adminPrintGroupsLoading = null;
-  return result;
+  saveState();
 }
 
 /* Rename a box on the form itself.
@@ -3822,10 +4360,8 @@ async function renameWordFormLabel(row, labelCol, name, oldLabel) {
 /* A post that was printing in a box somebody has just taken off the form.
 
    Removing the box leaves the post on the Posts list with whoever is on it still on it -- on
-   Today, counted as working, and printing nowhere. Michael made a test post from the layout,
-   staffed it, removed it from the layout, and found it still on Today with somebody scheduled to
-   it. The two are separate things, and they should be: a form box is not a post. But the person
-   who just removed the box is the person to ask. */
+   Today, counted as working, and printing nowhere. The two are separate things, and they should
+   be: a form box is not a post. But the person who just removed the box is the person to ask. */
 async function offerToRemoveStrandedPost(postId) {
   const p = post(postId);
   if (!p || skipLabelFillPost(p)) return;
@@ -3869,7 +4405,11 @@ async function offerToRemoveStrandedPost(postId) {
     Object.keys(rec.moves || {}).forEach((dep) => {
       if (rec.moves[dep] === p.id) delete rec.moves[dep];
     });
-    if (rec.minOverrides) delete rec.minOverrides[p.id];
+    // Daily minimums are stored per company ("shiftId::postId"), or by post alone in older data.
+    Object.keys(rec.minOverrides || {}).forEach((key) => {
+      if (key === p.id || key.endsWith('::' + p.id)) delete rec.minOverrides[key];
+    });
+    pruneDay(k);
   });
   if (state.adminPrintMap) {
     Object.keys(state.adminPrintMap).forEach((k) => {
@@ -4022,22 +4562,23 @@ function blankAdminTemplateFillables(doc, rows) {
     for (let c = 1; c <= 5; c++) clearWordCell(doc, rows, nameRow, c);
     break;
   }
-  /* Hospital Watches + Outside Runs (rows 49–54).
+  /* Hospital Watches + Outside Runs (rows 49–54 on the built-in form).
      Row 54 cols 3–4 are printed "Tuesday and Thursday" / "Mental Health Run" labels — keep them. */
+  const off = adminLowerRowOffset(rows);
   for (let i = 0; i < 6; i++) {
-    for (let c = 0; c < 3; c++) clearWordCell(doc, rows, 49 + i, c);
+    for (let c = 0; c < 3; c++) clearWordCell(doc, rows, 49 + off + i, c);
     if (i === 5) {
-      clearWordCell(doc, rows, 49 + i, 5);
+      clearWordCell(doc, rows, 49 + off + i, 5);
       continue;
     }
-    for (let c = 3; c < 6; c++) clearWordCell(doc, rows, 49 + i, c);
+    for (let c = 3; c < 6; c++) clearWordCell(doc, rows, 49 + off + i, c);
   }
   /* Approved Leave / Mark Offs / OT. */
   for (let i = 0; i < 5; i++) {
-    for (let c = 0; c < 6; c++) clearWordCell(doc, rows, 56 + i, c);
+    for (let c = 0; c < 6; c++) clearWordCell(doc, rows, 56 + off + i, c);
   }
   /* Roll Call Notes body (not the header). */
-  if (rows[66]) clearWordCell(doc, rows, 66, 0);
+  if (rows[66 + off]) clearWordCell(doc, rows, 66 + off, 0);
 }
 
 function clearWordDeputyBlanks(doc, rows, skipSlots) {
@@ -4308,6 +4849,20 @@ async function coerceAdminTemplateBytes(custom) {
 }
 
 async function loadAdminTemplateBytes() {
+  const choice = state && state.adminTemplate;
+  if (choice && choice.b64) {
+    try {
+      const bytes = base64Bytes(choice.b64);
+      if (bytes.byteLength) { adminTemplateIsCustom = true; return bytes; }
+    } catch (error) {
+      console.error('Shared Admin Schedule template could not be read:', error);
+    }
+  }
+  // Somebody chose the built-in form for everybody; an older local upload does not override it.
+  if (choice && choice.builtIn) {
+    adminTemplateIsCustom = false;
+    return base64Bytes(ADMIN_TEMPLATE_B64);
+  }
   try {
     const db = await getDB();
     const custom = await new Promise((resolve, reject) => {
@@ -4319,6 +4874,12 @@ async function loadAdminTemplateBytes() {
     const bytes = await coerceAdminTemplateBytes(custom);
     if (bytes && bytes.byteLength) {
       adminTemplateIsCustom = true;
+      /* A form uploaded on this computer by an earlier build lived only here. Share it once, so
+         every computer prints the same form the print map links were made against. */
+      if (sharedMasterConfigured && !choice && canWriteState()) {
+        state.adminTemplate = { b64: bytesToBase64(bytes), savedAt: new Date().toISOString() };
+        saveState();
+      }
       return bytes;
     }
   } catch (error) {
@@ -4329,6 +4890,8 @@ async function loadAdminTemplateBytes() {
 }
 
 async function hasCustomAdminTemplate() {
+  if (state && state.adminTemplate && state.adminTemplate.b64) return true;
+  if (state && state.adminTemplate && state.adminTemplate.builtIn) return false;
   try {
     const db = await getDB();
     const custom = await new Promise((resolve, reject) => {
@@ -4411,19 +4974,9 @@ async function replaceAdminScheduleTemplate() {
     }
     blankAdminTemplateFillables(doc, templateRows);
     entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
-    const cleanBytes = zipStored(entries);
-    /* Store a plain ArrayBuffer — some browsers round-trip IDB Uint8Array as Blob. */
-    const storeBuf = cleanBytes.buffer.slice(cleanBytes.byteOffset, cleanBytes.byteOffset + cleanBytes.byteLength);
-    const db = await getDB();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(storeBuf, ADMIN_TEMPLATE_STORE_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await storeCustomAdminTemplate(zipStored(entries));
     /* Seed the map from the same bytes we just saved so print and map cannot diverge. */
     adminPrintGroupsGeneration += 1;
-    adminTemplateIsCustom = true;
     cachedAdminPrintGroups = discoverWordPostGroups(templateRows);
     cachedAdminPrintCells = wordGridCells(templateRows);
     adminPrintGroupsLoading = null;
@@ -4444,22 +4997,15 @@ async function replaceAdminScheduleTemplate() {
 
 async function restoreBuiltInAdminScheduleTemplate() {
   const ok = await confirmBox('Use the built-in Admin Schedule template again?',
-    'The custom Word template on this computer will be forgotten.',
+    'The custom Word template will be forgotten, here and for everybody sharing the schedule.',
     'Use built-in', true);
   if (!ok) return;
   try {
-    const db = await getDB();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(ADMIN_TEMPLATE_STORE_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    adminPrintGroupsGeneration += 1;
+    await deleteFileHandle(ADMIN_TEMPLATE_STORE_KEY);
+    state.adminTemplate = { builtIn: true, savedAt: new Date().toISOString() };
+    saveState();
     adminTemplateIsCustom = false;
-    cachedAdminPrintGroups = null;
-    cachedAdminPrintCells = null;
-    adminPrintGroupsLoading = null;
+    invalidateAdminTemplateCache();
     notice('Back on the built-in Admin Schedule template. Print schedule uses the built-in form now.');
     if (current.tab === 'printmap') renderPrintMap();
     else if (current.tab === 'posts') renderPosts();
@@ -4513,9 +5059,12 @@ async function clearAdminPrintMap() {
     const keep = state.adminPrintMap;
     state.adminPrintMap = {};
     const wouldPrint = new Set();
-    assignWordPrintGroups(cachedAdminPrintGroups || [], day)
-      .forEach((row) => { if (row.post) wouldPrint.add(row.post.id); });
-    state.adminPrintMap = keep;
+    try {
+      assignWordPrintGroups(cachedAdminPrintGroups || [], day)
+        .forEach((row) => { if (row.post) wouldPrint.add(row.post.id); });
+    } finally {
+      state.adminPrintMap = keep;
+    }
     const extras = adminPrintExtras();
     Object.keys(extras).forEach((k) => { if (extras[k]) wouldPrint.add(extras[k]); });
     stranded = (day.byPost || []).filter((b) => b.post && (b.assigned || []).length
@@ -4549,6 +5098,7 @@ async function buildAdminTemplateBytes() {
   const doc = parser.parseFromString(new TextDecoder().decode(entries['word/document.xml']), 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('The administrative template XML could not be read.');
   const rows = wordTableRows(doc);
+  const off = adminLowerRowOffset(rows);
   const table = rows[0] && rows[0].parentNode;
   if (table) {
     let tableProperties = Array.from(table.children).find((node) => node.localName === 'tblPr');
@@ -4643,9 +5193,10 @@ async function buildAdminTemplateBytes() {
   };
   const runToday = day.working.filter((x) => x.dueAt)
     .sort((a, b) => (a.dueAt.time.localeCompare(b.dueAt.time) || a.dep.name.localeCompare(b.dep.name)))
-    .map((x) => ({ deputy: x.dep.name, location: prettyTime(x.dueAt.time) + ' ' + x.dueAt.place,
-      deputyCount: 1 }));
-  const onRun = new Set(runToday.map((x) => x.deputy));
+    .map((x) => ({ deputy: x.dep.name, depId: x.dep.id,
+      location: prettyTime(x.dueAt.time) + ' ' + x.dueAt.place, deputyCount: 1 }));
+  /* Matched by id, not name: two deputies can share a printed name. */
+  const onRun = new Set(runToday.map((x) => x.depId));
   const outside = [];
   /* The mental health run has a line of its own printed on the form -- "Tuesday and Thursday /
      Mental Health Run" at the foot of the block -- so its deputies go THERE, not into one of the
@@ -4657,10 +5208,10 @@ async function buildAdminTemplateBytes() {
      destination, because whoever is on it will make several runs that day. */
   const mentalHealthDeputies = [];
   day.byPost.filter((b) => isMentalHealthRunPost(b.post)).forEach((b) => {
-    b.assigned.filter((x) => !onRun.has(x.dep.name)).forEach((x) => {
+    b.assigned.filter((x) => !onRun.has(x.dep.id)).forEach((x) => {
       const label = outsideSurname(x.dep.name);
       if (label && mentalHealthDeputies.indexOf(label) < 0) mentalHealthDeputies.push(label);
-      onRun.add(x.dep.name);
+      onRun.add(x.dep.id);
     });
   });
   runToday.forEach((x) => outside.push(x));
@@ -4671,7 +5222,7 @@ async function buildAdminTemplateBytes() {
     if (isMentalHealthRunPost(b.post)) return false;
     return /transport|outside|escort|mental\s*health/i.test(label);
   }).forEach((b) => {
-    const assigned = b.assigned.filter((x) => !onRun.has(x.dep.name));
+    const assigned = b.assigned.filter((x) => !onRun.has(x.dep.id));
     assigned.forEach((x) => {
       const detail = transportDetails[x.dep.id];
       const locationParts = detail ? [
@@ -4685,7 +5236,7 @@ async function buildAdminTemplateBytes() {
         inmate: detail ? [detail.inmateName, detail.soNumber ? 'SO# ' + detail.soNumber : ''].filter(Boolean).join(' / ') : '',
         location: locationParts.length ? locationParts.join(' ') : b.post.name,
       });
-      onRun.add(x.dep.name);
+      onRun.add(x.dep.id);
     });
   });
   /* Deputies on the mental health run are out of the building like anybody else on this block,
@@ -4695,13 +5246,13 @@ async function buildAdminTemplateBytes() {
   for (let i = 0; i < 6; i++) {
     const watch = hospital[i];
     if (watch) {
-      setWordCell(doc, rows, 49 + i, 0, watch.inmateLine);
-      setWordCell(doc, rows, 49 + i, 1, watch.hospital);
-      setWordCell(doc, rows, 49 + i, 2, watch.deputy);
+      setWordCell(doc, rows, 49 + off + i, 0, watch.inmateLine);
+      setWordCell(doc, rows, 49 + off + i, 1, watch.hospital);
+      setWordCell(doc, rows, 49 + off + i, 2, watch.deputy);
     } else {
-      clearWordCell(doc, rows, 49 + i, 0);
-      clearWordCell(doc, rows, 49 + i, 1);
-      clearWordCell(doc, rows, 49 + i, 2);
+      clearWordCell(doc, rows, 49 + off + i, 0);
+      clearWordCell(doc, rows, 49 + off + i, 1);
+      clearWordCell(doc, rows, 49 + off + i, 2);
     }
     /* Row 54 keeps its printed "Tuesday and Thursday" and "Mental Health Run" labels -- they are
        the form's, and they are what names this line. Only the deputy box beside them is ours.
@@ -4714,8 +5265,8 @@ async function buildAdminTemplateBytes() {
         /* The box is about an inch and a quarter wide, so a second name has to be allowed to wrap
            and the row has to be allowed the height to show it -- the same pair of permissions a
            packed post box needs, for the same reason. */
-        setWordCell(doc, rows, 49 + i, 5, text, mentalHealthDeputies.length > 1);
-        if (mentalHealthDeputies.length > 1) letWordRowGrow(doc, rows, 49 + i);
+        setWordCell(doc, rows, 49 + off + i, 5, text, mentalHealthDeputies.length > 1);
+        if (mentalHealthDeputies.length > 1) letWordRowGrow(doc, rows, 49 + off + i);
       }
       continue;
     }
@@ -4725,13 +5276,13 @@ async function buildAdminTemplateBytes() {
          an empty string through setWordCell puts a noWrap into a blank, which is the restyling
          this file is not allowed to do. */
       [[3, run.inmate], [4, run.location], [5, run.deputy]].forEach((pair) => {
-        if (pair[1]) setWordCell(doc, rows, 49 + i, pair[0], pair[1]);
-        else clearWordCell(doc, rows, 49 + i, pair[0]);
+        if (pair[1]) setWordCell(doc, rows, 49 + off + i, pair[0], pair[1]);
+        else clearWordCell(doc, rows, 49 + off + i, pair[0]);
       });
     } else {
-      clearWordCell(doc, rows, 49 + i, 3);
-      clearWordCell(doc, rows, 49 + i, 4);
-      clearWordCell(doc, rows, 49 + i, 5);
+      clearWordCell(doc, rows, 49 + off + i, 3);
+      clearWordCell(doc, rows, 49 + off + i, 4);
+      clearWordCell(doc, rows, 49 + off + i, 5);
     }
   }
 
@@ -4766,20 +5317,20 @@ async function buildAdminTemplateBytes() {
      before spilling into Roll Call Notes — that uses the page width instead of growing down. */
   const leaveLine = (x) => x.name + (x.code ? ' - ' + x.code : '');
   for (let i = 0; i < 5; i++) {
-    for (let c = 0; c < 6; c++) clearWordCell(doc, rows, 56 + i, c);
+    for (let c = 0; c < 6; c++) clearWordCell(doc, rows, 56 + off + i, c);
   }
   /* Row-major across the three Approved Leave columns, then Mark Offs (2 cols), then OT. */
   for (let i = 0; i < 5; i++) {
     for (let c = 0; c < 3; c++) {
       const item = approved[i * 3 + c];
-      if (item) setWordCell(doc, rows, 56 + i, c, leaveLine(item));
+      if (item) setWordCell(doc, rows, 56 + off + i, c, leaveLine(item));
     }
     const markedLeft = marked[i * 2];
     const markedRight = marked[i * 2 + 1];
-    if (markedLeft) setWordCell(doc, rows, 56 + i, 3, leaveLine(markedLeft));
-    if (markedRight) setWordCell(doc, rows, 56 + i, 4, leaveLine(markedRight));
+    if (markedLeft) setWordCell(doc, rows, 56 + off + i, 3, leaveLine(markedLeft));
+    if (markedRight) setWordCell(doc, rows, 56 + off + i, 4, leaveLine(markedRight));
     if (overtime[i]) {
-      setWordCell(doc, rows, 56 + i, 5, overtime[i].name
+      setWordCell(doc, rows, 56 + off + i, 5, overtime[i].name
         + (overtime[i].hours ? ' (' + overtime[i].hours + ')' : '')
         + (overtime[i].projectCode ? ' [' + overtime[i].projectCode + ']' : ''));
     }
@@ -4798,35 +5349,27 @@ async function buildAdminTemplateBytes() {
     markedOverflow ? 'MARK OFF CONTINUED: ' + markedOverflow : '',
     overtimeOverflow ? 'OT CONTINUED: ' + overtimeOverflow : '',
   ].filter(Boolean).join(' | ');
-  if (rollCallNotes) setWordCell(doc, rows, 66, 0, rollCallNotes);
-  else clearWordCell(doc, rows, 66, 0);
+  if (rollCallNotes) setWordCell(doc, rows, 66 + off, 0, rollCallNotes);
+  else clearWordCell(doc, rows, 66 + off, 0);
   const deputiesOnDuty = day.working.filter((x) => !x.dep.supervisor).length;
-  const outsideIds = new Set();
-  hospital.forEach((row) => {
-    String(row.deputy || '').split('/').forEach((part) => {
-      const label = String(part || '').trim();
-      if (label) outsideIds.add(label);
-    });
+  /* Who is out of the building, by deputy id. This used to compare full names against the
+     surnames printed in the hospital box ("SMITH" vs "SMITH, JOHN"), so hospital watch deputies
+     were still counted as in the building. Supervisors are left out, as they are from the
+     on-duty count above. */
+  const outsideIds = new Set(onRun);
+  day.byPost.filter((b) => /hospital/i.test(b.post.name)).forEach((b) => {
+    b.assigned.forEach((x) => { if (x.dep) outsideIds.add(x.dep.id); });
   });
-  outside.forEach((row) => {
-    String(row.deputy || '').split('/').forEach((part) => {
-      const label = String(part || '').trim();
-      if (label) outsideIds.add(label);
-    });
-  });
-  day.byPost.filter((b) => isMentalHealthRunPost(b.post)).forEach((b) => {
-    b.assigned.forEach((x) => { if (x.dep && x.dep.name) outsideIds.add(x.dep.name); });
-  });
-  const inBuilding = day.working.filter((x) => !outsideIds.has(x.dep.name)).length;
-  setWordCell(doc, rows, 62, 0, 'DEPUTIES (' + deputiesOnDuty + ') ON DUTY / ('
+  const inBuilding = day.working.filter((x) => !x.dep.supervisor && !outsideIds.has(x.dep.id)).length;
+  setWordCell(doc, rows, 62 + off, 0, 'DEPUTIES (' + deputiesOnDuty + ') ON DUTY / ('
     + hospitalDeputyCount + ') HOSPITAL WATCH / (' + outsideRunCount + ') OUTSIDE RUNS');
-  setWordCell(doc, rows, 63, 0, 'DEPUTIES (' + marked.length + ') ON MARK OFF');
+  setWordCell(doc, rows, 63 + off, 0, 'DEPUTIES (' + marked.length + ') ON MARK OFF');
   const overtimeHalves = overtimeHalfLabels(current.shiftId);
   const firstHalfCount = overtime.filter((x) => x.hours === overtimeHalves[0] || x.hours === '7-11').length;
   const secondHalfCount = overtime.filter((x) => x.hours === overtimeHalves[1] || x.hours === '11-3').length;
-  setWordCell(doc, rows, 64, 0, 'OT (' + firstHalfCount + ') ' + overtimeHalves[0]
+  setWordCell(doc, rows, 64 + off, 0, 'OT (' + firstHalfCount + ') ' + overtimeHalves[0]
     + ' - (' + secondHalfCount + ') ' + overtimeHalves[1]);
-  setWordCell(doc, rows, 65, 0, '(' + inBuilding + ') DEPUTIES IN THE BUILDING ');
+  setWordCell(doc, rows, 65 + off, 0, '(' + inBuilding + ') DEPUTIES IN THE BUILDING ');
 
   entries['word/document.xml'] = new TextEncoder().encode(new XMLSerializer().serializeToString(doc));
   return zipStored(entries);
@@ -4842,14 +5385,12 @@ async function exportAdminTemplate() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'Admin Schedule.docx';
-    notice(custom
-      ? 'Admin Schedule downloaded from your uploaded Word template.'
-      : 'Admin Schedule downloaded from the built-in Word template.');
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    notice('The exact filled Word template was downloaded. Open it and print.');
+    notice('Admin Schedule downloaded from the ' + (custom ? 'uploaded' : 'built-in')
+      + ' Word template. Open it and print.');
   } catch (e) {
     await alertBox('The administrative template could not be filled',
       (e && e.message) || 'The template is unavailable.');
@@ -4918,7 +5459,8 @@ function renderAll() {
     settings: renderSettings,
   }[current.tab] || renderToday;
 
-  renderer();
+  usedUpRenderCache = new Map();
+  try { renderer(); } finally { usedUpRenderCache = null; }
 
   const sticky = document.querySelector('.sticky-wrapper');
   document.documentElement.style.setProperty('--table-sticky-top',
@@ -4996,6 +5538,16 @@ function renderToday() {
 
   h += '<div class="card">';
   h += '<h2>' + esc(shift(current.shiftId).name) + ' &mdash; ' + esc(prettyDate(current.date)) + '</h2>';
+  /* Says how fresh the leave on this board is, so nobody has to go to Settings to find out
+     whether this morning's changes are in. */
+  if (leaveBookNeedsPermission) {
+    h += '<p class="hint noprint leave-freshness"><strong>Leave Book:</strong> waiting for '
+      + 'permission &mdash; click anywhere or press Allow in the yellow bar and it is read at once.</p>';
+  } else if (lastLeaveBookUpdate && !/failed|not linked/i.test(liveLeaveBookStatus)) {
+    h += '<p class="hint noprint leave-freshness"><strong>Leave Book:</strong> '
+      + esc(liveLeaveBookStatus.replace(/^Updated /, 'updated ').replace(' — read ', ' from '))
+      + '</p>';
+  }
   h += '<p class="hint">Everyone is already at their standing post. Only change people who are not where they normally are.</p>';
 
   const shortCount = day.gaps.reduce((n, g) => n + g.gap, 0);
@@ -5522,13 +6074,10 @@ function isHospitalWatchPost(value) {
      run  or  transport    singular or plural.
 
    So "Mental Health Run", "Mental Health Runs", "MH Transport" and "Tues/Thurs MH Run" are all
-   the same spot. The plural used to miss, which is the worst way for this to fail: the post looks
-   right on Today and quietly prints somewhere else on the sheet.
-
-   The run word is required, and this is why: the form also has HOUSING units called "Male Acute
-   Mental Health (E5)" and "Non-Acute Mental Health (F6)". Matching on "mental health" alone would
-   take a housing unit and print it down here. A unit code in the name rules the post out for the
-   same reason. */
+   the same spot. The run word is required, because the form also has HOUSING units called "Male
+   Acute Mental Health (E5)" and "Non-Acute Mental Health (F6)". Matching on "mental health" alone
+   would take a housing unit and print it down here. A unit code in the name rules the post out for
+   the same reason. */
 function isMentalHealthRunPost(value) {
   const p = value && typeof value === 'object' ? value : post(value);
   const name = String((p && p.name) || (typeof value === 'string' ? value : '') || '');
@@ -5827,7 +6376,10 @@ async function setTodayPost(depId, postId) {
   }
   if (currentOvertime && postId) {
     currentOvertime.postId = postId;
-  } else if (!postId || postId === d.standingPostId) {
+  } else if (!postId || postId === standingPostFor(d, current.date)) {
+    /* Where they stand on THIS weekday, not their everyday post. Comparing against the
+       everyday post dropped the move for a deputy who covers somewhere else on Wednesdays,
+       so choosing their everyday post on a Wednesday left them at the Wednesday post. */
     if (state.days[current.date]) delete state.days[current.date].moves[depId];
   } else {
     dayRecord(current.date, true).moves[depId] = postId;
@@ -6100,6 +6652,22 @@ function splitMarkOffType(type) {
   return { reason: m[1], hours: (hours === 2 || hours === 4 || hours === 8) ? hours : FULL_SHIFT_HOURS };
 }
 
+/* Makes room for a new mark-off from `start` to `end`. A mark-off that began earlier keeps the
+   days before `start` -- they happened -- and loses the rest. This used to delete the whole
+   earlier record, so changing Wednesday of a Monday-to-Thursday sick call wiped Monday and
+   Tuesday off the record and off any reprinted sheet. */
+function trimDailyMarkOffsFrom(depId, start, end) {
+  const kept = [];
+  state.leave.forEach((l) => {
+    if (l.deputyId !== depId || l.source !== 'daily mark-off' || l.start > end || l.end < start) {
+      kept.push(l);
+      return;
+    }
+    if (l.start < start) kept.push(Object.assign({}, l, { end: addDays(start, -1) }));
+  });
+  state.leave = kept;
+}
+
 async function askMarkOff(depId) {
   const d = deputy(depId);
   if (!d) return;
@@ -6113,7 +6681,10 @@ async function askMarkOff(depId) {
         + (r.letters === parsed.reason ? ' selected' : '') + '>' + esc(r.label)
         + ' (' + esc(r.letters) + ')</option>').join('')
     + '</select>'
-    + '<label for="markOffHours">How much of the shift</label><select id="markOffHours">'
+    + '<label for="markOffHours">How much of the shift</label><select id="markOffHours"'
+    // A part-shift absence is almost always one day; don't carry the four-day guess into it.
+    + (existing ? '' : ' onchange="var e=document.getElementById(\'markOffEnd\');if(e)e.value='
+      + 'this.value===\'8\'?\'' + defaultEnd + '\':e.min;"') + '>'
     + '<option value="8"' + (parsed.hours === 8 ? ' selected' : '') + '>The whole shift — 8 hours</option>'
     + '<option value="4"' + (parsed.hours === 4 ? ' selected' : '') + '>Half the shift — 4 hours</option>'
     + '<option value="2"' + (parsed.hours === 2 ? ' selected' : '') + '>2 hours — appointment</option>'
@@ -6134,8 +6705,7 @@ async function askMarkOff(depId) {
   const hours = Number.isFinite(choice.hours) && choice.hours > 0 ? choice.hours : FULL_SHIFT_HOURS;
   const type = choice.reason + hours;
 
-  state.leave = state.leave.filter((l) => !(l.deputyId === depId && l.source === 'daily mark-off'
-    && l.start <= end && l.end >= current.date));
+  trimDailyMarkOffsFrom(depId, current.date, end);
   state.leave.push({ id: uid('lv'), deputyId: depId, type, start: current.date,
     end, hours, note: '', source: 'daily mark-off' });
   if (state.days[current.date] && state.days[current.date].workingToday) {
@@ -6257,6 +6827,7 @@ async function syncLiveLeaveBook(userInitiated) {
   const priorImport = lastLeaveImports[syncingShiftId] || null;
   let leaveMutatedBySync = false;
   let baseLeave = null;
+  let undoThisImport = null;
   let pendingStamp = '';
   let handle = null, folder = null;
   const linkedName = localStorage.getItem(leaveBookFileNameKey(syncingShiftId)) || '';
@@ -6333,12 +6904,36 @@ async function syncLiveLeaveBook(userInitiated) {
     if (!rows) throw new Error('The linked workbook is not a leave book this app can read. It '
       + 'needs either a LEAVE RECORDS sheet or the month-per-sheet calendar layout.');
     const sourcePrefix = 'Live Leave Book [' + syncingShiftId + ']: ';
+    /* Bring in anything another supervisor saved first. Every workstation runs this refresh, so
+       importing onto a stale copy was a guaranteed conflict for whoever saved second. */
+    await checkMasterForUpdates(true);
     /* Snapshot only at apply time — after the workbook awaits — so hand leave typed during the
        read is part of the base. Apply is one assignment inside importJakLeaveRows. */
     baseLeave = state.leave.slice();
+    const leaveSignature = (list) => list.map((l) => [l.id, l.deputyId, l.type, l.start, l.end,
+      l.hours, l.source].join('|')).sort().join('\n');
+    const signatureBefore = leaveSignature(baseLeave);
     result = importJakLeaveRows(rows, sourcePrefix + file.name, syncingShiftId, baseLeave);
     leaveMutatedBySync = true;
     pendingStamp = stamp;
+    /* The book said nothing new. Saving anyway bumped the shared revision on every computer
+       that looked, which is what turned a quiet refresh into everybody else's conflict. */
+    const leaveUnchanged = leaveSignature(state.leave) === signatureBefore;
+    /* Exactly what this import changed, so a failed save can undo THAT and nothing else. Putting
+       the whole pre-import list back also threw away any leave somebody typed in while the save
+       was still running. */
+    const entryKey = (l) => [l.id, l.deputyId, l.type, l.start, l.end, l.hours, l.source].join('|');
+    const beforeKeys = new Set(baseLeave.map(entryKey));
+    const afterKeys = new Set(state.leave.map(entryKey));
+    const addedByImport = new Set(state.leave.filter((l) => !beforeKeys.has(entryKey(l))).map(entryKey));
+    const removedByImport = baseLeave.filter((l) => !afterKeys.has(entryKey(l)));
+    undoThisImport = () => {
+      const kept = state.leave.filter((l) => !addedByImport.has(entryKey(l)));
+      const present = new Set(kept.map((l) => l.id));
+      removedByImport.forEach((l) => { if (!present.has(l.id)) kept.push(l); });
+      state.leave = kept;
+      saveLocal(); // keep the copy on this computer in step with what is on screen
+    };
     lastLeaveBookUpdate = new Date().toLocaleString();
     const changed = file.lastModified ? new Date(file.lastModified).toLocaleString() : '';
     const ageDays = file.lastModified
@@ -6350,7 +6945,7 @@ async function syncLiveLeaveBook(userInitiated) {
     if (!userInitiated && priorStamp && priorStamp !== stamp) {
       notice('Leave Book updated from ' + file.name + '.');
     }
-    const saveResult = await saveState();
+    const saveResult = leaveUnchanged ? { ok: true, unchanged: true } : await saveState();
     if (!saveResult || saveResult.ok === false) {
       try { localStorage.removeItem(leaveBookSyncStampKey(syncingShiftId)); } catch (error) {}
       if (saveResult && saveResult.conflict) {
@@ -6373,8 +6968,8 @@ async function syncLiveLeaveBook(userInitiated) {
         }
         return false;
       }
-      /* Hard save failure — roll back to the post-await base (includes concurrent hand leave). */
-      state.leave = baseLeave;
+      /* Hard save failure — undo this import only; leave typed in meanwhile stays. */
+      undoThisImport();
       if (priorImport) lastLeaveImports[syncingShiftId] = priorImport;
       else delete lastLeaveImports[syncingShiftId];
       leaveMutatedBySync = false;
@@ -6389,8 +6984,8 @@ async function syncLiveLeaveBook(userInitiated) {
     console.error('Leave Book sync failed:', error);
     /* Only roll back if the import already rewrote leave. Failures while reading the workbook
        leave state.leave alone (including hand leave typed during the wait). */
-    if (leaveMutatedBySync && baseLeave) {
-      state.leave = baseLeave;
+    if (leaveMutatedBySync && undoThisImport) {
+      undoThisImport();
       if (priorImport) lastLeaveImports[syncingShiftId] = priorImport;
       else delete lastLeaveImports[syncingShiftId];
     }
@@ -6426,10 +7021,13 @@ async function syncLiveLeaveBook(userInitiated) {
 async function unlinkLiveLeaveBook() {
   const ok = await confirmBox('Unlink the live Leave Book?', 'Imported leave stays in the schedule, but automatic reading will stop.', 'Unlink', true);
   if (!ok) return;
-  const db = await getDB();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  tx.objectStore(STORE_NAME).delete(leaveBookHandleKey(current.shiftId));
-  tx.objectStore(STORE_NAME).delete(leaveBookFolderHandleKey(current.shiftId));
+  try {
+    await deleteFileHandle(leaveBookHandleKey(current.shiftId));
+    await deleteFileHandle(leaveBookFolderHandleKey(current.shiftId));
+  } catch (error) {
+    await alertBox('The Leave Book was not unlinked', String((error && error.message) || error));
+    return;
+  }
   localStorage.removeItem(leaveBookFileNameKey(current.shiftId));
   localStorage.removeItem(leaveBookStemKey(current.shiftId));
   localStorage.removeItem(leaveBookSyncStampKey(current.shiftId));
@@ -6503,8 +7101,7 @@ async function quickCallIn() {
   const dep = match.deputy;
   const end = addDays(v.date, estimatedDays - 1);
   const type = v.reason + FULL_SHIFT_HOURS;
-  state.leave = state.leave.filter((l) => !(l.deputyId === dep.id
-    && l.source === 'daily mark-off' && l.start <= end && l.end >= v.date));
+  trimDailyMarkOffsFrom(dep.id, v.date, end);
   state.leave.push({ id: uid('lv'), deputyId: dep.id, type, start: v.date,
     end, hours: FULL_SHIFT_HOURS, note: '', source: 'daily mark-off' });
 
@@ -6512,6 +7109,8 @@ async function quickCallIn() {
     const rec = state.days[date];
     if (!rec) continue;
     if (rec.moves) delete rec.moves[dep.id];
+    // A "Back today" left on one of these days would otherwise override the call-in.
+    if (rec.workingToday) delete rec.workingToday[dep.id];
     Object.keys(rec.supervisorAssignments || {}).forEach((spotId) => {
       if (rec.supervisorAssignments[spotId] === dep.id) delete rec.supervisorAssignments[spotId];
     });
@@ -6536,22 +7135,6 @@ async function restoreFromLeaveToday(depId) {
   const rec = dayRecord(current.date, true);
   if (!rec.workingToday) rec.workingToday = {};
   rec.workingToday[depId] = true;
-  saveState();
-  renderAll();
-}
-
-async function stillOffToday(depId) {
-  const d = deputy(depId);
-  const rec = state.days[current.date];
-  if (!rec || !rec.workingToday || !rec.workingToday[depId]) return;
-  const ok = await confirmBox('Still off?',
-    (d ? d.name : 'This person') + ' will go back on leave for today.');
-  if (!ok) return;
-  delete rec.workingToday[depId];
-  Object.keys(rec.supervisorAssignments || {}).forEach((spotId) => {
-    if (rec.supervisorAssignments[spotId] === depId) delete rec.supervisorAssignments[spotId];
-  });
-  pruneDay(current.date);
   saveState();
   renderAll();
 }
@@ -6621,8 +7204,8 @@ async function reopenPost(postId) {
   if (!p) return;
 
   const rec = state.days[current.date];
-  if (rec && rec.minOverrides && postId in rec.minOverrides) {
-    delete rec.minOverrides[postId];
+  if (rec && rec.minOverrides) {
+    clearDailyMinOverride(rec, current.shiftId, postId);
     pruneDay(current.date);
   }
   if (!postIsOpen(p, current.date, current.shiftId)) {
@@ -6634,8 +7217,8 @@ async function reopenPost(postId) {
 
 function closedForTodayOnly(p) {
   const rec = state.days[current.date];
-  return !!(rec && rec.minOverrides && p.id in rec.minOverrides
-    && Number(rec.minOverrides[p.id]) === 0 && basePostMinimum(p, current.shiftId) > 0);
+  const n = rec ? dailyMinOverride(rec, current.shiftId, p.id) : undefined;
+  return n !== undefined && Number(n) === 0 && basePostMinimum(p, current.shiftId) > 0;
 }
 
 async function setDailyMin(postId, value) {
@@ -6649,9 +7232,11 @@ async function setDailyMin(postId, value) {
     return;
   }
   if (p && Number(p.min[current.shiftId] || 0) === n) {
-    if (state.days[current.date]) delete state.days[current.date].minOverrides[postId];
+    if (state.days[current.date]) clearDailyMinOverride(state.days[current.date], current.shiftId, postId);
   } else {
-    dayRecord(current.date, true).minOverrides[postId] = n;
+    const rec = dayRecord(current.date, true);
+    splitLegacyMinOverride(rec, postId);
+    rec.minOverrides[minOverrideKey(current.shiftId, postId)] = n;
   }
   pruneDay(current.date);
   saveState();
@@ -6767,167 +7352,6 @@ function otCandidates(dateStr, shiftId, postId) {
     });
 }
 
-function renderOTLegacy() {
-  const day = buildDay(current.date, current.shiftId);
-  let h = '';
-
-  const targetShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'Selected shift';
-  h += '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
-     + esc(prettyDate(current.date)) + '</h2>';
-  h += '<p class="hint">One list per gap. Deputies on their regular days off and deputies assigned to this shift are excluded. '
-     + 'Eligible deputies come from the shift either side or the saved B-Co/C-Co overtime pool. This is not an order of preference &mdash; it is everybody who can be asked, by name. Nobody is '
-     + 'moved up or down by hand.</p>';
-  h += '<div class="row noprint"><button class="btn primary small" type="button" '
-     + 'onclick="addOvertimeDeputy()">Add Deputy</button>'
-     + '<button class="btn small" type="button" onclick="showTab(\'roster\')">Manage overtime pool</button></div>';
-  if (!day.gaps.length) h += '<div class="banner ok">Nothing to post &mdash; every post is at its minimum.</div>';
-  h += '</div>';
-
-  day.gaps.forEach((g) => {
-    const cands = otCandidates(current.date, current.shiftId, g.post.id);
-    h += '<div class="card" data-otpost="' + esc(g.post.id) + '">';
-    h += '<h2>' + esc(targetShiftName) + ' — ' + esc(g.post.name)
-       + ' <span class="tag gap">short ' + g.gap
-       + (g.partHalf ? ' ' + esc(g.partHalf) : '') + '</span></h2>';
-    h += '<p class="hint">' + g.filled + ' of ' + g.required + ' filled'
-       + (postRequirement(g.post) ? '. Requires ' + postRequirement(g.post).slice(2, -1) : '')
-       + (g.away.length ? '. ' + esc(g.away.join('; ')) : '') + '</p>';
-    h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Home shift</th><th>Why they are free</th>'
-       + '<th>Times asked<br><span class="certs">record only</span></th><th>Last asked<br><span class="certs">record only</span></th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
-    if (!cands.length) {
-      h += '<tr><td colspan="8" style="color:var(--ink-soft)">Nobody is free. Everyone is either '
-         + 'working, on leave, or has no days-off group set on the Roster.</td></tr>';
-    }
-    let n = 0;
-    cands.forEach((c) => {
-      if (!c.blocked) n++;
-      h += '<tr' + (c.blocked ? ' style="opacity:.55"' : '') + '>';
-      h += '<td>' + (c.blocked ? '—' : n) + '</td>';
-      h += '<td>' + esc(c.dep.name) + (c.dep.certified
-        ? ' <span class="tag ok">certified</span>' : '') + '</td>';
-      h += '<td><strong>' + esc(c.homeShift) + '</strong></td>';
-      h += '<td>' + esc(c.source) + '</td>';
-      h += '<td>' + c.hist.offers + '</td>';
-      h += '<td>' + esc(c.hist.last || 'never') + '</td>';
-      h += '<td>' + (c.blocked ? '<span class="tag leave">' + esc(c.blocked) + '</span>'
-                               : '<span class="tag ok">can be asked</span>') + '</td>';
-      h += '<td class="noprint">' + (c.blocked ? '' :
-          '<div class="row"><button class="btn small primary" type="button" onclick="logOT(\''
-          + c.dep.id + '\',\'' + g.post.id + '\',\'accepted\')">Took it</button>'
-          + '<button class="btn small" type="button" onclick="logOT(\'' + c.dep.id + '\',\''
-          + g.post.id + '\',\'declined\')">Passed</button></div>') + '</td></tr>';
-    });
-    h += '</tbody></table></div></div>';
-  });
-
-  const recent = state.otLog.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40);
-  h += '<div class="card"><h2>Overtime record</h2>';
-  h += '<p class="hint">Every ask, in order. This is what answers "why did he get it and I didn\'t".</p>';
-  h += '<div class="tablewrap"><table id="otLogTable"><thead><tr><th>Day</th><th>Covering shift</th><th>Name</th><th>Post</th>'
-     + '<th>Answer</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!recent.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nothing yet.</td></tr>';
-  recent.forEach((o) => {
-    const coveringShift = shift(o.shiftId);
-    h += '<tr><td>' + esc(o.date) + '</td><td><strong>'
-       + esc(coveringShift ? coveringShift.name : 'Unknown shift') + '</strong></td><td>'
-       + esc(deputyName(o.deputyId)) + '</td>'
-       + '<td>' + esc(postName(o.postId)) + '</td>'
-       + '<td>' + (o.result === 'accepted' ? '<span class="tag ok">took it</span>'
-                                           : '<span class="tag off">passed</span>') + '</td>'
-       + '<td class="noprint"><button class="btn small danger" type="button" onclick="removeOT(\''
-       + o.id + '\')">Remove</button></td></tr>';
-  });
-  h += '</tbody></table></div></div>';
-
-  $('pane-ot').innerHTML = h;
-}
-
-function renderOTGroupedLegacy() {
-  const day = buildDay(current.date, current.shiftId);
-  const targetShiftName = shift(current.shiftId) ? shift(current.shiftId).name : 'Selected shift';
-  let h = '<div class="card"><h2>Overtime for ' + esc(targetShiftName) + ' — '
-    + esc(prettyDate(current.date)) + '</h2>';
-  h += '<p class="hint">Candidates are separated by their home shift, and listed by name. This is '
-    + 'not an order of preference: the app does not put anybody ahead of anybody else. Times asked '
-    + 'and last asked are a record of who was asked and what they said, and decide nothing.</p>';
-  h += '<div class="row noprint"><input id="otNameSearch" type="search" '
-    + 'placeholder="Start typing a deputy name" aria-label="Search overtime deputies" '
-    + 'oninput="filterOTNames(this.value)" style="min-width:260px;flex:1">'
-    + '<button class="btn primary small" type="button" onclick="addOvertimeDeputy()">Add Deputy</button>'
-    + '<button class="btn small" type="button" onclick="showTab(\'roster\')">Manage overtime pool</button></div>';
-  if (!day.gaps.length) h += '<div class="banner ok">Nothing to post — every post is at its minimum.</div>';
-  h += '</div>';
-
-  day.gaps.forEach((g) => {
-    const candidates = otCandidates(current.date, current.shiftId, g.post.id);
-    const byShift = new Map();
-    candidates.forEach((candidate) => {
-      if (!byShift.has(candidate.homeShift)) byShift.set(candidate.homeShift, []);
-      byShift.get(candidate.homeShift).push(candidate);
-    });
-
-    h += '<div class="card" data-otpost="' + esc(g.post.id) + '"><h2>'
-      + esc(targetShiftName) + ' — ' + esc(g.post.name)
-      + ' <span class="tag gap">short ' + g.gap
-      + (g.partHalf ? ' ' + esc(g.partHalf) : '') + '</span></h2>';
-    h += '<p class="hint">' + g.filled + ' of ' + g.required + ' filled'
-      + (postRequirement(g.post) ? '. Requires ' + postRequirement(g.post).slice(2, -1) : '')
-      + (g.away.length ? '. ' + esc(g.away.join('; ')) : '') + '</p>';
-
-    if (!candidates.length) {
-      h += '<p style="color:var(--ink-soft)">Nobody is free. Everyone is either working, on leave, '
-        + 'or has no days-off group set on the Roster.</p>';
-    }
-
-    byShift.forEach((list, homeShift) => {
-      h += '<section class="ot-shift-group" data-ot-group><h3>' + esc(homeShift)
-        + ' <span class="tag">' + list.length + '</span></h3>';
-      h += '<div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Why they are free</th>'
-        + '<th>Times asked<br><span class="certs">record only</span></th><th>Last asked<br><span class="certs">record only</span></th><th>Status</th><th class="noprint"></th></tr></thead><tbody>';
-      let number = 0;
-      list.forEach((candidate) => {
-        if (!candidate.blocked) number++;
-        h += '<tr data-ot-name="' + esc(candidate.dep.name.toLowerCase()) + '"'
-          + (candidate.blocked ? ' style="opacity:.55"' : '') + '>';
-        h += '<td>' + (candidate.blocked ? '—' : number) + '</td>';
-        h += '<td><strong>' + esc(candidate.dep.name) + '</strong>' + (candidate.dep.certified
-          ? ' <span class="tag ok">certified</span>' : '') + '</td>';
-        h += '<td>' + esc(candidate.source) + '</td><td>' + candidate.hist.offers + '</td>';
-        h += '<td>' + esc(candidate.hist.last || 'never') + '</td>';
-        h += '<td>' + (candidate.blocked
-          ? '<span class="tag leave">' + esc(candidate.blocked) + '</span>'
-          : '<span class="tag ok">can be asked</span>') + '</td>';
-        h += '<td class="noprint">' + (candidate.blocked ? ''
-          : '<div class="row"><button class="btn small primary" type="button" onclick="logOT(\''
-            + candidate.dep.id + '\',\'' + g.post.id + '\',\'accepted\')">Took it</button>'
-            + '<button class="btn small" type="button" onclick="logOT(\'' + candidate.dep.id + '\',\''
-            + g.post.id + '\',\'declined\')">Passed</button></div>') + '</td></tr>';
-      });
-      h += '</tbody></table></div></section>';
-    });
-    h += '<p class="hint ot-no-match" hidden>No deputy in this shortage matches that search.</p></div>';
-  });
-
-  const recent = state.otLog.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40);
-  h += '<div class="card"><h2>Overtime record</h2>'
-    + '<p class="hint">Every ask, separated by the shift being covered.</p>'
-    + '<div class="tablewrap"><table id="otLogTable"><thead><tr><th>Day</th><th>Covering shift</th>'
-    + '<th>Name</th><th>Post</th><th>Answer</th><th class="noprint"></th></tr></thead><tbody>';
-  if (!recent.length) h += '<tr><td colspan="6" style="color:var(--ink-soft)">Nothing yet.</td></tr>';
-  recent.forEach((entry) => {
-    const coveringShift = shift(entry.shiftId);
-    h += '<tr><td>' + esc(entry.date) + '</td><td><strong>'
-      + esc(coveringShift ? coveringShift.name : 'Unknown shift') + '</strong></td><td>'
-      + esc(deputyName(entry.deputyId)) + '</td><td>' + esc(postName(entry.postId)) + '</td><td>'
-      + (entry.result === 'accepted' ? '<span class="tag ok">took it</span>'
-        : '<span class="tag off">passed</span>') + '</td><td class="noprint">'
-      + '<button class="btn small danger" type="button" onclick="removeOT(\'' + entry.id
-      + '\')">Remove</button></td></tr>';
-  });
-  h += '</tbody></table></div></div>';
-  $('pane-ot').innerHTML = h;
-}
-
 function selectOTPost(postId) {
   current.otPostId = postId;
   renderOT();
@@ -7041,10 +7465,22 @@ function filterOTNames(value) {
   });
 }
 
+/* The companies an overtime-pool deputy can come from: the shifts actually set up, then "Other
+   shift". This was a fixed B-Co / C-Co list, so nobody could be put down as A Company. A value
+   saved by the old list (B-Co) is kept and still matches its company by name. */
+function otCompanyOptions(selected) {
+  const names = state.shifts.slice().sort((a, b) => a.order - b.order).map((s) => s.name)
+    .concat(['Other shift']);
+  if (selected && names.indexOf(selected) < 0) names.unshift(selected);
+  return names.map((n) => '<option value="' + esc(n) + '"' + (n === selected ? ' selected' : '')
+    + '>' + esc(n) + '</option>').join('');
+}
+
 async function addOvertimeDeputy() {
+  const otherCompanies = state.shifts.filter((s) => s.id !== current.shiftId);
   const body = '<label for="otdName">Name</label><input id="otdName" placeholder="Deputy name">'
     + '<label for="otdCompany">Shift / company</label><select id="otdCompany">'
-    + '<option>B-Co</option><option>C-Co</option><option>Other shift</option></select>'
+    + otCompanyOptions(otherCompanies.length ? otherCompanies[0].name : 'Other shift') + '</select>'
     + '<label for="otdGroup">Regular days off</label><select id="otdGroup">'
     + optionList(state.groups.slice().sort((a, b) => a.order - b.order), '', 'none set') + '</select>'
     + '<label style="font-weight:400"><input type="checkbox" id="otdCertified" '
@@ -7471,6 +7907,8 @@ async function loadExampleRoster() {
 function editGroup(id, field, value) {
   const g = group(id);
   if (!g) return;
+  if (refuseBlankName(field, value, 'A days-off group')) return;
+  if (field === 'name') value = String(value).trim();
   if (field === 'slots') {
     if (!g.slotsByShift || typeof g.slotsByShift !== 'object') g.slotsByShift = {};
     g.slotsByShift[current.shiftId] = Math.max(0, Math.floor(Number(value) || 0));
@@ -7664,7 +8102,8 @@ async function onAlignmentFile(ev) {
     parsed.nameCount + ' names across ' + parsed.cols.length + ' days-off columns'
     + (Object.keys(parsed.sups).length ? ', plus the supervisor row' : '')
     + '. This replaces the roster that is there now. Standing posts and certifications are kept '
-    + 'for anybody whose name is on both.', 'Read it in');
+    + 'for anybody whose name is on both; anybody not on the sheet is taken off the books, with '
+    + 'their records kept.', 'Read it in');
   if (!ok) return;
 
   const quarter = (file.name || '').replace(/\.[a-z]+$/i, '').replace(/[_]+/g, ' ').trim();
@@ -7680,6 +8119,10 @@ async function alignmentReport(result) {
   if (result.vacant) msg += '<p>' + result.vacant + ' open spots (the X marks).</p>';
   if (result.kept) msg += '<p class="hint">' + result.kept + ' people already on the roster kept '
     + 'their standing post and certifications.</p>';
+  if (result.deactivated) msg += '<p class="hint">' + result.deactivated + ' '
+    + (result.deactivated === 1 ? 'person who is' : 'people who are') + ' not on this sheet '
+    + (result.deactivated === 1 ? 'was' : 'were') + ' taken off the books. Their leave and '
+    + 'overtime record are kept; tick "On the books" on the Roster to bring anyone back.</p>';
   msg += '<p class="hint">Next: give people their standing post on the <strong>Roster</strong> '
     + 'tab. That is what makes the daily screen fill itself in.</p>';
   await showModal('Realignment read', msg, [{ label: 'OK', primary: true, value: true }]);
@@ -7721,10 +8164,11 @@ function applyAlignment(parsed, replace, quarter) {
   before.filter((d) => d.shiftId === current.shiftId)
     .forEach((d) => remember.set(normalizeName(d.name), d));
 
-  // The file belongs to the company currently selected. Replacing it must preserve the other
-  // companies' rosters.
-  if (replace) state.deputies = before.filter((d) => d.overtimeOnly || d.trainerId
-    || d.shiftId !== current.shiftId);
+  /* The file belongs to the company currently selected; other companies are untouched. People on
+     this company who are not on the new sheet are taken off the books (inactive) rather than
+     deleted. Deleting them took their leave and overtime record with them -- and a name spelled
+     differently on the new sheet counted as "not on it", so a typo erased somebody's history. */
+  const placedIds = new Set();
 
   parsed.cols.forEach((name, i) => {
     if (state.groups.some((g) => g.name.toUpperCase() === name)) return;
@@ -7776,6 +8220,7 @@ function applyAlignment(parsed, replace, quarter) {
       d.id === record.id || (d.shiftId === current.shiftId && normalizeName(d.name) === normalized));
     if (existing >= 0) state.deputies[existing] = record;
     else state.deputies.push(record);
+    placedIds.add(record.id);
     if (isSup) supervisors++; else added++;
   };
 
@@ -7805,6 +8250,16 @@ function applyAlignment(parsed, replace, quarter) {
       g.slotsByShift[current.shiftId] = parsed.maxSlot;
     }
   });
+  let deactivated = 0;
+  if (replace) {
+    state.deputies.forEach((d) => {
+      if (d.shiftId !== current.shiftId || d.overtimeOnly || d.trainerId || placedIds.has(d.id)) return;
+      if (d.active) deactivated++;
+      d.active = false;
+      d.slot = 0;
+      d.groupSlot = 0;
+    });
+  }
   normalizeShiftSeniority(current.shiftId);
 
   const ids = new Set(state.deputies.map((d) => d.id));
@@ -7816,7 +8271,7 @@ function applyAlignment(parsed, replace, quarter) {
     });
   });
 
-  return { added, kept, supervisors, vacant, groups: parsed.cols.length };
+  return { added, kept, supervisors, vacant, deactivated, groups: parsed.cols.length };
 }
 
 // ===== 10. ROSTER ====================================================================
@@ -8251,7 +8706,7 @@ function renderRoster() {
     h += '<tr><td><div class="row" style="flex-wrap:nowrap"><input value="' + esc(d.name) + '" onchange="editDep(\'' + d.id + '\',\'name\',this.value)">'
       + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.certified ? ' checked' : '') + ' onchange="editCertified(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px">Certified</label>'
       + '<label class="certs" style="white-space:nowrap"><input type="checkbox"' + (d.masterControlTrained ? ' checked' : '') + ' onchange="editMasterControlTraining(\'' + d.id + '\',this.checked)" style="width:auto;min-height:auto;margin-right:4px" title="Master Control / Control Center">Control Center</label></div></td>';
-    h += '<td><select onchange="editDep(\'' + d.id + '\',\'company\',this.value)"><option' + (d.company === 'B-Co' ? ' selected' : '') + '>B-Co</option><option' + (d.company === 'C-Co' ? ' selected' : '') + '>C-Co</option><option' + (d.company === 'Other shift' ? ' selected' : '') + '>Other shift</option></select></td>';
+    h += '<td><select onchange="editDep(\'' + d.id + '\',\'company\',this.value)">' + otCompanyOptions(d.company || 'Other shift') + '</select></td>';
     h += '<td><select onchange="editDep(\'' + d.id + '\',\'groupId\',this.value)">' + optionList(state.groups.slice().sort((a, b) => a.order - b.order), d.groupId, 'none set') + '</select></td>';
     h += '<td><input type="checkbox"' + (d.active ? ' checked' : '') + ' onchange="editDep(\'' + d.id + '\',\'active\',this.checked)" style="width:auto;min-height:auto"></td>';
     h += '<td class="noprint"><button class="btn small danger" type="button" onclick="removeDeputy(\'' + d.id + '\')">Remove</button></td></tr>';
@@ -8395,6 +8850,7 @@ function editDep(id, field, value) {
   if (!d) return;
   const previousShiftId = d.shiftId;
   const previousGroupId = d.groupId;
+  if (refuseBlankName(field, value, 'A deputy')) return;
   if (field === 'slot') reorderSeniority(id, value);
   else d[field] = field === 'name' ? personName(value) : value;
   if (field === 'shiftId' && !d.trainerId) {
@@ -8547,24 +9003,6 @@ async function removeDeputy(id) {
   if (!ok) return;
   purgeDeputyIds(new Set([id]));
   normalizeShiftSeniority(d.shiftId);
-  saveState();
-  renderAll();
-}
-
-async function editCerts(id) {
-  const d = deputy(id);
-  if (!d) return;
-  const body = '<p class="hint">What ' + esc(d.name) + ' is signed off to work. A post that '
-    + 'requires a certification only offers overtime to people who hold it.</p>'
-    + state.certs.map((c, i) => '<label style="font-weight:400"><input type="checkbox" id="ck' + i
-      + '" style="width:auto;min-height:auto;margin-right:8px"'
-      + (d.certs.includes(c) ? ' checked' : '') + '>' + esc(c) + '</label>').join('');
-  const v = await showModal('Certifications — ' + d.name, body, [
-    { label: 'Cancel', value: null },
-    { label: 'Save', primary: true, collect: () => state.certs.filter((c, i) => $('ck' + i).checked) },
-  ]);
-  if (v === null) return;
-  d.certs = v;
   saveState();
   renderAll();
 }
@@ -9128,7 +9566,21 @@ function renderPosts() {
             + 'onclick="togglePostDay(\'' + p.id + '\',' + wd + ')" title="'
             + esc(WD[wd]) + '">' + WD_SHORT[wd] + '</button>';
         }).join(' ') + '</td>'
-        + '<td class="noprint"><button class="btn small danger" type="button" onclick="removePost(\''
+        + '<td class="noprint" style="white-space:nowrap">'
+        + '<select class="post-kind" aria-label="Who can work ' + esc(p.name) + '"'
+        + ' onchange="setPostKind(\'' + p.id + '\',this.value)" style="width:auto">'
+        + [['regular', 'Anyone'], ['certified', 'Certified only'],
+           ['control', 'Control Center trained']].map((k) => {
+          /* Hospital watch, transport and off-site posts are certified by what they are, not by a
+             setting, so "Anyone" would do nothing and the choice would snap back. Say so instead
+             of offering it. */
+          const forced = k[0] === 'regular' && certifiedByWhatItIs(p);
+          return '<option value="' + k[0] + '"' + (kind === k[0] ? ' selected' : '')
+            + (forced ? ' disabled' : '') + '>' + k[1]
+            + (forced ? ' (always certified)' : '') + '</option>';
+        }).join('')
+        + '</select> '
+        + '<button class="btn small danger" type="button" onclick="removePost(\''
         + p.id + '\')">Remove</button></td></tr>';
     }).join('');
   };
@@ -9245,13 +9697,8 @@ async function freeAdminPrintBoxes() {
 /* The boxes offered while a post is being named. Set by addPost, read by the answer line. */
 let pendingFreeBoxes = [];
 
-/* The line under the post name that says where it will print, worked out as they type.
-
-   The first version put a dropdown in front of everyone, with a placeholder, a long option about
-   hospital watches, and then the boxes. Most people never needed it -- their post was named after
-   the box it prints in and the app already knew -- and the ones who did need it were looking at a
-   list that opened with two lines of instructions. So it answers the question itself where it can,
-   and only asks when it genuinely cannot. */
+/* The line under the post name that says where it will print, worked out as they type. It
+   answers the question itself where it can, and only asks when it genuinely cannot. */
 function refreshPostPrintAnswer() {
   const nameBox = $('npName');
   const answer = $('npWhere');
@@ -9279,8 +9726,7 @@ function refreshPostPrintAnswer() {
   if (!free.length) {
     answer.innerHTML = '<p class="hint">Every box on the Admin Schedule already has a post. To '
       + 'give this one a place, open <strong>Admin Schedule layout</strong> and use '
-      + '<strong>+ add post</strong> '
-      + 'on a spare line.</p>';
+      + '<strong>+ add post</strong> on a spare line.</p>';
     return;
   }
   answer.innerHTML = '<p class="hint">Nothing on the Admin Schedule is called this. Pick the box '
@@ -9294,7 +9740,7 @@ async function addPost(kind) {
   const kindLabel = postKind === 'certified' ? 'certified post'
     : (postKind === 'control' ? 'Control Center-trained post' : 'regular deputy post');
 
-  let body = '<label for="npName">Post name</label>'
+  const body = '<label for="npName">Post name</label>'
     + '<input id="npName" placeholder="E5 Housing" oninput="refreshPostPrintAnswer()">'
     + '<div id="npWhere"></div>'
     + '<div id="npPickRow" hidden>'
@@ -9358,10 +9804,21 @@ function togglePostDay(id, wd) {
   renderAll();
 }
 
+/* A record without a name does not survive the next load (validate drops it), and everything
+   pointing at it goes too -- standing posts, days off, moves. So an emptied name box is refused
+   here instead of cascading later. */
+function refuseBlankName(field, value, what) {
+  if (field !== 'name' || String(value || '').trim()) return false;
+  notice(what + ' needs a name. It was left as it was.');
+  renderAll();
+  return true;
+}
+
 function editPost(id, field, value) {
   const p = post(id);
   if (!p) return;
-  p[field] = value;
+  if (refuseBlankName(field, value, 'A post')) return;
+  p[field] = field === 'name' ? String(value).trim() : value;
   saveState();
   renderAll();
 }
@@ -9422,21 +9879,49 @@ function editPostOrder(id, shiftId, value) {
   renderAll();
 }
 
-function editPostControlOnly(id, checked) {
-  const p = post(id);
-  if (!p) return;
-  p.controlOnly = checked;
-  if (checked) p.certifiedOnly = false;
-  saveState();
-  renderAll();
-}
+/* Which deputies may work a post: anyone, certified deputies, or Control Center trained.
 
-function editPostCertified(id, checked) {
+   It was fixed at the moment the post was made, by which section of the Posts tab it was added
+   in, and nothing afterwards could change it. So a Control post added in the wrong section by
+   mistake let any untrained deputy be placed on it, and the only way to put that right was Remove
+   -- which also strips the post from everybody who stands it. Neither 41.00 nor 09-23 had a
+   button for this; the functions that did it were only ever called by the tests.
+
+   Making a post stricter can leave people standing on it who may no longer work it. That is said
+   out loud, by name, before it happens. They are not moved: the supervisor decides where they go,
+   and the board already shows a deputy on a post they cannot work. */
+async function setPostKind(id, kind) {
   const p = post(id);
   if (!p) return;
-  p.certifiedOnly = checked;
-  if (checked) p.controlOnly = false;
+  const want = ['regular', 'certified', 'control'].includes(kind) ? kind : 'regular';
+  const was = requiresMasterControlTraining(p) ? 'control'
+    : (requiresCertified(p) ? 'certified' : 'regular');
+  if (want === was) return;
+
+  const before = { certifiedOnly: p.certifiedOnly, controlOnly: p.controlOnly };
+  p.certifiedOnly = want === 'certified';
+  p.controlOnly = want === 'control';
+  const cannot = state.deputies.filter((d) => d.active && !d.supervisor
+    && (d.standingPostId === id || Object.values(d.standingByDay || {}).includes(id))
+    && !canWorkPost(d, p)).map((d) => d.name);
+
+  if (cannot.length) {
+    const label = want === 'control' ? 'Control Center trained' : 'certified';
+    const ok = await confirmBox('Only ' + label + ' deputies on ' + p.name + '?',
+      cannot.join(', ') + (cannot.length === 1 ? ' stands' : ' stand') + ' on this post and '
+      + (cannot.length === 1 ? 'is' : 'are') + ' not ' + label + '. '
+      + 'They stay on it until you move them, and the '
+      + 'board will show that they cannot work it.', 'Change it');
+    if (!ok) {
+      p.certifiedOnly = before.certifiedOnly;
+      p.controlOnly = before.controlOnly;
+      renderAll();
+      return;
+    }
+  }
   saveState();
+  notice(p.name + ': ' + (want === 'control' ? 'Control Center trained deputies only.'
+    : (want === 'certified' ? 'certified deputies only.' : 'anyone can work it.')));
   renderAll();
 }
 
@@ -9454,7 +9939,9 @@ async function removePost(id) {
   Object.keys(state.days).forEach((k) => {
     const rec = state.days[k];
     Object.keys(rec.moves).forEach((dep) => { if (rec.moves[dep] === id) delete rec.moves[dep]; });
-    delete rec.minOverrides[id];
+    Object.keys(rec.minOverrides || {}).forEach((key) => {
+      if (key === id || key.endsWith('::' + id)) delete rec.minOverrides[key];
+    });
   });
   saveState();
   renderAll();
@@ -9743,18 +10230,37 @@ async function readXlsx(buffer) {
     });
   }
 
-  const sheetFiles = Object.keys(files)
-    .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
-    .sort((a, b) => Number(a.match(/(\d+)/)[1]) - Number(b.match(/(\d+)/)[1]));
-  if (!sheetFiles.length) throw new Error('The file has no worksheets in it.');
-
-  let names = [];
+  /* Which file is which tab. The workbook lists its tabs in order with a relationship id, and
+     the relationships file says which sheetN.xml each id is. Pairing tab names with sheetN.xml
+     by position instead goes wrong as soon as a tab has been moved, inserted or deleted in
+     Excel -- and the month-per-sheet leave book takes its dates from the tab name, so leave
+     landed in the wrong month. Position is only the fallback for a file without that map. */
+  const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  let listed = [];
   if (files['xl/workbook.xml']) {
-    names = Array.from(parse(files['xl/workbook.xml']).querySelectorAll('sheet'))
-      .map((s) => s.getAttribute('name'));
+    const rels = {};
+    if (files['xl/_rels/workbook.xml.rels']) {
+      Array.from(parse(files['xl/_rels/workbook.xml.rels']).getElementsByTagName('Relationship'))
+        .forEach((r) => { rels[r.getAttribute('Id')] = r.getAttribute('Target') || ''; });
+    }
+    listed = Array.from(parse(files['xl/workbook.xml']).getElementsByTagName('sheet')).map((s) => {
+      const rid = s.getAttributeNS(REL_NS, 'id') || s.getAttribute('r:id') || '';
+      let target = String(rels[rid] || '').replace(/\\/g, '/');
+      target = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
+      return { name: s.getAttribute('name'), file: target };
+    });
   }
+  let sheetList = listed.filter((x) => /^xl\/worksheets\/[^/]+\.xml$/.test(x.file) && files[x.file]);
+  if (!sheetList.length) {
+    const names = listed.map((x) => x.name);
+    sheetList = Object.keys(files)
+      .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
+      .sort((a, b) => Number(a.match(/(\d+)/)[1]) - Number(b.match(/(\d+)/)[1]))
+      .map((file, i) => ({ name: names[i], file }));
+  }
+  if (!sheetList.length) throw new Error('The file has no worksheets in it.');
 
-  return sheetFiles.map((f, i) => {
+  return sheetList.map(({ name, file: f }, i) => {
     const rows = [];
     parse(files[f]).querySelectorAll('row').forEach((r) => {
       const cells = [];
@@ -9777,7 +10283,7 @@ async function readXlsx(buffer) {
       rows[Math.max(0, Number(r.getAttribute('r') || rows.length + 1) - 1)] = cells;
     });
     for (let n = 0; n < rows.length; n++) if (!rows[n]) rows[n] = [];
-    return { name: names[i] || ('Sheet ' + (i + 1)), rows };
+    return { name: name || ('Sheet ' + (i + 1)), rows };
   });
 }
 
@@ -10351,6 +10857,12 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId, leaveBase) {
   let added = 0, removed = 0, duplicates = 0, partial = 0, retainedUnmatched = 0;
   const unmatched = [], unseen = new Set(), byPerson = new Map();
   const ambiguous = new Map(), typos = new Map(), unknown = new Map();
+  /* Deputies an unmatched name could plausibly be. Only their earlier imported leave is held
+     back when the book does not rebuild it; a name that matches nobody on the roster (another
+     shift or facility -- routine in a facility-wide book) protects nobody. It used to hold back
+     everybody's, which meant cancelled leave never came off the board. */
+  const protectIds = new Set();
+  const inImportShift = (x) => !replaceShiftId || x.shiftId === replaceShiftId;
   const bump = (map, k, extra) => {
     const cur = map.get(k) || { count: 0, extra };
     cur.count++;
@@ -10364,9 +10876,15 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId, leaveBase) {
     if (!d) {
       if (res.notOurs) return;
       const k = normalizeName(r.name).toUpperCase();
-      if (res.ambiguous) bump(ambiguous, k, res.ambiguous.join(' or '));
-      else if (res.near) bump(typos, k, res.near);
-      else bump(unknown, k, null);
+      if (res.ambiguous) {
+        bump(ambiguous, k, res.ambiguous.join(' or '));
+        state.deputies.filter((x) => inImportShift(x) && res.ambiguous.includes(x.name))
+          .forEach((x) => protectIds.add(x.id));
+      } else if (res.near) {
+        bump(typos, k, res.near);
+        state.deputies.filter((x) => inImportShift(x) && x.name === res.near)
+          .forEach((x) => protectIds.add(x.id));
+      } else bump(unknown, k, null);
       if (!unseen.has(k)) { unseen.add(k); unmatched.push(r.name); }
       return;
     }
@@ -10379,10 +10897,11 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId, leaveBase) {
   });
   const matchedDeputyIds = new Set();
   byPerson.forEach((group) => { matchedDeputyIds.add(group.deputyId); });
-  /* When every workbook name matched, people who disappeared from the book are cleared
-     (cancelled leave). When some names are unmatched, keep prior imported leave for anyone
-     not rebuilt — likely a spelling drift until Match names is used. */
-  const keepUnmatchedPriors = unmatched.length > 0;
+  /* People who disappeared from the book are cleared (cancelled leave), except anyone an
+     unmatched name could be -- likely a spelling drift until Match names is used. Entries that
+     come straight back keep their id, so re-reading an unchanged book changes nothing. */
+  const leaveKey = (l) => [l.deputyId, l.start, l.end, l.type, l.hours].join('|');
+  const reusableIds = new Map();
   state.leave = baseLeave.filter((l) => {
     const source = String(l.source || '');
     const isHandEntered = source === 'entered by hand' || source === 'daily mark-off';
@@ -10392,8 +10911,11 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId, leaveBase) {
       && !isHandEntered && coversIt;
     const sameExactSource = !replaceShiftId && source === sourceName;
     if (!(belongsToRefresh || sameExactSource)) return true;
-    if (matchedDeputyIds.has(l.deputyId)) { removed++; return false; }
-    if (keepUnmatchedPriors) { retainedUnmatched++; return true; }
+    if (!matchedDeputyIds.has(l.deputyId) && protectIds.has(l.deputyId)) {
+      retainedUnmatched++;
+      return true;
+    }
+    if (!reusableIds.has(leaveKey(l))) reusableIds.set(leaveKey(l), l.id);
     removed++;
     return false;
   });
@@ -10407,7 +10929,10 @@ function importJakLeaveRows(rows, sourceName, replaceShiftId, leaveBase) {
         && l.end === end && l.type === group.type);
       if (same) duplicates++;
       else {
-        state.leave.push({ id: uid('lv'), deputyId: group.deputyId, type: group.type,
+        const key = [group.deputyId, start, end, group.type, group.hours].join('|');
+        const reuse = reusableIds.get(key);
+        if (reuse) reusableIds.delete(key);
+        state.leave.push({ id: reuse || uid('lv'), deputyId: group.deputyId, type: group.type,
           start, end, hours: group.hours, note: '', source: sourceName });
         added++;
         if (Number(group.hours) < FULL_SHIFT_HOURS) partial++;
@@ -10599,7 +11124,12 @@ function importLeaveRows(rows, map, sourceName) {
     if (state.leave.some((l) => l.deputyId === d.id && l.start === start && l.end === end && l.type === type)) {
       duplicates++; return;
     }
-    state.leave.push({ id: uid('lv'), deputyId: d.id, type, start, end, note: '', source: sourceName });
+    /* The hours ride on the code (VA4 is four hours), the same as in the leave book readers.
+       Leaving them off made every entry a full shift, so a half day took the deputy off the
+       board all day. */
+    const hours = decodeLeaveCode(type, '').hours;
+    state.leave.push({ id: uid('lv'), deputyId: d.id, type, start, end,
+      hours: Number.isFinite(hours) && hours > 0 ? hours : FULL_SHIFT_HOURS, note: '', source: sourceName });
     added++;
   });
 
@@ -10750,8 +11280,6 @@ function setupChecks() {
 
   return out;
 }
-
-const setupProblems = () => setupChecks().filter((c) => !c.ok).length;
 
 function renderSetupCheck() {
   const checks = setupChecks();
@@ -10948,7 +11476,9 @@ async function restoreDefaultMarkOffReasons() {
 function editShift(id, field, value) {
   const s = shift(id);
   if (!s) return;
-  s[field] = (field === 'order') ? (Number(value) || 1) : value;
+  if (refuseBlankName(field, value, 'A shift')) return;
+  s[field] = (field === 'order') ? (Number(value) || 1)
+    : (field === 'name' ? String(value).trim() : value);
   saveState();
   renderAll();
 }
@@ -11113,7 +11643,12 @@ async function resetThisComputer() {
   state = seedState();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   localStorage.removeItem(STORAGE_KEY + '_draft');
+  localStorage.removeItem(STORAGE_KEY + '_draft_previous');
   localStorage.removeItem(STORAGE_KEY + '_auto_backup_time');
+  clearUnsynced();
+  forgetSyncedRevision();
+  forgetLastSave();
+  conflictStayRevision = null;
   localStorage.removeItem(NAME_MATCH_WARNING_DISMISSED_KEY);
   state.shifts.forEach((s) => {
     localStorage.removeItem(leaveBookUpdateKey(s.id));
@@ -11176,13 +11711,33 @@ async function onRestoreFile(ev) {
     return;
   }
   
+  let restoredNote = 'The schedule from ' + file.name + ' is now in place.';
   if (sharedMasterConfigured) {
-     const pushOk = await confirmBox('Push to Master?', 'You have a master schedule linked. Do you want to overwrite the master schedule with this restored backup?', 'Push to Master');
-     if (pushOk) saveState();
+    /* Both answers have to be real. "No" used to leave the restore on screen still linked to the
+       master, so the very next click wrote it over everybody's schedule anyway -- and if nobody
+       clicked, the next start-up reloaded the master over the restore. */
+    const pushOk = await showModal('Push to Master?',
+      '<p>You have a shared master schedule linked. Should this restored backup replace it for '
+      + 'everybody?</p><p class="hint">Choosing <strong>This computer only</strong> disconnects '
+      + 'this computer from the shared schedule so the restore stays here. Reconnect Master in '
+      + 'Settings later to go back to the shared copy.</p>', [
+        { label: 'This computer only', value: false },
+        { label: 'Replace the shared schedule', primary: true, danger: true, value: true },
+      ]);
+    if (pushOk) {
+      const pushed = await saveState();
+      restoredNote += pushed && pushed.ok ? ' It has replaced the shared master schedule.'
+        : ' It could not be written to the shared master yet — see the banner at the top.';
+    } else {
+      await disconnectMaster(true);
+      restoredNote += ' This computer is now working on its own.';
+    }
+  } else {
+    clearUnsynced();
   }
-  
+
   renderAll();
-  await alertBox('Restored', 'The schedule from ' + file.name + ' is now in place.');
+  await alertBox('Restored', restoredNote);
 }
 
 // ===== 15. BOOT ======================================================================
@@ -11217,15 +11772,83 @@ function boot() {
   TABS.forEach((t) => $('tab-' + t).addEventListener('click', () => showTab(t)));
   $('modalOverlay').addEventListener('click', (e) => { if (e.target.id === 'modalOverlay') closeModal(null); });
 
+  // Coming back to the tab is exactly when another supervisor's changes are most likely waiting.
+  const onReturn = (reason) => {
+    checkMasterForUpdates(false).finally(() => { quietLeaveBookRefresh(reason); });
+  };
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) quietLeaveBookRefresh('visible');
+    if (!document.hidden) onReturn('visible');
   });
-  window.addEventListener('focus', () => { quietLeaveBookRefresh('focus'); });
+  window.addEventListener('focus', () => { onReturn('focus'); });
 
   reloadFromMaster().finally(() => {
     renderAll();
-    syncLiveLeaveBook(false).finally(() => { startLeaveBookWatch(); });
+    startMasterWatch();
+    syncLiveLeaveBook(false).finally(() => {
+      startLeaveBookWatch();
+      armFirstClickAccess();
+    });
   });
+}
+
+/* Opening the app should be all it takes to be reading today's leave book.
+
+   The book itself needs nothing: it sits in the shared folder as a OneDrive-synced copy, so
+   whoever edits it online, the copy on this computer follows within a minute or two, and the app
+   reads it at start-up, every few minutes, and whenever the tab comes back into view.
+
+   What a browser will not do is keep a page's file permission across a restart unless it offers
+   "Allow on every visit" and somebody picked it. It does insist the request comes from a click.
+   So rather than waiting for somebody to find the yellow Allow bar, the request rides on the
+   first click or key press anywhere in the app -- they were going to press something anyway --
+   and the schedule and leave book are read the moment it is granted. One grant on the schedule
+   folder covers the master and the leave book together when they share it. */
+const STORED_ACCESS_KEYS = () => [
+  { key: SCHEDULE_FOLDER_KEY, mode: 'readwrite' },
+  { key: 'masterSchedule', mode: 'readwrite' },
+  { key: leaveBookFolderHandleKey(current.shiftId), mode: 'read' },
+  { key: leaveBookHandleKey(current.shiftId), mode: 'read' },
+];
+
+async function storedHandlesNeedingAccess() {
+  const out = [];
+  for (const item of STORED_ACCESS_KEYS()) {
+    let handle = null;
+    try { handle = await getFileHandle(item.key); } catch (error) { handle = null; }
+    if (!handle || typeof handle.queryPermission !== 'function') continue;
+    try {
+      if ((await handle.queryPermission({ mode: item.mode })) !== 'granted') out.push({ handle, mode: item.mode });
+    } catch (error) { /* a handle the browser no longer recognises is Reconnect's job */ }
+  }
+  return out;
+}
+
+let firstClickAccessArmed = false;
+async function armFirstClickAccess() {
+  if (firstClickAccessArmed) return;
+  if (!(await storedHandlesNeedingAccess()).length) return;
+  firstClickAccessArmed = true;
+  const onFirstGesture = async () => {
+    document.removeEventListener('pointerdown', onFirstGesture, true);
+    document.removeEventListener('keydown', onFirstGesture, true);
+    firstClickAccessArmed = false;
+    const pending = await storedHandlesNeedingAccess();
+    let granted = false;
+    for (const item of pending) {
+      try {
+        // Asked again each time: granting the folder usually settles the rest without a prompt.
+        if ((await item.handle.queryPermission({ mode: item.mode })) === 'granted') { granted = true; continue; }
+        if ((await item.handle.requestPermission({ mode: item.mode })) === 'granted') granted = true;
+      } catch (error) { /* declined or not allowed from this gesture; the Allow bar stays */ }
+    }
+    if (!granted) return;
+    leaveBookNeedsPermission = false;
+    await reloadFromMaster();
+    await syncLiveLeaveBook(false);
+    renderAll();
+  };
+  document.addEventListener('pointerdown', onFirstGesture, true);
+  document.addEventListener('keydown', onFirstGesture, true);
 }
 
 document.addEventListener('DOMContentLoaded', boot);
