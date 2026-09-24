@@ -78,7 +78,7 @@ exports.run = async (base, t) => {
     // ---- Back again ---------------------------------------------------------------------------
     await page.evaluate(() => returnEscort(activeEscorts[0].id));
     await page.waitForTimeout(200);
-    t.soft(/ESCORT RETURNED: ALPHA, ANDREW \(1A\) from Court -- N\/C 3/.test(await last(page)),
+    t.soft(/ESCORT RETURNED: ALPHA, ANDREW \(1A\) from Court at \d\d:\d\d -- N\/C 3/.test(await last(page)),
       'coming back leaves the count where it was, because it never moved', await last(page));
     t.eq(await countShown(page), '3', 'and the header goes back to one number');
 
@@ -91,7 +91,7 @@ exports.run = async (base, t) => {
       await addInmate();
     });
     await page.waitForTimeout(200);
-    t.soft(/INMATE IN: DELTA, DAVID \(2A\) from Booking -- N\/C 4/.test(await last(page)),
+    t.soft(/INMATE IN: DELTA, DAVID \(2A\) from Booking at \d\d:\d\d -- N\/C 4/.test(await last(page)),
       'an arrival is on the log at last, with where from and the new count', await last(page));
     t.eq(await page.evaluate(() => floorCount()), 4, 'four on the floor');
 

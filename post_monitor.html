@@ -947,6 +947,10 @@
         <div class="sup-head" style="grid-template-columns:1fr;"><span>Out of the Unit</span></div>
         <div class="list-container" id="activeEscortsList"></div>
       </div>
+      <!-- Every time on the movement sheet can be put right afterwards: a return, an arrival, a
+           move -- not only the out-time of somebody still out. -->
+      <button class="util-link" id="moveFixBtn" style="display:none; margin:0 0 8px;"
+        onclick="correctMovementTime()">&#9998; Fix a time on the movement sheet (court, new arrival, moves)</button>
       <!-- Dorm posts only. A gen-pop unit comes out together, so rec is one event with a list
            of exceptions rather than forty send-outs -- and the exceptions are the men who are
            locked down, serving loss of rec, or already marked No Rec, which the app knows
@@ -1341,7 +1345,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.4 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.5 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1705,7 +1709,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.4</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.5</div>
 
 </div>
 
@@ -6916,6 +6920,7 @@
   }
   function saveMovementLog() {
     storageSet('jail_movement_log', JSON.stringify(movementLog));
+    updateMoveFixBtn();
     stampSheet('jail_movement_log_until', 'jail_movement_log_date');
   }
   function loadActiveEscorts() {
@@ -10553,15 +10558,24 @@
 
       if (shiftIsUnderway() && !boardFixMode) {
         const origin = await appPrompt(`Where did ${n} come from? (e.g., Booking, Court, Another Housing Unit)`, "", "Log Movement");
+        // When, not just where: somebody arriving while the deputy was out on the floor is
+        // typed in afterwards. The box holds now; Enter keeps it. Closing it keeps now as well --
+        // the man is already on the roster, and the line on the sheet is what matters.
+        let arrivedAt = new Date();
+        const whenRaw = await appDateTime(`When did ${n} arrive? Leave as-is if it's now.`, arrivedAt, 'Time Arrived');
+        if (whenRaw) {
+          const d = new Date(whenRaw);
+          if (!isNaN(d.getTime()) && d.getTime() <= Date.now() + 60000) arrivedAt = d;
+        }
         if (origin && origin.trim()) {
-          movementLog.push({ timeIn: fmtHHMM(new Date()), inMs: Date.now(), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, so: newInmate.id, remarks: String(floorCount()) });
+          movementLog.push({ timeIn: fmtHHMM(arrivedAt), inMs: arrivedAt.getTime(), timeOut: 'X', destination: `FROM: ${origin.trim()}`, name: n, cell: c, so: newInmate.id, remarks: String(floorCount()) });
           saveMovementLog();
         }
         // Somebody arriving on the unit changed the count, and the shift log said nothing at
         // all about it -- it only ever reached the movement sheet, and only then if a place
         // was typed in. The count is the reason the line has to be there.
         log.push({ type: 'event', time: new Date(),
-          text: `INMATE IN: ${n} (${c})${origin && origin.trim() ? ' from ' + origin.trim() : ''}${ncTag()}` });
+          text: `INMATE IN: ${n} (${c})${origin && origin.trim() ? ' from ' + origin.trim() : ''} at ${hhmmColon(arrivedAt)}${ncTag()}` });
         renderLog();
         saveState();
       }
@@ -14977,7 +14991,23 @@
     filterRoster();
   }
 
-  window.returnEscort = function(id) {
+  // Asked, not stamped. RETURNED used to write "now" with no way to change it -- and the deputy
+  // is often away from the desk when somebody comes back from court, so "now" was whenever they
+  // next sat down. Same shape as going out: the box holds the current time, Enter keeps it.
+  window.returnEscort = async function(id) {
+    const escort0 = activeEscorts.find(e => e.id === id);
+    if (!escort0) return;
+    const raw = await appDateTime(`When did ${escort0.name} come back? Leave as-is if it's now.`,
+                                  new Date(), 'Time Back In');
+    if (raw === null) return;
+    const backAt = raw ? new Date(raw) : new Date();
+    if (isNaN(backAt.getTime())) { await appAlert('That date and time could not be read.'); return; }
+    if (backAt.getTime() > Date.now() + 60000) { await appAlert("That's in the future. Pick when they actually came back."); return; }
+    if (backAt.getTime() < escort0.timeOutMs) {
+      await appAlert(`That's before ${escort0.name} went out at ${hhmmColon(new Date(escort0.timeOutMs))}. Check the time.`);
+      return;
+    }
+    // Looked up again after the wait: the list can have changed while the box was open.
     const idx = activeEscorts.findIndex(e => e.id === id);
     if (idx === -1) return;
     const escort = activeEscorts[idx];
@@ -14985,15 +15015,98 @@
     saveActiveEscorts();
 
     const entry = movementLog.find(m => m.escortId === id);
-    if (entry) { entry.timeIn = fmtHHMM(new Date()); entry.inMs = Date.now(); saveMovementLog(); }
+    if (entry) { entry.timeIn = fmtHHMM(backAt); entry.inMs = backAt.getTime(); saveMovementLog(); }
 
     log.push({ type: 'event', time: new Date(),
-      text: `ESCORT RETURNED: ${escort.name} (${escort.cell}) from ${escort.destination}${ncTag()}` });
+      text: `ESCORT RETURNED: ${escort.name} (${escort.cell}) from ${escort.destination} at ${hhmmColon(backAt)}${ncTag()}` });
     renderLog();
     saveState();
     renderActiveEscorts();
     filterRoster();   // ...and that he's back
   }
+
+  // ---- Fixing a time on the movement sheet after the fact --------------------------------
+  // "If I'm away from the computer for a good time and someone new comes to the unit or someone
+  //  comes back from court, there is no way to edit that once the button is pushed."
+  //
+  // There wasn't. The out-time of somebody still out had EDIT; everything else -- a return, an
+  // arrival, a move -- was fixed at the second the button was pressed. Same answer as the rec
+  // sheet: any line from this sheet, reachable from one place, and the log keeps both times.
+  //
+  // What each kind of line holds: an escort has out and (once back) in; an arrival has only in
+  // (out is X); a release or transfer only out (in is X); a move inside the unit is one moment,
+  // written in both columns, so it is edited as one.
+  function moveTimes(m) {
+    const isMove = /^IFM /.test(m.destination || '');
+    const has = (v) => /^\d{4}$/.test(String(v || ''));
+    const out = [];
+    if (isMove) { if (has(m.timeIn)) out.push('both'); return out; }
+    if (has(m.timeOut)) out.push('out');
+    if (has(m.timeIn)) out.push('in');
+    return out;
+  }
+  function updateMoveFixBtn() {
+    const b = document.getElementById('moveFixBtn');
+    if (b) b.style.display = movementLog.some(m => m && moveTimes(m).length) ? '' : 'none';
+  }
+  // The time a line's column stands for, as a Date -- the stored moment when there is one, or
+  // the HHMM read as today (or yesterday, if that would be in the future: third shift).
+  function moveDate(ms, hhmm) {
+    if (Number.isFinite(ms)) return new Date(ms);
+    const d = new Date();
+    d.setHours(Number(String(hhmm).slice(0, 2)), Number(String(hhmm).slice(2)), 0, 0);
+    if (d.getTime() > Date.now() + 60000) d.setDate(d.getDate() - 1);
+    return d;
+  }
+  window.correctMovementTime = async function() {
+    const rows = movementLog.map((m, i) => ({ m, i })).filter(r => r.m && moveTimes(r.m).length);
+    if (!rows.length) { await appAlert('Nothing on the movement sheet has a time to correct yet.'); return; }
+    const picked = await appSelect('Which line on the movement sheet?',
+      rows.slice().reverse().map(({ m, i }) => ({ value: String(i),
+        label: `${m.name || ''} (${m.cell || ''}) -- ${m.destination || ''} -- out ${m.timeOut || '--'}, in ${m.timeIn || '--'}` })),
+      'Fix A Movement Time');
+    if (picked === null) return;
+    const m = movementLog[Number(picked)];
+    if (!m) return;
+    const kinds = moveTimes(m);
+    let which = kinds[0];
+    if (kinds.length > 1) {
+      which = await appSelect(`Which time for ${m.name || 'this line'}?`, [
+        { value: 'out', label: `Time out -- ${m.timeOut}` },
+        { value: 'in', label: `Time back in -- ${m.timeIn}` }], 'Which Time');
+      if (which === null) return;
+    }
+    const current = which === 'out' ? moveDate(m.outMs, m.timeOut) : moveDate(m.inMs, m.timeIn);
+    const word = which === 'out' ? 'go out' : (which === 'both' ? 'move' : (/^FROM:/.test(m.destination || '') ? 'arrive' : 'come back'));
+    const raw = await appDateTime(`When did ${m.name || 'they'} actually ${word}?`, current, 'Correct The Time');
+    if (raw === null) return;
+    const when = raw ? new Date(raw) : null;
+    if (!when || isNaN(when.getTime())) { await appAlert('That date and time could not be read.'); return; }
+    if (when.getTime() > Date.now() + 60000) { await appAlert("That's in the future."); return; }
+    // Out before in, judged on the stored moments so a trip across midnight is still allowed.
+    if (which === 'in' && moveTimes(m).indexOf('out') !== -1 && when.getTime() < moveDate(m.outMs, m.timeOut).getTime()) {
+      await appAlert(`That's before ${m.name || 'they'} went out at ${m.timeOut}. Check the time.`); return;
+    }
+    if (which === 'out' && moveTimes(m).indexOf('in') !== -1 && when.getTime() > moveDate(m.inMs, m.timeIn).getTime()) {
+      await appAlert(`That's after ${m.name || 'they'} came back at ${m.timeIn}. Check the time.`); return;
+    }
+    const was = which === 'out' ? m.timeOut : m.timeIn;
+    const hhmm = fmtHHMM(when);
+    if (was === hhmm) return;
+    if (which === 'out' || which === 'both') { m.timeOut = hhmm; m.outMs = when.getTime(); }
+    if (which === 'in' || which === 'both') { m.timeIn = hhmm; m.inMs = when.getTime(); }
+    // Somebody still out: the live row follows, so the out-for clock is right as well.
+    if (which === 'out' && m.escortId) {
+      const live = activeEscorts.find(e => e.id === m.escortId);
+      if (live) { live.timeOutMs = when.getTime(); saveActiveEscorts(); renderActiveEscorts(); }
+    }
+    saveMovementLog();
+    const label = which === 'out' ? 'out' : (which === 'both' ? 'move' : 'in');
+    log.push({ type: 'event', time: new Date(),
+      text: `MOVEMENT TIME EDITED: ${m.name || ''} (${m.cell || ''}) ${m.destination || ''} -- ${label} ${was} → ${hhmm}` });
+    renderLog(); saveState();
+    filterRoster();
+  };
 
   // Court is court and they come back when they come back, so this is a visual cue
   // only -- no alarm, nothing to silence.
@@ -16142,6 +16255,7 @@
     loadViolations();
     initHandoffUI();
     loadMovementLog();
+    updateMoveFixBtn();
     loadActiveEscorts();
     loadCleanData();
     loadSharpsData();
