@@ -7,6 +7,9 @@ The short version:
 
 - `post_monitor.html` is a single-file offline app for a corrections deputy. No external
   requests, no build step, ever.
+- **Schedule Manager is not in this repo.** It has its own: `ms1535/Schedule---Manager`.
+  Its old folder here was deleted on 24 September 2026 after the move; do not restore it from
+  history and work on it -- that copy is out of date.
 - Branch from `origin/main`, never from an older copy of the file.
 - `node tests/run.js` must pass before you push. Fix a bug, add a spec.
 - Bump the dated build marker in all three places.
