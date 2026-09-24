@@ -1352,7 +1352,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.10 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.11 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1716,7 +1716,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.10</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.11</div>
 
 </div>
 
@@ -2206,6 +2206,17 @@
       modalInputEl.onkeydown = (e) => {
         if (!showInput) return;
         if (e.key === 'Enter') { e.preventDefault(); resolveModal(modalInputEl.value); }
+      };
+      // Enter answers a time box and a pick-list too. It only ever worked in the text box, so
+      // "press Enter if it's now" on RETURNED and a new arrival -- which is what the guide says --
+      // did nothing, and the deputy had to reach for the mouse.
+      modalWhenEl.onkeydown = (e) => {
+        if (!showWhen || e.key !== 'Enter') return;
+        e.preventDefault(); resolveModal(modalWhenEl.value);
+      };
+      modalSelectEl.onkeydown = (e) => {
+        if (!showSelect || e.key !== 'Enter') return;
+        e.preventDefault(); resolveModal(modalSelectEl.value);
       };
 
       // Enter inside a list is a new line, not "done" -- the whole point of the box.
@@ -7400,7 +7411,10 @@
     const [d1, d2] = onDutyNames();
     // The same 25 lines the .docx has. The blanks are the point: movement carries on after the
     // sheet is printed, and it gets written on by hand for the rest of the shift.
-    const ROWS = 25;
+    //
+    // At least 25, never fewer than there are movements. A busy day used to lose everything
+    // after the 25th line -- off a legal record, with nothing said. A second page is better.
+    const ROWS = Math.max(25, movementLog.length);
     let body = '';
     for (let i = 0; i < ROWS; i++) {
       const e = movementLog[i];
@@ -7664,7 +7678,9 @@
       scalars['COUNTOFF_' + i] = mine ? String(currentRoster.length) : '____';
     }
 
-    const ROWS = 25;
+    // As on paper: the form's 25 lines, and more if the day had more. Dropping line 26 onwards
+    // without a word is the one thing this sheet must not do.
+    const ROWS = Math.max(25, movementLog.length);
     let rowsXml = '';
     for (let i = 0; i < ROWS; i++) {
       const e = movementLog[i];
@@ -12034,7 +12050,14 @@
       // Third shift crosses midnight, so its end is tomorrow only while we're still on the
       // near side of midnight. Past midnight it ends later today -- without that, 0100 on
       // a 2300-0700 shift read as ending 0700 *tomorrow*, a day and six hours out.
-      if (endMin <= startMin && nowMin >= startMin) d.setDate(d.getDate() + 1);
+      //
+      // Opened early for a third shift -- 22:30 for a 2300 start -- is still the near side of that
+      // shift, not fifteen hours after the last one ended. Without this the app read 07:00 THIS
+      // morning as the end, called the shift over before it began, held the timer and silenced
+      // the alarm. Four hours covers anybody coming in early; earlier than that is a different
+      // day's business.
+      const EARLY_MIN = 4 * 60;
+      if (endMin <= startMin && nowMin >= startMin - EARLY_MIN) d.setDate(d.getDate() + 1);
     }
     return d;
   }
@@ -15705,8 +15728,13 @@
       bodyCamAsk = false;
       tickSafe(closeBodyCamStop);
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
-      const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
-      const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
+      // Time at the desk between the last round coming in and this one going out -- the same
+      // measure a manual round records. Searching back to the nearest 'start' found THIS round's
+      // own start, so the gap was always the round's length.
+      const rsMs = roundStartTime.getTime();
+      const trackingAnchor = log.slice().reverse().find(e =>
+        (e.type === 'complete' || e.type === 'handoff') && new Date(e.time).getTime() <= rsMs);
+      const gapSeconds = trackingAnchor ? Math.round((rsMs - new Date(trackingAnchor.time).getTime()) / 1000) : 0;
       // Anything still running is finished by this press, and finished the same way its own
       // button would have: its line in the book, the trays-and-trash step after a tray pass,
       // and the refusal checklist after a med pass (below, once the round is saved).
