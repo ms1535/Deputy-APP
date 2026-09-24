@@ -255,7 +255,7 @@ exports.run = async (base, t) => {
       syncStatus = 'Connected — Rev 4';
       renderAll();
       return {
-        problems: setupProblems(),
+        problems: setupChecks().filter((c) => !c.ok && !c.optional).length,
         banner: !!document.getElementById('setupCheckBanner'),
         rows: setupChecks().map((c) => (c.ok ? 'OK ' : 'TODO ') + c.title),
       };
@@ -448,7 +448,7 @@ exports.run = async (base, t) => {
         tone: b.className.replace('banner', '').trim(),
         text: (b.querySelector('strong') || {}).textContent || '',
       }));
-      return { rows, counted: setupProblems() };
+      return { rows, counted: setupChecks().filter((c) => !c.ok && !c.optional).length };
     });
 
     const backup = out.rows.find((r) => /backup folder/i.test(r.text));

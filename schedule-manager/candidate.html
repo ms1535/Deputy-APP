@@ -541,7 +541,7 @@ body.no-ot-codes .ot-code{display:none}
 <script>
 'use strict';
 
-const BUILD = 'Build 2026-09-23.34.00';
+const BUILD = 'Build 2026-09-24.35.00';
 const SCHEMA_VERSION = 4;
 /* Verbatim Admin Schedule page image (from the Word form) + click hotspots (% of image). */
 
@@ -2922,9 +2922,15 @@ function catchUpDaysOff(s) {
   return moved.size;
 }
 
-function requiresCertified(p) {
-  return !!p && (p.certifiedOnly || /off[- ]?site|outside/i.test(p.area || '')
+/* Posts that are certified because of what they are -- off the premises, or a watch or a
+   transport -- rather than because somebody ticked it. */
+function certifiedByWhatItIs(p) {
+  return !!p && (/off[- ]?site|outside/i.test(p.area || '')
     || /hospital\s*watch|transport|outside\s*run/i.test(p.name || ''));
+}
+
+function requiresCertified(p) {
+  return !!p && (p.certifiedOnly || certifiedByWhatItIs(p));
 }
 
 /* Named Control Center here, Master Control on the older paperwork -- the admin form lists both
@@ -9560,7 +9566,21 @@ function renderPosts() {
             + 'onclick="togglePostDay(\'' + p.id + '\',' + wd + ')" title="'
             + esc(WD[wd]) + '">' + WD_SHORT[wd] + '</button>';
         }).join(' ') + '</td>'
-        + '<td class="noprint"><button class="btn small danger" type="button" onclick="removePost(\''
+        + '<td class="noprint" style="white-space:nowrap">'
+        + '<select class="post-kind" aria-label="Who can work ' + esc(p.name) + '"'
+        + ' onchange="setPostKind(\'' + p.id + '\',this.value)" style="width:auto">'
+        + [['regular', 'Anyone'], ['certified', 'Certified only'],
+           ['control', 'Control Center trained']].map((k) => {
+          /* Hospital watch, transport and off-site posts are certified by what they are, not by a
+             setting, so "Anyone" would do nothing and the choice would snap back. Say so instead
+             of offering it. */
+          const forced = k[0] === 'regular' && certifiedByWhatItIs(p);
+          return '<option value="' + k[0] + '"' + (kind === k[0] ? ' selected' : '')
+            + (forced ? ' disabled' : '') + '>' + k[1]
+            + (forced ? ' (always certified)' : '') + '</option>';
+        }).join('')
+        + '</select> '
+        + '<button class="btn small danger" type="button" onclick="removePost(\''
         + p.id + '\')">Remove</button></td></tr>';
     }).join('');
   };
@@ -9856,6 +9876,52 @@ function editPostOrder(id, shiftId, value) {
   });
 
   saveState();
+  renderAll();
+}
+
+/* Which deputies may work a post: anyone, certified deputies, or Control Center trained.
+
+   It was fixed at the moment the post was made, by which section of the Posts tab it was added
+   in, and nothing afterwards could change it. So a Control post added in the wrong section by
+   mistake let any untrained deputy be placed on it, and the only way to put that right was Remove
+   -- which also strips the post from everybody who stands it. Neither 41.00 nor 09-23 had a
+   button for this; the functions that did it were only ever called by the tests.
+
+   Making a post stricter can leave people standing on it who may no longer work it. That is said
+   out loud, by name, before it happens. They are not moved: the supervisor decides where they go,
+   and the board already shows a deputy on a post they cannot work. */
+async function setPostKind(id, kind) {
+  const p = post(id);
+  if (!p) return;
+  const want = ['regular', 'certified', 'control'].includes(kind) ? kind : 'regular';
+  const was = requiresMasterControlTraining(p) ? 'control'
+    : (requiresCertified(p) ? 'certified' : 'regular');
+  if (want === was) return;
+
+  const before = { certifiedOnly: p.certifiedOnly, controlOnly: p.controlOnly };
+  p.certifiedOnly = want === 'certified';
+  p.controlOnly = want === 'control';
+  const cannot = state.deputies.filter((d) => d.active && !d.supervisor
+    && (d.standingPostId === id || Object.values(d.standingByDay || {}).includes(id))
+    && !canWorkPost(d, p)).map((d) => d.name);
+
+  if (cannot.length) {
+    const label = want === 'control' ? 'Control Center trained' : 'certified';
+    const ok = await confirmBox('Only ' + label + ' deputies on ' + p.name + '?',
+      cannot.join(', ') + (cannot.length === 1 ? ' stands' : ' stand') + ' on this post and '
+      + (cannot.length === 1 ? 'is' : 'are') + ' not ' + label + '. '
+      + 'They stay on it until you move them, and the '
+      + 'board will show that they cannot work it.', 'Change it');
+    if (!ok) {
+      p.certifiedOnly = before.certifiedOnly;
+      p.controlOnly = before.controlOnly;
+      renderAll();
+      return;
+    }
+  }
+  saveState();
+  notice(p.name + ': ' + (want === 'control' ? 'Control Center trained deputies only.'
+    : (want === 'certified' ? 'certified deputies only.' : 'anyone can work it.')));
   renderAll();
 }
 

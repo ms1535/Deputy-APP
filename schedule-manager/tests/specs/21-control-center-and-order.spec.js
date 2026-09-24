@@ -68,10 +68,20 @@ exports.run = async (base, t) => {
     t.soft(survives,
       'and renaming the post keeps it, because the rule is on the post and not on its spelling');
 
-    // And it can be set by hand on a post whose name says nothing about it.
-    const byHand = await page.evaluate(() => {
+    // And it can be set by hand on a post whose name says nothing about it -- through the "who can
+    // work it" choice on the post's own row, which is the only way a supervisor can reach it.
+    const byHand = await page.evaluate(async () => {
+      setupOpen = true; applySetupMode(); showTab('posts');
+      await new Promise((r) => setTimeout(r, 60));
       const p = state.posts.find((x) => x.name === 'Booking');
-      editPostControlOnly(p.id, true);
+      const pick = document.querySelector('tr[data-post="' + p.id + '"] select.post-kind');
+      pick.value = 'control';
+      pick.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 200));
+      /* If anybody standing on it is untrained, it asks first. Say yes. */
+      const yes = Array.from(document.querySelectorAll('#modalActions button'))
+        .find((b) => b.textContent.trim() === 'Change it');
+      if (yes) { yes.click(); await new Promise((r) => setTimeout(r, 150)); }
       return { needs: requiresMasterControlTraining(post(p.id)),
                untrained: canWorkPost(state.deputies.find((d) => d.name === 'UNTRAINED'), post(p.id)) };
     });

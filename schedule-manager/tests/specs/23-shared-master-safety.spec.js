@@ -122,8 +122,12 @@ exports.run = async (base, t) => {
       String(out.onThisComputer));
     t.soft(out.failed, 'and it is flagged as not synced');
     t.soft(/OFFLINE|unavailable/i.test(out.banner), 'with a banner saying so', out.banner);
-    t.soft(/saved locally/i.test(out.banner),
-      'the banner promises the work is held locally, and now that is true', out.banner);
+    /* "Saved on this computer" rather than "saved locally" -- plainer for the people reading it.
+       What matters is the promise, and that it is kept: the check above proves the work is here. */
+    t.soft(/saved on this computer|saved locally/i.test(out.banner),
+      'the banner promises the work is held on this computer, and now that is true', out.banner);
+    t.soft(/when it is back|when it's back|reconnect/i.test(out.banner),
+      'and says what happens to it when the share comes back', out.banner);
     t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 

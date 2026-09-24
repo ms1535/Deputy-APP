@@ -227,7 +227,10 @@ exports.run = async (base, t) => {
       const p = state.posts.find((x) => x.name === 'E5');
       return {
         standing: p.min[state.shifts[0].id],
-        override: (state.days[d] || { minOverrides: {} }).minOverrides[p.id],
+        /* Asked through the app's own reader. The override moved to a per-company key -- three
+           companies share one post list, and a single key per post meant closing a post for A
+           Company for the day closed it for B and C as well. */
+        override: dailyMinOverride(state.days[d] || {}, state.shifts[0].id, p.id),
         open: postIsOpen(p, d, state.shifts[0].id),
       };
     }, WED);
@@ -293,5 +296,28 @@ exports.run = async (base, t) => {
     const back = await page.evaluate((d) =>
       postIsOpen(state.posts[0], d, state.shifts[0].id), WED);
     t.soft(back === true, 'pressing it lifts the standing zero as well', String(back));
+  });
+
+  // ---- closing a post for one company's day leaves the others alone ------------------------------
+  await withApp(base, {
+    init: seed({
+      shifts: ['A Company', 'B Company'],
+      posts: [{ name: 'E5', min: 1 }],
+      deputies: [{ name: 'ALPHA', group: 'S/S' }],
+    }),
+  }, async (page, pageErrors) => {
+    const out = await page.evaluate(async (d) => {
+      current.date = d;
+      current.shiftId = state.shifts[0].id;
+      showTab('today');
+      await setDailyMin(state.posts[0].id, 0);
+      const p = state.posts[0];
+      return { a: postIsOpen(p, d, state.shifts[0].id), b: postIsOpen(p, d, state.shifts[1].id) };
+    }, WED);
+    t.soft(out.a === false, 'zeroing E5 on A Company\'s day closes it for A Company');
+    t.soft(out.b === true,
+      'and B Company still has it open -- one post list, three companies, and a day\'s change '
+      + 'for one of them used to reach all three', JSON.stringify(out));
+    t.soft(pageErrors.length === 0, 'nothing threw', pageErrors[0]);
   });
 };

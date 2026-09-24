@@ -121,13 +121,22 @@ exports.run = async (base, t) => {
         working: !!w,
         part: w ? (w.partLeave || []).map((l) => l.type + '/' + l.hours) : [],
         gap: day.byPost.find((b) => b.post.name === 'JK-B1').gap,
+        flag: day.byPost.find((b) => b.post.name === 'JK-B1').partHalf,
       };
     }, WED);
 
     t.softEq(out.type, 'FMV4', 'four hours of FMLA family is written FMV4');
     t.soft(out.working, 'they are still at work for the rest of the day');
     t.soft(out.part.join(',') === 'FMV4/4', 'with the hours carried on them', out.part.join(','));
-    t.soft(out.gap === 0, 'so their post is not short', String(out.gap));
+    /* This used to say the post was not short. It was: ALPHA is gone for four of the eight hours,
+       and calling the post covered hid that. The app cannot know WHICH four hours, so it cannot say
+       which half is covered -- it says the post is short and asks for the times to be checked.
+       Over-reporting a gap with a note beats calling an empty post staffed. */
+    t.soft(out.gap === 1, 'so their post shows short, because for half the shift it is',
+      String(out.gap));
+    t.soft(/check times/i.test(out.flag || ''),
+      'and says why -- part-day leave, check the times -- rather than guessing which half',
+      String(out.flag));
   });
 
   // ---- a call-off that runs several days --------------------------------------------------
