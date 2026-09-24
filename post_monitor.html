@@ -1345,7 +1345,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.6 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.7 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1417,7 +1417,7 @@
       <div class="alert-style-caption" style="display:block; color:var(--muted);">
         The warning says how long is left and the time it is due: &ldquo;Security round due in 4 minutes, at 14:32.&rdquo;
         The overdue voice says &ldquo;Security round overdue, 3 minutes&rdquo; every 10 seconds (every 30 with the beep).
-        If the computer cannot speak, it beeps instead &mdash; the alarm never goes silent.
+        If there is no voice, or the voice doesn't start, stops with an error, or stalls part way, it beeps instead. It can't tell whether the speakers are on &mdash; press HEAR IT to check.
         <span id="voiceStatus"></span>
       </div>
 
@@ -1709,7 +1709,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.6</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.7</div>
 
 </div>
 
@@ -2813,13 +2813,28 @@
   } catch (e) { /* no speech on this browser; every spoken alarm falls back to its sound */ }
 
   const SPEECH_START_MS = 1500;
+  // Every line here is a short sentence -- three or four seconds. One still going after eight
+  // has stalled, which some speech engines do part way through without ever reporting it.
+  const SPEECH_FINISH_MS = 8000;
+  // Which line is current. Bumped whenever the app itself cuts speech off -- a newer line
+  // taking over, or the deputy getting up -- so that the error the cut line then reports can
+  // be told apart from a real failure. The first version of this assumed any error after the
+  // start was one of those, which left a line that failed half way through with no sound.
+  let speechGeneration = 0;
   function speakAlarm(text, fallback) {
     const backup = typeof fallback === 'function' ? fallback : () => {};
     if (alarmVolume <= 0) return;
     if (!alarmVoice) pickAlarmVoice();
     if (!alarmVoice) { backup(); return; }
-    let settled = false;
-    const failed = () => { if (settled) return; settled = true; backup(); };
+    let done = false, started = false;
+    const gen = ++speechGeneration;
+    const superseded = () => gen !== speechGeneration;
+    const failed = () => {
+      if (done) return;
+      done = true;
+      if (superseded()) return;       // cut off on purpose; whatever replaced it is speaking
+      backup();
+    };
     try {
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
@@ -2827,11 +2842,24 @@
       u.lang = alarmVoice.lang;
       u.volume = Math.max(0, Math.min(1, alarmVolume));
       u.rate = 1;
-      u.onstart = () => { settled = true; };
-      // An error after it started is a cancel -- the next line taking over -- not a failure.
-      u.onerror = () => failed();
+      u.onstart = () => {
+        started = true;
+        setTimeout(() => {
+          if (done) return;
+          try { if (!superseded()) speechSynthesis.cancel(); } catch (e) {}
+          failed();
+        }, SPEECH_FINISH_MS);
+      };
+      u.onend = () => { done = true; };
+      // A real failure beeps whenever it happens, before the start or after it. Only the app's
+      // own cut-off is let through, and that is known by the generation, not guessed from timing.
+      u.onerror = (ev) => {
+        const why = ev && ev.error;
+        if (superseded() && (why === 'interrupted' || why === 'canceled' || !why)) { done = true; return; }
+        failed();
+      };
       setTimeout(() => {
-        if (settled) return;
+        if (started || done) return;
         // Never started. Stop it from starting late, over the top of the fallback.
         try { speechSynthesis.cancel(); } catch (e) {}
         failed();
@@ -2839,7 +2867,10 @@
       speechSynthesis.speak(u);
     } catch (e) { failed(); }
   }
-  function stopSpeaking() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} }
+  function stopSpeaking() {
+    speechGeneration++;             // whatever was speaking was cut off deliberately
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+  }
 
   // How the two alarms sound. The warning speaks by default -- that was the ask. The overdue
   // alarm keeps the beep by default and the voice is there to try: a round that is overdue is
@@ -15129,9 +15160,11 @@
     if (which === 'out' && moveTimes(m).indexOf('in') !== -1 && when.getTime() > moveDate(m.inMs, m.timeIn).getTime()) {
       await appAlert(`That's after ${m.name || 'they'} came back at ${m.timeIn}. Check the time.`); return;
     }
-    const was = which === 'out' ? m.timeOut : m.timeIn;
+    // Compared as moments, not as clock readings. HHMM alone made "yesterday 08:00" and "today
+    // 08:00" the same time, so a correction that only changed the date did nothing at all.
+    const wasLabel = fmtMoveTime(current);
     const hhmm = fmtHHMM(when);
-    if (was === hhmm) return;
+    if (Math.floor(current.getTime() / 60000) === Math.floor(when.getTime() / 60000)) return;
     if (which === 'out' || which === 'both') { m.timeOut = hhmm; m.outMs = when.getTime(); }
     if (which === 'in' || which === 'both') { m.timeIn = hhmm; m.inMs = when.getTime(); }
     // Somebody still out: the live row follows, so the out-for clock is right as well.
@@ -15142,7 +15175,7 @@
     saveMovementLog();
     const label = which === 'out' ? 'out' : (which === 'both' ? 'move' : 'in');
     log.push({ type: 'event', time: new Date(),
-      text: `MOVEMENT TIME EDITED: ${m.name || ''} (${m.cell || ''}) ${m.destination || ''} -- ${label} ${was} → ${hhmm}` });
+      text: `MOVEMENT TIME EDITED: ${m.name || ''} (${m.cell || ''}) ${m.destination || ''} -- ${label} ${wasLabel} → ${fmtMoveTime(when)}` });
     renderLog(); saveState();
     filterRoster();
   };
@@ -15599,7 +15632,7 @@
   function closeBodyCamStop() {
     const stop = document.getElementById('bodyCamStop');
     if (stop) stop.classList.remove('open');
-    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+    stopSpeaking();
   }
   window.ackBodyCam = function() {
     bodyCamAsk = false;

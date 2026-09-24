@@ -130,6 +130,24 @@ exports.run = async (base, t) => {
       });
       t.ok(r.live === r.want && r.sheet === r.want, 'correcting the out-time of somebody still out moves both', JSON.stringify(r));
 
+      // ---- A change of date alone is a change -----------------------------------------------
+      // Same clock time, one day earlier -> today. Compared as HHMM these were "the same", and
+      // the correction was silently dropped.
+      r = await page.evaluate(async () => {
+        const today = Date.now() - 60 * 60000;
+        const yesterday = today - 24 * 3600000;
+        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date(yesterday)), outMs: yesterday,
+          destination: 'TO: Another Housing Unit', name: 'ECHO, ED', cell: '3A', so: '0445001', remarks: '3' });
+        saveMovementLog();
+        const i = movementLog.length - 1;
+        __answers.push(String(i), __local(60));
+        await correctMovementTime();
+        return { ms: movementLog[i].outMs, want: Math.floor(today / 60000), line: log[log.length - 1].text };
+      });
+      t.eq(Math.floor(r.ms / 60000), r.want, 'moving a time to another day at the same clock time is saved');
+      t.ok(/ECHO, ED .* out \d{1,2}\/\d{1,2} -\d{4} → \d{4}/.test(r.line),
+        'and the log shows the date it was moved from', r.line);
+
       // ---- Refused: in the future, and in before out ----------------------------------------
       r = await page.evaluate(async () => {
         const i = movementLog.findIndex(m => m.name === 'ALPHA, ANDREW');
