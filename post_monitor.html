@@ -1345,7 +1345,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.7 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.8 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1709,7 +1709,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.7</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.8</div>
 
 </div>
 
@@ -2107,6 +2107,16 @@
   // ==========================================
   // 1. UTILITY: DOM SANITIZATION
   // ==========================================
+  // A value going into an onclick="fn(...)" attribute. escapeHTML alone is not enough there:
+  // the browser decodes &#39; back to ' before the script runs, so an apostrophe in the value
+  // closes the '...' it was put in and the button does nothing. JSON-quote it for the script,
+  // then escape that for the attribute.
+  // An address for a mailto: link. encodeURI leaves ? and & alone, so an address carrying one
+  // turned the rest of it into a subject or a second recipient. Encoded as a component, with
+  // the @ put back so the link still reads as an address.
+  function mailtoAddress(v) { return escapeHTML(encodeURIComponent(String(v || '').trim()).replace(/%40/gi, '@')); }
+  function jsArg(v) { return escapeHTML(JSON.stringify(String(v == null ? '' : v))); }
+
   function escapeHTML(str) {
     if (!str) return '';
     return String(str)
@@ -2688,17 +2698,25 @@
     return soon ? 'APPT SOON' : '';
   }
 
+  // The appointment states were worked out by appointmentTitleState() and handed in here, and
+  // then painted as the plain title: this only knew the two round states. So an appointment
+  // going late behind another window got one tone and a title that said nothing -- the miss the
+  // title was put there to catch. APPT LATE now blinks the way an overdue round does; APPT SOON
+  // is steady. The caller still decides priority, and an overdue round outranks both.
   function setTitleState(s) {
-    if (s === 'OVERDUE') {
+    if (s === 'OVERDUE' || s === 'APPT LATE') {
       lastTitleState = s;
       overdueBlinkOn = !overdueBlinkOn;
-      document.title = (overdueBlinkOn ? '\u25cf' : '\u25cb') + ' ROUND OVERDUE \u2014 ' + BASE_TITLE;
+      const words = s === 'OVERDUE' ? ' ROUND OVERDUE \u2014 ' : ' APPOINTMENT LATE \u2014 ';
+      document.title = (overdueBlinkOn ? '\u25cf' : '\u25cb') + words + BASE_TITLE;
       return;
     }
     if (s === lastTitleState) return;
     lastTitleState = s;
     overdueBlinkOn = false;
-    document.title = s === 'due soon' ? '\u25cb Round due \u2014 ' + BASE_TITLE : BASE_TITLE;
+    document.title = s === 'due soon' ? '\u25cb Round due \u2014 ' + BASE_TITLE
+      : s === 'APPT SOON' ? '\u25cb Appointment soon \u2014 ' + BASE_TITLE
+      : BASE_TITLE;
   }
 
   // A second way to make a noise, because the first one has a history of going quiet.
@@ -3293,7 +3311,13 @@
     const seen = new Set(log.map(logKey));
     theirLog.forEach(e => {
       if (!e || !e.time || seen.has(logKey(e))) return;
+      // Dates, not the text a backup file carries them as -- the same as loadState does. Left as
+      // text, the log could not draw the first merged line, and that error arrived after the
+      // merge had already been saved, reading as "couldn't read that file" when it had.
+      const when = dateOrNull(e.time);
+      if (!when) return;
       seen.add(logKey(e));
+      e = Object.assign({}, e, { time: when });
       log.push(e);
       added.events++;
       if (e.type === 'complete') added.rounds++;
@@ -3344,14 +3368,38 @@
         const data = (parsed && parsed.format === 2 && parsed.data) ? parsed.data : null;
         if (!data) { await appAlert("That doesn't look like a Post Monitor backup. Use the Backup button on the other device to make one."); return; }
 
+        // Merged in memory with the way back held first, then ASKED, and only saved on a yes.
+        // It used to merge, save and then announce it -- and a comment here said declining would
+        // undo it, when there was nothing to decline. Nothing is written until the deputy agrees,
+        // and a no puts memory back exactly as it was.
+        const before = {
+          log: log.slice(), movementLog: movementLog.slice(),
+          recRoundLog: Object.assign({}, recRoundLog),
+          lastRoundCompleteTime, deadline,
+        };
+        const putBack = () => {
+          log = before.log; movementLog = before.movementLog; recRoundLog = before.recRoundLog;
+          lastRoundCompleteTime = before.lastRoundCompleteTime; deadline = before.deadline;
+        };
         const preview = mergeFromBackup(JSON.parse(JSON.stringify(data)));
-        // mergeFromBackup already applied it -- so describe what changed and let it be undone
-        // by declining, rather than pretending to preview and running it twice.
         const a = preview.added;
         if (!a.events && !a.movement && !a.rec) {
+          putBack();
           await appAlert("Nothing new in that file -- everything in it is already here.");
           return;
         }
+        const ok = await appConfirm(
+          `This file has, that this computer does not:\n` +
+          `  ${a.rounds} round${a.rounds === 1 ? '' : 's'}\n` +
+          `  ${a.events} activity log entr${a.events === 1 ? 'y' : 'ies'}\n` +
+          `  ${a.movement} movement sheet row${a.movement === 1 ? '' : 's'}\n` +
+          `  ${a.rec} rec entr${a.rec === 1 ? 'y' : 'ies'}\n\n` +
+          (preview.movedClock
+            ? `The countdown would run from the newest round, ${hhmmColon(new Date(preview.lastDone.time))}.`
+            : `The countdown stays as it is -- this computer already has the newest round.`) +
+          `\n\nYour roster, tags and cell tracker are not touched. Add these in?`,
+          'Add Work From Another Device', false, 'Add them in', 'Leave it');
+        if (!ok) { putBack(); return; }
         saveState(); saveMovementLog(); saveRecRoundLog();
         renderLog(); filterRoster(); renderRecTracker(); updateVisitHeader();
         log.push({ type: 'event', time: new Date(),
@@ -3359,7 +3407,7 @@
         renderLog(); saveState();
 
         await appAlert(
-          `Merged in:\n` +
+          `Added in:\n` +
           `  ${a.rounds} round${a.rounds === 1 ? '' : 's'}\n` +
           `  ${a.events} activity log entr${a.events === 1 ? 'y' : 'ies'}\n` +
           `  ${a.movement} movement sheet row${a.movement === 1 ? '' : 's'}\n` +
@@ -6303,8 +6351,8 @@
         : '';
       const actions = st === 'recheck'
         ? `<div class="item-actions">
-             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="dietSameStay('${escapeHTML(String(d.so))}')">SAME STAY</button>
-             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="dietNewBooking('${escapeHTML(String(d.so))}')">RE-ARRESTED</button>
+             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px;" onclick="dietSameStay(${jsArg(d.so)})">SAME STAY</button>
+             <button class="quick-btn" style="width:auto; padding:3px 9px; font-size:9px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="dietNewBooking(${jsArg(d.so)})">RE-ARRESTED</button>
            </div>`
         : '';
       return `
@@ -6630,7 +6678,7 @@
         .map(x => `<option value="${x.index}">${escapeHTML(x.r.cell)} — ${escapeHTML(x.r.name)}</option>`).join('');
     if (Array.from(select.options).some(o => o.value === previous)) select.value = previous;
     if (count) count.textContent = haircutList.length ? `[ ${haircutList.length} WAITING ]` : '[ NONE WAITING ]';
-    setListHTML(list, haircutList.length ? haircutList.map(x => `<div class="item-row"><div class="item-content"><div class="title-text">${escapeHTML(x.cell)} — ${escapeHTML(x.name)}</div><div class="sub-text">Added ${escapeHTML(new Date(x.addedAt).toLocaleDateString())}</div></div><button class="quick-btn" style="width:auto;padding:3px 9px;font-size:9px;" onclick="removeHaircutInmate('${escapeHTML(String(x.key))}')">REMOVE</button></div>`).join('') : '<div class="log-empty" style="text-align:center;">Nobody is waiting for a haircut.</div>');
+    setListHTML(list, haircutList.length ? haircutList.map(x => `<div class="item-row"><div class="item-content"><div class="title-text">${escapeHTML(x.cell)} — ${escapeHTML(x.name)}</div><div class="sub-text">Added ${escapeHTML(new Date(x.addedAt).toLocaleDateString())}</div></div><button class="quick-btn" style="width:auto;padding:3px 9px;font-size:9px;" onclick="removeHaircutInmate(${jsArg(x.key)})">REMOVE</button></div>`).join('') : '<div class="log-empty" style="text-align:center;">Nobody is waiting for a haircut.</div>');
   }
   window.printHaircutList = async function() {
     syncHaircutsWithRoster();
@@ -7332,7 +7380,11 @@
       + `<div class="ps-foot"><b>${count} on the unit</b> &middot; closed cells are not counted. `
       + `Printed ${esc(new Date().toLocaleString())}</div>`;
     log.push({ type: 'event', time: new Date(), text: `FLOORBOARD PRINTED: ${count} on the unit` });
+    // Paper is a floorboard too. Only the .xlsx save used to clear the end-of-shift reminder,
+    // so somebody who printed one -- which is what the reminder asked for -- was still told to.
+    floorboardSavedAtCount = floorCount();
     renderLog(); saveState();
+    updateFloorboardReminder();
     window.print();
   };
 
@@ -8414,8 +8466,11 @@
   // So it lives where the asks do -- under the button you press to get up -- but above them,
   // and it counts DOWN instead of up.
   const APPT_WARN_MINS = 20;        // amber: time to be getting him ready, not time to walk
-  const APPT_NAG_MS = 5 * 60000;    // how often it says so again once the time has gone past
-  const APPT_PLACES = ['Interview', 'Video Arraignment', 'Attorney Visit', 'Classification',
+  // How often it says so again once the time has gone past. Two minutes, not five: five was
+  // chosen while the taskbar title was not showing appointments at all, and an appointment
+  // being missed is measured in minutes.
+  const APPT_NAG_MS = 2 * 60000;
+  const APPT_PLACES = ['Zoom', 'Video Visit', 'Interview', 'Video Arraignment', 'Attorney Visit', 'Classification',
                        'Court', 'Medical', 'Dentist', 'X-Ray', 'Mental Health', 'Programs',
                        'Property', 'Pro Visit'];
   let appointments = [];
@@ -9461,7 +9516,7 @@
         </div>
         <div class="item-actions">
           <button class="quick-btn" style="width:auto; padding:3px 9px; background:var(--info-dim); color:var(--info); border-color:var(--info);"
-            onclick="editRecEndTime('${escapeHTML(cell)}')" title="He went in earlier than the clock says">BACK-IN TIME</button>
+            onclick="editRecEndTime(${jsArg(cell)})" title="He went in earlier than the clock says">BACK-IN TIME</button>
         </div>
       </div>`;
     }).join(''));
@@ -10460,7 +10515,7 @@
           dietString = ` | DIET: ${escapeHTML(r.dietType)} (Exp: ${escapeHTML(r.dietExp)})`;
       }
       let medString = '';
-      if (medsFor(r)) medString = ` | MEDS: ${MED_PASS_LABEL[r.meds] || r.meds}`;
+      if (medsFor(r)) medString = ` | MEDS: ${escapeHTML(MED_PASS_LABEL[r.meds] || r.meds)}`;
       let ksString = '';
       if (ksList(r).length) {
           // Off-unit men carry where they are. "K/S FROM: DOE, JOHN" about somebody nobody on
@@ -11117,7 +11172,7 @@
             <div class="item-content">
                 <div class="title-text">${highlightedLocation}</div>
                 <div class="sub-text">${item.extension ? 'Ext: ' + highlightedExtension : (item.email ? '' : 'Ext: N/A')}` +
-                (item.email ? `<a href="mailto:${encodeURI(item.email)}" class="dir-mail" title="Write to ${escapeHTML(item.location)}">${highlightedEmail}</a>` +
+                (item.email ? `<a href="mailto:${mailtoAddress(item.email)}" class="dir-mail" title="Write to ${escapeHTML(item.location)}">${highlightedEmail}</a>` +
                               (item.emailUnverified ? `<span class="dir-unsure" title="Built from the first.last pattern -- check it before you rely on it">unconfirmed</span>` : '') : '') + `</div>
             </div>
             <div class="item-actions">
@@ -15999,7 +16054,7 @@
     el.style.display = 'block';
     el.innerHTML =
       'Count changed this shift (was ' + from + ', N/C is ' + to + '). '
-      + 'Print a new floorboard before you leave -- it is in End of Shift Paperwork.'
+      + 'Print or save a new floorboard before you leave -- both are in End of Shift Paperwork.'
       + ' <button class="quick-btn" style="width:auto; padding:4px 10px; margin-left:8px; '
       + 'background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" '
       + 'onclick="exportFloorboardXLSX()">Save floorboard now</button>';
