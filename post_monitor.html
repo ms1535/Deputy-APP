@@ -375,6 +375,11 @@
   .dir-unsure { margin-left: 6px; font-size: 9px; color: var(--warn); border: 1px solid var(--warn);
                 border-radius: 3px; padding: 0 3px; white-space: nowrap; }
 
+  /* The SO number on a roster row is a button: tap it to add or correct the number. A row with
+     none says so in amber, because a man with no number is the one the app has to guess about. */
+  .so-edit { background: none; border: none; padding: 0 2px; margin: 0; font: inherit; color: inherit;
+    cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+  .so-edit.none { color: var(--warn); font-weight: 700; }
   .tag-add-select { background: #12161a; color: var(--muted); border: 1px dashed var(--muted); border-radius: 4px; font-size: 9px; font-weight: 800; padding: 2px 4px; cursor: pointer; outline: none; appearance: none; -webkit-appearance: none; text-align: center; }
 
   /* Cell Tracker Badges & Dropdown */
@@ -1345,7 +1350,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.9 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.10 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1709,7 +1714,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.9</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.10</div>
 
 </div>
 
@@ -10666,7 +10671,7 @@
                 </select>
             </div>
           </div>
-          <div class="sub-text">SO#: ${escapeHTML(r.id)}${dietString}${medString}${ksString}${sharpsString}${recLossString}${lockString}${recStatusHtml}</div>
+          <div class="sub-text"><button class="so-edit${realSoOf(r) ? '' : ' none'}" onclick="editSOAt(${realIndex})" title="${realSoOf(r) ? 'Correct the SO number' : 'Add the SO number'}">SO#: ${realSoOf(r) ? escapeHTML(r.id) : 'none &mdash; ADD'}</button>${dietString}${medString}${ksString}${sharpsString}${recLossString}${lockString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
            ${recL ? `<button class="quick-btn" style="background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);" onclick="endRecLossAt(${realIndex})" title="End the rec restriction early">END</button>` : ''}
@@ -10765,6 +10770,65 @@
       if (stat === 'KS') await promptKeepSeparate(newInmate);
     }
   }
+
+  // ---- Adding or correcting an SO number ------------------------------------------------------
+  // A roster imported without numbers ("IMPORTED") or a man added without one ("N/A") had no
+  // way to get one afterwards, and everything that tells two men apart -- keep separates, the
+  // remembered tags, the haircut list -- was left guessing from the name. The number is the
+  // one identity that is certain, so it can be put in from the roster row.
+  //
+  // Changing who he is means everything that points at him has to follow, and it is found
+  // BEFORE the number changes, while the old identity still matches.
+  window.editSOAt = async function(index) {
+    const inmate = currentRoster[index];
+    if (!inmate) return;
+    const was = realSoOf(inmate);
+    const raw = await appPrompt(
+      `${was ? 'Correct' : 'Add'} the SO number for ${inmate.name} (${inmate.cell}).`
+      + (was ? `\n\nIt is ${was} now.` : `\n\nHe came onto the roster without one.`),
+      was, 'SO Number');
+    if (raw === null) return;
+    const so = String(raw).replace(/[\s#-]/g, '').toUpperCase();
+    if (!so) return;
+    if (!/^\d{4,10}$/.test(so)) { await appAlert('An SO number is digits only -- for example 0443608.', 'SO Number'); return; }
+    if (so === was) return;
+    const clash = currentRoster.find(r => r !== inmate && realSoOf(r) === so);
+    if (clash) {
+      await appAlert(`${so} is already on the roster for ${clash.name} (${clash.cell}). Check the number.`, 'SO Number');
+      return;
+    }
+    if (so.length !== 7 && !(await appConfirm(
+        `${so} is ${so.length} digits. SO numbers are usually 7 -- for example 0443608.\n\nUse ${so} anyway?`,
+        'SO Number', false, `Use ${so}`, 'Let me fix it'))) return;
+
+    // Everything that means him, found under the identity he has now.
+    const ksRefs = [];
+    currentRoster.forEach(r => ksList(r).forEach(k => { if (ksIs(k, inmate)) ksRefs.push({ r, k }); }));
+    const oldMemory = was ? ['SO:' + was]
+      : ['NAME:' + upperName(inmate) + '@' + String(inmate.cell || '')]
+          .concat(hasNamesake(inmate) ? [] : ['NAME:' + upperName(inmate)]);
+    const isOldSo = (v) => { const t = String(v || '').trim().toUpperCase(); return was ? t === was : (!t || t === 'N/A' || t === 'IMPORTED'); };
+    const isHim = (x) => x && x.name === inmate.name && x.cell === inmate.cell && isOldSo(x.so);
+
+    inmate.id = so;
+    ksRefs.forEach(({ r, k }) => { k.id = so; k.key = ksKey(inmate); rememberInmateTags(r); });
+    oldMemory.forEach(k => { delete knownInmates[k]; });
+    rememberInmateTags(inmate);
+    activeEscorts.forEach(e => { if (isHim(e)) e.so = so; });
+    appointments.forEach(a => { if (isHim(a)) a.so = so; });
+    movementLog.forEach(m => { if (isHim(m)) m.so = so; });
+    // A haircut request under his old number would otherwise be dropped as somebody who left.
+    if (was) haircutList.forEach(h => { if (realSoOf(h) === was) h.id = so; });
+    saveHaircuts();
+    saveActiveEscorts(); saveAppointments(); saveMovementLog();
+    saveRosterData();
+
+    log.push({ type: 'event', time: new Date(),
+      text: was ? `SO NUMBER CORRECTED: ${inmate.name} (${inmate.cell}) ${was} → ${so}`
+                : `SO NUMBER ADDED: ${inmate.name} (${inmate.cell}) ${so}` });
+    renderLog(); saveState();
+    filterRoster();
+  };
 
   // An in-unit cell change (dirty cell, broken fixture). The unit population doesn't
   // change, so the head count carries over and both times are the moment of the move.
