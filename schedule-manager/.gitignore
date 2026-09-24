@@ -1,6 +1,0 @@
-node_modules/
-candidate.html
-*-backup-*.json
-# Real rosters and leave books never go in git. See AGENTS.md.
-*.rtf
-real_*.tsv
