@@ -1345,7 +1345,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.5 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.6 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1709,7 +1709,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.5</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.6</div>
 
 </div>
 
@@ -6515,17 +6515,32 @@
     try { haircutList = JSON.parse(storageGet('jail_haircut_list') || '[]'); }
     catch (e) { haircutList = []; }
     if (!Array.isArray(haircutList)) haircutList = [];
+    // Every request gets its own key, so REMOVE takes off exactly the row it is on. Requests
+    // saved before keys existed are given one here.
+    haircutList = haircutList.filter(x => x && typeof x === 'object');
+    haircutList.forEach((x, i) => { if (!x.key) x.key = 'h' + (x.addedAt || Date.now()) + '_' + i; });
     haircutsLoaded = true;
+  }
+  // Is this request this man? By SO number when both have a real one; otherwise by name and
+  // cell. "N/A" and "IMPORTED" are not numbers -- two men who both have one are not the same
+  // man, and treating them as one meant the second could never be added, and removing either
+  // took both off.
+  function haircutRealId(v) {
+    const id = String(v || '').trim().toUpperCase();
+    return id && id !== 'IMPORTED' && id !== 'N/A' ? id : '';
+  }
+  function haircutIsFor(request, inmate) {
+    const a = haircutRealId(request.id), b = haircutRealId(inmate.id);
+    if (a && b) return a === b;
+    const nm = (v) => String(v || '').trim().toUpperCase();
+    return nm(request.name) === nm(inmate.name) && String(request.cell) === String(inmate.cell);
   }
   // A man who has left the unit, or moved cell, must not still be on the haircut list -- you
   // walk to a cell he is not in. Matched on SO number where there is one, and on name plus
   // cell where there isn't, so a re-import does not scatter the list.
   function syncHaircutsWithRoster() {
     if (!haircutsLoaded) return;
-    const realId = r => {
-      const id = String(r.id || '').trim().toUpperCase();
-      return id && id !== 'IMPORTED' && id !== 'N/A' ? id : '';
-    };
+    const realId = r => haircutRealId(r.id);
     const name = r => String(r.name || '').trim().toUpperCase();
     const next = [];
     for (const request of haircutList) {
@@ -6554,16 +6569,20 @@
   };
   window.addHaircutInmate = async function() {
     const select = document.getElementById('haircutInmate');
-    const inmate = currentRoster[Number(select.value)];
+    // The placeholder is "", and Number("") is 0 -- which is the first man on the roster. An
+    // empty choice is no choice.
+    const raw = String(select.value || '').trim();
+    const inmate = raw === '' ? null : currentRoster[Number(raw)];
     if (!inmate) { await appAlert('Choose an inmate from the roster first.', 'Haircut List'); return; }
-    if (haircutList.some(x => String(x.id) === String(inmate.id))) {
+    if (haircutList.some(x => haircutIsFor(x, inmate))) {
       await appAlert(`${inmate.name} is already on the haircut list.`, 'Already Listed'); return;
     }
-    haircutList.push({ id: inmate.id, name: inmate.name, cell: inmate.cell, addedAt: Date.now() });
+    const addedAt = Date.now();
+    haircutList.push({ key: 'h' + addedAt + '_' + haircutList.length, id: inmate.id, name: inmate.name, cell: inmate.cell, addedAt });
     saveHaircuts(); renderHaircuts();
   };
-  window.removeHaircutInmate = function(id) {
-    haircutList = haircutList.filter(x => String(x.id) !== String(id));
+  window.removeHaircutInmate = function(key) {
+    haircutList = haircutList.filter(x => x.key !== key);
     saveHaircuts(); renderHaircuts();
   };
   function renderHaircuts() {
@@ -6580,7 +6599,7 @@
         .map(x => `<option value="${x.index}">${escapeHTML(x.r.cell)} — ${escapeHTML(x.r.name)}</option>`).join('');
     if (Array.from(select.options).some(o => o.value === previous)) select.value = previous;
     if (count) count.textContent = haircutList.length ? `[ ${haircutList.length} WAITING ]` : '[ NONE WAITING ]';
-    setListHTML(list, haircutList.length ? haircutList.map(x => `<div class="item-row"><div class="item-content"><div class="title-text">${escapeHTML(x.cell)} — ${escapeHTML(x.name)}</div><div class="sub-text">Added ${escapeHTML(new Date(x.addedAt).toLocaleDateString())}</div></div><button class="quick-btn" style="width:auto;padding:3px 9px;font-size:9px;" onclick="removeHaircutInmate('${escapeHTML(String(x.id))}')">REMOVE</button></div>`).join('') : '<div class="log-empty" style="text-align:center;">Nobody is waiting for a haircut.</div>');
+    setListHTML(list, haircutList.length ? haircutList.map(x => `<div class="item-row"><div class="item-content"><div class="title-text">${escapeHTML(x.cell)} — ${escapeHTML(x.name)}</div><div class="sub-text">Added ${escapeHTML(new Date(x.addedAt).toLocaleDateString())}</div></div><button class="quick-btn" style="width:auto;padding:3px 9px;font-size:9px;" onclick="removeHaircutInmate('${escapeHTML(String(x.key))}')">REMOVE</button></div>`).join('') : '<div class="log-empty" style="text-align:center;">Nobody is waiting for a haircut.</div>');
   }
   window.printHaircutList = async function() {
     syncHaircutsWithRoster();
@@ -6915,8 +6934,7 @@
 
   function loadMovementLog() {
     if (sheetExpired('jail_movement_log_until', 'jail_movement_log_date')) { movementLog = []; saveMovementLog(); return; }
-    const saved = storageGet('jail_movement_log');
-    if (saved) { try { movementLog = JSON.parse(saved); } catch(e) { movementLog = []; } }
+    movementLog = savedList('jail_movement_log');
   }
   function saveMovementLog() {
     storageSet('jail_movement_log', JSON.stringify(movementLog));
@@ -6924,8 +6942,7 @@
     stampSheet('jail_movement_log_until', 'jail_movement_log_date');
   }
   function loadActiveEscorts() {
-    const saved = storageGet('jail_active_escorts');
-    if (saved) { try { activeEscorts = JSON.parse(saved); } catch(e) { activeEscorts = []; } }
+    activeEscorts = savedList('jail_active_escorts');
   }
   function saveActiveEscorts() { storageSet('jail_active_escorts', JSON.stringify(activeEscorts)); }
 
@@ -6976,8 +6993,7 @@
       saveRecRoundLog();
       return;
     }
-    const saved = storageGet('jail_rec_round_log');
-    if (saved) { try { recRoundLog = JSON.parse(saved); } catch(e) { recRoundLog = {}; } }
+    recRoundLog = savedMap('jail_rec_round_log', true);
   }
   function saveRecRoundLog() {
     storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
@@ -7955,8 +7971,7 @@
       saveRecData();
       return;
     }
-    const saved = storageGet('jail_active_rec');
-    if (saved) { try { activeRec = JSON.parse(saved); } catch(e) { activeRec = []; } }
+    activeRec = savedList('jail_active_rec');
   }
   function saveRecData() {
     storageSet('jail_active_rec', JSON.stringify(activeRec));
@@ -9008,8 +9023,8 @@
   let cleanEditId = null;      // null = handing out, otherwise the row being checked back in
 
   function loadCleanData() {
-    const saved = storageGet('jail_active_clean');
-    if (saved) { try { activeClean = JSON.parse(saved); } catch (e) { activeClean = []; } }
+    // A handed-out row is read as a list of items everywhere it is shown.
+    activeClean = savedList('jail_active_clean').filter(r => Array.isArray(r.items));
   }
   function saveCleanData() { storageSet('jail_active_clean', JSON.stringify(activeClean)); }
 
@@ -9799,6 +9814,9 @@
 
   function saveRosterData() {
     storageSet('jail_universal_roster', JSON.stringify(currentRoster));
+    // The haircut list follows the roster, and an open list has to show it straight away --
+    // somebody released must not still be on screen waiting for a haircut.
+    if (haircutsLoaded) { try { renderHaircuts(); } catch (e) { console.error('Haircut list refresh failed', e); } }
   }
 
   // ---- KEEP SEPARATE ------------------------------------------------------------
@@ -11328,8 +11346,7 @@
   let visits = [];
 
   function loadVisits() {
-    const saved = storageGet('jail_video_visits');
-    if (saved) { try { visits = JSON.parse(saved); } catch(e) { visits = []; } }
+    visits = savedList('jail_video_visits');
     // The list belongs to one calendar day, like the rec sheet. Without this, a visit that
     // never got marked done sat there into the next day, and clearing it then counted
     // against a day it had nothing to do with.
@@ -12269,6 +12286,34 @@
     });
   }
 
+  // The refusal checklist after a med pass, from whichever button ended it.
+  //
+  // It used to live inside the MEDS button's own handler, so ending the pass any other way --
+  // COMPLETE ROUND with Meds still running -- ended it with no checklist at all, and the pass
+  // went in the book with nothing said about refusals. And it lived only on screen: a reload
+  // with the checklist open left the pass completed and the refusals never asked for. So the
+  // checklist being owed is written down before it opens and cleared when it is answered, and
+  // an app that opens with one owed puts it straight back up.
+  const MED_REFUSALS_PENDING = 'jail_med_refusals_pending';
+  async function recordMedRefusals(reopened) {
+    storageSet(MED_REFUSALS_PENDING, new Date().toISOString());
+    const refused = await promptMedRefusals();
+    const note = reopened ? ' (checklist reopened after the app was closed)' : '';
+    if (refused.length) {
+      refused.forEach(r => log.push({ type: 'event', time: new Date(),
+        text: `MEDICATION REFUSAL -- ${r.cell} ${r.name}${note}` }));
+    } else {
+      log.push({ type: 'event', time: new Date(), text: `MED PASS -- NO REFUSALS${note}` });
+    }
+    try { localStorage.removeItem(MED_REFUSALS_PENDING); } catch (e) {}
+    renderLog();
+    saveState();
+  }
+  function resumePendingMedRefusals() {
+    if (!storageGet(MED_REFUSALS_PENDING)) return;
+    recordMedRefusals(true).catch(e => console.error('Med refusal checklist could not reopen', e));
+  }
+
   window.handleToggle = async function(type) {
       const act = ROUND_ACTIVITIES[type];
       if (!act) return;
@@ -12311,13 +12356,7 @@
             // refreshing while it is open cannot turn the Meds button active again.
             renderLog();
             saveState();
-            const refused = await promptMedRefusals();
-            if (refused.length) {
-              refused.forEach(r => log.push({ type: 'event', time: new Date(),
-                text: `MEDICATION REFUSAL -- ${r.cell} ${r.name}` }));
-            } else {
-              log.push({ type: 'event', time: new Date(), text: 'MED PASS -- NO REFUSALS' });
-            }
+            await recordMedRefusals();
           }
       }
       renderLog();
@@ -15388,6 +15427,7 @@
     resetAlarmCadence();     // getting up is what ends the alarm
     let finishedBeginningHeadcount = false;
     let finishedFinalHeadcount = false;
+    let medsEndedByRound = false;
     // The inventory is done at the desk before the first round, so offer it there rather than
     // relying on anyone remembering. Once per shift, and declining doesn't ask again.
     // Answered first: the old code fired this and carried straight on, so by the time anyone
@@ -15442,6 +15482,17 @@
       const durationSeconds = Math.round((now - roundStartTime.getTime()) / 1000);
       const trackingAnchor = log.slice().reverse().find(e => e.type === 'complete' || e.type === 'start' || e.type === 'handoff');
       const gapSeconds = trackingAnchor ? Math.round((now - trackingAnchor.time) / 1000) : 0;
+      // Anything still running is finished by this press, and finished the same way its own
+      // button would have: its line in the book, the trays-and-trash step after a tray pass,
+      // and the refusal checklist after a med pass (below, once the round is saved).
+      if (isTraysActive) {
+        log.push({ type: 'event', text: ROUND_ACTIVITIES.TRAYS.endLog, time: now });
+        traysAwaitingPickup = true;
+      }
+      if (isMedsActive) {
+        log.push({ type: 'event', text: ROUND_ACTIVITIES.MEDS.endLog, time: now });
+        medsEndedByRound = true;
+      }
       log.push({ type: 'complete', time: now, durationSeconds, gapSeconds, allowedMinutes: intervalMinutes, hadTrays: roundHasTrays, hadMeds: roundHasMeds, hadCount: roundHasCount });
       if (roundHasCount) log.push({ type: 'event', time: now,
         text: countLogText(true, finishedBeginningHeadcount ? 'BEGINNING COUNT' : 'FINAL COUNT') });
@@ -15460,6 +15511,7 @@
     renderLog();
     startTicker();
     saveState();
+    if (medsEndedByRound) await recordMedRefusals();
     if (finishedBeginningHeadcount || finishedFinalHeadcount) {
       setShiftStartupStage(finishedFinalHeadcount ? 'imacs-final' : 'imacs');
       openImacsCount();
@@ -16304,6 +16356,9 @@
     // A reload cannot dismiss the required IMACS clearance. Put the same stop back once the
     // loading veil is gone, with no cancel path that could accidentally advance the shift.
     if (shiftStartupStage() === 'imacs' || shiftStartupStage() === 'imacs-final') setTimeout(openImacsCount, 450);
+    // Same for a refusal checklist that was open when the app closed: the pass is in the book,
+    // the refusals are not, and they are asked for again rather than lost.
+    setTimeout(resumePendingMedRefusals, 450);
 
     masterBtn.disabled = false;
 
