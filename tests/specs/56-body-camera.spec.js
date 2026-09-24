@@ -89,6 +89,8 @@ exports.run = async (base, t) => {
 
       // ---- Getting up: the full-screen stop, spoken -----------------------------------------
       const logBefore = await page.evaluate(() => log.length);
+      // The early warning is spoken now too (spec 57); only what getting up says is checked here.
+      await page.evaluate(() => { window.__said = []; });
       await page.click('#masterBtn');
       await page.waitForTimeout(150);
       v = await view(page);

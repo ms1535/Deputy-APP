@@ -28,7 +28,7 @@
 </style></head><body>
 
 <h1>Corrections Post Monitor — Quick Reference</h1>
-<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-09-20.3</div>
+<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-09-20.6</div>
 
 <section>
 <h2>1. Before your first round</h2>
@@ -136,11 +136,15 @@ Slating gets one Miscellaneous Update per inmate named, each listing that man's 
   <div>
     <p><b>Press the big button when you get up, and again when you sit back down.</b> That is the whole thing.</p>
     <p>The countdown runs from the time you <b>log the round in</b> &mdash; not when you started it &mdash; so a long tray pass doesn't eat your next window.</p>
+    <h3>The warning talks</h3>
+    <p>Before a round is due, the computer <b>says the time</b> instead of beeping: <b>&ldquo;Security round due in 4 minutes, at 14:32.&rdquo;</b> Once a minute until it's due.</p>
+    <p>The overdue alarm is still the beep unless you change it. In <b>Post Settings &rarr; Overdue Alarm Sound</b> you can try <b>Voice</b> (&ldquo;Security round overdue, 3 minutes&rdquo; every 10 seconds) or <b>Voice and beep</b>. Press <b>HEAR IT</b> next to either setting to hear it first. If the computer can't speak, it beeps instead &mdash; the alarm never goes silent.</p>
     <h3>Body camera</h3>
     <p>The round button always reads <b>BODY CAM ON &middot; START NEXT ROUND</b>. When a round is coming due, the button <b>flashes blue</b>, a blue line under the clock says to have the camera on, and once it is overdue <b>blue joins the red and white flashing</b>.</p>
     <p>When you press the button to get up, the whole screen turns <b>blue</b> and asks <b>BODY CAMERA &mdash; on you and powered on?</b>, and the computer says <b>&ldquo;Body camera&rdquo;</b> out loud. Press <b>I HAVE IT ON</b> (or Enter). Your round is already started and timed from the moment you pressed &mdash; answering it never makes a round look late. Trays and Meds get it too. Nothing about the camera goes in the shift log.</p>
     <h3>Trays and meds</h3>
     <p>Press <b>TRAYS</b> or <b>MEDS</b> instead of the big button and it starts the round for you. Press the same button again when that job is done. Both can run at once.</p>
+    <p>Pressed <b>COMPLETE ROUND</b> with Trays or Meds still running? That finishes them too, the same as their own buttons would &mdash; the tray pass goes in the book, <b>TRAYS &amp; TRASH IN</b> is still waiting, and the <b>med refusal checklist</b> opens. If the app is closed while that checklist is open, it comes back the next time the app opens.</p>
     <h3>The tray button has a third press</h3>
     <p>Finish the tray pass and the button turns blue and reads <b>TRAYS &amp; TRASH IN</b>. Press it once more when the trays and the trash come back off the unit and it logs that too. It doesn't start another round.</p>
   </div>
@@ -332,8 +336,10 @@ enter it again. Anything meant to run for days is a sanction: use <b>LOSS OF REC
   <tr><td>They asked for cleaning supplies</td><td><b>CLEANING SUPPLIES OUT</b> at the bottom of the tracker. Tick what went out, or press <b>Everything</b>. <b>BACK IN</b> when they're returned &mdash; tick only what you've got, the rest stays out.</td></tr>
   <tr><td>Court, pro visit, medical, dentist, x-ray, hospital, programs</td><td><b>ESCORT OUT</b>. Type the <b>cell or any part of their name</b>, pick where, confirm when they went.</td></tr>
   <tr><td>They went out before your shift</td><td>Same, but change the <b>date and time</b> to when it actually happened.</td></tr>
-  <tr><td>Back on the floor</td><td><b>RETURNED</b> on their row.</td></tr>
-  <tr><td>Wrong time entered</td><td><b>EDIT</b> on their row.</td></tr>
+  <tr><td>Back on the floor</td><td><b>RETURNED</b> on their row. It asks <b>when</b> they came back &mdash; press Enter if it's now, or change it if you were away from the desk.</td></tr>
+  <tr><td>Somebody new on the unit</td><td>Add them to the roster. It asks where they came from and <b>when they arrived</b>.</td></tr>
+  <tr><td>Wrong out-time, still out</td><td><b>EDIT</b> on their row.</td></tr>
+  <tr><td>Wrong time on anything already done &mdash; a return, an arrival, a move</td><td><b>Fix a time on the movement sheet</b> in the floor tracker. Pick the line, pick the time, put it right. The log keeps the old time and the new one.</td></tr>
 </table>
 <p>Red means out of the unit more than three hours. It's there to be seen, not to be acted on.</p>
 <p>If someone is <b>admitted</b> and comes off the count, just remove them from the roster &mdash; their escort line closes itself at the same time, so the movement sheet is finished for you.</p>
@@ -712,6 +718,7 @@ wrong paperwork. Both the taking-off and the reason go in the shift log.</div>
   <div>
     <p>Set once and left alone. <b>Observation Interval</b> is the only one you'd normally touch &mdash; it's the minutes between rounds.</p>
     <p><b>Overdue Alert Style</b>: Glow is a halo round the clock. Strobe flashes the whole screen &mdash; don't use it if anyone nearby is photosensitive.</p>
+    <p><b>Early Warning Sound</b>: <b>Says the time</b> is the default; <b>Beep</b> puts the old sound back. <b>Overdue Alarm Sound</b>: <b>Beep</b>, <b>Voice</b> or <b>Voice and beep</b>. The line under them names the Windows voice it uses, or says there isn't one.</p>
     <p><b>Body Camera Reminder</b>: <b>Full screen + spoken</b> is the default. <b>Full screen, no voice</b> if somebody near the desk shouldn't hear it. <b>Blue box only</b> is the small reminder under the clock. <b>Off</b> removes it all, including the blue in the flashing.</p>
     <p><b>Auto-Backup at Shift End</b> should stay On. Once your shift end time passes it drops a dated copy of the whole shift into the Backup-Handoff folder, so either computer can get it back.</p>
     <p><b>Keep the Screen Awake</b> holds the display on while the app is in front, so the countdown stays visible. Windows still locks the machine on its own timer.</p>
