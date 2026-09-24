@@ -376,10 +376,12 @@
                 border-radius: 3px; padding: 0 3px; white-space: nowrap; }
 
   /* The SO number on a roster row is a button: tap it to add or correct the number. A row with
-     none says so in amber, because a man with no number is the one the app has to guess about. */
+     none gets a dashed box like + TAG, because a man with no number is the one the app has to
+     guess about -- and the detail line is already amber, so colour alone would not show it. */
   .so-edit { background: none; border: none; padding: 0 2px; margin: 0; font: inherit; color: inherit;
     cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
-  .so-edit.none { color: var(--warn); font-weight: 700; }
+  .so-edit.none { color: var(--warn); font-weight: 800; border: 1px dashed var(--warn); border-radius: 4px;
+    padding: 0 5px; text-decoration: none; }
   .tag-add-select { background: #12161a; color: var(--muted); border: 1px dashed var(--muted); border-radius: 4px; font-size: 9px; font-weight: 800; padding: 2px 4px; cursor: pointer; outline: none; appearance: none; -webkit-appearance: none; text-align: center; }
 
   /* Cell Tracker Badges & Dropdown */
