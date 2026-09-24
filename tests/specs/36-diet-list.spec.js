@@ -116,11 +116,11 @@ exports.run = async (base, t) => {
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     const rows = await parse(page, SAMPLE);
     await load(page, rows.filter(r => r.unit === 'E5'));
-    const out = await page.evaluate(() => {
+    const out = await page.evaluate(async () => {
       window.__printed = 0;
       window.print = () => { window.__printed++; };
       document.getElementById('officerInput').value = 'Dep. Smith #402';
-      printDietList();
+      await printDietList();
       const el = document.getElementById('printSheet');
       return {
         printed: window.__printed,
@@ -151,11 +151,11 @@ exports.run = async (base, t) => {
 
   // Nothing loaded still prints, and says so -- same reason as the out-of-service sheet.
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
-    const out = await page.evaluate(() => {
+    const out = await page.evaluate(async () => {
       document.getElementById('postInput').value = 'E5';
       diets = [];
       window.print = () => {};
-      printDietList();
+      await printDietList();
       return document.getElementById('printSheet').textContent.replace(/\s+/g, ' ').trim();
     });
     t.soft(/No special diets on this unit/.test(out),
@@ -298,11 +298,11 @@ exports.run = async (base, t) => {
   await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
     const rows = await parse(page, SAMPLE);
     await load(page, rows.filter(r => r.unit === 'E5'));
-    const out = await page.evaluate(() => {
+    const out = await page.evaluate(async () => {
       diets.find(d => d.so === '0100004').status = 'off';
       diets.find(d => d.so === '0100005').status = 'recheck';
       window.print = () => {};
-      printDietList();
+      await printDietList();
       const el = document.getElementById('printSheet');
       return { text: el.textContent.replace(/\s+/g, ' '),
                rows: el.querySelectorAll('tbody tr').length };

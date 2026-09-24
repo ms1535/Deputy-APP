@@ -742,6 +742,14 @@
 
 <!-- A second window of the app on this computer. Above everything, and the only way on is to
      take the post over -- see ONE WINDOW AT A TIME. -->
+<!-- Something failed part way -- an export, a save to the folder. A banner, not a dialog: a
+     dialog opened here could land on top of a question the deputy is already answering. -->
+<div id="appErrorBar" role="alert" style="display:none; position:fixed; top:0; left:0; right:0; z-index:1600; background:#3a1414; color:#ffd7d7; border-bottom:2px solid var(--over); padding:10px 44px 10px 14px; font-size:13px; line-height:1.45;">
+  <b>&#9888; That did not finish.</b> <span id="appErrorText"></span>
+  Check that it saved or printed before you rely on it. The rest of the shift is still saved.
+  <button onclick="document.getElementById('appErrorBar').style.display='none'" aria-label="Dismiss" style="position:absolute; right:8px; top:6px; background:none; border:none; color:inherit; font-size:20px; cursor:pointer;">&times;</button>
+</div>
+
 <div id="standbyOverlay" class="standby-overlay" role="alertdialog" aria-modal="true" aria-labelledby="standbyTitle">
   <div class="standby-card">
     <div class="standby-title" id="standbyTitle">This app is open in another window</div>
@@ -2252,6 +2260,29 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && modalOverlay.classList.contains('open') && modalResolve) resolveModal(null);
   });
+
+  // ---- When something fails part way ---------------------------------------------------------
+  // Most of what can go wrong is caught where it happens. What is not -- an export that throws
+  // half way through, a folder write that rejects after its button has been let go -- used to
+  // disappear into the console, and the deputy walked away believing the sheet was saved. Now
+  // it puts a banner up. Once per distinct message a minute, so a fault that repeats does not
+  // bury the screen.
+  let lastAppError = { msg: '', at: 0 };
+  function noteAppError(err) {
+    let msg = err && (err.message || (err.reason && err.reason.message));
+    msg = String(msg || err || 'An unknown error.');
+    if (/ResizeObserver loop/i.test(msg)) return;      // a browser layout notice, not a failure
+    const now = Date.now();
+    if (msg === lastAppError.msg && now - lastAppError.at < 60000) return;
+    lastAppError = { msg, at: now };
+    console.error('Unhandled app error', err);
+    const bar = document.getElementById('appErrorBar');
+    if (!bar) return;
+    document.getElementById('appErrorText').textContent = '(' + msg.slice(0, 200) + ')';
+    bar.style.display = 'block';
+  }
+  window.addEventListener('unhandledrejection', (e) => noteAppError(e.reason));
+  window.addEventListener('error', (e) => noteAppError(e.error || e.message));
 
   function appAlert(message, title = 'Notice') {
     return openModal({ title, message, showCancel: false, okText: 'OK' });
@@ -4977,7 +5008,20 @@
   // file, the backup folder, the completed forms. When the network is down none of those reach
   // the next deputy, and what is left is the thing the unit has always run on -- a sheet handed
   // over with the keys. Nothing here reads or writes a folder.
-  window.printPassOn = function() {
+  // Opens the print dialog, then asks whether it printed, and only a yes goes on the record.
+  // Every print used to log "... PRINTED" before the dialog even opened, so pressing Cancel still
+  // put a sheet in the shift log that never existed on paper. A browser does not tell the page
+  // whether the dialog was printed or cancelled -- asking is the only honest way to know.
+  async function printThenRecord(what, record) {
+    window.print();
+    const printed = await appConfirm(`Did the ${what} print?`, 'Printed?', false, 'Yes, it printed', 'No');
+    if (!printed) return false;
+    record();
+    renderLog(); saveState();
+    return true;
+  }
+
+  window.printPassOn = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const who = (officerInput.value || '').trim();
     const now = new Date();
@@ -5021,11 +5065,9 @@
       + `Off-going <span class="ps-write"></span> &middot; on-coming <span class="ps-write"></span> `
       + `&middot; time <span class="ps-write"></span></div>`;
 
-    log.push({ type: 'event', time: now,
+    await printThenRecord('pass-on sheet', () => log.push({ type: 'event', time: now,
       text: `SHIFT PASS-ON SHEET PRINTED: ${carrying.length} item${carrying.length === 1 ? '' : 's'} handed over`
-          + (sharpsOut.length ? `, ${sharpsOut.length} still signed out` : '') });
-    renderLog(); saveState();
-    window.print();
+          + (sharpsOut.length ? `, ${sharpsOut.length} still signed out` : '') }));
   };
 
   async function saveHandoff(silent) {
@@ -5617,7 +5659,7 @@
   // A paper handoff for a relief who does not use the app. Print every cell carried by the
   // tracker, not only the ready ones: NEEDS CLEANING is the distinction the next shift needs,
   // and a maintenance/deep-clean row prevents a closed cell being mistaken for available.
-  window.printOpenCellList = function() {
+  window.printOpenCellList = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
@@ -5650,10 +5692,8 @@
               : '<div class="ps-none">No open, dirty, or out-of-service cells are currently recorded.</div>')
       + `<div class="ps-foot">Update the Cell Tracker when a cell is cleaned, assigned, closed, or returned to service. `
       + `Handed to <span class="ps-write"></span> at <span class="ps-write"></span></div>`;
-    log.push({ type: 'event', time: now,
-      text: `OPEN / DIRTY CELL LIST PRINTED: ${ready} ready, ${dirty} need cleaning, ${closed} closed/down` });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('open / dirty cell list', () => log.push({ type: 'event', time: now,
+      text: `OPEN / DIRTY CELL LIST PRINTED: ${ready} ready, ${dirty} need cleaning, ${closed} closed/down` }));
   };
 
   // ==========================================
@@ -6485,7 +6525,7 @@
 
   // The sheet that goes to the slot. Same reasoning as the out-of-service one: paper, black on
   // white, and it says "none" out loud rather than leaving a gap.
-  window.printDietList = function() {
+  window.printDietList = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
@@ -6519,9 +6559,7 @@
       + `check against the kitchen's copy before relying on it. Anything in bold has passed its `
       + `end date and has not been renewed. Checked by <span class="ps-write"></span> `
       + `on <span class="ps-write"></span></div>`;
-    log.push({ type: 'event', time: now, text: `DIET SHEET PRINTED: ${sorted.length} on the unit` });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('diet sheet', () => log.push({ type: 'event', time: now, text: `DIET SHEET PRINTED: ${sorted.length} on the unit` }));
   };
 
   // ==========================================
@@ -6598,7 +6636,7 @@
 
   // The two lists a relief gets asked about at the door, on one sheet of paper. Built only when
   // the button is pressed -- nothing about it lives on the screen.
-  window.printOpenRepairs = function() {
+  window.printOpenRepairs = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
@@ -6656,11 +6694,9 @@
       + `the app so the next shift sees it. Checked by <span class="ps-write"></span> `
       + `on <span class="ps-write"></span></div>`;
 
-    log.push({ type: 'event', time: now,
+    await printThenRecord('out of service sheet', () => log.push({ type: 'event', time: now,
       text: `OUT OF SERVICE SHEET PRINTED: ${viapathIssues.length} phone/screen, `
-          + `${archibusJobs.length} work order${archibusJobs.length === 1 ? '' : 's'}` });
-    renderLog(); saveState();
-    window.print();
+          + `${archibusJobs.length} work order${archibusJobs.length === 1 ? '' : 's'}` }));
   };
 
   function renderArchibus() {
@@ -7407,7 +7443,7 @@
     return { aco: onBco ? '' : names, bco: onBco ? names : '' };
   }
 
-  window.printRecSheet = function() {
+  window.printRecSheet = async function() {
     const esc = escapeHTML;
     const groups = {};
     currentRoster.forEach(r => {
@@ -7439,12 +7475,10 @@
           + `<div class="ps-rot"><span><b>TUES/THUR/SAT</b> &nbsp; ACO: B/D/F/G &nbsp; BCO: A/C/E</span>`
           + `<span><b>SUN/MON/WED/FRI</b> &nbsp; ACO: A/C/E &nbsp; BCO: B/D/F/G</span></div>`
         : '<div class="ps-none">Roster is empty — import or add inmates first.</div>');
-    log.push({ type: 'event', time: new Date(), text: 'REC SHEET PRINTED' });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('rec sheet', () => log.push({ type: 'event', time: new Date(), text: 'REC SHEET PRINTED' }));
   };
 
-  window.printFloorboard = function() {
+  window.printFloorboard = async function() {
     const esc = escapeHTML;
     const layout = floorboardLayout();
     const KEYWORD_TEXT = { LOCK: '(LOCKDOWN)', NOREC: '(NO REC)', WM: '(WORKS)', '2DM': '(2 DEP)',
@@ -7494,16 +7528,17 @@
       + (currentRoster.length ? html : '<div class="ps-none">Roster is empty — import or add inmates first.</div>')
       + `<div class="ps-foot"><b>${count} on the unit</b> &middot; closed cells are not counted. `
       + `Printed ${esc(new Date().toLocaleString())}</div>`;
-    log.push({ type: 'event', time: new Date(), text: `FLOORBOARD PRINTED: ${count} on the unit` });
-    // Paper is a floorboard too. Only the .xlsx save used to clear the end-of-shift reminder,
-    // so somebody who printed one -- which is what the reminder asked for -- was still told to.
-    floorboardSavedAtCount = floorCount();
-    renderLog(); saveState();
-    updateFloorboardReminder();
-    window.print();
+    await printThenRecord('floorboard', () => {
+      log.push({ type: 'event', time: new Date(), text: `FLOORBOARD PRINTED: ${count} on the unit` });
+      // Paper is a floorboard too. Only the .xlsx save used to clear the end-of-shift reminder,
+      // so somebody who printed one -- which is what the reminder asked for -- was still told to.
+      // Only once it has actually printed, though.
+      floorboardSavedAtCount = floorCount();
+      updateFloorboardReminder();
+    });
   };
 
-  window.printMovementSheet = function() {
+  window.printMovementSheet = async function() {
     const esc = escapeHTML;
     const [d1, d2] = onDutyNames();
     // The same 25 lines the .docx has. The blanks are the point: movement carries on after the
@@ -7529,9 +7564,7 @@
       + `<th style="width:24%">Destination</th><th style="width:24%">Name</th>`
       + `<th style="width:9%">Cell</th><th style="width:25%">Remarks</th></tr></thead>`
       + `<tbody>${body}</tbody></table>`;
-    log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('movement sheet', () => log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' }));
   };
 
   window.exportRecSheetXLSX = async function() {

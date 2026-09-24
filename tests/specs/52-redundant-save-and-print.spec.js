@@ -135,10 +135,10 @@ exports.run = async (base, t) => {
   });
 
   // ---- The three sheets, on paper ------------------------------------------------------------
-  const printed = (page, fn) => page.evaluate((f) => {
+  const printed = (page, fn) => page.evaluate(async (f) => {
     window.__printed = 0;
     window.print = () => { window.__printed++; };
-    window[f]();
+    await window[f]();   // a print asks "Did it print?" before its log line (spec 65)
     return { html: document.getElementById('printSheet').innerHTML,
              printed: window.__printed,
              orient: (document.getElementById('printOrient') || {}).textContent || '',
