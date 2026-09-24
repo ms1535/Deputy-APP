@@ -13,7 +13,8 @@
 
 const { withApp } = require('../lib');
 
-// `how`: 'works' (speech starts), 'hangs' (accepted, never starts), 'none' (no local voice).
+// `how`: 'works' (starts and finishes), 'hangs' (accepted, never starts), 'dies' (starts, then
+// reports an error part way through), 'stalls' (starts, never finishes), 'none' (no local voice).
 const FAKE_SPEECH = (how) => `
   window.__said = []; window.__cancels = 0;
   const voices = [{ name: 'Google US English', lang: 'en-US', localService: false }];
@@ -22,9 +23,20 @@ const FAKE_SPEECH = (how) => `
     getVoices: () => voices,
     speak: (u) => {
       window.__said.push({ text: u.text, voice: u.voice && u.voice.name });
-      if (${JSON.stringify(how)} === 'works') setTimeout(() => u.onstart && u.onstart(), 10);
+      const how = ${JSON.stringify(how)};
+      window.__current = u;
+      if (how === 'works' || how === 'dies' || how === 'stalls') setTimeout(() => u.onstart && u.onstart(), 10);
+      if (how === 'works') setTimeout(() => { if (window.__current === u && u.onend) u.onend(); }, 60);
+      if (how === 'dies') setTimeout(() => u.onerror && u.onerror({ error: 'synthesis-failed' }), 60);
     },
-    cancel: () => { window.__cancels++; }, addEventListener: () => {},
+    // A real engine reports a cut-off line as 'interrupted' -- which is what the app has to tell
+    // apart from a real failure.
+    cancel: () => {
+      window.__cancels++;
+      const u = window.__current; window.__current = null;
+      if (u && u.onerror) setTimeout(() => u.onerror({ error: 'interrupted' }), 0);
+    },
+    addEventListener: () => {},
   }});
   window.SpeechSynthesisUtterance = function (text) { this.text = text; };
   localStorage.setItem('jail_inventory_done', 'skip');
@@ -144,6 +156,29 @@ exports.run = async (base, t) => {
       t.eq((await heard(page)).tones.length, 0, 'hung speech: nothing yet, it is given a moment to start');
       await page.waitForTimeout(1800);
       t.ok((await heard(page)).tones.indexOf('overdue') !== -1, 'hung speech: after a second and a half the overdue beep sounds instead');
+    });
+
+  // ---- Speech that starts and then fails, or never finishes: the beep goes instead -------------
+  for (const [how, wait, label] of [['dies', 300, 'an error after the speech has started'],
+                                     ['stalls', 8600, 'speech that started and never finished']]) {
+    await withApp(base, { init: FAKE_SPEECH(how) + `localStorage.setItem('jail_overdue_sound','voice');` },
+      async (page) => {
+        await page.evaluate(SETUP);
+        await page.evaluate(() => { deadline = Date.now() - 5000; window.__tones = []; tick(); });
+        await page.waitForTimeout(wait);
+        t.ok((await heard(page)).tones.indexOf('overdue') !== -1, `${label}: the overdue beep sounds instead`);
+      });
+  }
+
+  // ---- The app's own cut-off is not a failure ---------------------------------------------------
+  await withApp(base, { init: FAKE_SPEECH('stalls') + `localStorage.setItem('jail_overdue_sound','voice');` },
+    async (page) => {
+      await page.evaluate(SETUP);
+      await page.evaluate(() => { deadline = Date.now() - 5000; tick(); });
+      await page.waitForTimeout(100);
+      await page.evaluate(() => { window.__tones = []; toggleRound({ skipInventoryPrompt: true }); });
+      await page.waitForTimeout(8600);
+      t.eq((await heard(page)).tones.length, 0, 'getting up cuts the voice off, and that is not treated as a failure');
     });
 
   // ---- No voice on this computer ---------------------------------------------------------------
