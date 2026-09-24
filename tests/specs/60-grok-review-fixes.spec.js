@@ -81,7 +81,7 @@ exports.run = async (base, t) => {
     t.ok(merge.accepted.added && merge.accepted.stored, 'saying yes adds it and saves it', JSON.stringify(merge.accepted));
 
     // ---- 3. Printing a floorboard clears the reminder ----------------------------------------
-    const fb = await page.evaluate(() => {
+    const fb = await page.evaluate(async () => {
       window.print = () => {};
       currentRoster = [{ id: '1', cell: '1A', name: 'A, B', tags: [] }, { id: '2', cell: '1B', name: 'C, D', tags: [] }];
       shiftStartRosterCount = 1; floorboardSavedAtCount = null;
@@ -94,7 +94,7 @@ exports.run = async (base, t) => {
       updateFloorboardReminder();
       const shownBefore = getComputedStyle(document.getElementById('floorboardAlert')).display !== 'none';
       const text = document.getElementById('floorboardAlert').textContent;
-      printFloorboard();
+      await printFloorboard();
       const shownAfter = getComputedStyle(document.getElementById('floorboardAlert')).display !== 'none';
       return { shownBefore, shownAfter, text };
     });

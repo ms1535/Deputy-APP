@@ -228,6 +228,15 @@
 
   /* The full-screen stop. Above every dialog, below the strobe (which is never running while
      this is up -- the round has just started). One button, and it is the only way out. */
+  .standby-overlay { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center;
+    justify-content: center; padding: 20px; background: rgba(6,8,10,0.96); }
+  .standby-overlay.open { display: flex; }
+  .standby-card { max-width: 480px; text-align: center; color: var(--text); }
+  .standby-title { font-size: 22px; font-weight: 800; color: var(--warn); }
+  .standby-text { font-size: 14px; line-height: 1.5; margin-top: 12px; }
+  .standby-card button { margin-top: 20px; width: 100%; padding: 16px; border-radius: 10px; border: none;
+    background: var(--warn); color: #14161a; font-size: 16px; font-weight: 800; cursor: pointer; }
+  .standby-sub { font-size: 12px; color: var(--muted); margin-top: 10px; }
   .bodycam-stop { position: fixed; inset: 0; z-index: 1300; display: none; align-items: center;
     justify-content: center; padding: 20px; background: #0b1f4d;
     animation: bodycam-stop-bg 1.2s ease-in-out infinite; }
@@ -731,6 +740,24 @@
      screen, filled in the moment PRINT is pressed. -->
 <div id="printSheet" aria-hidden="true"></div>
 
+<!-- A second window of the app on this computer. Above everything, and the only way on is to
+     take the post over -- see ONE WINDOW AT A TIME. -->
+<!-- Something failed part way -- an export, a save to the folder. A banner, not a dialog: a
+     dialog opened here could land on top of a question the deputy is already answering. -->
+<div id="appErrorBar" role="alert" style="display:none; position:fixed; top:0; left:0; right:0; z-index:1600; background:#3a1414; color:#ffd7d7; border-bottom:2px solid var(--over); padding:10px 44px 10px 14px; font-size:13px; line-height:1.45;">
+  <b>&#9888; That did not finish.</b> <span id="appErrorText"></span>
+  Check that it saved or printed before you rely on it. The rest of the shift is still saved.
+  <button onclick="document.getElementById('appErrorBar').style.display='none'" aria-label="Dismiss" style="position:absolute; right:8px; top:6px; background:none; border:none; color:inherit; font-size:20px; cursor:pointer;">&times;</button>
+</div>
+
+<div id="standbyOverlay" class="standby-overlay" role="alertdialog" aria-modal="true" aria-labelledby="standbyTitle">
+  <div class="standby-card">
+    <div class="standby-title" id="standbyTitle">This app is open in another window</div>
+    <div class="standby-text" id="standbyText"></div>
+    <button id="standbyTakeBtn" onclick="useThisWindow()">Use this window instead</button>
+    <div class="standby-sub">That moves the post here, and the other window stops the same way. Or just close this one.</div>
+  </div>
+</div>
 <div class="loading-overlay" id="loadingOverlay">
   <div class="loading-overlay-text">Loading saved data…</div>
 </div>
@@ -1352,7 +1379,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.11 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.12 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1716,7 +1743,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.11</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.12</div>
 
 </div>
 
@@ -2233,6 +2260,29 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && modalOverlay.classList.contains('open') && modalResolve) resolveModal(null);
   });
+
+  // ---- When something fails part way ---------------------------------------------------------
+  // Most of what can go wrong is caught where it happens. What is not -- an export that throws
+  // half way through, a folder write that rejects after its button has been let go -- used to
+  // disappear into the console, and the deputy walked away believing the sheet was saved. Now
+  // it puts a banner up. Once per distinct message a minute, so a fault that repeats does not
+  // bury the screen.
+  let lastAppError = { msg: '', at: 0 };
+  function noteAppError(err) {
+    let msg = err && (err.message || (err.reason && err.reason.message));
+    msg = String(msg || err || 'An unknown error.');
+    if (/ResizeObserver loop/i.test(msg)) return;      // a browser layout notice, not a failure
+    const now = Date.now();
+    if (msg === lastAppError.msg && now - lastAppError.at < 60000) return;
+    lastAppError = { msg, at: now };
+    console.error('Unhandled app error', err);
+    const bar = document.getElementById('appErrorBar');
+    if (!bar) return;
+    document.getElementById('appErrorText').textContent = '(' + msg.slice(0, 200) + ')';
+    bar.style.display = 'block';
+  }
+  window.addEventListener('unhandledrejection', (e) => noteAppError(e.reason));
+  window.addEventListener('error', (e) => noteAppError(e.error || e.message));
 
   function appAlert(message, title = 'Notice') {
     return openModal({ title, message, showCancel: false, okText: 'OK' });
@@ -3028,7 +3078,13 @@
   // Browser storage is finite and setItem throws once it's full. Unguarded, a full quota
   // would silently stop saves mid-shift, so surface it loudly and once.
   let storageFull = false;
+  // True in a second window of the app on this computer -- see ONE WINDOW AT A TIME. It reads
+  // but never writes the shift, because both windows share this storage and the last one to
+  // save used to win, silently.
+  let standbyCopy = false;
+  const ACTIVE_WINDOW_KEY = 'jail_active_window';
   function storageSet(key, value) {
+    if (standbyCopy && key !== ACTIVE_WINDOW_KEY && key !== 'jail_live_copies') return true;
     try {
       localStorage.setItem(key, value);
       if (storageFull) { storageFull = false; updateStorageAlert(); }
@@ -3165,7 +3221,7 @@
   // backup taken on the post computer onto a second machine and both would answer to the same
   // id, so the second could claim a post the first is actively holding. The live-copy register
   // is the same mistake one layer down. Neither is shift data; both stay where they are made.
-  const MACHINE_ONLY_KEYS = ['jail_instance_id', 'jail_live_copies'];
+  const MACHINE_ONLY_KEYS = ['jail_instance_id', 'jail_live_copies', 'jail_active_window'];
   function appStorageKeys() {
     return Object.keys(localStorage).filter(k =>
       APP_KEY_PREFIXES.some(p => k.startsWith(p)) && MACHINE_ONLY_KEYS.indexOf(k) === -1);
@@ -3805,6 +3861,11 @@
 
   // Blanks are read from the forms folder; everything the app writes -- the handoff, the
   // lease, every filled form -- goes to the output folder.
+  // Every PDF the app opens with pdf.js goes through getDocument with isEvalSupported: false.
+  // The bundled pdf.js is 2.16, and CVE-2024-4367 lets a crafted font in a PDF run script when
+  // that option is left at its default -- and these PDFs come in from outside (the diet list,
+  // the visit report, the pod worksheet). Turning it off is the published fix short of an
+  // upgrade, and the app only reads text out of them, which does not need it.
   function readDir()  { return formsDirHandle || handoffDirHandle; }
   function writeDir() { return outDirHandle  || handoffDirHandle; }
   // Finished paperwork -- forms and exports both -- goes here. Falls back to the app's
@@ -4636,6 +4697,71 @@
   setInterval(beatLiveCopy, LIVE_BEAT_MS);
   window.addEventListener('pagehide', dropLiveCopy);
 
+  // ---- ONE WINDOW AT A TIME ------------------------------------------------------------------
+  // Two windows of the app on one computer share one browser storage, and nothing listened for
+  // the other: each kept its own copy of the shift in memory and wrote it back, so whichever
+  // saved last won -- a round logged in one window could vanish when the other saved. The post
+  // lease only ever stopped the second window writing to the SHARE, and only with a folder
+  // linked.
+  //
+  // So one window runs the post. A second one opened while the first is alive covers itself,
+  // writes nothing, sounds nothing, and offers to take over; taking over moves the post to it
+  // and the first window stops in the same way. Storage events are how each hears the other.
+  function readActiveWindow() {
+    try { return JSON.parse(storageGet(ACTIVE_WINDOW_KEY) || 'null'); } catch (e) { return null; }
+  }
+  function claimActiveWindow() {
+    storageSet(ACTIVE_WINDOW_KEY, JSON.stringify({ load: myLoad(), at: Date.now() }));
+  }
+  function showStandby(why) {
+    const ov = document.getElementById('standbyOverlay');
+    if (!ov) return;
+    document.getElementById('standbyText').textContent = why;
+    ov.classList.add('open');
+  }
+  function becomeStandby(why) {
+    if (standbyCopy) return;
+    standbyCopy = true;
+    try { stopSpeaking(); } catch (e) {}
+    try { document.body.classList.remove('flash-bg'); } catch (e) {}
+    try { document.title = 'Post Monitor \u2014 open in another window'; } catch (e) {}
+    showStandby(why);
+  }
+  window.useThisWindow = function() {
+    // Claimed, then reloaded: the other window may have saved since this one read the shift,
+    // and a fresh load is the only way to pick up exactly what it left.
+    standbyCopy = false;
+    claimActiveWindow();
+    location.reload();
+  };
+  (function decideWindow() {
+    const active = readActiveWindow();
+    if (active && active.load && active.load !== myLoad() && siblingAlive(active.load)) {
+      becomeStandby('The app is already open in another window on this computer, and that window is '
+        + 'running the post. This one is not saving anything and its alarm is off, so the two '
+        + 'cannot overwrite each other.');
+    } else {
+      claimActiveWindow();
+    }
+  })();
+  window.addEventListener('storage', (e) => {
+    if (e.key !== ACTIVE_WINDOW_KEY || standbyCopy) return;
+    let v = null;
+    try { v = JSON.parse(e.newValue || 'null'); } catch (err) {}
+    if (v && v.load && v.load !== myLoad()) {
+      becomeStandby('The post was moved to another window on this computer. This window has '
+        + 'stopped saving and its alarm is off. Anything you did here is saved -- the other window '
+        + 'loaded it when it took over.');
+    }
+  });
+  // A standby window whose running window has gone -- closed, or crashed without saying so --
+  // is the post again, without anybody having to find a button.
+  setInterval(() => {
+    if (!standbyCopy) return;
+    const active = readActiveWindow();
+    if (!active || !active.load || !siblingAlive(active.load)) window.useThisWindow();
+  }, LIVE_BEAT_MS);
+
   // Somebody else's lease, and are they still on it? The three answers in order of certainty:
   // our own current load is never somebody else; a load that is still beating on this login
   // is; and beyond that we are down to the freshness of a file written by another machine.
@@ -4882,7 +5008,20 @@
   // file, the backup folder, the completed forms. When the network is down none of those reach
   // the next deputy, and what is left is the thing the unit has always run on -- a sheet handed
   // over with the keys. Nothing here reads or writes a folder.
-  window.printPassOn = function() {
+  // Opens the print dialog, then asks whether it printed, and only a yes goes on the record.
+  // Every print used to log "... PRINTED" before the dialog even opened, so pressing Cancel still
+  // put a sheet in the shift log that never existed on paper. A browser does not tell the page
+  // whether the dialog was printed or cancelled -- asking is the only honest way to know.
+  async function printThenRecord(what, record) {
+    window.print();
+    const printed = await appConfirm(`Did the ${what} print?`, 'Printed?', false, 'Yes, it printed', 'No');
+    if (!printed) return false;
+    record();
+    renderLog(); saveState();
+    return true;
+  }
+
+  window.printPassOn = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const who = (officerInput.value || '').trim();
     const now = new Date();
@@ -4926,14 +5065,13 @@
       + `Off-going <span class="ps-write"></span> &middot; on-coming <span class="ps-write"></span> `
       + `&middot; time <span class="ps-write"></span></div>`;
 
-    log.push({ type: 'event', time: now,
+    await printThenRecord('pass-on sheet', () => log.push({ type: 'event', time: now,
       text: `SHIFT PASS-ON SHEET PRINTED: ${carrying.length} item${carrying.length === 1 ? '' : 's'} handed over`
-          + (sharpsOut.length ? `, ${sharpsOut.length} still signed out` : '') });
-    renderLog(); saveState();
-    window.print();
+          + (sharpsOut.length ? `, ${sharpsOut.length} still signed out` : '') }));
   };
 
   async function saveHandoff(silent) {
+    if (standbyCopy) return false;
     if (postRole === 'viewer') {
       if (!silent) await appAlert("You're viewing this post, not running it. Take over first if you mean to save.");
       return false;
@@ -5179,6 +5317,7 @@
   // already taken -- so it appears for the incoming shift and not on every reload.
   async function checkForHandoff() {
     if (!HANDOFF_SUPPORTED) return;
+    if (standbyCopy) return;            // the running window holds the folder and the lease
     if (!handoffDirHandle) handoffDirHandle = await readDirHandle();
     // Before the early return below: a post with no share linked at all is exactly the one
     // that needs somewhere for its files to land.
@@ -5520,7 +5659,7 @@
   // A paper handoff for a relief who does not use the app. Print every cell carried by the
   // tracker, not only the ready ones: NEEDS CLEANING is the distinction the next shift needs,
   // and a maintenance/deep-clean row prevents a closed cell being mistaken for available.
-  window.printOpenCellList = function() {
+  window.printOpenCellList = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
@@ -5553,10 +5692,8 @@
               : '<div class="ps-none">No open, dirty, or out-of-service cells are currently recorded.</div>')
       + `<div class="ps-foot">Update the Cell Tracker when a cell is cleaned, assigned, closed, or returned to service. `
       + `Handed to <span class="ps-write"></span> at <span class="ps-write"></span></div>`;
-    log.push({ type: 'event', time: now,
-      text: `OPEN / DIRTY CELL LIST PRINTED: ${ready} ready, ${dirty} need cleaning, ${closed} closed/down` });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('open / dirty cell list', () => log.push({ type: 'event', time: now,
+      text: `OPEN / DIRTY CELL LIST PRINTED: ${ready} ready, ${dirty} need cleaning, ${closed} closed/down` }));
   };
 
   // ==========================================
@@ -6256,7 +6393,7 @@
       if (!file) return;
       try {
         ensurePdfJs();
-        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
         let text = '';
         for (let i = 1; i <= pdf.numPages; i++) {
           const c = await (await pdf.getPage(i)).getTextContent();
@@ -6388,7 +6525,7 @@
 
   // The sheet that goes to the slot. Same reasoning as the out-of-service one: paper, black on
   // white, and it says "none" out loud rather than leaving a gap.
-  window.printDietList = function() {
+  window.printDietList = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
@@ -6422,9 +6559,7 @@
       + `check against the kitchen's copy before relying on it. Anything in bold has passed its `
       + `end date and has not been renewed. Checked by <span class="ps-write"></span> `
       + `on <span class="ps-write"></span></div>`;
-    log.push({ type: 'event', time: now, text: `DIET SHEET PRINTED: ${sorted.length} on the unit` });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('diet sheet', () => log.push({ type: 'event', time: now, text: `DIET SHEET PRINTED: ${sorted.length} on the unit` }));
   };
 
   // ==========================================
@@ -6501,7 +6636,7 @@
 
   // The two lists a relief gets asked about at the door, on one sheet of paper. Built only when
   // the button is pressed -- nothing about it lives on the screen.
-  window.printOpenRepairs = function() {
+  window.printOpenRepairs = async function() {
     const unit = (postInput.value || '').trim() || 'Unit not set';
     const now = new Date();
     const esc = escapeHTML;
@@ -6559,11 +6694,9 @@
       + `the app so the next shift sees it. Checked by <span class="ps-write"></span> `
       + `on <span class="ps-write"></span></div>`;
 
-    log.push({ type: 'event', time: now,
+    await printThenRecord('out of service sheet', () => log.push({ type: 'event', time: now,
       text: `OUT OF SERVICE SHEET PRINTED: ${viapathIssues.length} phone/screen, `
-          + `${archibusJobs.length} work order${archibusJobs.length === 1 ? '' : 's'}` });
-    renderLog(); saveState();
-    window.print();
+          + `${archibusJobs.length} work order${archibusJobs.length === 1 ? '' : 's'}` }));
   };
 
   function renderArchibus() {
@@ -7310,7 +7443,7 @@
     return { aco: onBco ? '' : names, bco: onBco ? names : '' };
   }
 
-  window.printRecSheet = function() {
+  window.printRecSheet = async function() {
     const esc = escapeHTML;
     const groups = {};
     currentRoster.forEach(r => {
@@ -7342,12 +7475,10 @@
           + `<div class="ps-rot"><span><b>TUES/THUR/SAT</b> &nbsp; ACO: B/D/F/G &nbsp; BCO: A/C/E</span>`
           + `<span><b>SUN/MON/WED/FRI</b> &nbsp; ACO: A/C/E &nbsp; BCO: B/D/F/G</span></div>`
         : '<div class="ps-none">Roster is empty — import or add inmates first.</div>');
-    log.push({ type: 'event', time: new Date(), text: 'REC SHEET PRINTED' });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('rec sheet', () => log.push({ type: 'event', time: new Date(), text: 'REC SHEET PRINTED' }));
   };
 
-  window.printFloorboard = function() {
+  window.printFloorboard = async function() {
     const esc = escapeHTML;
     const layout = floorboardLayout();
     const KEYWORD_TEXT = { LOCK: '(LOCKDOWN)', NOREC: '(NO REC)', WM: '(WORKS)', '2DM': '(2 DEP)',
@@ -7397,16 +7528,17 @@
       + (currentRoster.length ? html : '<div class="ps-none">Roster is empty — import or add inmates first.</div>')
       + `<div class="ps-foot"><b>${count} on the unit</b> &middot; closed cells are not counted. `
       + `Printed ${esc(new Date().toLocaleString())}</div>`;
-    log.push({ type: 'event', time: new Date(), text: `FLOORBOARD PRINTED: ${count} on the unit` });
-    // Paper is a floorboard too. Only the .xlsx save used to clear the end-of-shift reminder,
-    // so somebody who printed one -- which is what the reminder asked for -- was still told to.
-    floorboardSavedAtCount = floorCount();
-    renderLog(); saveState();
-    updateFloorboardReminder();
-    window.print();
+    await printThenRecord('floorboard', () => {
+      log.push({ type: 'event', time: new Date(), text: `FLOORBOARD PRINTED: ${count} on the unit` });
+      // Paper is a floorboard too. Only the .xlsx save used to clear the end-of-shift reminder,
+      // so somebody who printed one -- which is what the reminder asked for -- was still told to.
+      // Only once it has actually printed, though.
+      floorboardSavedAtCount = floorCount();
+      updateFloorboardReminder();
+    });
   };
 
-  window.printMovementSheet = function() {
+  window.printMovementSheet = async function() {
     const esc = escapeHTML;
     const [d1, d2] = onDutyNames();
     // The same 25 lines the .docx has. The blanks are the point: movement carries on after the
@@ -7432,9 +7564,7 @@
       + `<th style="width:24%">Destination</th><th style="width:24%">Name</th>`
       + `<th style="width:9%">Cell</th><th style="width:25%">Remarks</th></tr></thead>`
       + `<tbody>${body}</tbody></table>`;
-    log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' });
-    renderLog(); saveState();
-    window.print();
+    await printThenRecord('movement sheet', () => log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' }));
   };
 
   window.exportRecSheetXLSX = async function() {
@@ -9651,7 +9781,7 @@
       document.getElementById('rosterPasteArea').value = "Extracting text from PDF... Please wait.";
       try {
         const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
         let fullText = "";
         for(let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i);
@@ -11735,7 +11865,7 @@
     let text = '';
     try {
       const buf = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const pdf = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
       for (let i = 1; i <= pdf.numPages; i++) {
         const content = await (await pdf.getPage(i)).getTextContent();
         text += content.items.map(it => it.str).join(' ') + '\n';
@@ -15507,6 +15637,8 @@
   function tick() {
     const now = Date.now();
     lastTickMs = now;
+    // A window on standby is not the post: no alarm, no backups, no folder writes.
+    if (standbyCopy) return;
     try { tickClock(now); } catch (e) { console.error('Round clock tick failed', e); }
 
     tickJob('auto backup', () => { maybeAutoBackup().catch(() => {}); });

@@ -22,9 +22,9 @@ const CELLS = `
   ]));
 `;
 
-const sheet = (page) => page.evaluate(() => {
+const sheet = (page) => page.evaluate(async () => {
   window.print = () => { window.__printed = (window.__printed || 0) + 1; };
-  printOpenCellList();
+  await printOpenCellList();
   const s = document.getElementById('printSheet');
   return {
     text: s.textContent.replace(/\s+/g, ' '),

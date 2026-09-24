@@ -38,11 +38,11 @@ const OPEN_ITEMS = () => {
   ];
 };
 
-const print = (page, setup) => page.evaluate((src) => {
+const print = (page, setup) => page.evaluate(async (src) => {
   window.__printed = 0;
   window.print = () => { window.__printed++; };
   if (src) eval('(' + src + ')')();
-  printOpenRepairs();
+  await printOpenRepairs();   // asks "Did it print?" before the log line (spec 65)
   const el = document.getElementById('printSheet');
   return {
     printed: window.__printed,

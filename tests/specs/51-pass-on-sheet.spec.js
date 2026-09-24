@@ -46,11 +46,11 @@ exports.run = async (base, t) => {
     await page.waitForTimeout(400);
     await seedPost(page);
 
-    const printed = await page.evaluate(() => {
+    const printed = await page.evaluate(async () => {
       let called = 0;
       const real = window.print;
       window.print = () => { called++; };
-      try { printPassOn(); } finally { window.print = real; }
+      try { await printPassOn(); } finally { window.print = real; }
       return { called, html: document.getElementById('printSheet').innerHTML };
     });
 
@@ -77,7 +77,7 @@ exports.run = async (base, t) => {
       const real = window.print;
       window.print = () => { called++; };
       const started = Date.now();
-      try { printPassOn(); } finally { window.print = real; }
+      try { await printPassOn(); } finally { window.print = real; }
       return { called, ms: Date.now() - started,
                html: document.getElementById('printSheet').innerHTML };
     });
@@ -92,13 +92,13 @@ exports.run = async (base, t) => {
   // An empty post must not print a sheet that reads like nothing was recorded.
   await withApp(base, {}, async (page) => {
     await page.waitForTimeout(400);
-    const html = await page.evaluate(() => {
+    const html = await page.evaluate(async () => {
       document.getElementById('postInput').value = 'E5';
       activeEscorts.length = 0; activeRec.length = 0; asks.length = 0;
       viapathIssues.length = 0; archibusJobs.length = 0;
       Object.keys(lockdowns).forEach(k => delete lockdowns[k]);
       const real = window.print; window.print = () => {};
-      try { printPassOn(); } finally { window.print = real; }
+      try { await printPassOn(); } finally { window.print = real; }
       return document.getElementById('printSheet').innerHTML;
     });
     t.ok(/Nothing outstanding at the time of printing/.test(html),
@@ -113,10 +113,10 @@ exports.run = async (base, t) => {
   await withApp(base, {}, async (page) => {
     await page.waitForTimeout(400);
     await seedPost(page);
-    const both = await page.evaluate(() => {
+    const both = await page.evaluate(async () => {
       const list = carryingList();
       const real = window.print; window.print = () => {};
-      try { printPassOn(); } finally { window.print = real; }
+      try { await printPassOn(); } finally { window.print = real; }
       const html = document.getElementById('printSheet').innerHTML;
       return { list, allOnSheet: list.every(item => html.indexOf(item.replace(/&/g, '&amp;')) !== -1) };
     });
@@ -130,9 +130,9 @@ exports.run = async (base, t) => {
   await withApp(base, {}, async (page) => {
     await page.waitForTimeout(400);
     await seedPost(page);
-    const logged = await page.evaluate(() => {
+    const logged = await page.evaluate(async () => {
       const real = window.print; window.print = () => {};
-      try { printPassOn(); } finally { window.print = real; }
+      try { await printPassOn(); } finally { window.print = real; }
       return log.filter(e => /SHIFT PASS-ON SHEET PRINTED/.test(e.text || '')).map(e => e.text);
     });
     t.eq(logged.length, 1, 'printing it is logged');
@@ -145,10 +145,10 @@ exports.run = async (base, t) => {
   // a time, not as the raw number of minutes the helper returns.
   await withApp(base, {}, async (page) => {
     await page.waitForTimeout(400);
-    const line = await page.evaluate(() => {
+    const line = await page.evaluate(async () => {
       window.timerLeftAtHandoff = () => 23.5;
       const real = window.print; window.print = () => {};
-      try { printPassOn(); } finally { window.print = real; }
+      try { await printPassOn(); } finally { window.print = real; }
       return document.getElementById('printSheet').innerHTML;
     });
     t.ok(!/23\.5/.test(line), 'no raw decimal minutes on a sheet somebody has to read');

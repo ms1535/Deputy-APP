@@ -79,6 +79,10 @@ async function withApp(base, opts, fn) {
   // on a small screen were proving nothing.
   const ctx = await browser.newContext(Object.assign(
     { viewport: opts.viewport || { width: 1280, height: 950 } }, opts.context || {}));
+  // Every print now asks "Did the ... print?" before it goes on the record (spec 65). A spec
+  // about something else answers it the way a deputy whose print came out would. Spec 65 sets
+  // askPrinted to see the question itself.
+  if (!opts.askPrinted) await ctx.addInitScript(ANSWER_PRINTED);
   if (opts.init) await ctx.addInitScript(opts.init);
   const page = await ctx.newPage();
   const pageErrors = [];
@@ -106,6 +110,21 @@ const autoAnswer = (which) => `
     if (!bs.length) return;
     (${which === 'ok' ? 'bs[bs.length - 1]' : 'bs[0]'}).click();
   }, 40);
+`;
+
+// Wraps the app's appConfirm -- and any stub a spec puts in its place -- so the print question
+// is answered yes and everything else is left alone.
+const ANSWER_PRINTED = `
+  setInterval(() => {
+    if (typeof appConfirm !== 'function' || appConfirm.__answersPrinted) return;
+    const inner = appConfirm;
+    const wrapped = function (m) {
+      if (/^Did the .+ print\\?$/.test(String(m))) return Promise.resolve(true);
+      return inner.apply(this, arguments);
+    };
+    wrapped.__answersPrinted = true;
+    appConfirm = wrapped;
+  }, 20);
 `;
 
 // Presses I HAVE IT ON whenever the body camera stop is up -- which is what the deputy does
