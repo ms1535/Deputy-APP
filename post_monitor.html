@@ -1345,7 +1345,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.8 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.9 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1709,7 +1709,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.8</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.9</div>
 
 </div>
 
@@ -9756,6 +9756,19 @@
       }
     }
 
+    // The memory above was read one row at a time, before anybody knew who else was coming in.
+    // A man with no number and a namesake in this import is read again against the whole list,
+    // so each gets his own cell's tags or none -- never the other man's.
+    extracted.forEach(entry => {
+      if (!hasNamesake(entry, extracted)) return;
+      const remembered = recallInmateTags(entry, extracted);
+      entry.tags = remembered ? remembered.tags.slice() : [];
+      entry.dietType = remembered ? (remembered.dietType || '') : '';
+      entry.dietExp = remembered ? (remembered.dietExp || '') : '';
+      entry.meds = remembered ? (remembered.meds || '') : '';
+      entry.ksWith = remembered ? (remembered.ksWith || []).slice() : [];
+    });
+
     let uniqueMap = new Map();
     extracted.forEach(item => {
       if(!uniqueMap.has(item.cell)) uniqueMap.set(item.cell, item);
@@ -9815,27 +9828,63 @@
   }
   function saveKnownInmates() { storageSet('jail_known_inmates', JSON.stringify(knownInmates)); }
 
-  function memoryKeyFor(r) {
-    const id = String(r.id || '').trim().toUpperCase();
-    if (id && id !== 'N/A' && id !== 'IMPORTED') return 'SO:' + id;
-    const name = String(r.name || '').trim().toUpperCase();
-    return name ? 'NAME:' + name : null;
+  // ---- Who a man is, when he has no SO number ----------------------------------------------
+  // With an SO number there is no question. Without one -- "IMPORTED" or "N/A" -- the name was
+  // all there was, and two men of the same name were one man: the remembered tags of whichever
+  // was saved last went onto both at the next import (DIET, MEDS, K/S among them), and a keep
+  // separate pointed at whichever of them the roster listed first. So a man with no number and
+  // a namesake on the unit is told apart by his cell as well. A name that is unique on the
+  // unit is handled exactly as before.
+  function realSoOf(r) {
+    const id = String((r && r.id) || '').trim().toUpperCase();
+    return id && id !== 'N/A' && id !== 'IMPORTED' ? id : '';
+  }
+  function upperName(r) { return String((r && r.name) || '').trim().toUpperCase(); }
+  function hasNamesake(r, list) {
+    if (!r || realSoOf(r)) return false;
+    const n = upperName(r);
+    if (!n) return false;
+    return (list || currentRoster).some(x => x && x !== r && !realSoOf(x)
+      && upperName(x) === n && String(x.cell || '') !== String(r.cell || ''));
+  }
+
+  function memoryKeyFor(r, list) {
+    const id = realSoOf(r);
+    if (id) return 'SO:' + id;
+    const name = upperName(r);
+    if (!name) return null;
+    return hasNamesake(r, list) ? 'NAME:' + name + '@' + String(r.cell || '') : 'NAME:' + name;
   }
 
   function rememberInmateTags(r) {
     const key = memoryKeyFor(r);
     if (!key) return;
-    if ((r.tags && r.tags.length > 0) || r.meds) {
-      knownInmates[key] = { tags: (r.tags || []).slice(), dietType: r.dietType || '', dietExp: r.dietExp || '',
-                            meds: r.meds || '', ksWith: ksList(r).slice() };
-    } else {
-      delete knownInmates[key];
+    // A man with no number is always written under his cell as well, so if a namesake turns up
+    // later the two can still be told apart at the next import. The plain name is only written
+    // while he is the only man of that name -- written with a namesake present, it would be one
+    // man's tags filed under both of them.
+    const keys = [key];
+    if (!realSoOf(r) && r.cell) {
+      const cellKey = 'NAME:' + upperName(r) + '@' + String(r.cell);
+      if (keys.indexOf(cellKey) === -1) keys.push(cellKey);
     }
+    const has = (r.tags && r.tags.length > 0) || r.meds;
+    keys.forEach(k => {
+      if (has) {
+        knownInmates[k] = { tags: (r.tags || []).slice(), dietType: r.dietType || '', dietExp: r.dietExp || '',
+                            meds: r.meds || '', ksWith: ksList(r).slice() };
+      } else {
+        delete knownInmates[k];
+      }
+    });
     saveKnownInmates();
   }
 
-  function recallInmateTags(r) {
-    const key = memoryKeyFor(r);
+  // `list` is who else is on the unit -- the roster normally, the rows being imported during an
+  // import. With a namesake among them only his own cell's memory is his; the plain name could
+  // be either man's.
+  function recallInmateTags(r, list) {
+    const key = memoryKeyFor(r, list);
     return key ? (knownInmates[key] || null) : null;
   }
 
@@ -9911,12 +9960,24 @@
   const KS_TAG = 'KS';
   function ksList(r) { return Array.isArray(r.ksWith) ? r.ksWith : []; }
   function ksKey(r) {
-    const id = String((r && r.id) || '').trim().toUpperCase();
+    const id = realSoOf(r);
     // IMPORTED is a placeholder shared by every roster row without a captured SO number. It
     // must never become an identity key or unrelated inmates collapse into one relationship.
-    return (id && id !== 'N/A' && id !== 'IMPORTED')
-      ? 'SO:' + id
-      : 'NM:' + String((r && r.name) || '').trim().toUpperCase();
+    if (id) return 'SO:' + id;
+    return 'NM:' + upperName(r) + (r && r.cell && hasNamesake(r) ? '@' + String(r.cell) : '');
+  }
+  // Does this keep separate entry mean this man? The one test every part of the order uses.
+  // An SO number decides it when either side has one. Otherwise the name -- enough while he is
+  // the only man of that name on the unit. With a namesake, the cell written on the entry
+  // decides; an entry from before cells were written matches neither of them rather than both,
+  // because a keep separate form naming the wrong man is worse than one that has to be redone.
+  function ksIs(k, r) {
+    if (!k || !r) return false;
+    const kid = realSoOf(k), rid = realSoOf(r);
+    if (kid || rid) return !!kid && kid === rid;
+    if (upperName(k) !== upperName(r)) return false;
+    if (!hasNamesake(r)) return true;
+    return !!k.cell && String(k.cell) === String(r.cell);
   }
 
   // Orders written down before that placeholder was excluded carry key 'SO:IMPORTED', which
@@ -9937,8 +9998,9 @@
   function linkKeepSeparate(a, b) {
     [[a, b], [b, a]].forEach(([x, y]) => {
       if (!x.ksWith) x.ksWith = [];
-      if (!x.ksWith.some(k => k.key === ksKey(y))) {
-        const entry = { key: ksKey(y), name: y.name, id: y.id };
+      if (!x.ksWith.some(k => ksIs(k, y))) {
+        // The cell goes on every entry: it is what tells this man from a namesake, now or later.
+        const entry = { key: ksKey(y), name: y.name, id: y.id, cell: y.cell || '' };
         // Where he is, when he is not here. Without it the roster row says "K/S FROM: DOE,
         // JOHN" about a man nobody on this post can find, and the next deputy goes looking.
         if (y.offUnit) { entry.offUnit = true; entry.unit = y.cell || ''; }
@@ -9952,9 +10014,9 @@
   // Dropping the tag has to clear the other side too, or they keep pointing at nobody.
   function unlinkKeepSeparate(inmate) {
     ksList(inmate).forEach(k => {
-      const other = currentRoster.find(r => ksKey(r) === k.key);
+      const other = currentRoster.find(r => ksIs(k, r));
       if (!other) return;
-      other.ksWith = ksList(other).filter(x => x.key !== ksKey(inmate));
+      other.ksWith = ksList(other).filter(x => !ksIs(x, inmate));
       if (!other.ksWith.length) other.tags = (other.tags || []).filter(t => t !== KS_TAG);
       rememberInmateTags(other);
     });
@@ -10063,7 +10125,7 @@
   };
   async function promptKeepSeparate(inmate) {
     const others = currentRoster.filter(r =>
-      r !== inmate && !ksList(inmate).some(k => k.key === ksKey(r)));
+      r !== inmate && !ksList(inmate).some(k => ksIs(k, r)));
     // An empty local list is still a valid start: the other inmate may be on another unit.
     // The picker carries that explicit path, so do not close the flow before it can be used.
     const picked = await pickKeepSeparateRoster(inmate, others);
@@ -10133,7 +10195,7 @@
       inmate: r,
       // Read back off the roster, so each form says exactly what was linked -- including the
       // pairs picked one at a time, which no rule about the shape would reproduce.
-      with: everyone.filter(x => x !== r && ksList(r).some(k => k.key === ksKey(x))),
+      with: everyone.filter(x => x !== r && ksList(r).some(k => ksIs(k, x))),
     })).filter(f => f.with.length);
 
     openKsReview(forms);
@@ -10647,7 +10709,7 @@
           }
           newTags.push(stat);
       } else {
-          const remembered = recallInmateTags({ id: s || "N/A", name: n });
+          const remembered = recallInmateTags({ id: s || "N/A", name: n, cell: c });
           if (remembered) {
               newTags = remembered.tags.slice();
               dt = remembered.dietType || '';
@@ -10718,7 +10780,16 @@
     const occupant = currentRoster.find(r => r.cell === toCell);
     if (occupant) { await appAlert(`Cell ${toCell} already has ${occupant.name} in it.`); return; }
 
+    // Keep separate entries about him carry his cell, which is what tells him from a namesake.
+    // They move with him, found while he is still in the old cell so the match is certain.
+    const aboutHim = [];
+    currentRoster.forEach(r => ksList(r).forEach(k => { if (ksIs(k, inmate)) aboutHim.push({ r, k }); }));
     inmate.cell = toCell;
+    aboutHim.forEach(({ r, k }) => { k.cell = toCell; k.key = ksKey(inmate); rememberInmateTags(r); });
+    // His memory moves with him too; left under the old cell, a namesake later put in that cell
+    // would come in carrying his tags.
+    if (!realSoOf(inmate)) { delete knownInmates['NAME:' + upperName(inmate) + '@' + fromCell]; }
+    rememberInmateTags(inmate);
     currentRoster.sort((a,b) => String(a.cell).localeCompare(String(b.cell), undefined, {numeric: true}));
     saveRosterData();
 
