@@ -248,17 +248,26 @@
     padding: 14px 16px; overflow-y: auto; gap: 12px; }
   #unitBoard.open { display: flex; }
   body.board-open { overflow: hidden; }
-  .ub-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; background: var(--panel);
+  /* Three columns with the timer in the middle one, so the clock sits dead centre of the screen
+     whatever the other two hold. On a narrow screen they stack, timer first. */
+  .ub-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px; background: var(--panel);
     border: 2px solid var(--panel-edge); border-radius: 14px; padding: 10px 16px; }
+  .ub-timer { text-align: center; }
+  .ub-right { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
+  @media (max-width: 900px) {
+    .ub-head { grid-template-columns: 1fr; }
+    .ub-timer { order: -1; }
+    .ub-right { justify-content: stretch; } .ub-right .ub-actions { flex: 1; min-width: 0; }
+  }
   .ub-head.ok { border-color: var(--ok); } .ub-head.warn { border-color: var(--warn); }
   .ub-head.over { border-color: var(--over); background: #2a1414; } .ub-head.walk { border-color: var(--info); }
-  .ub-clock { font: 800 54px/1 'JetBrains Mono', monospace; }
+  .ub-clock { font: 800 64px/1 'JetBrains Mono', monospace; }
   .ub-head.ok .ub-clock { color: var(--ok); } .ub-head.warn .ub-clock { color: var(--warn); }
   .ub-head.over .ub-clock { color: var(--over); } .ub-head.walk .ub-clock { color: var(--info); }
   .ub-status { font: 700 13px 'JetBrains Mono', monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
   .ub-facts { display: flex; gap: 16px; flex-wrap: wrap; font-size: 15px; font-weight: 700; }
   .ub-facts b { font-size: 22px; display: block; line-height: 1.1; }
-  .ub-actions { margin-left: auto; display: flex; flex-direction: column; gap: 6px; min-width: 260px; }
+  .ub-actions { display: flex; flex-direction: column; gap: 6px; min-width: 240px; }
   .ub-actions .action-btn { width: 100%; padding: 14px 16px; font-size: 16px; }
   #ubAwayBtn { width: 100%; padding: 8px; font-size: 12px; background: var(--info-dim); color: #dbeafe; border-color: var(--info); }
   .ub-close { background: var(--info-dim); color: #dbeafe; border: 1px solid var(--info); border-radius: 10px;
@@ -274,12 +283,27 @@
   .ub-badges { display: flex; gap: 3px; flex-wrap: wrap; }
   .ub-badge { font-size: 9px; font-weight: 900; padding: 1px 4px; border-radius: 4px; background: #33404f; color: #e6edf3; }
   .ub-badge.hot { background: var(--over); color: #fff; }
+  /* A tag badge takes the floorboard's colour for that tag, solid so it reads from the door. */
+  .ub-cell .ub-badge.tag-WM { background: #ff5050; color: #fff; border: none; }
+  .ub-cell .ub-badge.tag-2DM { background: #cccc00; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-NR { background: #ed7d31; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-SP { background: #bdd7ee; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-PC { background: #ff66cc; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-DIET { background: #c6efce; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-KS { background: #d8b4fe; color: #14161a; border: none; }
   .ub-cell.empty { background: transparent; border: 1px dashed #3a4450; border-left-width: 6px; color: var(--muted); }
   .ub-cell.dirty { border-left-color: var(--warn); } .ub-cell.dirty .ub-state { background: var(--warn); color: #14161a; }
   .ub-cell.down { border-left-color: var(--over); } .ub-cell.down .ub-state { background: var(--over); color: #fff; }
   .ub-cell.out { border-left-color: var(--info); background: #16233a; } .ub-cell.out .ub-state { background: var(--info); color: #fff; }
   .ub-cell.rec { border-left-color: var(--ok); background: #14261c; } .ub-cell.rec .ub-state { background: var(--ok); color: #08150e; }
   .ub-cell.lock { border-left-color: var(--over); background: #2a1616; } .ub-cell.lock .ub-state { background: var(--over); color: #fff; }
+  /* WORKS and 2 DEP colour the whole tile, the way the printed floorboard fills the whole box --
+     WORKS red, 2 DEP yellow; with both, WORKS, as on the print. The left edge and the label still
+     say out / rec / locked. */
+  .ub-cell.fill-WM { background: #ff5050; color: #14161a; }
+  .ub-cell.fill-2DM { background: #cccc00; color: #14161a; }
+  .ub-cell.fill-WM .ub-id, .ub-cell.fill-WM .ub-name, .ub-cell.fill-2DM .ub-id, .ub-cell.fill-2DM .ub-name { color: #14161a; }
+  .ub-cell.fill-WM .ub-badge, .ub-cell.fill-2DM .ub-badge { box-shadow: 0 0 0 1px rgba(0,0,0,0.45); }
   .ub-extra { font-size: 12px; color: var(--muted); }
   .ub-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
   .ub-legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; background: var(--c); }
@@ -425,7 +449,10 @@
   .action-btn-small.move { color: var(--info); font-size: 15px; font-weight: 700; opacity: 1; }
   .action-btn-small:hover { opacity: 1; }
 
-  /* Threat Matrix Status Tags */
+  /* Threat Matrix Status Tags -- the same colours the printed floorboard gives each tag
+     (its conditional formatting in exportFloorboardXLSX): WORKS red, 2 DEP yellow, NO RAZOR
+     orange, SP light blue, PC pink, DIET green. The Unit Board uses these too, so a tag is one
+     colour everywhere a deputy sees it. */
   .tag-container { display: flex; gap: 4px; flex-wrap: wrap; }
   .status-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.05em; cursor: pointer; transition: opacity 0.1s; }
   .status-tag:hover { opacity: 0.7; }
@@ -438,7 +465,7 @@
   .tag-MEDS { background: #2a1b33; color: #c084fc; border: 1px solid #c084fc; }
 
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
-  .tag-PC { background: #14303a; color: #67e8f9; border: 1px solid #67e8f9; }
+  .tag-PC { background: #3a1530; color: #ff66cc; border: 1px solid #ff66cc; }
   .tag-TABLET { background: #3a3115; color: #fbbf24; border: 1px solid #fbbf24; }
   /* The browser's own clear button, sized up and lightened -- at its default it's a dark
      speck on a dark field and nobody finds it. */
@@ -844,15 +871,15 @@
 <button class="board-btn" id="boardBtn" onclick="toggleUnitBoard()" title="Unit Board -- the whole unit at a glance (keyboard: B)" aria-label="Unit Board">&#9638;</button>
 <div id="unitBoard" role="region" aria-label="Unit board">
   <div class="ub-head" id="ubHead">
-    <div><div class="ub-status" id="ubStatus"></div><div class="ub-clock" id="ubClock">--:--</div></div>
     <div class="ub-facts" id="ubFacts"></div>
+    <div class="ub-timer"><div class="ub-status" id="ubStatus"></div><div class="ub-clock" id="ubClock">--:--</div></div>
     <!-- The two buttons that put the deputy on their feet, here as well -- going back to the
          full view to start a round was one step too many. They press the real buttons. -->
-    <div class="ub-actions">
+    <div class="ub-right"><div class="ub-actions">
       <button id="ubRoundBtn" class="action-btn" onclick="masterBtn.click()" title="Keyboard: Space">Start Next Round (Get Up)</button>
       <button id="ubAwayBtn" class="quick-btn" onclick="toggleAwayFromDesk()" title="Keyboard: A">&#128694; Away From Desk (not a round)</button>
     </div>
-    <button class="ub-close" onclick="toggleUnitBoard()" title="Back to the full app (keyboard: B or Esc)">&#8617; Full View</button>
+    <button class="ub-close" onclick="toggleUnitBoard()" title="Back to the full app (keyboard: B or Esc)">&#8617; Full View</button></div>
   </div>
   <div class="ub-grid" id="ubGrid"></div>
   <div class="ub-extra" id="ubExtra"></div>
@@ -860,6 +887,7 @@
     <span style="--c:var(--ok)">At rec</span><span style="--c:var(--info)">Out of unit</span>
     <span style="--c:var(--over)">Locked down / cell down</span><span style="--c:var(--warn)">Needs cleaning</span>
     <span style="--c:#3a4450">Empty</span>
+    <span style="--c:#ff5050">Works move (whole tile)</span><span style="--c:#cccc00">2 deputy move (whole tile)</span>
   </div>
 </div>
 <button class="fullscreen-btn" id="fullscreenBtn" onclick="toggleFullscreen()" title="Toggle Full Screen">⛶</button>
@@ -1486,7 +1514,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.17 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.19 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1861,7 +1889,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.17</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.19</div>
 
 </div>
 
@@ -16311,8 +16339,8 @@
   // reload so a post computer can sit on it all shift.
   let boardOpen = false;
   let lastBoardHtml = '';
-  const BOARD_BADGES = { KS: 'K/S', SP: 'SP', '2DM': '2 DEP', NR: 'NO RAZOR', PC: 'PC', WM: 'WORKS' };
-  const BOARD_HOT = { KS: 1, SP: 1, '2DM': 1 };
+  // Coloured exactly as the printed floorboard colours each tag (see .ub-cell .ub-badge.tag-XX).
+  const BOARD_BADGES = { WM: 'WORKS', '2DM': '2 DEP', NR: 'NO RAZOR', SP: 'SP', PC: 'PC', DIET: 'DIET', KS: 'K/S' };
   function boardLastName(n) { return String(n || '').split(',')[0].trim(); }
   function boardCellHtml(id) {
     const r = currentRoster.find(x => String(x.cell) === id);
@@ -16333,10 +16361,17 @@
     else if (locked) { cls = 'lock'; state = 'LOCKED'; }
     else if (atRec) { cls = 'rec'; state = 'REC'; }
     const badges = [];
-    (r.tags || []).forEach(tg => { if (BOARD_BADGES[tg]) badges.push(`<span class="ub-badge${BOARD_HOT[tg] ? ' hot' : ''}">${BOARD_BADGES[tg]}</span>`); });
+    // The tile's own colour already says WORKS or 2 DEP; with both, the tile is red and 2 DEP stays
+    // as a badge so it is not lost.
+    const tagList = r.tags || [];
+    tagList.forEach(tg => {
+      if (tg === 'WM' || (tg === '2DM' && !tagList.includes('WM'))) return;
+      if (BOARD_BADGES[tg]) badges.push(`<span class="ub-badge ub-tag tag-${tg}">${BOARD_BADGES[tg]}</span>`);
+    });
     if (recLossFor(id, r.name)) badges.push('<span class="ub-badge">NO REC</span>');
     if (activeSharps.some(sp => sp.cell === id)) badges.push('<span class="ub-badge hot">RAZOR OUT</span>');
-    return `<div class="ub-cell ${cls}"><span class="ub-id">${esc(slotLabel(id))}</span>`
+    const fill = tagList.includes('WM') ? ' fill-WM' : tagList.includes('2DM') ? ' fill-2DM' : '';
+    return `<div class="ub-cell ${cls}${fill}"><span class="ub-id">${esc(slotLabel(id))}</span>`
       + `<span class="ub-name">${esc(boardLastName(r.name))}</span>`
       + (badges.length ? `<span class="ub-badges">${badges.join('')}</span>` : '')
       + (state ? `<span class="ub-state">${esc(state)}</span>` : '') + '</div>';
