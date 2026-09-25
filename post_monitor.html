@@ -238,6 +238,49 @@
   /* Points at the browser's own permission popup, which sits under the address bar in the
      browser's colours and is easy to miss. Never takes a click: clicking the page is what
      dismisses the popup. */
+  /* ---- The unit board: the whole housing unit at a glance ---- */
+  /* Round, under the full-screen button, in the page margin -- a labelled pill beside it
+     covered the first section's arrow on a desktop and the timer label on a phone. */
+  .board-btn { position: fixed; top: 54px; right: 10px; z-index: 500; width: 38px; height: 38px; border-radius: 50%;
+    background: var(--panel); border: 1px solid var(--panel-edge); color: var(--text); font-size: 18px;
+    cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; padding: 0; }
+  #unitBoard { position: fixed; inset: 0; z-index: 1000; display: none; flex-direction: column; background: var(--bg);
+    padding: 14px 16px; overflow-y: auto; gap: 12px; }
+  #unitBoard.open { display: flex; }
+  body.board-open { overflow: hidden; }
+  .ub-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; background: var(--panel);
+    border: 2px solid var(--panel-edge); border-radius: 14px; padding: 10px 16px; }
+  .ub-head.ok { border-color: var(--ok); } .ub-head.warn { border-color: var(--warn); }
+  .ub-head.over { border-color: var(--over); background: #2a1414; } .ub-head.walk { border-color: var(--info); }
+  .ub-clock { font: 800 54px/1 'JetBrains Mono', monospace; }
+  .ub-head.ok .ub-clock { color: var(--ok); } .ub-head.warn .ub-clock { color: var(--warn); }
+  .ub-head.over .ub-clock { color: var(--over); } .ub-head.walk .ub-clock { color: var(--info); }
+  .ub-status { font: 700 13px 'JetBrains Mono', monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .ub-facts { display: flex; gap: 16px; flex-wrap: wrap; font-size: 15px; font-weight: 700; }
+  .ub-facts b { font-size: 22px; display: block; line-height: 1.1; }
+  .ub-close { margin-left: auto; background: var(--info-dim); color: #dbeafe; border: 1px solid var(--info); border-radius: 10px;
+    padding: 10px 14px; font-weight: 800; cursor: pointer; }
+  .ub-grid { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+  .ub-pod { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 12px; padding: 8px; min-width: 150px; flex: 1 1 150px; }
+  .ub-pod h4 { margin: 0 0 6px; font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .ub-cell { display: flex; align-items: center; gap: 6px; border-radius: 8px; padding: 6px 8px; margin-bottom: 5px;
+    background: #1b222b; border-left: 6px solid var(--panel-edge); min-height: 34px; }
+  .ub-id { font: 800 15px 'JetBrains Mono', monospace; min-width: 30px; }
+  .ub-name { font-size: 13px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ub-state { font-size: 11px; font-weight: 900; padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
+  .ub-badges { display: flex; gap: 3px; flex-wrap: wrap; }
+  .ub-badge { font-size: 9px; font-weight: 900; padding: 1px 4px; border-radius: 4px; background: #33404f; color: #e6edf3; }
+  .ub-badge.hot { background: var(--over); color: #fff; }
+  .ub-cell.empty { background: transparent; border: 1px dashed #3a4450; border-left-width: 6px; color: var(--muted); }
+  .ub-cell.dirty { border-left-color: var(--warn); } .ub-cell.dirty .ub-state { background: var(--warn); color: #14161a; }
+  .ub-cell.down { border-left-color: var(--over); } .ub-cell.down .ub-state { background: var(--over); color: #fff; }
+  .ub-cell.out { border-left-color: var(--info); background: #16233a; } .ub-cell.out .ub-state { background: var(--info); color: #fff; }
+  .ub-cell.rec { border-left-color: var(--ok); background: #14261c; } .ub-cell.rec .ub-state { background: var(--ok); color: #08150e; }
+  .ub-cell.lock { border-left-color: var(--over); background: #2a1616; } .ub-cell.lock .ub-state { background: var(--over); color: #fff; }
+  .ub-extra { font-size: 12px; color: var(--muted); }
+  .ub-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+  .ub-legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; background: var(--c); }
+
   /* Undo, the Gmail way: a bar at the foot of the screen for ten seconds after something that
      is easy to press by mistake. */
   #undoBar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1650; display: none;
@@ -795,6 +838,21 @@
   <div class="loading-overlay-text">Loading saved data…</div>
 </div>
 
+<button class="board-btn" id="boardBtn" onclick="toggleUnitBoard()" title="Unit Board -- the whole unit at a glance (keyboard: B)" aria-label="Unit Board">&#9638;</button>
+<div id="unitBoard" role="region" aria-label="Unit board">
+  <div class="ub-head" id="ubHead">
+    <div><div class="ub-status" id="ubStatus"></div><div class="ub-clock" id="ubClock">--:--</div></div>
+    <div class="ub-facts" id="ubFacts"></div>
+    <button class="ub-close" onclick="toggleUnitBoard()" title="Back to the full app (keyboard: B or Esc)">&#8617; Full View</button>
+  </div>
+  <div class="ub-grid" id="ubGrid"></div>
+  <div class="ub-extra" id="ubExtra"></div>
+  <div class="ub-legend">
+    <span style="--c:var(--ok)">At rec</span><span style="--c:var(--info)">Out of unit</span>
+    <span style="--c:var(--over)">Locked down / cell down</span><span style="--c:var(--warn)">Needs cleaning</span>
+    <span style="--c:#3a4450">Empty</span>
+  </div>
+</div>
 <button class="fullscreen-btn" id="fullscreenBtn" onclick="toggleFullscreen()" title="Toggle Full Screen">⛶</button>
 
 <div class="wrap">
@@ -1419,7 +1477,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.15 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.16 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1512,7 +1570,7 @@
         </select>
       </div>
       <div class="alert-style-caption" style="display:block; color:var(--muted);">
-        <b>Space</b> presses the round button (get up / sit down). <b>A</b> presses Away From Desk / Back At Desk. Neither works while you're typing in a box or a question is on the screen.
+        <b>Space</b> presses the round button (get up / sit down). <b>A</b> presses Away From Desk / Back At Desk. <b>B</b> opens and closes the Unit Board. None of them work while you're typing in a box or a question is on the screen.
       </div>
 
       <div class="interval-row">
@@ -1794,7 +1852,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.15</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.16</div>
 
 </div>
 
@@ -15708,6 +15766,7 @@
     if (standbyCopy) return;
     try { tickClock(now); } catch (e) { console.error('Round clock tick failed', e); }
 
+    tickJob('unit board', renderUnitBoard);
     tickJob('auto backup', () => { maybeAutoBackup().catch(() => {}); });
     tickJob('post strip', renderPostStrip);
 
@@ -16232,6 +16291,92 @@
     });
   }
 
+  // ---- The unit board ---------------------------------------------------------------------------
+  // "An at a glance mode: the whole housing unit as a status board -- occupancy, timer condition,
+  //  special status, and nothing else." The full app stays as it is; this is a second way to
+  // look at the same state, laid out the way the unit is (the floorboard's own pods and beds),
+  // big enough to read from the door. Nothing on it is pressed -- it is for looking. The round
+  // timer, the alarm and the keyboard keep working while it is up, and it stays up across a
+  // reload so a post computer can sit on it all shift.
+  let boardOpen = false;
+  let lastBoardHtml = '';
+  const BOARD_BADGES = { KS: 'K/S', SP: 'SP', '2DM': '2 DEP', NR: 'NO RAZOR', PC: 'PC', WM: 'WORKS' };
+  const BOARD_HOT = { KS: 1, SP: 1, '2DM': 1 };
+  function boardLastName(n) { return String(n || '').split(',')[0].trim(); }
+  function boardCellHtml(id) {
+    const r = currentRoster.find(x => String(x.cell) === id);
+    const off = offlineCells.find(c => c.cell === id);
+    const esc = escapeHTML;
+    if (!r) {
+      const st = off ? off.status : 'EMPTY';
+      const cls = st === 'MAINTENANCE' ? 'down' : (st === 'CLEANING' || st === 'DEEPCLEAN') ? 'dirty' : 'empty';
+      const word = st === 'MAINTENANCE' ? 'DOWN' : st === 'DEEPCLEAN' ? 'DEEP CLEAN' : st === 'CLEANING' ? 'DIRTY' : 'EMPTY';
+      return `<div class="ub-cell ${cls}"><span class="ub-id">${esc(slotLabel(id))}</span>`
+        + `<span class="ub-name"></span><span class="ub-state">${word}</span></div>`;
+    }
+    const escort = activeEscorts.find(e => e.cell === id && e.name === r.name);
+    const atRec = activeRec.some(a => a.cell === id);
+    const locked = lockdowns[id] && lockdowns[id].name === r.name;
+    let cls = '', state = '';
+    if (escort) { cls = 'out'; state = String(escort.destination || 'OUT').toUpperCase().slice(0, 10); }
+    else if (locked) { cls = 'lock'; state = 'LOCKED'; }
+    else if (atRec) { cls = 'rec'; state = 'REC'; }
+    const badges = [];
+    (r.tags || []).forEach(tg => { if (BOARD_BADGES[tg]) badges.push(`<span class="ub-badge${BOARD_HOT[tg] ? ' hot' : ''}">${BOARD_BADGES[tg]}</span>`); });
+    if (recLossFor(id, r.name)) badges.push('<span class="ub-badge">NO REC</span>');
+    if (activeSharps.some(sp => sp.cell === id)) badges.push('<span class="ub-badge hot">RAZOR OUT</span>');
+    return `<div class="ub-cell ${cls}"><span class="ub-id">${esc(slotLabel(id))}</span>`
+      + `<span class="ub-name">${esc(boardLastName(r.name))}</span>`
+      + (badges.length ? `<span class="ub-badges">${badges.join('')}</span>` : '')
+      + (state ? `<span class="ub-state">${esc(state)}</span>` : '') + '</div>';
+  }
+  function renderUnitBoard() {
+    if (!boardOpen) return;
+    // The head follows the clock panel exactly, so the two can never disagree.
+    const head = document.getElementById('ubHead');
+    const cc = clockDisplay.className;
+    head.className = 'ub-head ' + (/active-round/.test(cc) ? 'walk' : /over/.test(cc) ? 'over' : /warn/.test(cc) ? 'warn' : /held/.test(cc) ? '' : 'ok');
+    document.getElementById('ubClock').textContent = clockDisplay.textContent;
+    document.getElementById('ubStatus').textContent = statusLabel.textContent;
+    const left = tickSafe(roundsLeftInShift, null);
+    const facts = [['N/C', floorCount()], ['Out of unit', awayCount()], ['At rec', activeRec.length]];
+    if (left !== null) facts.unshift(['Rounds left', left]);
+    const factsHtml = facts.map(([k, v]) => `<div><b>${escapeHTML(String(v))}</b>${escapeHTML(k)}</div>`).join('');
+
+    let blocks = [];
+    try { blocks = floorboardLayout().blocks(); } catch (e) { blocks = []; }
+    const placed = new Set();
+    const pods = [];
+    blocks.forEach(b => b.pods.forEach(pod => pods.push(pod)));
+    pods.sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+    const gridHtml = pods.map(pod => {
+      const rows = pod.letters.map(L => { const id = pod.id + L; placed.add(id); return boardCellHtml(id); }).join('');
+      return `<div class="ub-pod"><h4>${escapeHTML(pod.label || ('Pod ' + pod.id))}</h4>${rows}</div>`;
+    }).join('');
+    // Anybody on the roster the layout has no slot for is still shown, not dropped.
+    const loose = currentRoster.filter(r => !placed.has(String(r.cell)));
+    const extraHtml = loose.length ? 'Not on the board layout: '
+      + loose.map(r => escapeHTML(r.cell + ' ' + boardLastName(r.name))).join(', ') : '';
+
+    const html = factsHtml + '|' + gridHtml + '|' + extraHtml;
+    if (html === lastBoardHtml) return;          // redrawn only when something changed
+    lastBoardHtml = html;
+    document.getElementById('ubFacts').innerHTML = factsHtml;
+    document.getElementById('ubGrid').innerHTML = gridHtml;
+    document.getElementById('ubExtra').innerHTML = extraHtml;
+  }
+  window.toggleUnitBoard = function(force) {
+    boardOpen = typeof force === 'boolean' ? force : !boardOpen;
+    storageSet('jail_board_view', boardOpen ? 'on' : 'off');
+    document.getElementById('unitBoard').classList.toggle('open', boardOpen);
+    document.body.classList.toggle('board-open', boardOpen);
+    const b = document.getElementById('boardBtn');
+    if (b) b.style.display = boardOpen ? 'none' : '';
+    lastBoardHtml = '';
+    renderUnitBoard();
+  };
+  function loadBoardView() { if (storageGet('jail_board_view') === 'on') toggleUnitBoard(true); }
+
   // ---- Keyboard shortcuts ---------------------------------------------------------------------
   // Space presses the round button, A presses Away From Desk / Back At Desk. Never while typing,
   // never with a question or form on the screen, and never on a held-down key.
@@ -16264,6 +16409,12 @@
     } else if (e.key === 'a' || e.key === 'A') {
       e.preventDefault();
       toggleAwayFromDesk();
+    } else if (e.key === 'b' || e.key === 'B') {
+      e.preventDefault();
+      toggleUnitBoard();
+    } else if (e.key === 'Escape' && boardOpen) {
+      e.preventDefault();
+      toggleUnitBoard(false);
     }
   });
   // A button clicked with the mouse keeps the focus, and Space would then press it again rather
@@ -16945,6 +17096,7 @@
     loadBodyCamPref();
     loadAway();
     loadShortcuts();
+    loadBoardView();
     loadAlarmSounds();
     loadAlarmVolume();
     loadNotifySetting();
