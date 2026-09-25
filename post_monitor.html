@@ -274,6 +274,14 @@
   .ub-badges { display: flex; gap: 3px; flex-wrap: wrap; }
   .ub-badge { font-size: 9px; font-weight: 900; padding: 1px 4px; border-radius: 4px; background: #33404f; color: #e6edf3; }
   .ub-badge.hot { background: var(--over); color: #fff; }
+  /* A tag badge takes the floorboard's colour for that tag, solid so it reads from the door. */
+  .ub-cell .ub-badge.tag-WM { background: #ff5050; color: #fff; border: none; }
+  .ub-cell .ub-badge.tag-2DM { background: #cccc00; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-NR { background: #ed7d31; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-SP { background: #bdd7ee; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-PC { background: #ff66cc; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-DIET { background: #c6efce; color: #14161a; border: none; }
+  .ub-cell .ub-badge.tag-KS { background: #d8b4fe; color: #14161a; border: none; }
   .ub-cell.empty { background: transparent; border: 1px dashed #3a4450; border-left-width: 6px; color: var(--muted); }
   .ub-cell.dirty { border-left-color: var(--warn); } .ub-cell.dirty .ub-state { background: var(--warn); color: #14161a; }
   .ub-cell.down { border-left-color: var(--over); } .ub-cell.down .ub-state { background: var(--over); color: #fff; }
@@ -425,7 +433,10 @@
   .action-btn-small.move { color: var(--info); font-size: 15px; font-weight: 700; opacity: 1; }
   .action-btn-small:hover { opacity: 1; }
 
-  /* Threat Matrix Status Tags */
+  /* Threat Matrix Status Tags -- the same colours the printed floorboard gives each tag
+     (its conditional formatting in exportFloorboardXLSX): WORKS red, 2 DEP yellow, NO RAZOR
+     orange, SP light blue, PC pink, DIET green. The Unit Board uses these too, so a tag is one
+     colour everywhere a deputy sees it. */
   .tag-container { display: flex; gap: 4px; flex-wrap: wrap; }
   .status-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.05em; cursor: pointer; transition: opacity 0.1s; }
   .status-tag:hover { opacity: 0.7; }
@@ -438,7 +449,7 @@
   .tag-MEDS { background: #2a1b33; color: #c084fc; border: 1px solid #c084fc; }
 
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
-  .tag-PC { background: #14303a; color: #67e8f9; border: 1px solid #67e8f9; }
+  .tag-PC { background: #3a1530; color: #ff66cc; border: 1px solid #ff66cc; }
   .tag-TABLET { background: #3a3115; color: #fbbf24; border: 1px solid #fbbf24; }
   /* The browser's own clear button, sized up and lightened -- at its default it's a dark
      speck on a dark field and nobody finds it. */
@@ -1486,7 +1497,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.17 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.18 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1861,7 +1872,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.17</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.18</div>
 
 </div>
 
@@ -16311,8 +16322,8 @@
   // reload so a post computer can sit on it all shift.
   let boardOpen = false;
   let lastBoardHtml = '';
-  const BOARD_BADGES = { KS: 'K/S', SP: 'SP', '2DM': '2 DEP', NR: 'NO RAZOR', PC: 'PC', WM: 'WORKS' };
-  const BOARD_HOT = { KS: 1, SP: 1, '2DM': 1 };
+  // Coloured exactly as the printed floorboard colours each tag (see .ub-cell .ub-badge.tag-XX).
+  const BOARD_BADGES = { WM: 'WORKS', '2DM': '2 DEP', NR: 'NO RAZOR', SP: 'SP', PC: 'PC', DIET: 'DIET', KS: 'K/S' };
   function boardLastName(n) { return String(n || '').split(',')[0].trim(); }
   function boardCellHtml(id) {
     const r = currentRoster.find(x => String(x.cell) === id);
@@ -16333,7 +16344,7 @@
     else if (locked) { cls = 'lock'; state = 'LOCKED'; }
     else if (atRec) { cls = 'rec'; state = 'REC'; }
     const badges = [];
-    (r.tags || []).forEach(tg => { if (BOARD_BADGES[tg]) badges.push(`<span class="ub-badge${BOARD_HOT[tg] ? ' hot' : ''}">${BOARD_BADGES[tg]}</span>`); });
+    (r.tags || []).forEach(tg => { if (BOARD_BADGES[tg]) badges.push(`<span class="ub-badge ub-tag tag-${tg}">${BOARD_BADGES[tg]}</span>`); });
     if (recLossFor(id, r.name)) badges.push('<span class="ub-badge">NO REC</span>');
     if (activeSharps.some(sp => sp.cell === id)) badges.push('<span class="ub-badge hot">RAZOR OUT</span>');
     return `<div class="ub-cell ${cls}"><span class="ub-id">${esc(slotLabel(id))}</span>`

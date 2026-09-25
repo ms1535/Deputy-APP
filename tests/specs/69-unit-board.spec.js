@@ -15,6 +15,7 @@ const ROSTER = JSON.stringify(JSON.stringify([
   { id: '0441002', cell: '1B', name: 'BRAVO, BEN', tags: [] },
   { id: '0441003', cell: '2A', name: 'CHARLIE, CARL', tags: ['SP'] },
   { id: '0441004', cell: '3A', name: 'DELTA, DAVID', tags: [] },
+  { id: '0441006', cell: '4A', name: 'FOX, FRED', tags: ['WM', '2DM', 'PC'] },
   { id: '0441005', cell: '9Z', name: 'ECHO, ED', tags: [] },
 ]));
 const INIT = `localStorage.setItem('jail_inventory_done','skip'); localStorage.setItem('jail_bodycam_reminder','off');
@@ -52,6 +53,19 @@ exports.run = async (base, t) => {
     t.ok(e && /empty/.test(e.cls), 'an empty cell is shown empty', JSON.stringify(e));
     t.ok(/9Z ECHO/.test(await page.evaluate(() => document.getElementById('ubExtra').textContent)),
       'somebody in a cell the layout does not have is listed, not dropped');
+
+    // Tags in the printed floorboard's colours: WORKS red, 2 DEP yellow, PC pink -- and PC on the
+    // roster pink too, where it used to be cyan.
+    const colours = await page.evaluate(() => {
+      const bg = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).backgroundColor : null; };
+      const probe = document.createElement('span'); probe.className = 'status-tag tag-PC'; document.body.appendChild(probe);
+      const rosterPc = getComputedStyle(probe).color; probe.remove();
+      return { wm: bg('#ubGrid .ub-badge.tag-WM'), dm: bg('#ubGrid .ub-badge.tag-2DM'), pc: bg('#ubGrid .ub-badge.tag-PC'), rosterPc };
+    });
+    t.eq(colours.wm, 'rgb(255, 80, 80)', 'WORKS is red, as on the printed floorboard');
+    t.eq(colours.dm, 'rgb(204, 204, 0)', '2 DEP is yellow, as on the printed floorboard');
+    t.eq(colours.pc, 'rgb(255, 102, 204)', 'PC is pink, as on the printed floorboard');
+    t.eq(colours.rosterPc, 'rgb(255, 102, 204)', 'and PC is pink on the roster too');
 
     // The head follows the clock.
     let head = await page.evaluate(() => ({ cls: document.getElementById('ubHead').className, clock: document.getElementById('ubClock').textContent,
