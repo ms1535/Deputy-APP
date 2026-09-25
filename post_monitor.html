@@ -258,7 +258,10 @@
   .ub-status { font: 700 13px 'JetBrains Mono', monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
   .ub-facts { display: flex; gap: 16px; flex-wrap: wrap; font-size: 15px; font-weight: 700; }
   .ub-facts b { font-size: 22px; display: block; line-height: 1.1; }
-  .ub-close { margin-left: auto; background: var(--info-dim); color: #dbeafe; border: 1px solid var(--info); border-radius: 10px;
+  .ub-actions { margin-left: auto; display: flex; flex-direction: column; gap: 6px; min-width: 260px; }
+  .ub-actions .action-btn { width: 100%; padding: 14px 16px; font-size: 16px; }
+  #ubAwayBtn { width: 100%; padding: 8px; font-size: 12px; background: var(--info-dim); color: #dbeafe; border-color: var(--info); }
+  .ub-close { background: var(--info-dim); color: #dbeafe; border: 1px solid var(--info); border-radius: 10px;
     padding: 10px 14px; font-weight: 800; cursor: pointer; }
   .ub-grid { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
   .ub-pod { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 12px; padding: 8px; min-width: 150px; flex: 1 1 150px; }
@@ -843,6 +846,12 @@
   <div class="ub-head" id="ubHead">
     <div><div class="ub-status" id="ubStatus"></div><div class="ub-clock" id="ubClock">--:--</div></div>
     <div class="ub-facts" id="ubFacts"></div>
+    <!-- The two buttons that put the deputy on their feet, here as well -- going back to the
+         full view to start a round was one step too many. They press the real buttons. -->
+    <div class="ub-actions">
+      <button id="ubRoundBtn" class="action-btn" onclick="masterBtn.click()" title="Keyboard: Space">Start Next Round (Get Up)</button>
+      <button id="ubAwayBtn" class="quick-btn" onclick="toggleAwayFromDesk()" title="Keyboard: A">&#128694; Away From Desk (not a round)</button>
+    </div>
     <button class="ub-close" onclick="toggleUnitBoard()" title="Back to the full app (keyboard: B or Esc)">&#8617; Full View</button>
   </div>
   <div class="ub-grid" id="ubGrid"></div>
@@ -1477,7 +1486,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.16 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.17 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1852,7 +1861,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.16</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.17</div>
 
 </div>
 
@@ -16162,6 +16171,8 @@
       ? '&#8617; Back At Desk <span style="font-weight:400;">(away since ' + escapeHTML(fmtTime(new Date(awayAtMs))) + ')</span>'
       : '&#128694; Away From Desk (not a round)';
     b.title = 'Keyboard: A';
+    // The board's copy of this button follows it at once, not on the next tick.
+    tickSafe(renderUnitBoard);
     b.style.background = awayAtMs ? 'var(--info)' : 'var(--info-dim)';
     b.style.color = awayAtMs ? '#fff' : '#dbeafe';
   }
@@ -16332,6 +16343,16 @@
   }
   function renderUnitBoard() {
     if (!boardOpen) return;
+    // The board's own copies of the round and away buttons read exactly what the real ones do --
+    // wording, colour, the blue flash when a round is coming due.
+    const rb = document.getElementById('ubRoundBtn');
+    if (rb && (rb.textContent !== masterBtn.textContent || rb.className !== masterBtn.className)) {
+      rb.textContent = masterBtn.textContent; rb.className = masterBtn.className;
+    }
+    const ab = document.getElementById('ubAwayBtn'), realAway = document.getElementById('awayBtn');
+    if (ab && realAway && ab.innerHTML !== realAway.innerHTML) {
+      ab.innerHTML = realAway.innerHTML; ab.style.background = realAway.style.background; ab.style.color = realAway.style.color;
+    }
     // The head follows the clock panel exactly, so the two can never disagree.
     const head = document.getElementById('ubHead');
     const cc = clockDisplay.className;

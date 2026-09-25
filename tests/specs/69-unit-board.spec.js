@@ -68,6 +68,22 @@ exports.run = async (base, t) => {
     head = await page.evaluate(() => document.getElementById('ubHead').className);
     t.ok(/walk/.test(head), 'and the head turns blue while walking', head);
 
+    // The round and away buttons are on the board too -- no going back to the full view to get up.
+    await page.evaluate(() => { toggleRound({ skipInventoryPrompt: true }); deadline = Date.now() + 30 * 60000; tick(); });
+    t.eq(await page.evaluate(() => isOnRound), false, 'sat back down');
+    let btn = await page.evaluate(() => document.getElementById('ubRoundBtn').textContent);
+    t.ok(/Start Next Round/i.test(btn), 'the board shows the round button, worded as the real one', btn);
+    await page.click('#ubRoundBtn');
+    btn = await page.evaluate(() => ({ on: isOnRound, text: document.getElementById('ubRoundBtn').textContent,
+      open: document.getElementById('unitBoard').classList.contains('open') }));
+    t.ok(btn.on && /Complete Round/i.test(btn.text) && btn.open, 'clicking it on the board starts the round, and the board stays up', JSON.stringify(btn));
+    await page.click('#ubRoundBtn');
+    t.eq(await page.evaluate(() => isOnRound), false, 'and clicking it again completes the round');
+    await page.click('#ubAwayBtn');
+    const away = await page.evaluate(() => ({ away: !!awayAtMs, text: document.getElementById('ubAwayBtn').textContent }));
+    t.ok(away.away && /Back At Desk/i.test(away.text), 'the away button works from the board too', JSON.stringify(away));
+    await page.click('#ubAwayBtn');
+
     // It stays up across a reload; Esc goes back.
     await page.reload();
     await page.waitForFunction(() => typeof window.toggleUnitBoard === 'function');
