@@ -76,6 +76,8 @@ exports.run = async (base, t) => {
       facts: document.getElementById('ubFacts').textContent }));
     t.ok(/\bok\b/.test(head.cls) && /^\d\d:\d\d$/.test(head.clock) && /N\/C/.test(head.facts) && /Out of unit/.test(head.facts),
       'the head shows the countdown, the count and who is out', JSON.stringify(head));
+    const sub = await page.evaluate(() => document.getElementById('ubSub').textContent);
+    t.ok(/^Last back at desk: \d\d:\d\d$/.test(sub), 'and the time last back at the desk, for the log book', sub);
     await page.evaluate(() => { deadline = Date.now() - 5000; tick(); });
     head = await page.evaluate(() => ({ cls: document.getElementById('ubHead').className, status: document.getElementById('ubStatus').textContent }));
     t.ok(/over/.test(head.cls) && /OVERDUE/.test(head.status), 'overdue turns the head red, with the alarm still running', JSON.stringify(head));

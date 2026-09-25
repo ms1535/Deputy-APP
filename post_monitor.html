@@ -253,6 +253,8 @@
   .ub-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px; background: var(--panel);
     border: 2px solid var(--panel-edge); border-radius: 14px; padding: 10px 16px; }
   .ub-timer { text-align: center; }
+  /* "Last back at desk: 14:55" -- the time that goes in the book, so it has to be readable. */
+  .ub-sub { margin-top: 6px; font: 700 17px 'JetBrains Mono', monospace; color: var(--text); }
   .ub-right { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
   @media (max-width: 900px) {
     .ub-head { grid-template-columns: 1fr; }
@@ -872,7 +874,7 @@
 <div id="unitBoard" role="region" aria-label="Unit board">
   <div class="ub-head" id="ubHead">
     <div class="ub-facts" id="ubFacts"></div>
-    <div class="ub-timer"><div class="ub-status" id="ubStatus"></div><div class="ub-clock" id="ubClock">--:--</div></div>
+    <div class="ub-timer"><div class="ub-status" id="ubStatus"></div><div class="ub-clock" id="ubClock">--:--</div><div class="ub-sub" id="ubSub"></div></div>
     <!-- The two buttons that put the deputy on their feet, here as well -- going back to the
          full view to start a round was one step too many. They press the real buttons. -->
     <div class="ub-right"><div class="ub-actions">
@@ -1514,7 +1516,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.19 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.20 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1889,7 +1891,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.19</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.20</div>
 
 </div>
 
@@ -16394,6 +16396,8 @@
     head.className = 'ub-head ' + (/active-round/.test(cc) ? 'walk' : /over/.test(cc) ? 'over' : /warn/.test(cc) ? 'warn' : /held/.test(cc) ? '' : 'ok');
     document.getElementById('ubClock').textContent = clockDisplay.textContent;
     document.getElementById('ubStatus').textContent = statusLabel.textContent;
+    // The time the book needs -- back at the desk, or out since -- straight off the clock panel.
+    document.getElementById('ubSub').textContent = clockSub.textContent;
     const left = tickSafe(roundsLeftInShift, null);
     const facts = [['N/C', floorCount()], ['Out of unit', awayCount()], ['At rec', activeRec.length]];
     if (left !== null) facts.unshift(['Rounds left', left]);
