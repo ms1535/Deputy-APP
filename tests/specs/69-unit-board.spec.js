@@ -16,6 +16,7 @@ const ROSTER = JSON.stringify(JSON.stringify([
   { id: '0441003', cell: '2A', name: 'CHARLIE, CARL', tags: ['SP'] },
   { id: '0441004', cell: '3A', name: 'DELTA, DAVID', tags: [] },
   { id: '0441006', cell: '4A', name: 'FOX, FRED', tags: ['WM', '2DM', 'PC'] },
+  { id: '0441007', cell: '4B', name: 'GOLF, GUS', tags: ['2DM'] },
   { id: '0441005', cell: '9Z', name: 'ECHO, ED', tags: [] },
 ]));
 const INIT = `localStorage.setItem('jail_inventory_done','skip'); localStorage.setItem('jail_bodycam_reminder','off');
@@ -54,16 +55,19 @@ exports.run = async (base, t) => {
     t.ok(/9Z ECHO/.test(await page.evaluate(() => document.getElementById('ubExtra').textContent)),
       'somebody in a cell the layout does not have is listed, not dropped');
 
-    // Tags in the printed floorboard's colours: WORKS red, 2 DEP yellow, PC pink -- and PC on the
-    // roster pink too, where it used to be cyan.
+    // In the printed floorboard's colours: WORKS and 2 DEP fill the whole tile, red and yellow;
+    // with both, red and a 2 DEP badge; PC pink -- and PC on the roster pink too (it was cyan).
     const colours = await page.evaluate(() => {
+      const tileBg = (id) => { const el = [...document.querySelectorAll('#ubGrid .ub-cell')].find((c) => c.querySelector('.ub-id').textContent === id);
+        return el ? getComputedStyle(el).backgroundColor : null; };
       const bg = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).backgroundColor : null; };
       const probe = document.createElement('span'); probe.className = 'status-tag tag-PC'; document.body.appendChild(probe);
       const rosterPc = getComputedStyle(probe).color; probe.remove();
-      return { wm: bg('#ubGrid .ub-badge.tag-WM'), dm: bg('#ubGrid .ub-badge.tag-2DM'), pc: bg('#ubGrid .ub-badge.tag-PC'), rosterPc };
+      return { both: tileBg('4A'), dm: tileBg('4B'), dmBadgeOnBoth: bg('#ubGrid .ub-badge.tag-2DM'), pc: bg('#ubGrid .ub-badge.tag-PC'), rosterPc };
     });
-    t.eq(colours.wm, 'rgb(255, 80, 80)', 'WORKS is red, as on the printed floorboard');
-    t.eq(colours.dm, 'rgb(204, 204, 0)', '2 DEP is yellow, as on the printed floorboard');
+    t.eq(colours.both, 'rgb(255, 80, 80)', 'WORKS fills the whole tile red, as on the printed floorboard (and wins over 2 DEP)');
+    t.eq(colours.dm, 'rgb(204, 204, 0)', '2 DEP fills the whole tile yellow, as on the printed floorboard');
+    t.eq(colours.dmBadgeOnBoth, 'rgb(204, 204, 0)', 'with both, 2 DEP is still shown as a badge on the red tile');
     t.eq(colours.pc, 'rgb(255, 102, 204)', 'PC is pink, as on the printed floorboard');
     t.eq(colours.rosterPc, 'rgb(255, 102, 204)', 'and PC is pink on the roster too');
 
