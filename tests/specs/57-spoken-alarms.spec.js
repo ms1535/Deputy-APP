@@ -72,8 +72,8 @@ exports.run = async (base, t) => {
 
     const due = await page.evaluate(() => { deadline = Date.now() + 150000; tick(); return sayClock(deadline); });
     let h = await heard(page);
-    t.ok(h.said.length === 1 && h.said[0] === `Security round due in 3 minutes, at ${due}.`,
-      'the warning says how long is left and the clock time it is due', JSON.stringify(h.said));
+    t.ok(h.said.length === 1 && h.said[0] === 'Security round due in 3 minutes.',
+      'the warning says how long is left -- minutes only, the clock time was too much once a minute', JSON.stringify(h.said));
     t.eq(h.voice, 'Microsoft Zira', 'with the voice on this computer, never the network one');
     await page.waitForTimeout(1700);
     t.eq((await heard(page)).tones.length, 0, 'and no beep with it -- the voice replaces the sound');
@@ -133,7 +133,7 @@ exports.run = async (base, t) => {
     await page.evaluate(setSel('overdueSoundSelect', 'voice'));
     await page.evaluate(() => { testWarningSound(); });
     h = await heard(page);
-    t.ok(/^Security round due in 4 minutes, at \d\d:\d\d\.$/.test(h.said[0] || ''), 'HEAR IT plays the warning as it will sound', JSON.stringify(h.said));
+    t.ok(/^Security round due in 4 minutes\.$/.test(h.said[0] || ''), 'HEAR IT plays the warning as it will sound', JSON.stringify(h.said));
     await page.evaluate(() => { window.__said = []; testOverdueSound(); });
     await page.waitForTimeout(50);
     h = await heard(page);

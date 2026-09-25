@@ -730,7 +730,7 @@
     <div class="bodycam-stop-title" id="bodyCamStopTitle">BODY CAMERA</div>
     <div class="bodycam-stop-q">On you and powered on?</div>
     <button id="bodyCamStopBtn" onclick="ackBodyCam()">I have it on</button>
-    <div class="bodycam-stop-sub">Your round started at <span id="bodyCamStopTime"></span> &mdash; that time is already logged.</div>
+    <div class="bodycam-stop-sub" id="bodyCamStopSub">Your round started at <span id="bodyCamStopTime"></span> &mdash; that time is already logged.</div>
   </div>
 </div>
 
@@ -856,13 +856,20 @@
     <button class="action-btn" id="masterBtn">Start First Round</button>
     <!-- A round done away from the desk belongs with the live round control. Keeping its form
          here also makes an interrupted-round recovery land where the deputy expects it. -->
-    <button class="util-link backup-btn" id="manualEntryToggle" style="text-align:left; padding:2px 0;">&#128221; Log a round at a different time (away from desk)</button>
+    <button class="util-link backup-btn" id="manualEntryToggle" style="text-align:left; padding:2px 0;">&#128221; Log a round at a different time (walked earlier, or fix a time)</button>
     <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
       <input type="time" id="manualStartTimeInput" title="Round Start Time">
       <input type="time" id="manualTimeInput" title="Round Finish Time">
       <input type="text" id="manualReasonInput" placeholder="Note (optional)">
       <button onclick="submitManualRound()">Log</button>
     </div>
+    <!-- Getting up for something that is not a round: the door, one cell, a quick errand. The
+         round button would start a round nobody is walking, so this is the body camera check
+         without it. The round timer carries on, alarm and all. -->
+    <button class="quick-btn" id="awayBtn" onclick="toggleAwayFromDesk()"
+      style="width:100%; margin-top:7px; padding:10px; background:var(--info-dim); color:#dbeafe; border-color:var(--info); font-size:12px;">
+      &#128694; Away From Desk (not a round)
+    </button>
     <button class="quick-btn" id="btnEscort" onclick="handleEscortClick()"
       style="width:100%; margin-top:7px; padding:10px; background:var(--info-dim); color:var(--info); border-color:var(--info); font-size:12px;">
       🚔 Inmate Off Unit / Escort
@@ -1379,7 +1386,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.12 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.13 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1449,7 +1456,7 @@
         </div>
       </div>
       <div class="alert-style-caption" style="display:block; color:var(--muted);">
-        The warning says how long is left and the time it is due: &ldquo;Security round due in 4 minutes, at 14:32.&rdquo;
+        The warning says how long is left: &ldquo;Security round due in 4 minutes.&rdquo;
         The overdue voice says &ldquo;Security round overdue, 3 minutes&rdquo; every 10 seconds (every 30 with the beep).
         If there is no voice, or the voice doesn't start, stops with an error, or stalls part way, it beeps instead. It can't tell whether the speakers are on &mdash; press HEAR IT to check.
         <span id="voiceStatus"></span>
@@ -1743,7 +1750,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.12</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.13</div>
 
 </div>
 
@@ -2532,7 +2539,7 @@
       if (now - lastToneMs < WARNING_TONE_MS) return;
       lastToneMs = now;
       if (warningSound === 'voice') {
-        speakAlarm(warningPhrase(remainingSeconds, dueMs || (now + remainingSeconds * 1000)),
+        speakAlarm(warningPhrase(remainingSeconds),
                    () => playTone('warning'));
       } else {
         playTone('warning');
@@ -2997,9 +3004,11 @@
     const d = new Date(ms);
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
-  function warningPhrase(remainingSeconds, dueMs) {
+  // Minutes only. The clock time was said as well at first, and heard once a minute it was
+  // too much -- the deputy asked for it to go. The time is on the screen for anyone who wants it.
+  function warningPhrase(remainingSeconds) {
     const m = Math.max(1, Math.ceil(remainingSeconds / 60));
-    return `Security round due in ${m} minute${m === 1 ? '' : 's'}, at ${sayClock(dueMs)}.`;
+    return `Security round due in ${m} minute${m === 1 ? '' : 's'}.`;
   }
   function overduePhrase(remainingSeconds) {
     const m = Math.floor(-remainingSeconds / 60);
@@ -3011,8 +3020,7 @@
   // takes, fallbacks included, so what is heard here is what the post will hear.
   window.testWarningSound = function() {
     initAudio(); pickAlarmVoice(); showVoiceStatus();
-    const due = Date.now() + 4 * 60000;
-    if (warningSound === 'voice') speakAlarm(warningPhrase(240, due), () => playTone('warning'));
+    if (warningSound === 'voice') speakAlarm(warningPhrase(240), () => playTone('warning'));
     else playTone('warning');
   };
   window.testOverdueSound = function() {
@@ -15850,6 +15858,8 @@
       log.push({ type: 'start', time: now });
       if (roundHasCount) log.push({ type: 'event', time: now,
         text: countLogText(false, beginningHeadcount ? 'BEGINNING COUNT' : 'FINAL COUNT') });
+      // Up for a round now, so no longer "away, not a round".
+      tickSafe(clearAway);
       // After the stamp, never before it: the round's time is the press, not the answer.
       tickSafe(() => bodyCamOnRoundStart(now));
     } else {
@@ -15951,7 +15961,10 @@
   // (box mode only -- the full-screen stop asks in the other two), '' otherwise.
   function bodyCamMode(countdownState) {
     if (!bodyCamOn()) return '';
-    if (isOnRound) return (bodyCamAsk && bodyCamSetting === 'box') ? 'ask' : '';
+    if (isOnRound || awayAtMs) {
+      if (bodyCamAsk && bodyCamSetting === 'box') return 'ask';
+      if (isOnRound) return '';
+    }
     return (countdownState === 'warn' || countdownState === 'over') ? 'before' : '';
   }
   function renderBodyCam(countdownState) {
@@ -15970,12 +15983,15 @@
     box.classList.remove('fresh'); void box.offsetWidth; box.classList.add('fresh');
   }
 
-  function bodyCamOnRoundStart(when) {
+  function bodyCamOnRoundStart(when, away) {
     if (!bodyCamOn()) return;
     bodyCamAsk = true;
     if (bodyCamSetting === 'box') { renderBodyCam(); return; }
     const stop = document.getElementById('bodyCamStop');
     if (!stop) return;
+    document.getElementById('bodyCamStopSub').innerHTML = away
+      ? 'Away from the desk since <span id="bodyCamStopTime"></span> &mdash; not a round. The round timer keeps running.'
+      : 'Your round started at <span id="bodyCamStopTime"></span> &mdash; that time is already logged.';
     document.getElementById('bodyCamStopTime').textContent = fmtTime(when);
     stop.classList.add('open');
     try { document.getElementById('bodyCamStopBtn').focus(); } catch (e) {}
@@ -15990,6 +16006,42 @@
     bodyCamAsk = false;
     closeBodyCamStop();
     renderBodyCam();
+  };
+
+  // ---- Away from the desk, not on a round ------------------------------------------------------
+  // "Sometimes if we get up for something we aren't doing an entire round, so I don't want to hit
+  //  the round button" -- and those are the times the body camera stayed on the desk. The app
+  // cannot see anybody stand up; this is the button for saying so. It gives the same body camera
+  // check a round does and marks the post as away, and nothing else: the round timer, the alarm
+  // and the log are untouched. Kept across a reload, and cleared by starting a round.
+  let awayAtMs = null;
+  function loadAway() {
+    const v = Number(storageGet('jail_away_at'));
+    awayAtMs = Number.isFinite(v) && v > 0 && Date.now() - v < 12 * 3600000 ? v : null;
+    renderAway();
+  }
+  function renderAway() {
+    const b = document.getElementById('awayBtn');
+    if (!b) return;
+    b.innerHTML = awayAtMs
+      ? '&#8617; Back At Desk <span style="font-weight:400;">(away since ' + escapeHTML(fmtTime(new Date(awayAtMs))) + ')</span>'
+      : '&#128694; Away From Desk (not a round)';
+    b.style.background = awayAtMs ? 'var(--info)' : 'var(--info-dim)';
+    b.style.color = awayAtMs ? '#fff' : '#dbeafe';
+  }
+  function clearAway() {
+    if (!awayAtMs) return;
+    awayAtMs = null;
+    try { localStorage.removeItem('jail_away_at'); } catch (e) {}
+    if (!isOnRound) { bodyCamAsk = false; closeBodyCamStop(); }
+    renderAway(); renderBodyCam();
+  }
+  window.toggleAwayFromDesk = function() {
+    if (awayAtMs) { clearAway(); return; }
+    awayAtMs = Date.now();
+    storageSet('jail_away_at', String(awayAtMs));
+    renderAway();
+    bodyCamOnRoundStart(new Date(awayAtMs), true);
   };
 
   // Said out loud through the shared speaker (section 2), with a two-note chime when there is
@@ -16683,6 +16735,7 @@
     loadShiftInfo();
     loadAlertStyle();
     loadBodyCamPref();
+    loadAway();
     loadAlarmSounds();
     loadAlarmVolume();
     loadNotifySetting();
