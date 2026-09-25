@@ -169,6 +169,13 @@
   /* STICKY CLOCK PANEL */
   .sticky-controls { position: sticky; top: 10px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
   .clock-panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; overflow: hidden; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.9); transition: box-shadow 0.3s ease; }
+  /* The time ring (the Time Timer idea): the panel's own edge becomes a coloured band that
+     shrinks as the round comes due -- readable from across the room without reading numbers.
+     Border and padding trade 7px each way, so the panel is exactly as tall as before and
+     nothing below it moves. 8px, not thinner: it has to read from across the room. */
+  .clock-panel.ring { position: relative; border: 8px solid transparent; padding: 13px;
+    background: linear-gradient(var(--panel), var(--panel)) padding-box,
+                conic-gradient(var(--ring-c, var(--ok)) calc(var(--ring-p, 100) * 1%), rgba(255,255,255,0.10) 0) border-box; }
   /* GLOW OPTION (default): a slow (~1s cycle), contained halo around just this panel --
      no full-screen flash, no white/red strobe. Recommended default for the overdue cue. */
   .clock-panel.overdue-glow { animation: overdue-glow 1.1s ease-in-out infinite; }
@@ -231,6 +238,15 @@
   /* Points at the browser's own permission popup, which sits under the address bar in the
      browser's colours and is easy to miss. Never takes a click: clicking the page is what
      dismisses the popup. */
+  /* Undo, the Gmail way: a bar at the foot of the screen for ten seconds after something that
+     is easy to press by mistake. */
+  #undoBar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1650; display: none;
+    background: #1f2630; color: var(--text); border: 2px solid var(--warn); border-radius: 10px;
+    padding: 10px 12px 10px 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.7); max-width: min(560px, calc(100vw - 24px));
+    align-items: center; gap: 12px; font-size: 13px; }
+  #undoBar.open { display: flex; }
+  #undoBar button { background: var(--warn); color: #14161a; border: none; border-radius: 8px; padding: 8px 14px;
+    font-weight: 900; font-size: 13px; cursor: pointer; text-transform: uppercase; flex-shrink: 0; }
   #browserAskBar { position: fixed; top: 6px; left: 6px; z-index: 1700; display: none; pointer-events: none;
     background: #f0ad4e; color: #14161a; font-weight: 800; font-size: 15px; padding: 10px 14px;
     border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,0.6); max-width: 360px; line-height: 1.35;
@@ -756,6 +772,8 @@
      take the post over -- see ONE WINDOW AT A TIME. -->
 <!-- Something failed part way -- an export, a save to the folder. A banner, not a dialog: a
      dialog opened here could land on top of a question the deputy is already answering. -->
+<div id="undoBar" role="status" aria-live="polite"><span id="undoText"></span><button id="undoBtn" onclick="undoLast()">Undo</button></div>
+
 <div id="browserAskBar" role="status" aria-live="assertive">&#8598; The browser is asking you something up here &mdash;
   look under the address bar and press <u>Allow</u>. Clicking anywhere else closes it without answering.</div>
 
@@ -868,7 +886,7 @@
          ordinary -- a strip that is always lit is a strip nobody reads. Only the exceptions
          take a colour. -->
     <div class="post-strip" id="postStrip" role="status" aria-live="polite"></div>
-    <button class="action-btn" id="masterBtn">Start First Round</button>
+    <button class="action-btn" id="masterBtn" title="Keyboard: Space">Start First Round</button>
     <!-- A round done away from the desk belongs with the live round control. Keeping its form
          here also makes an interrupted-round recovery land where the deputy expects it. -->
     <button class="util-link backup-btn" id="manualEntryToggle" style="text-align:left; padding:2px 0;">&#128221; Log or fix a round at a different time</button>
@@ -1401,7 +1419,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.14 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.15 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1485,6 +1503,17 @@
         </select>
       </div>
       <div class="alert-style-caption" id="alertStyleCaption">⚠ Full-screen flashing red/white -- avoid if you or anyone nearby is photosensitive/epilepsy-prone.</div>
+
+      <div class="interval-row">
+        <label>Keyboard Shortcuts</label>
+        <select id="shortcutToggle" class="custom-select" onchange="setShortcuts(this.value)">
+          <option value="on" selected>On (Recommended)</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="alert-style-caption" style="display:block; color:var(--muted);">
+        <b>Space</b> presses the round button (get up / sit down). <b>A</b> presses Away From Desk / Back At Desk. Neither works while you're typing in a box or a question is on the screen.
+      </div>
 
       <div class="interval-row">
         <label>Body Camera Reminder</label>
@@ -1765,7 +1794,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.14</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.15</div>
 
 </div>
 
@@ -15742,7 +15771,17 @@
     finally { tickSafe(() => renderBodyCam(countdownState)); }
   }
 
+  // The ring: how much of this round's window is left, as a share of the whole window.
+  function setClockRing(on, pct, color) {
+    clockPanel.classList.toggle('ring', !!on);
+    if (!on) return;
+    clockPanel.style.setProperty('--ring-p', String(Math.max(0, Math.min(100, pct)).toFixed(1)));
+    clockPanel.style.setProperty('--ring-c', color);
+  }
+
   function tickClockFace(now, apptTitle, noteState) {
+    // Off unless a countdown is running for this shift; the branch below turns it on.
+    tickSafe(() => setClockRing(false));
     if (isOnRound) {
       document.body.classList.remove('flash-bg');
       clockPanel.classList.remove('overdue-glow');
@@ -15787,6 +15826,13 @@
 
       clockDisplay.className = `clock ${state}`;
       noteState(state);
+      tickSafe(() => {
+        const startMs = lastRoundCompleteTime ? new Date(lastRoundCompleteTime).getTime()
+                                              : deadline - intervalMinutes * 60000;
+        const whole = Math.max(60000, deadline - startMs);
+        const pct = state === 'over' ? 100 : (100 * (deadline - now) / whole);
+        setClockRing(true, pct, state === 'over' ? 'var(--over)' : state === 'warn' ? 'var(--warn)' : 'var(--ok)');
+      });
       
       if(state === 'over') {
         clockDisplay.classList.add('pulse');
@@ -16056,6 +16102,7 @@
     b.innerHTML = awayAtMs
       ? '&#8617; Back At Desk <span style="font-weight:400;">(away since ' + escapeHTML(fmtTime(new Date(awayAtMs))) + ')</span>'
       : '&#128694; Away From Desk (not a round)';
+    b.title = 'Keyboard: A';
     b.style.background = awayAtMs ? 'var(--info)' : 'var(--info-dim)';
     b.style.color = awayAtMs ? '#fff' : '#dbeafe';
   }
@@ -16097,6 +16144,136 @@
       });
     } catch (e) { /* a chime is a nicety; the screen already says it */ }
   }
+
+  // ---- Undo -----------------------------------------------------------------------------------
+  // For the actions that are easiest to press by mistake: RETURNED, taking a tag off, a cell
+  // move, taking somebody off the roster, a request marked done, a haircut request removed.
+  // Everything the app keeps is held before the action; if the action changed anything, a bar
+  // offers to put it all back for ten seconds. Undo restores that copy and reloads, and the log
+  // then says it was undone -- the record keeps the mistake and the correction, not neither.
+  //
+  // Two limits, both deliberate. Anything else changing in those ten seconds withdraws the
+  // offer, rather than undo quietly taking that with it. And a file already saved to the share
+  // (a form, a sheet) is not taken back -- nothing here can un-send a file.
+  const UNDO_MS = 10000;
+  const UNDO_NOTE_KEY = 'jail_undo_note';
+  let undoOffer = null, undoTimer = null;
+  function undoComparable() {
+    const d = currentAppData();
+    delete d['jail_last_local_save']; delete d[UNDO_NOTE_KEY];
+    return JSON.stringify(d);
+  }
+  function hideUndo() {
+    undoOffer = null;
+    clearTimeout(undoTimer);
+    const bar = document.getElementById('undoBar');
+    if (bar) bar.classList.remove('open');
+  }
+  function offerUndo(label, before, after) {
+    hideUndo();
+    undoOffer = { label, before, after };
+    const bar = document.getElementById('undoBar');
+    if (!bar) return;
+    document.getElementById('undoText').textContent = '\u2713 ' + label;
+    bar.classList.add('open');
+    undoTimer = setTimeout(hideUndo, UNDO_MS);
+  }
+  window.undoLast = async function() {
+    const o = undoOffer;
+    hideUndo();
+    if (!o) return;
+    if (undoComparable() !== o.after) {
+      await appAlert('Something else has changed since then, so it cannot be undone in one step -- '
+        + 'put it right by hand.', 'Cannot Undo');
+      return;
+    }
+    const failed = replaceAppStorage(Object.entries(JSON.parse(o.before)));
+    if (failed) { await appAlert(outOfRoomMessage('the undo', failed), 'Undo Stopped'); return; }
+    storageSet(UNDO_NOTE_KEY, o.label);
+    location.reload();
+  };
+  function recordUndoNote() {
+    const label = storageGet(UNDO_NOTE_KEY);
+    if (!label) return;
+    try { localStorage.removeItem(UNDO_NOTE_KEY); } catch (e) {}
+    log.push({ type: 'event', time: new Date(), text: 'UNDONE: ' + label.toUpperCase() });
+    renderLog(); saveState();
+  }
+  function installUndo() {
+    const nameAt = (i) => (currentRoster[i] && currentRoster[i].name) || 'the inmate';
+    const labels = {
+      returnEscort: (id) => { const e = activeEscorts.find(x => x.id === id); return 'Returned ' + (e ? e.name + ' from ' + e.destination : 'from escort'); },
+      removeTagFromInmate: (i, tag) => 'Took ' + tag + ' off ' + nameAt(i),
+      removeTagFromInmateAt: (i, ti) => 'Took ' + (((currentRoster[i] || {}).tags || [])[ti] || 'a tag') + ' off ' + nameAt(i),
+      moveInmateCell: (cell) => { const r = currentRoster.find(x => x.cell === cell); return 'Moved ' + (r ? r.name : 'the inmate') + ' out of ' + cell; },
+      deleteInmate: (i) => 'Took ' + nameAt(i) + ' off the roster',
+      doneAsk: (id) => { const a = asks.find(x => x.id === id); return 'Marked done: ' + (a ? a.what : 'a request'); },
+      removeHaircutInmate: (key) => { const h = haircutList.find(x => x.key === key); return 'Took ' + (h ? h.name : 'a request') + ' off the haircut list'; },
+    };
+    Object.keys(labels).forEach(name => {
+      const inner = window[name];
+      if (typeof inner !== 'function' || inner.__undoable) return;
+      const wrapped = async function (...args) {
+        // The outermost press owns the offer: removeTagFromInmateAt calls removeTagFromInmate.
+        if (wrapped.__busy || window.__undoBusy) return inner.apply(this, args);
+        let label = '';
+        try { label = labels[name](...args); } catch (e) { label = 'That change'; }
+        const before = undoComparable();
+        window.__undoBusy = true;
+        try { return await inner.apply(this, args); }
+        finally {
+          window.__undoBusy = false;
+          const after = undoComparable();
+          if (after !== before) offerUndo(label, before, after);
+        }
+      };
+      wrapped.__undoable = true;
+      window[name] = wrapped;
+    });
+  }
+
+  // ---- Keyboard shortcuts ---------------------------------------------------------------------
+  // Space presses the round button, A presses Away From Desk / Back At Desk. Never while typing,
+  // never with a question or form on the screen, and never on a held-down key.
+  let shortcutsOn = true;
+  function loadShortcuts() {
+    shortcutsOn = storageGet('jail_shortcuts') !== 'off';
+    const sel = document.getElementById('shortcutToggle');
+    if (sel) sel.value = shortcutsOn ? 'on' : 'off';
+  }
+  window.setShortcuts = function(v) {
+    shortcutsOn = v !== 'off';
+    storageSet('jail_shortcuts', shortcutsOn ? 'on' : 'off');
+  };
+  function somethingOnScreen() {
+    if (document.querySelector('.modal-overlay.open, .cs-overlay.open, .bodycam-stop.open, .standby-overlay.open')) return true;
+    const lo = document.getElementById('loadingOverlay');
+    return !!(lo && getComputedStyle(lo).display !== 'none');
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!shortcutsOn || standbyCopy || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (somethingOnScreen()) return;
+    const onControl = t && t !== document.body && t.closest && t.closest('button, [role="button"], a');
+    if (e.key === ' ' || e.code === 'Space') {
+      // Space on a button the keyboard is sitting on presses THAT button -- as it should.
+      if (onControl) return;
+      e.preventDefault();
+      masterBtn.click();
+    } else if (e.key === 'a' || e.key === 'A') {
+      e.preventDefault();
+      toggleAwayFromDesk();
+    }
+  });
+  // A button clicked with the mouse keeps the focus, and Space would then press it again rather
+  // than the round button. So a mouse click hands the focus back to the page. Keyboard presses
+  // (detail 0) are left alone, so tabbing through the app still works as it always has.
+  document.addEventListener('click', (e) => {
+    if (!e.detail) return;
+    const b = e.target && e.target.closest && e.target.closest('button');
+    if (b && !b.closest('.modal-overlay, .cs-overlay, .bodycam-stop, .standby-overlay')) b.blur();
+  }, true);
 
   masterBtn.addEventListener('click', () => {
     const startup = shiftStartupStage();
@@ -16762,10 +16939,12 @@
     loadAcoBco();
     loadSearches();
     loadState();
+    recordUndoNote();
     loadShiftInfo();
     loadAlertStyle();
     loadBodyCamPref();
     loadAway();
+    loadShortcuts();
     loadAlarmSounds();
     loadAlarmVolume();
     loadNotifySetting();
@@ -16829,6 +17008,8 @@
     setTimeout(resumePendingMedRefusals, 450);
 
     masterBtn.disabled = false;
+    // After everything is defined: it wraps the actions it offers to undo.
+    installUndo();
 
     // Up from the start, not only once a shift begins: it is the thing that notices the ticker
     // has been throttled away, and it cannot notice that if it is started by the ticker.
