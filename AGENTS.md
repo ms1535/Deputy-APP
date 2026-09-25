@@ -108,6 +108,24 @@ unpushed is simply gone.
 The one thing to stop and ask about is anything that destroys work that is not yours: a force
 push, a hard reset over commits somebody else made, deleting a branch.
 
+## One chat, one app, one branch
+
+Several chats work on this repo, and none of them can read another's conversation. What one
+leaves in git is all the next one knows. So:
+
+- **One app per chat.** Post monitor work in a post monitor chat; Schedule Manager work in a
+  Schedule Manager chat. They are separate files with separate specs. A chat doing both is how a
+  Schedule Manager build came to be made in a post monitor chat, kept on one desktop, and found a
+  day later only because it was sent somewhere else for review.
+- **Each chat on its own branch** — the one it was given when it started. Never push to another
+  chat's branch, not even to help. Two chats pushing to one branch is how one overwrites the
+  other. This repo's CLAUDE.md used to name a single "Claude's branch" for everybody, and three
+  chats ended up sharing it.
+- **Nothing kept local.** Whatever is built gets pushed to that chat's branch — including a build
+  that is not going to `main`, and one that is going straight to supervisors as a file. A build
+  that lives on one computer is invisible to every other chat and one wiped laptop from gone.
+- **Say why in the commit message.** It is the only record of your reasoning the next chat gets.
+
 ## Build numbers
 
 The marker is `Build 2026-07-26.N`, and it appears in **three** places that must agree:
