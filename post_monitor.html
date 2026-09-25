@@ -228,6 +228,15 @@
 
   /* The full-screen stop. Above every dialog, below the strobe (which is never running while
      this is up -- the round has just started). One button, and it is the only way out. */
+  /* Points at the browser's own permission popup, which sits under the address bar in the
+     browser's colours and is easy to miss. Never takes a click: clicking the page is what
+     dismisses the popup. */
+  #browserAskBar { position: fixed; top: 6px; left: 6px; z-index: 1700; display: none; pointer-events: none;
+    background: #f0ad4e; color: #14161a; font-weight: 800; font-size: 15px; padding: 10px 14px;
+    border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,0.6); max-width: 360px; line-height: 1.35;
+    animation: browserAskPulse 1s ease-in-out infinite; }
+  #browserAskBar.open { display: block; }
+  @keyframes browserAskPulse { 50% { background: #ffd27a; transform: translateY(-2px); } }
   .standby-overlay { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center;
     justify-content: center; padding: 20px; background: rgba(6,8,10,0.96); }
   .standby-overlay.open { display: flex; }
@@ -707,7 +716,10 @@
      that form, or pressing Save looks like it did nothing. */
   .modal-overlay { position: fixed; inset: 0; background: rgba(6,8,10,0.72); display: none; align-items: center; justify-content: center; z-index: 1200; padding: 20px; }
   .modal-overlay.open { display: flex; }
-  .modal-box { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 20px; max-width: 340px; width: 100%; box-shadow: 0 16px 48px rgba(0,0,0,0.7); }
+  /* Amber edge and glow: a question waiting on the deputy must not blend into the dark panels
+     behind it -- "I'm clicking away wondering why it's not responding" was exactly that. */
+  .modal-box { background: var(--panel); border: 2px solid var(--warn); border-radius: 14px; padding: 20px; max-width: 340px; width: 100%;
+    box-shadow: 0 16px 48px rgba(0,0,0,0.7), 0 0 0 4px rgba(217,164,65,0.18), 0 0 36px rgba(217,164,65,0.35); }
   .modal-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--info); margin-bottom: 10px; }
   .modal-message { font-size: 13px; color: var(--text); line-height: 1.5; margin-bottom: 14px; white-space: pre-wrap; }
   .modal-input { width: 100%; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 13px; margin-bottom: 14px; font-family: inherit; }
@@ -744,6 +756,9 @@
      take the post over -- see ONE WINDOW AT A TIME. -->
 <!-- Something failed part way -- an export, a save to the folder. A banner, not a dialog: a
      dialog opened here could land on top of a question the deputy is already answering. -->
+<div id="browserAskBar" role="status" aria-live="assertive">&#8598; The browser is asking you something up here &mdash;
+  look under the address bar and press <u>Allow</u>. Clicking anywhere else closes it without answering.</div>
+
 <div id="appErrorBar" role="alert" style="display:none; position:fixed; top:0; left:0; right:0; z-index:1600; background:#3a1414; color:#ffd7d7; border-bottom:2px solid var(--over); padding:10px 44px 10px 14px; font-size:13px; line-height:1.45;">
   <b>&#9888; That did not finish.</b> <span id="appErrorText"></span>
   Check that it saved or printed before you rely on it. The rest of the shift is still saved.
@@ -856,7 +871,7 @@
     <button class="action-btn" id="masterBtn">Start First Round</button>
     <!-- A round done away from the desk belongs with the live round control. Keeping its form
          here also makes an interrupted-round recovery land where the deputy expects it. -->
-    <button class="util-link backup-btn" id="manualEntryToggle" style="text-align:left; padding:2px 0;">&#128221; Log a round at a different time (walked earlier, or fix a time)</button>
+    <button class="util-link backup-btn" id="manualEntryToggle" style="text-align:left; padding:2px 0;">&#128221; Log or fix a round at a different time</button>
     <div class="add-form manual" id="manualEntryForm" style="display:none; margin-top:0;">
       <input type="time" id="manualStartTimeInput" title="Round Start Time">
       <input type="time" id="manualTimeInput" title="Round Finish Time">
@@ -1386,7 +1401,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.13 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.14 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1750,7 +1765,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.13</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.14</div>
 
 </div>
 
@@ -2600,7 +2615,7 @@
     }
     let state = Notification.permission;
     if (state === 'default') {
-      try { state = await Notification.requestPermission(); } catch (e) { state = 'denied'; }
+      try { state = await browserAsk(Notification.requestPermission()); } catch (e) { state = 'denied'; }
     }
     if (state !== 'granted') {
       // The box goes back to unticked because it is not covering them, but the SETTING is kept:
@@ -2705,7 +2720,7 @@
       document.removeEventListener('click', go, true);
       document.removeEventListener('keydown', go, true);
       storageSet('jail_notify_auto_asked', 'yes');
-      try { await Notification.requestPermission(); } catch (e) { /* nothing to do */ }
+      try { await browserAsk(Notification.requestPermission()); } catch (e) { /* nothing to do */ }
       loadNotifySetting();
       if (Notification.permission !== 'granted') {
         log.push({ type: 'event', time: new Date(),
@@ -3768,13 +3783,28 @@
   }
 
 
+  // While the browser's own permission popup is up, point at it. That popup appears under the
+  // address bar in the browser's dark colours and the page cannot restyle it -- a deputy was
+  // clicking around the app wondering why nothing responded while it sat in the corner. Shown
+  // only if the answer takes longer than a blink, so an already-granted permission (which
+  // answers at once, with no popup) never flashes it.
+  async function browserAsk(promise) {
+    const bar = document.getElementById('browserAskBar');
+    const t = setTimeout(() => { if (bar) bar.classList.add('open'); }, 400);
+    try { return await promise; }
+    finally { clearTimeout(t); if (bar) bar.classList.remove('open'); }
+  }
+
   async function handoffPermission(handle, write) {
     if (!handle) return false;
     const opts = { mode: write ? 'readwrite' : 'read' };
     let ok = false;
     try {
+      // The check is timed -- a dead share does not answer. The ASK is not: it waits on a
+      // person pressing Allow, and timing it out after four seconds called the share down
+      // (and sent the form to Downloads) while the popup was still waiting in the corner.
       ok = (await folderOp(handle.queryPermission(opts))) === 'granted'
-        || (await folderOp(handle.requestPermission(opts))) === 'granted';
+        || (await browserAsk(handle.requestPermission(opts))) === 'granted';
     } catch (e) { ok = false; noteFolderUnreachable(e); }
     // A permission lost part way through a shift -- the share dropped, the profile was
     // switched -- shows up here first, on a save that quietly failed. Say so on screen
@@ -4380,7 +4410,7 @@
     const known = handoffDirHandle || await readDirHandle().catch(() => null);
     if (!known) return false;
     let ok = false;
-    try { ok = (await known.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { ok = false; }
+    try { ok = (await browserAsk(known.requestPermission({ mode: 'readwrite' }))) === 'granted'; } catch (e) { ok = false; }
     if (!ok) { handoffNeedsReallow = true; updateReconnectBar(); return false; }
     handoffDirHandle = known;
     handoffNeedsReallow = false;
