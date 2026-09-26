@@ -134,6 +134,40 @@ exports.run = async (base, t) => {
     t.ok(/No Visitation Activity Report with visits for today/.test(r) && /ViaPath/.test(r),
       'no report for today: the button says where to save it', r);
 
+    // ---- A report for today with nobody booked: "Report loaded, no visits today" -------------
+    // What ViaPath printed on 2026-09-26: the title, the date range, the housing, "None Found".
+    r = await page.evaluate(async ({ today, tomorrow }) => {
+      ensurePdfLib();
+      const empty = async (range) => {
+        const doc = await PDFLib.PDFDocument.create();
+        const pg = doc.addPage([612, 792]);
+        const font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+        pg.drawText('Visitation Activity Report', { x: 200, y: 750, size: 12, font });
+        pg.drawText(range, { x: 230, y: 736, size: 8, font });
+        pg.drawText('Housing(s): JK-2-E5-01, JK-2-E5-02', { x: 20, y: 700, size: 8, font });
+        pg.drawText('None Found', { x: 20, y: 680, size: 10, font });
+        pg.drawText('Confirmation #: Status: Visitation Time:', { x: 20, y: 660, size: 8, font });
+        return await doc.save();
+      };
+      for (const k of Object.keys(__visitFiles)) delete __visitFiles[k];
+      const before = visits.length;
+      __put('Visits_today.pdf', await empty(`${today} - ${today}`), 60000);
+      __put('Visits_tomorrow.pdf', await empty(`${tomorrow} - ${tomorrow}`), 0);
+      window.__said = [];
+      await checkVisitFolder({ quiet: true });
+      const quietNote = document.getElementById('visitDriveNote').textContent;
+      const quietSaid = window.__said.length;
+      await checkVisitFolder({ quiet: false });
+      return { quietNote, quietSaid, said: window.__said.join(' | '), added: visits.length - before };
+    }, { today, tomorrow });
+    t.ok(/Report loaded: Visits_today\.pdf/.test(r.quietNote) && /no visits today/.test(r.quietNote),
+      "today's report with nobody on it: the line says the report is loaded and there are no visits", r.quietNote);
+    t.ok(!/No report for today/.test(r.quietNote), 'and it no longer reads as a missing report');
+    t.eq(r.quietSaid, 0, 'the automatic look still puts up no message');
+    t.ok(/Report loaded \(Visits_today\.pdf\): no visits scheduled for today/.test(r.said),
+      "the button says the same; tomorrow's empty report saved after it does not count", r.said);
+    t.eq(r.added, 0, 'and nothing is added');
+
     t.ok(await page.evaluate(() => !!document.getElementById('visitDriveBtn')), 'the button is in the Video Visits tracker');
     t.eq(await page.evaluate(() => VISIT_SCAN_MS), 3600000, 'it looks once an hour, not every ten minutes');
     // Opened off the share, the page's origin is "null" and pdf.js wrapped its worker in an

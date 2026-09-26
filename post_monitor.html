@@ -1545,7 +1545,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.24 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.25 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1920,7 +1920,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.24</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.25</div>
 
 </div>
 
@@ -12100,6 +12100,19 @@
     return out;
   }
 
+  // "Visitation Activity Report  09/26/2026 - 09/26/2026 ... None Found": a report that was run
+  // for today and has nobody on it. Told apart from a missing report, so the line under the
+  // button doesn't send anyone looking for a file that is already there.
+  function visitReportIsEmptyForToday(text) {
+    const flat = String(text || '').replace(/\s+/g, ' ');
+    if (!/Visitation Activity Report/i.test(flat) || !/None Found/i.test(flat)) return false;
+    const m = flat.match(/(\d{1,2}\/\d{1,2}\/\d{4})\s*[-\u2013]\s*(\d{1,2}\/\d{1,2}\/\d{4})/);
+    if (!m) return false;
+    const day = (d) => { const [mo, da, yr] = d.split('/').map(Number); return new Date(yr, mo - 1, da).getTime(); };
+    const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return day(m[1]) <= today && today <= day(m[2]);
+  }
+
   function visitDateIsToday(d) {
     const parts = String(d).split('/').map(Number);
     if (parts.length !== 3) return true;         // undated lines are taken at face value
@@ -12185,9 +12198,11 @@
 
       let hit = null;
       for (const p of pdfs) {
-        let found = [];
-        try { found = parseVisitReport(await pdfPlainText(await folderOp(p.file.arrayBuffer()))); } catch (e) { continue; }
+        let found = [], text = '';
+        try { text = await pdfPlainText(await folderOp(p.file.arrayBuffer())); found = parseVisitReport(text); } catch (e) { continue; }
         if (found.some(v => visitDateIsToday(v.date))) { hit = { name: p.name, found }; break; }
+        // Today's report with nobody booked: ViaPath prints the date range and "None Found".
+        if (!found.length && visitReportIsEmptyForToday(text)) { hit = { name: p.name, found, none: true }; break; }
       }
       visitFolderSeen = sig;
       const now = new Date();
@@ -12197,6 +12212,11 @@
         if (!quiet) await appAlert('No Visitation Activity Report with visits for today is in Deputy APP \u2192 Housing - Diet - Visits.' +
           (pdfs.length ? `\n\nNewest PDF there: ${pdfs[0].name}` : '') +
           '\n\nRun the report in ViaPath and save it to that folder, then press the button again.');
+        return;
+      }
+      if (hit.none) {
+        note(`Report loaded: ${hit.name} \u00b7 no visits today \u00b7 checked ${at}`);
+        if (!quiet) await appAlert(`Report loaded (${hit.name}): no visits scheduled for today.`);
         return;
       }
       const r = await importVisitList(hit.found, { quiet, from: 'the drive' });
