@@ -67,7 +67,9 @@ def log(msg):
 
 class Settings:
     def __init__(self):
-        cp = configparser.ConfigParser()
+        # No interpolation: ViaPath's address carries %3A and %2F, which would otherwise be
+        # read as settings references and stop the script before it starts.
+        cp = configparser.ConfigParser(interpolation=None)
         if not CONFIG_FILE.exists():
             raise Problem(f'settings.ini is missing -- it should be next to this script in {HERE}')
         cp.read(CONFIG_FILE, encoding='utf-8')
@@ -116,7 +118,11 @@ def save_password():
 # ---- Browser ---------------------------------------------------------------------------------
 
 def launch(p, s, headless):
-    opts = dict(headless=headless, accept_downloads=True, viewport={'width': 1400, 'height': 900})
+    opts = dict(headless=headless, accept_downloads=True, viewport={'width': 1400, 'height': 900},
+                # Without these the page can tell it is being driven ("Edge is being controlled
+                # by automated test software"), and a login page may refuse to sign in.
+                ignore_default_args=['--enable-automation'],
+                args=['--disable-blink-features=AutomationControlled'])
     if s.browser_path:
         opts['executable_path'] = s.browser_path
     else:

@@ -99,7 +99,7 @@ def main():
     shutil.copy(HERE / 'viapath_steps.py', work / 'viapath_steps_default.py')
     (work / 'viapath_steps.py').write_text(STEPS)
     (work / 'settings.ini').write_text(
-        f'[viapath]\nreport_url = {base}/report\nusername = {USER}\n'
+        f'[viapath]\nreport_url = {base}/report?back_url=https%3A%2F%2Fexample%2Fapp\nusername = {USER}\n'
         f'[output]\nfolder = {out}\nkeep_days = 7\n[browser]\npath = {CHROME}\n')
     sys.path.insert(0, str(work))
     gv = importlib.import_module('get_visits')
