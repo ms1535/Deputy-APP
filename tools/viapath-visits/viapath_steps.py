@@ -7,9 +7,11 @@ Reports > Visitation Schedule > housing E5 > Create > Generated Report Link, whi
 PDF in a new tab. No date is set -- the report's own default (today) is used. The recording's
 reload of the app page is left out: replayed, it landed on the visit booking form.
 
-ViaPath is an ExtJS site, and some boxes have only generated ids (#ext-comp-1045,
-#ext-gen112). Those are stable while ViaPath's screens stay the same; if ViaPath updates its
-site and a run fails on one of them, record again with 2-record.bat.
+ViaPath is an ExtJS site whose boxes get numbered ids (ext-comp-1045, ext-gen112) that change
+from one visit to the next -- the first real run found ext-comp-1045 was a filter icon. So
+nothing below uses them. Everything is found from names that stay put, taken from inspect.bat
+on 2026-09-26: #housingType1, #housingContainer (the housing unit grid), #createButton, and
+the grid's own parts inside the container.
 """
 
 REPORT_TIMEOUT_MS = 120000     # "Create" can take a while on a busy day
@@ -48,40 +50,82 @@ def log_in(page, username, password):
     page.wait_for_load_state('networkidle', timeout=30000)
 
 
+HOUSING_FILTER = 'E5'   # typed into the housing grid's search box; every unit it matches is picked
+GRID = '#housingContainer'
+
+
+def _log(msg):
+    try:
+        from get_visits import log
+        log(msg)
+    except Exception:
+        print(msg)
+
+
 def open_report_screen(page):
     """Home screen > Reports > Visitation Schedule."""
     page.locator('a').filter(has_text='Reports').click()
     page.get_by_role('link', name='Visitation Schedule').click()
+    page.locator('#housingType1').wait_for(state='visible', timeout=30000)
+
+
+def pick_housing(page, want=HOUSING_FILTER):
+    """By Housing Unit > search the grid for `want` > select every unit it shows."""
+    page.locator('#housingType1').check()
+    # Choosing By Housing Unit reloads the page with the unit grid on it.
+    page.wait_for_load_state('networkidle', timeout=30000)
+    rows = page.locator(f'{GRID} .x-grid3-row')
+    rows.first.wait_for(state='visible', timeout=30000)
+
+    # The top toolbar's box ("search..."); the bottom toolbar's page-number box is also a text box.
+    search = page.locator(f'{GRID} .x-panel-tbar input.x-form-text').first
+    search.click()
+    search.fill(want.lower())
+    search.press('Enter')
+    # Filtered when every row left in the grid is one of ours.
+    page.wait_for_function(
+        """([grid, want]) => {
+            const names = [...document.querySelectorAll(grid + ' .x-grid3-row .x-grid3-col-2')]
+                .map(e => e.textContent.trim());
+            return names.length > 0 && names.every(n => n.toUpperCase().includes(want.toUpperCase()));
+        }""", arg=[GRID, want], timeout=30000)
+
+    names = [n.strip() for n in page.locator(f'{GRID} .x-grid3-row .x-grid3-col-2').all_text_contents()]
+    # Select them: the grid's header checkbox menu > Select Page, as recorded. If that menu
+    # doesn't open, tick each row's own checkbox instead.
+    try:
+        header = page.locator(f'{GRID} .x-grid3-hd-row td.x-grid3-td-checker').first
+        header.hover()
+        header.locator('a.x-grid3-hd-btn').click(timeout=5000)
+        page.get_by_role('link', name='Select Page').click(timeout=5000)
+    except Exception:
+        for i in range(rows.count()):
+            row = rows.nth(i)
+            if 'x-grid3-row-selected' not in (row.get_attribute('class') or ''):
+                row.locator('.x-grid3-col-checker').click()
+    picked = page.locator(f'{GRID} .x-grid3-row.x-grid3-row-selected').count()
+    if picked != len(names):
+        raise RuntimeError(f'Picked {picked} of the {len(names)} housing units matching "{want}" '
+                           f'({", ".join(names)}) -- the report would not be for {want} alone.')
+    _log(f'Housing units picked: {", ".join(names)}')
+    return names
 
 
 # What inspect.bat walks through, writing down the screen after each step.
 INSPECT_STEPS = [
     ('Reports menu', lambda page: page.locator('a').filter(has_text='Reports').click()),
     ('Visitation Schedule', lambda page: page.get_by_role('link', name='Visitation Schedule').click()),
-    ('housing type', lambda page: page.locator('#housingType1').check()),
+    ('housing units for ' + HOUSING_FILTER, lambda page: pick_housing(page)),
+    ('Create', lambda page: page.locator('#createButton').click()),
 ]
 
 
 def export_report(page, day, grab_pdf):
     """Starts on the ViaPath home screen, signed in. Returns the PDF's bytes. `day` is not
-    used: the report opens on its own default date.
-
-    The housing box and the "Select Page" step below still use the numbered ids from the
-    recording, which ViaPath renumbers -- the first real run found #ext-comp-1045 was a filter
-    icon, not the housing box. They get replaced once inspect.bat has shown the real names.
-    """
+    used: the report opens on today's date by itself."""
     open_report_screen(page)
-    page.locator('#housingType1').check()
-    page.wait_for_load_state('networkidle', timeout=30000)
-
-    housing = page.locator('#ext-comp-1045')
-    housing.click()
-    housing.fill('e5')
-    housing.press('Enter')
-    page.locator('#ext-gen112').click()
-    page.get_by_role('link', name='Select Page').click()
-    page.get_by_role('button', name='Create').click()
-
+    pick_housing(page)
+    page.locator('#createButton').click()
     link = page.get_by_role('link', name='Generated Report Link')
     link.wait_for(state='visible', timeout=REPORT_TIMEOUT_MS)
     return grab_pdf(page, lambda: link.click())
