@@ -2,9 +2,10 @@
 The ViaPath-specific part: what the login page looks like, and the clicks that export the
 visit report. Everything else is in get_visits.py.
 
-export_report() is the recording made on the E5 post PC (2026-09-26) with 2-record.bat:
+export_report() follows the recording made on the E5 post PC (2026-09-26) with 2-record.bat:
 Reports > Visitation Schedule > housing E5 > Create > Generated Report Link, which opens the
-PDF in a new tab. No date is set -- the report's own default is used.
+PDF in a new tab. No date is set -- the report's own default (today) is used. The recording's
+reload of the app page is left out: replayed, it landed on the visit booking form.
 
 ViaPath is an ExtJS site, and some boxes have only generated ids (#ext-comp-1045,
 #ext-gen112). Those are stable while ViaPath's screens stay the same; if ViaPath updates its
@@ -47,16 +48,30 @@ def log_in(page, username, password):
     page.wait_for_load_state('networkidle', timeout=30000)
 
 
-def export_report(page, day, grab_pdf):
-    """Starts on the ViaPath app page (report_url in settings.ini), signed in. Returns the
-    PDF's bytes. `day` is not used: the report opens on its own default date."""
+def open_report_screen(page):
+    """Home screen > Reports > Visitation Schedule."""
     page.locator('a').filter(has_text='Reports').click()
     page.get_by_role('link', name='Visitation Schedule').click()
+
+
+# What inspect.bat walks through, writing down the screen after each step.
+INSPECT_STEPS = [
+    ('Reports menu', lambda page: page.locator('a').filter(has_text='Reports').click()),
+    ('Visitation Schedule', lambda page: page.get_by_role('link', name='Visitation Schedule').click()),
+    ('housing type', lambda page: page.locator('#housingType1').check()),
+]
+
+
+def export_report(page, day, grab_pdf):
+    """Starts on the ViaPath home screen, signed in. Returns the PDF's bytes. `day` is not
+    used: the report opens on its own default date.
+
+    The housing box and the "Select Page" step below still use the numbered ids from the
+    recording, which ViaPath renumbers -- the first real run found #ext-comp-1045 was a filter
+    icon, not the housing box. They get replaced once inspect.bat has shown the real names.
+    """
+    open_report_screen(page)
     page.locator('#housingType1').check()
-    page.wait_for_load_state('networkidle', timeout=30000)
-    # The recording reloaded the app page at this point; ViaPath keeps the chosen report in
-    # the session, so the report form comes back up.
-    page.goto('https://franklinoh.gtlvisitme.com/Visitation/app')
     page.wait_for_load_state('networkidle', timeout=30000)
 
     housing = page.locator('#ext-comp-1045')

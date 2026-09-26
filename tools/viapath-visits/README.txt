@@ -41,7 +41,8 @@ ONE-TIME SETUP (about 15 minutes)
 
 If it stops working
   * Open get_visits.log in this folder -- the last line says why, in plain words.
-  * last_error.png is a picture of the screen it got stuck on.
+  * last_error.png is a picture of the screen it got stuck on; last_error.txt lists every
+    box and button on that screen.
   * Changed your ViaPath password?   Run 3-save-password.bat again.
   * ViaPath changed its screens?      Record again with 2-record.bat.
   * Want to watch a run?               run-now.bat.
@@ -52,5 +53,7 @@ Files
   viapath_steps.py     the ViaPath clicks (login + report export), from the recording
   settings.ini         report address, username, folder
   1-install.bat  2-record.bat  3-save-password.bat  4-schedule.bat  run-now.bat
+  inspect.bat          signs in, opens the report screens, and writes down every box and
+                       button on them (screen_*.txt/.png) -- for fixing the steps
   schedule.ps1         used by 4-schedule.bat
   test_get_visits.py   developer check against a stand-in site; not needed on the PC

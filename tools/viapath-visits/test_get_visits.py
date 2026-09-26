@@ -84,6 +84,8 @@ def is_login_page(page):
 
 from viapath_steps_default import log_in
 
+INSPECT_STEPS = [('type a date', lambda page: page.fill('#d', '01/02/2026'))]
+
 def export_report(page, day, grab_pdf):
     page.fill('#d', day.strftime('%m/%d/%Y'))
     return grab_pdf(page, lambda: page.click('#pdf'))
@@ -191,6 +193,19 @@ def main():
     code = gv.main([])
     check(code == 1 and 'Cannot reach the folder' in log_tail() and slept == [120],
           'folder unreachable: names it, waits two minutes, tries again, then gives up', f'{code} {log_tail()} {slept}')
+
+    check((work / 'last_error.txt').exists() and (work / 'last_error.png').exists(),
+          'a failed run leaves last_error.png and last_error.txt')
+
+    # 7b. Inspect: signs in and writes down every box on each screen, by name and label.
+    out.mkdir()
+    gv.inspect_screens(show=False)
+    home = (work / 'screen_0_home.txt').read_text() if (work / 'screen_0_home.txt').exists() else ''
+    after = (work / 'screen_1.txt').read_text() if (work / 'screen_1.txt').exists() else ''
+    check('id="d"' in home and 'label="Date"' in home and 'text="PDF"' in home,
+          'inspect lists the boxes and buttons with their labels', home[-400:])
+    check('value="01/02/2026"' in after and (work / 'screen_1.png').exists(),
+          'and writes the screen again after each step', after[-300:])
 
     # 8. Settings not filled in.
     (work / 'settings.ini').write_text('[viapath]\nreport_url = PASTE-THE-REPORT-PAGE-ADDRESS-HERE\n[output]\nfolder = x\n')

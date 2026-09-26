@@ -15,14 +15,15 @@ How it works:
     exports the PDF -- live in viapath_steps.py, recorded once with 2-record.bat.
   * Saves as Visits_YYYY-MM-DD.pdf, written under a temporary name and then renamed, so Post
     Monitor never reads half a file. Keeps a week of them and deletes its own older ones.
-  * Everything it does goes in get_visits.log. A failed run also leaves last_error.png, a
-    picture of the screen it got stuck on.
+  * Everything it does goes in get_visits.log. A failed run also leaves last_error.png (the
+    screen it got stuck on), last_error.txt (every box and button on it) and last_error.html.
 
 Usage:
   get_visits.py              pull today's report (what the scheduled task runs)
   get_visits.py --show       the same, with the Edge window visible
   get_visits.py --record     open ViaPath with the recorder, to set up viapath_steps.py
   get_visits.py --password   save the ViaPath password in Windows Credential Manager
+  get_visits.py --inspect    sign in, open the report screens, and write down what is on them
 """
 
 import argparse
@@ -228,6 +229,110 @@ def load_steps():
     return importlib.import_module('viapath_steps')
 
 
+def sign_in(page, s, steps):
+    page.goto(s.report_url, wait_until='domcontentloaded')
+    page.wait_for_load_state('networkidle', timeout=30000)
+    if not steps.is_login_page(page):
+        return
+    password = get_password(s.username)
+    if not password:
+        raise Problem('ViaPath wants a login and no password is saved. '
+                      'Run 3-save-password.bat, or 2-record.bat and log in there.')
+    log(f'Logging in to ViaPath as {s.username}')
+    steps.log_in(page, s.username, password)
+    # Carry on from wherever the login lands. Going back to report_url here would drop
+    # ViaPath's session, which it keeps in the address (;jsessionid=...).
+    if steps.is_login_page(page):
+        if page.get_by_text('Invalid credentials').count():
+            raise Problem(f'ViaPath said "Invalid credentials" for {s.username}. '
+                          'Check the username in settings.ini and run '
+                          '3-save-password.bat again with the password that works.')
+        raise Problem('Filled in the ViaPath login, but it stayed on the login page '
+                      'with no message. See last_error.png.')
+
+
+# Lists every visible box, button and link on the page (and in any frames inside it) with the
+# names that stay put between visits -- name, label, text, placeholder -- rather than the
+# numbered ext-comp ids ViaPath's screens hand out afresh each time.
+DESCRIBE_JS = r'''() => {
+  const shown = (el) => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+  const clip = (t, n) => (t || '').replace(/\s+/g, ' ').trim().slice(0, n || 70);
+  const labelOf = (el) => {
+    if (el.labels && el.labels.length) return clip([...el.labels].map(l => l.innerText).join(' '));
+    const item = el.closest('.x-form-item');
+    const l = item && item.querySelector('label');
+    if (l) return clip(l.innerText);
+    const td = el.closest('td'), prev = td && td.previousElementSibling;
+    return prev ? clip(prev.innerText) : '';
+  };
+  const rows = [];
+  document.querySelectorAll('input, select, textarea, button, a, [role=button], [role=combobox], .x-btn-text, .x-tab-strip-text')
+    .forEach((el) => {
+      if (!shown(el) || el.type === 'hidden') return;
+      const f = [el.tagName.toLowerCase()];
+      const add = (k, v) => { if (v) f.push(k + '=' + JSON.stringify(v)); };
+      add('id', el.id); add('name', el.getAttribute('name')); add('type', el.getAttribute('type'));
+      add('label', labelOf(el)); add('text', clip(el.innerText, 50));
+      add('placeholder', el.getAttribute('placeholder')); add('aria', el.getAttribute('aria-label'));
+      add('title', el.getAttribute('title'));
+      if (el.type !== 'password') add('value', clip(el.value, 40));
+      if (el.type === 'checkbox' || el.type === 'radio') add('checked', String(el.checked));
+      add('class', clip(el.className && el.className.baseVal === undefined ? el.className : '', 60));
+      rows.push(f.join('  '));
+    });
+  return rows;
+}'''
+
+
+def describe(page, stem):
+    """Writes <stem>.png (the screen), <stem>.txt (every box and button) and <stem>.html."""
+    try:
+        page.screenshot(path=str(HERE / f'{stem}.png'), full_page=True)
+    except Exception:
+        pass
+    lines, html = [f'{page.url}', ''], []
+    for i, fr in enumerate(page.frames):
+        try:
+            rows = fr.evaluate(DESCRIBE_JS)
+            html.append(f'<!-- ===== frame {i}: {fr.url} ===== -->\n' + fr.content())
+        except Exception as e:
+            rows = [f'(could not read this frame: {e})']
+        lines.append(f'===== frame {i}: {fr.url}')
+        lines.extend(rows)
+        lines.append('')
+    (HERE / f'{stem}.txt').write_text('\n'.join(lines), encoding='utf-8')
+    (HERE / f'{stem}.html').write_text('\n'.join(html), encoding='utf-8')
+
+
+def inspect_screens(show=True):
+    """Signs in, opens the report screen, and writes down what is on it -- so the steps can be
+    written against names that stay put."""
+    from playwright.sync_api import sync_playwright
+    s = Settings()
+    steps = load_steps()
+    with sync_playwright() as p:
+        ctx = launch(p, s, headless=not show)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        try:
+            sign_in(page, s, steps)
+            describe(page, 'screen_0_home')
+            log('Wrote screen_0_home (after sign-in)')
+            for n, (label, fn) in enumerate(steps.INSPECT_STEPS, start=1):
+                try:
+                    fn(page)
+                    page.wait_for_load_state('networkidle', timeout=30000)
+                    page.wait_for_timeout(2500)
+                except Exception as e:
+                    log(f'Inspect step "{label}" did not work: {e.__class__.__name__}: {str(e).splitlines()[0]}')
+                    describe(page, f'screen_{n}_stuck')
+                    break
+                describe(page, f'screen_{n}')
+                log(f'Wrote screen_{n} (after: {label})')
+        finally:
+            ctx.close()
+
+
 def pull(show=False, day=None):
     from playwright.sync_api import sync_playwright
     s = Settings()
@@ -237,24 +342,7 @@ def pull(show=False, day=None):
         ctx = launch(p, s, headless=not show)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
-            page.goto(s.report_url, wait_until='domcontentloaded')
-            page.wait_for_load_state('networkidle', timeout=30000)
-            if steps.is_login_page(page):
-                password = get_password(s.username)
-                if not password:
-                    raise Problem('ViaPath wants a login and no password is saved. '
-                                  'Run 3-save-password.bat, or 2-record.bat and log in there.')
-                log(f'Logging in to ViaPath as {s.username}')
-                steps.log_in(page, s.username, password)
-                # Carry on from wherever the login lands. Going back to report_url here would
-                # drop ViaPath's session, which it keeps in the address (;jsessionid=...).
-                if steps.is_login_page(page):
-                    if page.get_by_text('Invalid credentials').count():
-                        raise Problem(f'ViaPath said "Invalid credentials" for {s.username}. '
-                                      'Check the username in settings.ini and run '
-                                      '3-save-password.bat again with the password that works.')
-                    raise Problem('Filled in the ViaPath login, but it stayed on the login page '
-                                  'with no message. See last_error.png.')
+            sign_in(page, s, steps)
             try:
                 pdf = steps.export_report(page, day, grab_pdf)
             except Exception as e:
@@ -267,7 +355,7 @@ def pull(show=False, day=None):
             return saved
         except Exception:
             try:
-                page.screenshot(path=str(ERROR_SHOT), full_page=True)
+                describe(page, 'last_error')
             except Exception:
                 pass
             raise
@@ -299,6 +387,7 @@ def main(argv=None):
     ap.add_argument('--show', action='store_true', help='show the Edge window while it works')
     ap.add_argument('--record', action='store_true', help='open ViaPath with the recorder')
     ap.add_argument('--password', action='store_true', help='save the ViaPath password')
+    ap.add_argument('--inspect', action='store_true', help='write down what is on the report screens')
     ap.add_argument('--tries', type=int, default=2, help='attempts before giving up (default 2)')
     a = ap.parse_args(argv)
     try:
@@ -307,6 +396,9 @@ def main(argv=None):
             return 0
         if a.record:
             record()
+            return 0
+        if a.inspect:
+            inspect_screens(show=True)
             return 0
         for attempt in range(1, max(1, a.tries) + 1):
             try:
