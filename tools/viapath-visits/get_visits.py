@@ -315,7 +315,11 @@ def inspect_screens(show=True):
         ctx = launch(p, s, headless=not show)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
-            sign_in(page, s, steps)
+            try:
+                sign_in(page, s, steps)
+            except Exception:
+                describe(page, 'screen_login_failed')
+                raise
             describe(page, 'screen_0_home')
             log('Wrote screen_0_home (after sign-in)')
             for n, (label, fn) in enumerate(steps.INSPECT_STEPS, start=1):
@@ -398,7 +402,11 @@ def main(argv=None):
             record()
             return 0
         if a.inspect:
-            inspect_screens(show=True)
+            try:
+                inspect_screens(show=True)
+            except Problem as e:
+                log(f'FAILED: {e}')
+                return 2
             return 0
         for attempt in range(1, max(1, a.tries) + 1):
             try:
