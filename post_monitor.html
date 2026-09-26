@@ -523,6 +523,8 @@
   .alert-style-caption { font-size: 10px; color: var(--over); font-weight: 600; padding: 0 14px; margin-top: -6px; display: none; }
 
   .actions-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  /* Keep the last quick-action row above the fold on shorter Windows post screens. */
+  @media (min-width:900px) and (max-height:900px) { #desktopSidebar { gap:8px; } }
   .quick-btn { background: #22292f; border: 1px solid var(--panel-edge); color: var(--text); border-radius: 6px; padding: 8px 2px; font-size: 10px; font-weight: 700; text-transform: uppercase; cursor: pointer; font-family: inherit; transition: background 0.1s, color 0.1s; }
   .action-btn { width: 100%; padding: 16px; border-radius: 10px; border: none; background: var(--ok); color: #08150e; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,0.85); }
   .action-btn.touring { background: var(--info); color: #040d1a; }
@@ -1337,6 +1339,27 @@
       <span id="rosterArrow">▶</span>
     </div>
     <div class="accordion-content" id="rosterContent">
+      <div id="ihWarning" role="alert" hidden style="color:var(--over); padding:8px;"></div>
+      <button class="quick-btn" onclick="openInmateHistory()" style="width:auto; margin-bottom:8px;">Inmate history &amp; recorded recreation</button>
+      <section id="ihPanel" hidden aria-label="Inmate history" style="padding:10px; border:1px solid var(--border); margin-bottom:12px;">
+        <button class="quick-btn" onclick="document.getElementById('ihPanel').hidden=true" style="width:auto; float:right;">Close history</button>
+        <h3>Inmate history</h3>
+        <p>Only work recorded in this app. No record does not mean zero recreation or that recreation was not offered. Each recorded unit stay is separate; first recorded is not a booking date.</p>
+        <label for="ihSearch">Find by name, SO number or cell</label>
+        <input id="ihSearch" type="search" class="dir-search" oninput="ihRenderPeople()">
+        <label for="ihPerson">Recorded stay (including people off the roster)</label>
+        <select id="ihPerson" class="custom-select" style="width:100%;" onchange="ihRender()"></select>
+        <label for="ihDays">Date range</label>
+        <select id="ihDays" class="custom-select" onchange="ihRender()"><option value="90">Last 90 days</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="custom">Choose dates</option></select>
+        <label for="ihFrom">From</label><input id="ihFrom" type="date" onchange="document.getElementById('ihDays').value='custom'; ihRender()">
+        <label for="ihTo">Through</label><input id="ihTo" type="date" onchange="document.getElementById('ihDays').value='custom'; ihRender()">
+        <p id="ihTotals" role="status"></p>
+        <p id="ihArchiveStatus"></p>
+        <button class="quick-btn" style="width:auto;" onclick="ihArchiveOlder()">Save history older than 90 days</button>
+        <label for="ihArchiveFiles">Load older monthly archives (view only)</label>
+        <input id="ihArchiveFiles" type="file" accept=".json" multiple onchange="ihLoadArchive(this)">
+        <div id="ihEntries" style="max-height:450px; overflow:auto;"></div>
+      </section>
       <div style="display:flex; gap:8px;">
         <input type="search" class="dir-search" id="rosterSearch" placeholder="Search inmate name or cell..." oninput="filterRoster()" style="flex:1; margin-bottom:0;">
         <select id="recCycleFilter" class="custom-select" style="padding: 0 10px; font-size:10px; background:var(--info-dim); color:var(--text); border:1px solid var(--info);" onchange="filterRoster()">
@@ -1516,7 +1539,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.20 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.21 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1891,7 +1914,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.20</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.21</div>
 
 </div>
 
@@ -3384,6 +3407,10 @@
     for (const [key, value] of entries) {
       if (!APP_KEY_PREFIXES.some(p => key.startsWith(p))) return `it holds an unexpected item, "${key}"`;
       if (value !== null && typeof value !== 'string') return `the item "${key}" isn't text`;
+      if (key === IH_KEY && value !== null) {
+        try { if (!ihValid(JSON.parse(value))) return 'the inmate history is damaged or unsupported'; }
+        catch (e) { return 'the inmate history could not be read'; }
+      }
     }
     return null;
   }
@@ -3521,7 +3548,15 @@
   window.importMergeBackup = function() { document.getElementById('mergeFileInput').click(); }
 
   function mergeFromBackup(data) {
-    const added = { rounds: 0, events: 0, movement: 0, rec: 0 };
+    const added = { rounds: 0, events: 0, movement: 0, rec: 0, history: 0 };
+    // Validate before mutating any of the preview lists.
+    if (data[IH_KEY] != null) {
+      if (ihError) throw new Error(ihError);
+      const incoming = JSON.parse(data[IH_KEY]);
+      const merged = ihMerged(inmateHistory, incoming);
+      added.history = merged.events.filter(e => !inmateHistory.events.some(x => x.id === e.id && x.updated >= e.updated)).length;
+      inmateHistory = merged;
+    }
     const parse = (k, fallback) => {
       try { const v = data[k]; return v == null ? fallback : JSON.parse(v); } catch (e) { return fallback; }
     };
@@ -3553,6 +3588,7 @@
     theirMove.forEach(m => {
       if (!m || seenMove.has(moveKey(m))) return;
       seenMove.add(moveKey(m));
+      if (m && typeof m === 'object' && !m.historyEventId) ihOldMoves.add(m);
       movementLog.push(m);
       added.movement++;
     });
@@ -3563,6 +3599,7 @@
     Object.keys(theirRec).forEach(cell => {
       if (recRoundLog[cell]) return;
       recRoundLog[cell] = theirRec[cell];
+      if (theirRec[cell] && typeof theirRec[cell] === 'object' && !theirRec[cell].historyEventId) ihOldRec.add(theirRec[cell]);
       added.rec++;
     });
 
@@ -3597,16 +3634,17 @@
         // and a no puts memory back exactly as it was.
         const before = {
           log: log.slice(), movementLog: movementLog.slice(),
-          recRoundLog: Object.assign({}, recRoundLog),
+          recRoundLog: Object.assign({}, recRoundLog), inmateHistory,
           lastRoundCompleteTime, deadline,
         };
         const putBack = () => {
           log = before.log; movementLog = before.movementLog; recRoundLog = before.recRoundLog;
+          inmateHistory = before.inmateHistory;
           lastRoundCompleteTime = before.lastRoundCompleteTime; deadline = before.deadline;
         };
         const preview = mergeFromBackup(JSON.parse(JSON.stringify(data)));
         const a = preview.added;
-        if (!a.events && !a.movement && !a.rec) {
+        if (!a.events && !a.movement && !a.rec && !a.history) {
           putBack();
           await appAlert("Nothing new in that file -- everything in it is already here.");
           return;
@@ -3616,13 +3654,15 @@
           `  ${a.rounds} round${a.rounds === 1 ? '' : 's'}\n` +
           `  ${a.events} activity log entr${a.events === 1 ? 'y' : 'ies'}\n` +
           `  ${a.movement} movement sheet row${a.movement === 1 ? '' : 's'}\n` +
-          `  ${a.rec} rec entr${a.rec === 1 ? 'y' : 'ies'}\n\n` +
+          `  ${a.rec} rec entr${a.rec === 1 ? 'y' : 'ies'}\n` +
+          `  ${a.history} new or updated inmate-history entr${a.history === 1 ? 'y' : 'ies'}\n\n` +
           (preview.movedClock
             ? `The countdown would run from the newest round, ${hhmmColon(new Date(preview.lastDone.time))}.`
             : `The countdown stays as it is -- this computer already has the newest round.`) +
           `\n\nYour roster, tags and cell tracker are not touched. Add these in?`,
           'Add Work From Another Device', false, 'Add them in', 'Leave it');
         if (!ok) { putBack(); return; }
+        ihSave();
         saveState(); saveMovementLog(); saveRecRoundLog();
         renderLog(); filterRoster(); renderRecTracker(); updateVisitHeader();
         log.push({ type: 'event', time: new Date(),
@@ -5467,6 +5507,17 @@
     const keep = storageGet('jail_instance_id');
     if (keep) extras['jail_instance_id'] = keep;
     if (meta.savedAt) extras['jail_handoff_seen'] = meta.savedAt;
+
+    // Picking up a shift must not throw away history from this computer. An older build
+    // may not carry history at all; preserve ours, and combine newer builds by stable IDs.
+    if (storageGet(IH_KEY)) {
+      try {
+        const local = JSON.parse(storageGet(IH_KEY));
+        if (!ihValid(local)) throw new Error('local inmate history needs recovery');
+        extras[IH_KEY] = JSON.stringify(payload.data[IH_KEY]
+          ? ihMerged(local, JSON.parse(payload.data[IH_KEY])) : local);
+      } catch (e) { await appAlert('Handoff stopped: ' + e.message + '. Nothing has been replaced.'); return; }
+    }
 
     const failedKey = replaceAppStorage(Object.entries(payload.data), extras);
     if (failedKey) {
@@ -7331,6 +7382,7 @@
     movementLog = savedList('jail_movement_log');
   }
   function saveMovementLog() {
+    ihMovesSync();
     storageSet('jail_movement_log', JSON.stringify(movementLog));
     updateMoveFixBtn();
     stampSheet('jail_movement_log_until', 'jail_movement_log_date');
@@ -7390,6 +7442,7 @@
     recRoundLog = savedMap('jail_rec_round_log', true);
   }
   function saveRecRoundLog() {
+    ihRecSync();
     storageSet('jail_rec_round_log', JSON.stringify(recRoundLog));
     storageSet('jail_rec_round_log_date', todayKey());
   }
@@ -8437,6 +8490,7 @@
   window.undoSendToRec = function(index) {
     const target = activeRec[index];
     if (!target) return;
+    ihVoidRec(target.cell);
     activeRec.splice(index, 1);
     saveRecData();
     if (recRoundLog[target.cell] && recRoundLog[target.cell].reason === null) {
@@ -8454,6 +8508,7 @@
       return;
     }
     if (recRoundLog[cell]) {
+      ihVoidRec(cell);
       delete recRoundLog[cell];
       saveRecRoundLog();
       filterRoster();
@@ -8691,7 +8746,8 @@
   function pushAsk(text) {
     const { cell, name, what } = splitAsk(text);
     if (!what) return;
-    asks.push({ id: Date.now() + Math.random(), cell, name, what, atMs: Date.now() });
+    const historyNote = ihNote(cell, name, 'request', 'Requested: ' + what);
+    asks.push({ id: Date.now() + Math.random(), cell, name, what, atMs: Date.now(), historyStayId: historyNote ? historyNote.stay : null });
     saveAsks();
     log.push({ type: 'event', time: new Date(),
       text: `REQUEST TAKEN: ${askWho(cell, name)}${what}` });
@@ -8731,6 +8787,12 @@
     const row = asks.find(a => a.id === id);
     if (!row) return;
     asks = asks.filter(a => a.id !== id);
+    // A request can outlive a release. Never file its completion under the new occupant.
+    if (row.historyStayId && ihReady && !ihError && inmateHistory.stays.some(s => s.id === row.historyStayId)) {
+      inmateHistory.events.push({ id: ihId(), stay: row.historyStayId, at: Date.now(), updated: Date.now(),
+        kind: 'request', cell: row.cell, text: 'Request completed: ' + row.what });
+      ihSave();
+    }
     saveAsks();
     const mins = Math.floor((Date.now() - row.atMs) / 60000);
     log.push({ type: 'event', time: new Date(),
@@ -9062,7 +9124,7 @@
   function loadRecLoss() {
     recLoss = savedMap('jail_rec_loss', true);
   }
-  function saveRecLoss() { storageSet('jail_rec_loss', JSON.stringify(recLoss)); }
+  function saveRecLoss() { storageSet('jail_rec_loss', JSON.stringify(recLoss)); ihRestrictions(); }
 
   function midnightOf(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
   function recLossFor(cell, name) {
@@ -9184,7 +9246,7 @@
   function loadLockdowns() {
     lockdowns = savedMap('jail_lockdowns', true);
   }
-  function saveLockdowns() { storageSet('jail_lockdowns', JSON.stringify(lockdowns)); }
+  function saveLockdowns() { storageSet('jail_lockdowns', JSON.stringify(lockdowns)); ihRestrictions(); }
 
   // An early lockdown is "locked down early", not "locked down until somebody remembers". It
   // was built with no end at all, so one imposed on a Sunday afternoon was still showing on
@@ -10265,6 +10327,7 @@
   }
 
   function saveRosterData() {
+    ihSyncRoster();
     storageSet('jail_universal_roster', JSON.stringify(currentRoster));
     // The haircut list follows the roster, and an open list has to show it straight away --
     // somebody released must not still be on screen waiting for a haircut.
@@ -10989,6 +11052,7 @@
            ${recL ? `<button class="quick-btn" style="background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);" onclick="endRecLossAt(${realIndex})" title="End the rec restriction early">END</button>` : ''}
            ${lock ? `<button class="quick-btn" style="background:var(--ok-dim); color:var(--ok); border-color:var(--ok);" onclick="liftLockdownAt(${realIndex})" title="End the lockdown">LIFT</button>` : ''}
            ${actionsHtml}
+           <button class="action-btn-small" onclick="openInmateHistory(${realIndex})" title="Inmate history and recorded recreation">HISTORY</button>
            <button class="action-btn-small move" onclick="moveInmateAt(${realIndex})" title="Move to another cell">⇄</button>
            <button class="action-btn-small" onclick="deleteInmate(${realIndex})" title="Remove">🗑️</button>
         </div>
@@ -11232,6 +11296,8 @@
   }
 
   window.deleteInmate = async function(index) {
+    ihSyncRoster();
+    const removedStay = currentRoster[index].historyStayId;
     const removedCell = currentRoster[index].cell;
     const removedName = currentRoster[index].name;
     const removedSo = currentRoster[index].id;
@@ -11292,7 +11358,7 @@
       const destination = await appPrompt(`Where did ${removedName} go? (e.g., Released, Another Housing Unit, Transfer)`,
                                           openEscort ? openEscort.destination : "", "Log Movement");
       if (destination && destination.trim()) {
-        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date(atMs)), outMs: atMs, destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, so: removedSo, remarks: String(floorCount()) });
+        movementLog.push({ timeIn: 'X', timeOut: fmtHHMM(new Date(atMs)), outMs: atMs, destination: `TO: ${destination.trim()}`, name: removedName, cell: removedCell, so: removedSo, remarks: String(floorCount()), historyStayId: removedStay });
         saveMovementLog();
       }
       // Logged whether or not anybody typed where he went. Cancelling the question is not a
@@ -12840,6 +12906,7 @@
     const refused = await promptMedRefusals();
     const note = reopened ? ' (checklist reopened after the app was closed)' : '';
     if (refused.length) {
+      refused.forEach(r => ihNote(r.cell, r.name, 'medication', 'Medication offered and refused' + note));
       refused.forEach(r => log.push({ type: 'event', time: new Date(),
         text: `MEDICATION REFUSAL -- ${r.cell} ${r.name}${note}` }));
     } else {
@@ -17128,6 +17195,332 @@
   }
 
   // ==========================================
+  // ---- Inmate history --------------------------------------------------------------
+  // This is a record of this app's work, not proof of what an unrecorded shift offered.
+  // Stay IDs survive cell/SO corrections but are never recalled from a closed stay.
+  const IH_KEY = 'jail_inmate_history_v1';
+  let inmateHistory = { version: 1, stays: [], events: [] };
+  let ihReady = false, ihError = '', ihArchiveView = null, ihArchiving = false;
+  let ihOldRec = new WeakSet(), ihOldMoves = new WeakSet();
+  function ihId() {
+    if (globalThis.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    // randomUUID is restricted on some browser origins; getRandomValues also works there.
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+  }
+  function ihValid(d) {
+    const str = x => typeof x === 'string';
+    const ms = x => Number.isFinite(x) && x > 0;
+    if (!d || d.version !== 1 || !Array.isArray(d.stays) || !Array.isArray(d.events)) return false;
+    const ids = new Set();
+    for (const s of d.stays) {
+      if (!s || !str(s.id) || !s.id || ids.has(s.id) || !str(s.name) || !str(s.cell) || !str(s.so)
+          || !str(s.post) || !ms(s.opened) || !ms(s.updated) || (s.closed !== null && !ms(s.closed))) return false;
+      ids.add(s.id);
+    }
+    const events = new Set();
+    for (const e of d.events) {
+      if (!e || !str(e.id) || !e.id || events.has(e.id) || !ids.has(e.stay) || !ms(e.at)
+          || !ms(e.updated) || !str(e.kind) || !str(e.text) || !str(e.cell)
+          || (e.start != null && !ms(e.start)) || (e.end != null && (!ms(e.end) || !ms(e.start) || e.end < e.start))
+          || (e.void != null && typeof e.void !== 'boolean')) return false;
+      events.add(e.id);
+    }
+    return true;
+  }
+  function ihSave() {
+    if (!ihReady || ihError || standbyCopy) return false;
+    return storageSet(IH_KEY, JSON.stringify(inmateHistory));
+  }
+  function ihPost() { return postKey(postInput.value) || 'Unit'; }
+  function ihStay(r) { return r && inmateHistory.stays.find(s => s.id === r.historyStayId && !s.closed); }
+  function ihWho(cell, name) {
+    const rows = currentRoster.filter(r => r.cell === cell && r.name === name);
+    return rows.length === 1 ? rows[0] : null;
+  }
+  function ihEvent(r, kind, text, at, extra) {
+    if (!ihReady || ihError) return null;
+    const s = ihStay(r);
+    if (!s) return null;
+    const e = Object.assign({ id: ihId(), stay: s.id, at: at || Date.now(), updated: Date.now(),
+      kind, text: String(text), cell: String(r.cell), deputy: String(officerInput.value || '') }, extra || {});
+    inmateHistory.events.push(e);
+    return e;
+  }
+  function ihNote(cell, name, kind, text, at) {
+    if (!ihReady || ihError) return;
+    ihSyncRoster();
+    const e = ihEvent(ihWho(cell, name), kind, text, at);
+    ihSave();
+    return e;
+  }
+  function ihRosterFields(r) {
+    return JSON.stringify({ tags: r.tags || [], diet: r.dietType || '', dietExp: r.dietExp || '', meds: r.meds || '',
+      keepSeparate: ksList(r).map(k => [k.name || '', k.id || '', k.cell || '']).sort() });
+  }
+  function ihSyncRoster() {
+    if (!ihReady || ihError || standbyCopy) return;
+    const now = Date.now(), used = new Set(), post = ihPost();
+    for (const r of currentRoster) {
+      let s = ihStay(r);
+      if (s && (s.post !== post || used.has(s.id))) s = null;
+      if (!s) {
+        // Imports replace the row objects. Only unambiguous identities on the SAME open
+        // unit stay may reconnect. With no SO number the exact name AND cell must agree.
+        const candidates = inmateHistory.stays.filter(x => !x.closed && !used.has(x.id) && x.post === post
+          && (realSoOf(r) ? x.so === realSoOf(r) : !x.so && upperName(x) === upperName(r) && x.cell === r.cell));
+        const duplicates = currentRoster.filter(x => realSoOf(r) ? realSoOf(x) === realSoOf(r)
+          : !realSoOf(x) && upperName(x) === upperName(r) && x.cell === r.cell);
+        if (candidates.length === 1 && duplicates.length === 1) s = candidates[0];
+      }
+      if (!s) {
+        s = { id: ihId(), name: String(r.name), cell: String(r.cell), so: realSoOf(r), post,
+          opened: now, updated: now, closed: null, fields: ihRosterFields(r) };
+        inmateHistory.stays.push(s); r.historyStayId = s.id;
+        ihEvent(r, 'roster', 'First recorded on this unit roster (not a verified booking time)', now);
+      } else {
+        r.historyStayId = s.id;
+        if (s.cell !== r.cell) ihEvent(r, 'roster', 'Cell changed: ' + s.cell + ' → ' + r.cell);
+        if (s.so !== realSoOf(r)) ihEvent(r, 'roster', 'SO number changed: ' + (s.so || 'none') + ' → ' + (realSoOf(r) || 'none'));
+        if (s.fields !== ihRosterFields(r)) ihEvent(r, 'status', 'Roster status updated: ' + (r.tags || []).join(', ') +
+          (r.dietType ? '; diet: ' + r.dietType : '') + (r.meds ? '; med-pass marker: ' + r.meds : '') +
+          (ksList(r).length ? '; keep separate from: ' + ksList(r).map(k => k.name + (k.id ? ' #' + k.id : '')).join(', ') : ''));
+        if (s.name !== r.name || s.cell !== r.cell || s.so !== realSoOf(r) || s.fields !== ihRosterFields(r)) s.updated = Math.max(now, s.updated + 1);
+        Object.assign(s, { name: String(r.name), cell: String(r.cell), so: realSoOf(r), fields: ihRosterFields(r) });
+      }
+      used.add(s.id);
+    }
+    for (const s of inmateHistory.stays) {
+      if (s.closed || used.has(s.id)) continue;
+      inmateHistory.events.push({ id: ihId(), stay: s.id, at: now, updated: now, kind: 'roster', cell: s.cell,
+        text: 'Removed from this unit roster; release/transfer details may be on the movement sheet' });
+      s.closed = now; s.updated = Math.max(now, s.updated + 1);
+    }
+    ihSave();
+  }
+  function ihInit() {
+    const raw = storageGet(IH_KEY);
+    try {
+      if (raw) { const d = JSON.parse(raw); if (!ihValid(d)) throw new Error('invalid history'); inmateHistory = d; }
+    } catch (e) {
+      ihError = 'Saved inmate history could not be read. It has NOT been replaced. Save a backup and recover a good copy before recording more history.';
+    }
+    ihReady = true;
+    // Do not guess the owner of an old cell-only sheet. Only new entries and entries with
+    // our persistent ID are tracked. Old log text is never treated as a complete history.
+    Object.values(recRoundLog).forEach(e => { if (e && !e.historyEventId) ihOldRec.add(e); });
+    movementLog.forEach(e => { if (e && !e.historyEventId) ihOldMoves.add(e); });
+    ihSyncRoster();
+    if (!ihError) storageSet('jail_universal_roster', JSON.stringify(currentRoster));
+    const warning = document.getElementById('ihWarning');
+    warning.textContent = ihError; warning.hidden = !ihError;
+    if (ihError) {
+      // The warning must not be hidden behind the collapsed roster accordion.
+      warning.closest('.accordion-box').insertBefore(warning, warning.closest('.accordion-content'));
+    }
+  }
+  function ihRecSync() {
+    if (!ihReady || ihError) return;
+    ihSyncRoster();
+    for (const [cell, row] of Object.entries(recRoundLog)) {
+      if (!row || ihOldRec.has(row)) continue;
+      let e = inmateHistory.events.find(x => x.id === row.historyEventId);
+      const r = ihWho(cell, row.name);
+      if (!e && row.historyEventId) continue;
+      if (!e && !r) continue;
+      const active = (!e || r && ihStay(r) && ihStay(r).id === e.stay)
+        ? activeRec.find(x => x.cell === cell && x.name === row.name) : null;
+      if (!e) {
+        e = ihEvent(r, 'rec', row.reason ? 'Rec not taken: ' + row.reason : 'Recreation session');
+        row.historyEventId = e.id;
+        if (active) e.start = active.startTime;
+      }
+      const before = JSON.stringify([e.start, e.end, e.text]);
+      if (row.reason) e.text = 'Rec not taken: ' + row.reason;
+      else {
+        if (active) e.start = active.startTime;
+        if (row.timeIn && row.timeIn !== 'X') {
+          const length = recMinutesBetween(row.timeOut, row.timeIn);
+          if (length !== null && length <= REC_MAX_PLAUSIBLE_MINS) {
+            // Keep the start's calendar date across midnight. The sheet has minute precision.
+            if (!e.start) { const d = parseTimeToPast(row.timeIn); if (d) e.start = d.getTime() - length * 60000; }
+            if (e.start) { e.start = Math.floor(e.start / 60000) * 60000; e.end = e.start + length * 60000; }
+          }
+        }
+      }
+      if (before !== JSON.stringify([e.start, e.end, e.text])) {
+        if (e.end && e.lastRecorded) ihEvent(r, 'correction', 'Recreation times corrected; previous record: ' + e.lastRecorded);
+        e.lastRecorded = [e.start ? new Date(e.start).toLocaleString() : '', e.end ? new Date(e.end).toLocaleString() : '', e.text].join(' — ');
+        e.updated = Math.max(Date.now(), e.updated + 1);
+      }
+    }
+    ihSave();
+  }
+  function ihVoidRec(cell) {
+    const row = recRoundLog[cell];
+    const e = row && inmateHistory.events.find(x => x.id === row.historyEventId);
+    if (e) { e.void = true; e.updated = Math.max(Date.now(), e.updated + 1); ihSave(); }
+  }
+  function ihRestrictions() {
+    if (!ihReady || ihError) return;
+    ihSyncRoster();
+    for (const r of currentRoster) {
+      const s = ihStay(r); if (!s) continue;
+      const loss = recLossFor(r.cell, r.name), lock = lockdowns[r.cell];
+      const summary = (loss ? 'Loss of rec: ' + loss.days + ' days' + (loss.charge ? ' — ' + loss.charge : '') : 'No active loss of rec')
+        + '; ' + (lock && lock.name === r.name ? 'Lockdown: ' + lock.reason : 'No active lockdown');
+      if (s.restrictions && s.restrictions !== summary) ihEvent(r, 'restriction', summary);
+      else if (!s.restrictions && (loss || lock && lock.name === r.name)) ihEvent(r, 'restriction', 'First recorded status: ' + summary);
+      if (s.restrictions !== summary) s.updated = Math.max(Date.now(), s.updated + 1);
+      s.restrictions = summary;
+    }
+    ihSave();
+  }
+  function ihMovesSync() {
+    if (!ihReady || ihError) return;
+    ihSyncRoster();
+    for (const m of movementLog) {
+      if (!m || ihOldMoves.has(m)) continue;
+      let e = inmateHistory.events.find(x => x.id === m.historyEventId);
+      const r = ihWho(m.cell, m.name);
+      if (!e && m.historyEventId) continue;
+      if (!e) {
+        let s = ihStay(r);
+        // An off-count row is written after roster removal. An explicit stay reference
+        // from that removal is safe; a name search through past releases is not.
+        if (!s && m.historyStayId) s = inmateHistory.stays.find(x => x.id === m.historyStayId);
+        if (!s) continue;
+        e = { id: ihId(), stay: s.id, at: m.outMs || m.inMs || Date.now(), updated: Date.now(), kind: 'movement', cell: String(m.cell), text: '' };
+        inmateHistory.events.push(e); m.historyEventId = e.id;
+      }
+      const text = String(m.destination || '') + ' — out ' + String(m.timeOut || 'not recorded') + ', in ' + String(m.timeIn || 'not recorded');
+      if (e.text !== text) {
+        if (e.text) inmateHistory.events.push({ id: ihId(), stay: e.stay, at: Date.now(), updated: Date.now(), kind: 'correction', cell: e.cell, text: 'Movement updated; previous record: ' + e.text });
+        e.text = text; e.at = m.outMs || m.inMs || e.at; e.updated = Math.max(Date.now(), e.updated + 1);
+      }
+    }
+    ihSave();
+  }
+  function ihMerged(a, b) {
+    if (!ihValid(a) || !ihValid(b)) throw new Error('The history data is damaged or from an unsupported version. Nothing was merged.');
+    const combine = (left, right) => {
+      const map = new Map(left.map(x => [x.id, x]));
+      for (const x of right) if (!map.has(x.id) || x.updated > map.get(x.id).updated) map.set(x.id, x);
+      return Array.from(map.values());
+    };
+    return { version: 1, stays: combine(a.stays, b.stays), events: combine(a.events, b.events) };
+  }
+  function ihData() { return ihArchiveView ? ihMerged(inmateHistory, ihArchiveView) : inmateHistory; }
+  function ihRange(days) {
+    const end = new Date(); end.setHours(24, 0, 0, 0);
+    const start = new Date(end); start.setDate(start.getDate() - days);
+    return [start.getTime(), end.getTime()];
+  }
+  function ihTotals(events, from, until) {
+    const rows = events.filter(e => e.kind === 'rec' && !e.void);
+    const intervals = rows.filter(e => e.start && e.end && e.end > from && e.start < until)
+      .map(e => [Math.max(e.start, from), Math.min(e.end, until)]).sort((a, b) => a[0] - b[0]);
+    // Merged/backfilled copies can overlap. Count clock time once, not once per imported row.
+    const merged = [];
+    for (const p of intervals) { const last = merged[merged.length - 1]; if (last && p[0] <= last[1]) last[1] = Math.max(last[1], p[1]); else merged.push(p.slice()); }
+    return { minutes: Math.floor(merged.reduce((n, p) => n + p[1] - p[0], 0) / 60000), sessions: intervals.length,
+      reasons: rows.filter(e => !e.start && e.at >= from && e.at < until).length,
+      incomplete: rows.filter(e => e.start && !e.end && e.start < until && e.start >= from).length };
+  }
+  window.openInmateHistory = function(index) {
+    ihSyncRoster();
+    document.getElementById('ihPanel').hidden = false;
+    document.getElementById('ihSearch').value = '';
+    ihRenderPeople(currentRoster[index] && currentRoster[index].historyStayId);
+    // On a phone the sticky round controls cover the top of the viewport. Keep the
+    // deputy's current position rather than scrolling the new heading underneath them.
+    if (innerWidth >= 900) document.getElementById('ihPanel').scrollIntoView({ block: 'start' });
+  };
+  window.ihRenderPeople = function(selected) {
+    const q = document.getElementById('ihSearch').value.trim().toUpperCase();
+    const select = document.getElementById('ihPerson');
+    const keep = typeof selected === 'string' ? selected : select.value;
+    select.replaceChildren();
+    for (const s of ihData().stays.filter(s => (s.name + ' ' + s.so + ' ' + s.cell).toUpperCase().includes(q)).sort((a,b) => b.opened - a.opened)) {
+      const opt = document.createElement('option'); opt.value = s.id;
+      opt.textContent = s.name + ' · ' + (s.so || 'no SO') + ' · ' + s.post + '/' + s.cell + ' · first recorded ' + new Date(s.opened).toLocaleDateString() + (s.closed ? ' · off roster' : ' · on roster');
+      select.appendChild(opt);
+    }
+    if (Array.from(select.options).some(o => o.value === keep)) select.value = keep;
+    ihRender();
+  };
+  window.ihRender = function() {
+    const data = ihData(), id = document.getElementById('ihPerson').value;
+    const events = data.events.filter(e => e.stay === id);
+    let [from, until] = ihRange(Number(document.getElementById('ihDays').value) || 90);
+    if (document.getElementById('ihDays').value === 'custom') {
+      from = new Date(document.getElementById('ihFrom').value + 'T00:00:00').getTime();
+      const end = new Date(document.getElementById('ihTo').value + 'T00:00:00'); end.setDate(end.getDate() + 1); until = end.getTime();
+    }
+    const list = document.getElementById('ihEntries'), summary = document.getElementById('ihTotals');
+    if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from) { summary.textContent = 'Choose a valid start and end date.'; list.replaceChildren(); return; }
+    const total = ihTotals(events, from, until);
+    const label = total.sessions ? total.minutes + ' minutes in ' + total.sessions + ' completed recorded session(s)' : 'No completed sessions recorded';
+    summary.textContent = 'Recorded recreation: ' + label + '. ' + total.reasons + ' recorded reason(s) for no rec; ' + total.incomplete + ' session(s) without a return time. ' +
+      [7,30].map(days => { const t = ihTotals(events, ...ihRange(days)); return days + ' days: ' + (t.sessions ? t.minutes + ' min' : 'no completed record'); }).join(' · ');
+    document.getElementById('ihArchiveStatus').textContent = ihArchiveView ? 'Older archive loaded for viewing only. It does not change the roster or live records.' : 'Showing locally retained history. Load older monthly archives to see earlier records.';
+    const shown = events.filter(e => e.at >= from && e.at < until || e.kind === 'rec' && e.start && e.start < until && (e.end || e.start) >= from).sort((a,b) => b.at - a.at);
+    list.innerHTML = shown.length ? shown.map(e => '<div class="item-row"><div><strong>' + escapeHTML(new Date(e.at).toLocaleString()) + '</strong> · ' + escapeHTML(e.cell) + '<br>' + escapeHTML(e.text) +
+      (e.kind === 'rec' && e.start ? '<br>Out: ' + escapeHTML(new Date(e.start).toLocaleString()) + (e.end ? ' · In: ' + escapeHTML(new Date(e.end).toLocaleString()) : ' · Return not recorded') : '') +
+      (e.void ? ' <strong>— UNDONE; excluded from totals</strong>' : '') + '</div></div>').join('') : '<p>No records for this stay in this date range.</p>';
+  };
+  window.ihLoadArchive = async function(input) {
+    try {
+      let combined = ihArchiveView || { version: 1, stays: [], events: [] };
+      for (const file of Array.from(input.files || [])) {
+        const d = JSON.parse(await file.text());
+        if (d.format !== 'post-monitor-history-1' || !ihValid(d.history)) throw new Error('Not a valid inmate-history archive: ' + file.name);
+        combined = ihMerged(combined, d.history);
+      }
+      ihArchiveView = combined; ihRenderPeople();
+    } catch (e) { await appAlert(e.message, 'Archive Not Loaded'); }
+    input.value = '';
+  };
+  window.ihArchiveOlder = async function() {
+    if (ihArchiving || ihError || standbyCopy) return;
+    const cutoff = ihRange(90)[0];
+    const eligible = inmateHistory.events.filter(e => e.at < cutoff && (!e.end || e.end < cutoff) && (!e.start || e.end || e.void));
+    if (!eligible.length) { await appAlert('No finished history older than 90 days to archive.'); return; }
+    const dir = writeDir();
+    if (!dir || !handoffDirHandle || !(await handoffPermission(handoffDirHandle, true))) {
+      await appAlert('Link the unit folder first. Older history stays on this computer until its archive is saved and read back successfully.'); return;
+    }
+    if (!(await appConfirm('Save ' + eligible.length + ' older history entries as monthly archives in ' + dir.name + '? They will leave the live history only after each file is read back and verified.', 'Save Older History', false, 'Save archives', 'Cancel'))) return;
+    ihArchiving = true; hideUndo();
+    const saved = [];
+    try {
+      const groups = new Map();
+      for (const e of eligible) { const d = new Date(e.at), key = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(e); }
+      for (const [month, entries] of groups) {
+        const events = JSON.parse(JSON.stringify(entries));
+        const ids = new Set(events.map(e => e.stay));
+        const history = { version: 1, stays: inmateHistory.stays.filter(s => ids.has(s.id)), events };
+        const payload = JSON.stringify({ format: 'post-monitor-history-1', history });
+        // Unique names are deliberate: two computers never overwrite each other's month.
+        const name = 'Inmate_History_' + ihPost().replace(/[^a-z0-9]/gi,'') + '_' + month + '_' + ihId() + '.json';
+        const handle = await folderOp(dir.getFileHandle(name, { create: true }));
+        const writer = await folderOp(handle.createWritable());
+        try { await folderOp(writer.write(payload)); await folderOp(writer.close()); }
+        catch (e) { try { await folderOp(writer.abort()); } catch (_) {} throw e; }
+        const file = await folderOp(handle.getFile());
+        if (await folderOp(file.text()) !== payload) throw new Error('Archive verification failed');
+        const versions = new Map(events.map(e => [e.id, JSON.stringify(e)]));
+        const before = inmateHistory.events;
+        inmateHistory.events = before.filter(e => versions.get(e.id) !== JSON.stringify(e));
+        if (!ihSave()) { inmateHistory.events = before; throw new Error('Local history could not be saved; the original entries have been kept'); }
+        saved.push(name);
+      }
+      await appAlert('Saved and verified in ' + dir.name + ':\n' + saved.join('\n') + '\n\nUse Load older archives to view them again. Keep these files with your backups.');
+    } catch (e) { await appAlert('Archive stopped: ' + e.message + '. Entries not successfully archived have been kept. ' + saved.length + ' monthly file(s) completed.', 'History Kept Safe'); }
+    finally { ihArchiving = false; ihRender(); }
+  };
+
   // 11. INIT
   // ==========================================
   function init() {
@@ -17221,6 +17614,8 @@
 
     masterBtn.disabled = false;
     // After everything is defined: it wraps the actions it offers to undo.
+    ihInit();
+    ihRestrictions();
     installUndo();
 
     // Up from the start, not only once a shift begins: it is the thing that notices the ticker
