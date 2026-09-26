@@ -55,7 +55,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                                       '<label>Username: <input name=u type=text></label>'
                                       '<label>Password: <input name=p type=password></label>'
                                       '<button type=submit onclick="window.__viaButton = true">Log in</button></form>' + bad)
-            target = ' target=_blank' if state['mode'] == 'tab' else ''
+            target = ' target=_blank' if state['mode'] in ('tab', 'blob', 'embed') else ''
             return self.send(200, '<h1>Visitation Activity Report</h1>'
                                   f'<form action=/export{target}><label>Date <input id=d name=d></label>'
                                   '<button id=pdf>PDF</button></form>')
@@ -63,8 +63,17 @@ class Site(http.server.BaseHTTPRequestHandler):
             if not self.signed_in():
                 return self.send(403, 'no')
             state['exported_for'] = urllib.parse.parse_qs(u.query).get('d', [''])[0]
+            if state['mode'] == 'blob':
+                # The tab builds the PDF in memory and shows it from a blob: address.
+                return self.send(200, '<script>fetch("/raw").then(r => r.blob()).then(b => '
+                                      '{ location.href = URL.createObjectURL(new Blob([b], {type: "application/pdf"})); });</script>')
+            if state['mode'] == 'embed':
+                # A web page with the PDF inside it.
+                return self.send(200, '<h1>Report</h1><iframe src="/raw" width=600 height=400></iframe>')
             disp = 'attachment; filename="VisitationActivityReport.pdf"' if state['mode'] == 'download' else 'inline'
             return self.send(200, PDF, 'application/pdf', {'Content-Disposition': disp})
+        if u.path == '/raw' and self.signed_in():
+            return self.send(200, PDF, 'application/pdf', {'Content-Disposition': 'inline'})
         self.send(404, 'not found')
 
     def do_POST(self):
@@ -162,6 +171,14 @@ def main():
     target.unlink()
     code = gv.main([])
     check(code == 0 and target.exists() and target.read_bytes() == PDF, 'a PDF that opens in a new tab is caught too', log_tail())
+    # 4b. The tab builds the PDF in memory (a blob: address), and 4c. a page with the PDF inside.
+    for mode, what in (('blob', 'a PDF made in the tab\'s memory (blob:) is caught'),
+                       ('embed', 'a PDF shown inside a web page is caught')):
+        state['mode'] = mode
+        if target.exists():
+            target.unlink()
+        code = gv.main([])
+        check(code == 0 and target.exists() and target.read_bytes() == PDF, what, log_tail())
     state['mode'] = 'download'
 
     # 5. Tidying: only its own files, only past keep_days.
