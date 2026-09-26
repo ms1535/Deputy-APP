@@ -163,7 +163,10 @@ def main():
           'old Visits_ files are deleted; recent ones and files it did not make are left alone')
 
     # 6. Steps never recorded: says so, exit 2, no retry.
-    shutil.copy(HERE / 'viapath_steps.py', work / 'viapath_steps.py')
+    (work / 'viapath_steps.py').write_text(STEPS.replace(
+        "def export_report(page, day, grab_pdf):",
+        "class NotSetUp(Exception):\n    pass\n\ndef export_report(page, day, grab_pdf):\n"
+        "    raise NotSetUp('The ViaPath report steps have not been recorded yet.')\n\ndef _unused(page, day, grab_pdf):"))
     sys.modules.pop('viapath_steps', None)
     slept.clear()
     code = gv.main([])

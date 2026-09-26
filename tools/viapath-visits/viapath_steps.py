@@ -1,10 +1,17 @@
 """
 The ViaPath-specific part: what the login page looks like, and the clicks that export the
-Visitation Activity Report. Everything else is in get_visits.py.
+visit report. Everything else is in get_visits.py.
 
-export_report() is filled in from the recording made with 2-record.bat. Until then it stops
-with a message saying so, and nothing is saved.
+export_report() is the recording made on the E5 post PC (2026-09-26) with 2-record.bat:
+Reports > Visitation Schedule > housing E5 > Create > Generated Report Link, which opens the
+PDF in a new tab. No date is set -- the report's own default is used.
+
+ViaPath is an ExtJS site, and some boxes have only generated ids (#ext-comp-1045,
+#ext-gen112). Those are stable while ViaPath's screens stay the same; if ViaPath updates its
+site and a run fails on one of them, record again with 2-record.bat.
 """
+
+REPORT_TIMEOUT_MS = 120000     # "Create" can take a while on a busy day
 
 
 class NotSetUp(Exception):
@@ -12,7 +19,7 @@ class NotSetUp(Exception):
 
 
 def is_login_page(page):
-    """True when ViaPath is showing its sign-in form rather than the report."""
+    """True when ViaPath is showing its sign-in form rather than the app."""
     try:
         return page.locator('input[type="password"]').first.is_visible(timeout=2000)
     except Exception:
@@ -20,8 +27,7 @@ def is_login_page(page):
 
 
 def log_in(page, username, password):
-    """Fills the sign-in form. Generic: the first username/email box and the password box.
-    Replace with the recorded login steps if ViaPath's form doesn't fit this."""
+    """ViaPath Command's sign-in box: Username, Password, Log in."""
     user_box = page.locator(
         'input[type="email"], input[type="text"], input:not([type])').first
     user_box.fill(username)
@@ -32,18 +38,25 @@ def log_in(page, username, password):
 
 
 def export_report(page, day, grab_pdf):
-    """Starts on the report page (report_url in settings.ini). Sets the date to `day` and
-    returns the PDF's bytes. Shape, once recorded:
+    """Starts on the ViaPath app page (report_url in settings.ini), signed in. Returns the
+    PDF's bytes. `day` is not used: the report opens on its own default date."""
+    page.locator('a').filter(has_text='Reports').click()
+    page.get_by_role('link', name='Visitation Schedule').click()
+    page.locator('#housingType1').check()
+    page.wait_for_load_state('networkidle', timeout=30000)
+    # The recording reloaded the app page at this point; ViaPath keeps the chosen report in
+    # the session, so the report form comes back up.
+    page.goto('https://franklinoh.gtlvisitme.com/Visitation/app')
+    page.wait_for_load_state('networkidle', timeout=30000)
 
-        date_text = day.strftime('%m/%d/%Y')
-        page.get_by_label('Start Date').fill(date_text)
-        page.get_by_label('End Date').fill(date_text)
-        page.get_by_role('button', name='Run Report').click()
-        return grab_pdf(page, lambda: page.get_by_role('button', name='PDF').click())
+    housing = page.locator('#ext-comp-1045')
+    housing.click()
+    housing.fill('e5')
+    housing.press('Enter')
+    page.locator('#ext-gen112').click()
+    page.get_by_role('link', name='Select Page').click()
+    page.get_by_role('button', name='Create').click()
 
-    grab_pdf wraps the one click that produces the PDF, and catches it whether ViaPath
-    downloads it, opens it in a new tab, or shows it in the same tab.
-    """
-    raise NotSetUp('The ViaPath report steps have not been recorded yet. Run 2-record.bat, '
-                   'record the report export, and send the recording so viapath_steps.py '
-                   'can be finished.')
+    link = page.get_by_role('link', name='Generated Report Link')
+    link.wait_for(state='visible', timeout=REPORT_TIMEOUT_MS)
+    return grab_pdf(page, lambda: link.click())
