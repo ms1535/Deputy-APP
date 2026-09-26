@@ -80,15 +80,24 @@ def pick_housing(page, want=HOUSING_FILTER):
     # The top toolbar's box ("search..."); the bottom toolbar's page-number box is also a text box.
     search = page.locator(f'{GRID} .x-panel-tbar input.x-form-text').first
     search.click()
-    search.fill(want.lower())
+    search.fill('')
+    # Typed a key at a time, like a person. The grid filters on key presses; fill() puts the
+    # text in all at once with no keys pressed, and the first real run sat there unfiltered.
+    search.press_sequentially(want.lower(), delay=150)
     search.press('Enter')
     # Filtered when every row left in the grid is one of ours.
-    page.wait_for_function(
-        """([grid, want]) => {
-            const names = [...document.querySelectorAll(grid + ' .x-grid3-row .x-grid3-col-2')]
-                .map(e => e.textContent.trim());
-            return names.length > 0 && names.every(n => n.toUpperCase().includes(want.toUpperCase()));
-        }""", arg=[GRID, want], timeout=30000)
+    try:
+        page.wait_for_function(
+            """([grid, want]) => {
+                const names = [...document.querySelectorAll(grid + ' .x-grid3-row .x-grid3-col-2')]
+                    .map(e => e.textContent.trim());
+                return names.length > 0 && names.every(n => n.toUpperCase().includes(want.toUpperCase()));
+            }""", arg=[GRID, want], timeout=20000)
+    except Exception:
+        shown = [n.strip() for n in page.locator(f'{GRID} .x-grid3-row .x-grid3-col-2').all_text_contents()]
+        raise RuntimeError(f'Typed "{want.lower()}" in the housing search box, but the list did not '
+                           f'filter down to {want} within 20 seconds. It shows {len(shown)} units, '
+                           f'starting {", ".join(shown[:4])}.')
 
     names = [n.strip() for n in page.locator(f'{GRID} .x-grid3-row .x-grid3-col-2').all_text_contents()]
     # Select them: the grid's header checkbox menu > Select Page, as recorded. If that menu
