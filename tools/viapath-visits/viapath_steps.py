@@ -85,18 +85,29 @@ def pick_housing(page, want=HOUSING_FILTER):
     # text in all at once with no keys pressed, and the first real run sat there unfiltered.
     search.press_sequentially(want.lower(), delay=150)
     search.press('Enter')
-    # Filtered when every row left in the grid is one of ours.
-    try:
-        page.wait_for_function(
-            """([grid, want]) => {
-                const names = [...document.querySelectorAll(grid + ' .x-grid3-row .x-grid3-col-2')]
-                    .map(e => e.textContent.trim());
-                return names.length > 0 && names.every(n => n.toUpperCase().includes(want.toUpperCase()));
-            }""", arg=[GRID, want], timeout=20000)
-    except Exception:
+    # Filtered when every row left in the grid is one of ours. ViaPath takes the filter on
+    # Enter ("Filters: [e5]" appears) but can leave the old list showing; the grid's own
+    # Refresh button (bottom toolbar, circular arrows) then reloads it with the filter.
+    filtered = """([grid, want]) => {
+        const names = [...document.querySelectorAll(grid + ' .x-grid3-row .x-grid3-col-2')]
+            .map(e => e.textContent.trim());
+        return names.length > 0 && names.every(n => n.toUpperCase().includes(want.toUpperCase()));
+    }"""
+    done = False
+    for attempt, wait_ms in enumerate((6000, 20000, 20000)):
+        if attempt:
+            _log(f'Housing list not filtered yet -- pressing the list\'s Refresh (try {attempt})')
+            page.locator(f'{GRID} .x-tbar-loading').first.click()
+        try:
+            page.wait_for_function(filtered, arg=[GRID, want], timeout=wait_ms)
+            done = True
+            break
+        except Exception:
+            pass
+    if not done:
         shown = [n.strip() for n in page.locator(f'{GRID} .x-grid3-row .x-grid3-col-2').all_text_contents()]
-        raise RuntimeError(f'Typed "{want.lower()}" in the housing search box, but the list did not '
-                           f'filter down to {want} within 20 seconds. It shows {len(shown)} units, '
+        raise RuntimeError(f'Typed "{want.lower()}" in the housing search box and pressed Refresh, but '
+                           f'the list did not filter down to {want}. It shows {len(shown)} units, '
                            f'starting {", ".join(shown[:4])}.')
 
     names = [n.strip() for n in page.locator(f'{GRID} .x-grid3-row .x-grid3-col-2').all_text_contents()]
