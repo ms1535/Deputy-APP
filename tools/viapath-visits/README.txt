@@ -2,7 +2,7 @@ VIAPATH VISITS -- pulls the Visitation Activity Report into the Visits folder by
 ========================================================================================
 
 What it does
-  Every day at 00:30, and when you sign in to Windows, it opens ViaPath in its own hidden Edge
+  Every day at 07:30, and when you sign in to Windows, it opens ViaPath in its own hidden Edge
   window, exports today's Visitation Activity Report as a PDF, and saves it as
       G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits\Visits_YYYY-MM-DD.pdf
   Post Monitor loads today's visits from there on its own (it looks when it opens and once an
@@ -37,7 +37,7 @@ ONE-TIME SETUP (about 15 minutes)
   6. Put the finished viapath_steps.py in this folder, then double-click run-now.bat and
      watch it work. The last lines tell you where it saved.
   7. Double-click 4-schedule.bat. It sets up the Windows task "ViaPath Visits":
-     00:30 daily and at sign-in, catching up if the PC was off at 00:30.
+     07:30 daily and at sign-in, catching up if the PC was off at 07:30.
 
 If it stops working
   * Open get_visits.log in this folder -- the last line says why, in plain words.
