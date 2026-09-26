@@ -55,7 +55,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                                       '<label>Username: <input name=u type=text></label>'
                                       '<label>Password: <input name=p type=password></label>'
                                       '<button type=submit onclick="window.__viaButton = true">Log in</button></form>' + bad)
-            target = ' target=_blank' if state['mode'] in ('tab', 'blob', 'embed') else ''
+            target = ' target=_blank' if state['mode'] in ('tab', 'blob', 'embed', 'oneshot') else ''
             return self.send(200, '<h1>Visitation Activity Report</h1>'
                                   f'<form action=/export{target}><label>Date <input id=d name=d></label>'
                                   '<button id=pdf>PDF</button></form>')
@@ -63,6 +63,13 @@ class Site(http.server.BaseHTTPRequestHandler):
             if not self.signed_in():
                 return self.send(403, 'no')
             state['exported_for'] = urllib.parse.parse_qs(u.query).get('d', [''])[0]
+            if state['mode'] == 'oneshot':
+                # Like ViaPath's TYPE=PDF&UID=...: the address works once. Asked again, an error page.
+                uid = urllib.parse.parse_qs(u.query).get('d', [''])[0]
+                if uid in state.setdefault('used', set()):
+                    return self.send(200, '<h1>This report link has expired</h1>')
+                state['used'].add(uid)
+                return self.send(200, PDF, 'application/pdf', {'Content-Disposition': 'inline'})
             if state['mode'] == 'blob':
                 # The tab builds the PDF in memory and shows it from a blob: address.
                 return self.send(200, '<script>fetch("/raw").then(r => r.blob()).then(b => '
@@ -172,7 +179,8 @@ def main():
     code = gv.main([])
     check(code == 0 and target.exists() and target.read_bytes() == PDF, 'a PDF that opens in a new tab is caught too', log_tail())
     # 4b. The tab builds the PDF in memory (a blob: address), and 4c. a page with the PDF inside.
-    for mode, what in (('blob', 'a PDF made in the tab\'s memory (blob:) is caught'),
+    for mode, what in (('oneshot', 'a one-time report link (like ViaPath\'s UID=) is caught on its only use'),
+                       ('blob', 'a PDF made in the tab\'s memory (blob:) is caught'),
                        ('embed', 'a PDF shown inside a web page is caught')):
         state['mode'] = mode
         if target.exists():

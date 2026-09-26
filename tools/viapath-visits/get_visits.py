@@ -134,18 +134,6 @@ def launch(p, s, headless):
     return p.chromium.launch_persistent_context(str(PROFILE_DIR), **opts)
 
 
-def fetch_pdf(ctx, url, timeout_s=60):
-    """Downloads `url` again with the browser's own login cookies. Returns the bytes if they
-    are a PDF, else None. Never waits on the page's PDF viewer."""
-    if not url or not url.lower().startswith('http'):
-        return None
-    try:
-        body = ctx.request.get(url, timeout=timeout_s * 1000).body()
-    except Exception:
-        return None
-    return body if body[:5] == b'%PDF-' else None
-
-
 def blob_pdf(pg):
     """A tab showing a PDF made in the page's memory (blob: address) -- read it from inside."""
     try:
@@ -166,67 +154,62 @@ def grab_pdf(page, action, timeout_s=90):
     """Runs `action` -- the click that exports the report -- and returns the PDF's bytes,
     whichever way ViaPath hands it over: a download, a new tab, or the same tab.
 
-    A PDF shown in a tab belongs to Edge's viewer, and asking Playwright for that response's
-    body can wait forever -- the first real run sat on the open report and never saved. So the
-    body is never asked for: the PDF is fetched again from its address, with the same login."""
+    ViaPath's report address carries a one-time code (TYPE=PDF&UID=...), and a PDF shown in a
+    tab is held by Edge's viewer, which Playwright cannot read back. So every page the browser
+    opens after the click passes through here on its way in: the script fetches it itself,
+    keeps a copy if it is a PDF, and hands the browser exactly what came back. The one request
+    ViaPath answers is the one that gets saved -- nothing is asked for twice."""
     ctx = page.context
-    got = {'urls': []}
+    got = {}
 
     def on_download(d):
         got.setdefault('download', d)
-
-    def on_response(r):
-        try:
-            ctype = (r.headers.get('content-type') or '').lower()
-            disp = (r.headers.get('content-disposition') or '').lower()
-            if 'pdf' in ctype or '.pdf' in disp:
-                got['urls'].append(r.url)
-        except Exception:
-            pass
 
     def on_page(pg):
         got.setdefault('page', pg)
         pg.on('download', on_download)
 
+    def pass_through(route):
+        req = route.request
+        # Pages, and anything a page fetches for itself (a PDF it then shows from memory).
+        # Scripts, styles and pictures go straight through.
+        if 'pdf' in got or req.resource_type not in ('document', 'fetch', 'xhr', 'other'):
+            return route.continue_()
+        try:
+            resp = route.fetch(max_redirects=0, timeout=timeout_s * 1000)
+            body = resp.body()
+        except Exception:
+            return route.continue_()
+        if body[:5] == b'%PDF-':
+            got['pdf'] = body
+        route.fulfill(response=resp, body=body)
+
     for pg in ctx.pages:
         pg.on('download', on_download)
     ctx.on('page', on_page)
-    ctx.on('response', on_response)
-    tried = set()
+    ctx.route('**/*', pass_through)
     try:
         action()
         deadline = time.time() + timeout_s
         while time.time() < deadline:
+            if 'pdf' in got:
+                return got['pdf']
             if 'download' in got:
                 return Path(got['download'].path()).read_bytes()
-            for url in list(got['urls']):
-                if url not in tried:
-                    tried.add(url)
-                    body = fetch_pdf(ctx, url)
-                    if body:
-                        return body
             newpg = got.get('page')
-            if newpg is not None:
-                u = newpg.url or ''
-                if u.startswith('blob:') and u not in tried:
-                    tried.add(u)
-                    body = blob_pdf(newpg)
-                    if body:
-                        return body
-                elif u.startswith('http') and u not in tried and newpg.url != 'about:blank':
-                    # Whatever the tab landed on: if it is the PDF itself, this gets it.
-                    tried.add(u)
-                    body = fetch_pdf(ctx, u)
-                    if body:
-                        return body
-            page.wait_for_timeout(500)
+            if newpg is not None and (newpg.url or '').startswith('blob:') and not got.get('blob_tried'):
+                got['blob_tried'] = True
+                body = blob_pdf(newpg)
+                if body:
+                    return body
+            page.wait_for_timeout(250)
         where = got.get('page').url if got.get('page') is not None else page.url
         raise Problem(f'Pressed export, but no PDF came back within {timeout_s} seconds '
-                      f'(the report tab was at {where}).')
+                      f'(the report tab was at {where.split("?")[0]}).')
     finally:
         try:
+            ctx.unroute('**/*', pass_through)
             ctx.remove_listener('page', on_page)
-            ctx.remove_listener('response', on_response)
         except Exception:
             pass
 
