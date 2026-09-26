@@ -287,6 +287,12 @@ DESCRIBE_JS = r'''() => {
 
 def describe(page, stem):
     """Writes <stem>.png (the screen), <stem>.txt (every box and button) and <stem>.html."""
+    # Clear the last set first, so a picture from an earlier run is never mistaken for this one.
+    for ext in ('png', 'txt', 'html'):
+        try:
+            (HERE / f'{stem}.{ext}').unlink()
+        except OSError:
+            pass
     try:
         page.screenshot(path=str(HERE / f'{stem}.png'), full_page=True)
     except Exception:
