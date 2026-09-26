@@ -1,0 +1,5 @@
+edge-profile/
+edge-profile-*/
+get_visits.log
+last_error.png
+__pycache__/
