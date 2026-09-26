@@ -1481,7 +1481,9 @@
     </div>
     <div class="accordion-content" id="visitContent">
       <div class="list-container" id="visitList"></div>
-      <label style="font-size:10px; color:var(--muted); display:block; margin-top:6px;">Import the Visitation Activity Report (PDF)</label>
+      <button class="quick-btn" id="visitDriveBtn" style="margin-top:6px;" onclick="checkVisitFolder({ quiet: false })" title="Reads today's Visitation Activity Report from Deputy APP &rarr; Housing - Diet - Visits">&#128194; Load Today's Visits from the Drive</button>
+      <div id="visitDriveNote" style="font-size:10px; color:var(--muted); margin-top:3px;"></div>
+      <label style="font-size:10px; color:var(--muted); display:block; margin-top:6px;">Or pick the Visitation Activity Report (PDF)</label>
       <input type="file" id="visitPdfInput" accept=".pdf" style="font-size:10px; color:var(--text); width:100%;" onchange="handleVisitPDFUpload(event)">
       <div class="add-form visit" style="margin-top:6px;">
         <select id="visitInmateSelect" class="custom-select" style="width:100%;">
@@ -1543,7 +1545,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.22 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.23 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1918,7 +1920,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.22</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.23</div>
 
 </div>
 
@@ -3999,6 +4001,9 @@
   // than an exact name, so people can name them how they think of them. Falls back to the
   // linked folder itself, which is what a flat setup is.
   let formsDirHandle = null, outDirHandle = null, doneDirHandle = null;
+  // "Housing - Diet - Visits": where the unit keeps the day's Visitation Activity Report, so
+  // the app can load it without anybody dropping the file in. Found by "visit" in the name.
+  let visitsDirHandle = null;
   let linkedHoldsApp = null;   // does the linked folder contain the app itself?
 
   // True when the folder is linked but couldn't be listed at all -- which on a reopened app
@@ -4019,7 +4024,7 @@
   }
 
   async function resolveUnitSubfolders() {
-    formsDirHandle = null; outDirHandle = null; doneDirHandle = null;
+    formsDirHandle = null; outDirHandle = null; doneDirHandle = null; visitsDirHandle = null;
     linkedHoldsApp = null;    // unknown until we've actually looked
     subfoldersUnreadable = false;
     if (!handoffDirHandle || typeof handoffDirHandle.entries !== 'function') return;
@@ -4059,6 +4064,8 @@
     doneDirHandle  = claim(/(complete|finished|filled|signed)/);
     formsDirHandle = claim(/(form|blank|template)/);
     outDirHandle   = claim(/(handoff|backup|saved|output)/);
+    visitsDirHandle = claim(/visit/);
+    if (visitsDirHandle) setTimeout(() => checkVisitFolder({ quiet: true }).catch(() => {}), 0);
 
     // Only claim it's the wrong folder when both things point that way: its own name reads
     // like one of the inner folders, AND it doesn't hold the set of folders a unit folder
@@ -12099,12 +12106,7 @@
     if (!ensurePdfJs()) { await appAlert("PDF engine failed to start. Please reload and try again."); return; }
     let text = '';
     try {
-      const buf = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const content = await (await pdf.getPage(i)).getTextContent();
-        text += content.items.map(it => it.str).join(' ') + '\n';
-      }
+      text = await pdfPlainText(await file.arrayBuffer());
     } catch (e) {
       await appAlert("Couldn't read that PDF. Make sure it's the Visitation Activity Report.");
       return;
@@ -12112,10 +12114,97 @@
     await importVisitList(parseVisitReport(text));
   }
 
-  async function importVisitList(found) {
-    if (!found.length) {
-      await appAlert("No visits found in that file. It should be the Visitation Activity Report from the visitation system.");
+  async function pdfPlainText(buf) {
+    const pdf = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
+    let text = '';
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const content = await (await pdf.getPage(i)).getTextContent();
+      text += content.items.map(it => it.str).join(' ') + '\n';
+    }
+    return text;
+  }
+
+  // ---- Today's visits straight off the drive -----------------------------------------
+  // "It's on the drive, I keep it there so everyone can see it" -- Deputy APP\Housing - Diet -
+  // Visits. The app already holds the Deputy APP folder, so it reads the report from there:
+  // when the folder is linked, when the button is pressed, and every ten minutes, so a report
+  // saved mid-shift comes in without anybody touching the app. The app never goes near
+  // ViaPath itself -- somebody still runs the report and saves it there.
+  //
+  // It takes the newest PDF in the folder that has visits dated today, so tomorrow's report
+  // saved the evening before doesn't push today's out. A file already read is not read again
+  // until it changes. Only new confirmation numbers are added, as with a re-import by hand.
+  const VISIT_SCAN_MS = 10 * 60 * 1000;
+  const VISIT_SCAN_DAYS = 3;
+  let visitFolderSeen = '';
+  let visitScanBusy = false;
+
+  window.checkVisitFolder = async function(opts) {
+    const quiet = !!(opts && opts.quiet);
+    const note = (t) => { const el = document.getElementById('visitDriveNote'); if (el) el.textContent = t; };
+    if (visitScanBusy) return;
+    if (!handoffDirHandle) {
+      if (!quiet) await appAlert('The Deputy APP folder is not linked. Press LINK in Post Settings first.');
       return;
+    }
+    // A quiet check never raises the browser's Allow box -- that waits for a press.
+    const allowed = quiet ? await handoffPermissionGranted() : await handoffPermission(handoffDirHandle, false);
+    if (!allowed) { if (!quiet) note('The drive needs Allow again -- press the button once it is.'); return; }
+    if (!visitsDirHandle) await resolveUnitSubfolders().catch(() => {});
+    if (!visitsDirHandle) {
+      note('No "Housing - Diet - Visits" folder found in Deputy APP.');
+      if (!quiet) await appAlert('There is no folder with "Visits" in its name inside Deputy APP. The report is read from Deputy APP \u2192 Housing - Diet - Visits.');
+      return;
+    }
+    if (!ensurePdfJs()) { if (!quiet) await appAlert('PDF engine failed to start. Please reload and try again.'); return; }
+
+    visitScanBusy = true;
+    try {
+      const cutoff = Date.now() - VISIT_SCAN_DAYS * 86400000;
+      const pdfs = [];
+      for await (const [name, h] of folderEntries(visitsDirHandle)) {
+        if (!h || h.kind !== 'file' || !/\.pdf$/i.test(name)) continue;
+        const f = await folderOp(h.getFile());
+        if (f.lastModified >= cutoff) pdfs.push({ name, file: f });
+      }
+      noteFolderReachable();
+      pdfs.sort((a, b) => b.file.lastModified - a.file.lastModified);
+      const sig = pdfs.map(p => p.name + '@' + p.file.lastModified).join('|');
+      if (quiet && sig && sig === visitFolderSeen) return;
+
+      let hit = null;
+      for (const p of pdfs) {
+        let found = [];
+        try { found = parseVisitReport(await pdfPlainText(await folderOp(p.file.arrayBuffer()))); } catch (e) { continue; }
+        if (found.some(v => visitDateIsToday(v.date))) { hit = { name: p.name, found }; break; }
+      }
+      visitFolderSeen = sig;
+      const now = new Date();
+      const at = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      if (!hit) {
+        note(`No report for today in Housing - Diet - Visits (checked ${at}).`);
+        if (!quiet) await appAlert('No Visitation Activity Report with visits for today is in Deputy APP \u2192 Housing - Diet - Visits.' +
+          (pdfs.length ? `\n\nNewest PDF there: ${pdfs[0].name}` : '') +
+          '\n\nRun the report in ViaPath and save it to that folder, then press the button again.');
+        return;
+      }
+      const r = await importVisitList(hit.found, { quiet, from: 'the drive' });
+      note(`From the drive: ${hit.name} \u00b7 checked ${at}` + (r && r.added ? ` \u00b7 ${r.added} added` : ''));
+    } catch (e) {
+      noteFolderUnreachable(e);
+      note('Could not read Housing - Diet - Visits just now.');
+      if (!quiet) await appAlert("Couldn't read Housing - Diet - Visits: " + (e && e.message ? e.message : e));
+    } finally {
+      visitScanBusy = false;
+    }
+  };
+  setInterval(() => { if (!standbyCopy) checkVisitFolder({ quiet: true }).catch(() => {}); }, VISIT_SCAN_MS);
+
+  async function importVisitList(found, opts) {
+    const quiet = !!(opts && opts.quiet);
+    if (!found.length) {
+      if (!quiet) await appAlert("No visits found in that file. It should be the Visitation Activity Report from the visitation system.");
+      return { added: 0 };
     }
     const skipped = [];
     let added = 0;
@@ -12139,11 +12228,13 @@
     renderVisits();
     if (added) {
       log.push({ type: 'event', time: new Date(),
-        text: `VIDEO VISIT SCHEDULE IMPORTED: ${added} visit${added === 1 ? '' : 's'}` });
+        text: `VIDEO VISIT SCHEDULE IMPORTED: ${added} visit${added === 1 ? '' : 's'}` +
+          (opts && opts.from ? ` from ${opts.from}` : '') });
       renderLog(); saveState();
     }
-    await appAlert(`${added} visit${added === 1 ? '' : 's'} added.` +
+    if (!quiet) await appAlert(`${added} visit${added === 1 ? '' : 's'} added.` +
       (skipped.length ? `\n\nNot added:\n${skipped.join('\n')}` : ''));
+    return { added };
   }
 
   window.addVisit = async function() {
