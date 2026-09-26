@@ -122,7 +122,10 @@ def launch(p, s, headless):
                 # Without these the page can tell it is being driven ("Edge is being controlled
                 # by automated test software"), and a login page may refuse to sign in.
                 ignore_default_args=['--enable-automation'],
-                args=['--disable-blink-features=AutomationControlled'])
+                args=['--disable-blink-features=AutomationControlled'],
+                # Playwright turns Edge's sandbox off by default, and Edge shows a warning bar
+                # about it. On Windows there is no reason to -- keep Edge's protection on.
+                chromium_sandbox=(os.name == 'nt'))
     if s.browser_path:
         opts['executable_path'] = s.browser_path
     else:
