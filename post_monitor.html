@@ -682,6 +682,10 @@
     /* A row that has been out for days should be obvious across a room, and colour is not
        available on the unit's printer. */
     #printSheet tr.old td { font-weight: 700; }
+    /* A filled county form, drawn a page at a time. Sized in mm by printFilledPdf so each
+       page fills one sheet and never spills onto a second. */
+    #printSheet img.ps-page { display: block; margin: 0 auto; break-after: page; }
+    #printSheet img.ps-page:last-child { break-after: auto; }
     #printSheet .ps-none { font-style: italic; color: #333; padding: 6px 0; }
     #printSheet .ps-foot { margin-top: 18px; padding-top: 6px; border-top: 1px solid #000;
       font-size: 9pt; color: #333; }
@@ -1539,7 +1543,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.21 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.22 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1914,7 +1918,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.21</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.22</div>
 
 </div>
 
@@ -2039,6 +2043,7 @@
       </div>
     </div>
     <div class="cs-actions">
+      <button class="modal-btn" id="invPrintLast" style="margin-right:auto;" onclick="printLastInventory()" title="Print the inventory last saved on this computer, without opening the folder">&#128424;&#65039; Print Last Saved</button>
       <button class="modal-btn" onclick="closePostInventory()">Cancel</button>
       <button class="modal-btn primary" onclick="submitPostInventory()">Save Completed PDF</button>
     </div>
@@ -14875,6 +14880,78 @@
     el.style.color = s.length ? 'var(--over)' : 'var(--muted)';
   }
 
+  // ---- Printing a filled form without opening the folder -------------------------------
+  // "A spot to print the post inventory from the app so you don't have to pull up the folder
+  //  and print it." The filled PDF is drawn page by page into #printSheet with the bundled
+  // pdf.js and printed like every other sheet -- no viewer, no new window, nothing leaving
+  // the page. It draws a flattened copy, so the boxes print exactly as they were saved.
+  // The last one saved is kept in this computer's IndexedDB, so it can be printed again
+  // later even when the share is down or the save went to Downloads.
+  const LETTER_MM = { w: 215.9, h: 279.4 }, PRINT_MARGIN_MM = 10;
+  async function printFilledPdf(bytes, what, record) {
+    if (!ensurePdfLib() || !ensurePdfJs()) {
+      await appAlert('The PDF engine failed to start. Reload and try again, or print it from the folder.');
+      return false;
+    }
+    const pages = [];
+    try {
+      const doc = await PDFLib.PDFDocument.load(bytes);
+      try { doc.getForm().flatten(); } catch (e) { /* no form on it -- draw it as it is */ }
+      const flat = await doc.save();
+      const pdf = await pdfjsLib.getDocument({ data: flat, isEvalSupported: false }).promise;
+      for (let n = 1; n <= pdf.numPages; n++) {
+        const pg = await pdf.getPage(n);
+        const pt = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: 2 });
+        const c = document.createElement('canvas');
+        c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+        await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        pages.push({ src: c.toDataURL('image/png'), wmm: pt.width * 25.4 / 72, hmm: pt.height * 25.4 / 72 });
+      }
+    } catch (e) {
+      await appAlert(`Couldn't draw the ${what} to print: ` + (e && e.message ? e.message : e) +
+        '\n\nIt is still saved -- print it from the folder.');
+      return false;
+    }
+    if (!pages.length) return false;
+    const landscape = pages[0].wmm > pages[0].hmm;
+    printOrientation(landscape ? 'landscape' : 'portrait');
+    const room = landscape ? { w: LETTER_MM.h, h: LETTER_MM.w } : LETTER_MM;
+    const sheet = document.getElementById('printSheet');
+    sheet.innerHTML = pages.map(p => {
+      const k = Math.min((room.w - 2 * PRINT_MARGIN_MM) / p.wmm, (room.h - 2 * PRINT_MARGIN_MM - 1) / p.hmm);
+      return `<img class="ps-page" alt="" src="${p.src}" style="width:${(p.wmm * k).toFixed(1)}mm; height:${(p.hmm * k).toFixed(1)}mm;">`;
+    }).join('');
+    await Promise.all([...sheet.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => {}) : null));
+    return printThenRecord(what, record);
+  }
+
+  function storeLastForm(kind, rec) {
+    return storeDirHandle(rec, 'lastForm:' + kind).catch(() => {});
+  }
+  function readLastForm(kind) { return readDirHandle('lastForm:' + kind); }
+
+  function printInventoryBytes(bytes, label) {
+    return printFilledPdf(bytes, 'inventory', () => log.push({ type: 'event', time: new Date(),
+      text: 'POST INVENTORY PRINTED' + (label ? ` (${label})` : '') }));
+  }
+
+  window.printLastInventory = async function() {
+    const last = await readLastForm('inventory');
+    if (!last || !last.bytes) {
+      await appAlert('No inventory has been saved on this computer yet. Fill it in and press SAVE COMPLETED PDF -- it offers to print straight after.');
+      return;
+    }
+    const when = new Date(last.savedAtMs);
+    const label = when.toLocaleDateString('en-US') + (last.shift ? ' ' + last.shift : '');
+    if (when.toDateString() !== new Date().toDateString()) {
+      const ok = await appConfirm(`The last inventory saved on this computer is from ${label}, not today.\n\nPrint it anyway?`,
+        'Print Last Inventory', false, 'Print It', 'Cancel');
+      if (!ok) return;
+    }
+    await printInventoryBytes(last.bytes, label);
+  };
+
   async function getBlankInventoryPdf() {
     return getBlankPdf('inventory', 'SHR-CC-136 Post Inventory PDF');
   }
@@ -14961,6 +15038,8 @@
 
     const saved = await saveFormFile(bytes, fileName);
     const savedTo = saved.where;
+    await storeLastForm('inventory', { bytes, fileName, savedAtMs: Date.now(),
+      shift: document.getElementById('invShift').value || '' });
 
     // A shortage is the whole point of counting, so it goes on the log by name rather than
     // as a total -- and it rides the handoff to the next shift.
@@ -14977,8 +15056,11 @@
     if (document.getElementById('invSigRemember').checked && url) storedSignature(url).catch(() => {});
 
     closePostInventory();
-    await appAlert(`Inventory saved to ${savedTo} as ${fileName}.` + saved.note +
-      (shortages.length ? `\n\nNot matching:\n` + shortages.join('\n') : ''));
+    const printIt = await appConfirm(`Inventory saved to ${savedTo} as ${fileName}.` + saved.note +
+      (shortages.length ? `\n\nNot matching:\n` + shortages.join('\n') : '') +
+      '\n\nPrint it now? You can print it again later from the inventory box.',
+      'Inventory Saved', false, '\u{1F5A8}\u{FE0F} Print It', 'Done');
+    if (printIt) await printInventoryBytes(bytes, '');
     tick();
   }
 
