@@ -244,13 +244,17 @@ def pull(show=False, day=None):
                 if not password:
                     raise Problem('ViaPath wants a login and no password is saved. '
                                   'Run 3-save-password.bat, or 2-record.bat and log in there.')
-                log('Logging in to ViaPath')
+                log(f'Logging in to ViaPath as {s.username}')
                 steps.log_in(page, s.username, password)
-                page.goto(s.report_url, wait_until='domcontentloaded')
-                page.wait_for_load_state('networkidle', timeout=30000)
+                # Carry on from wherever the login lands. Going back to report_url here would
+                # drop ViaPath's session, which it keeps in the address (;jsessionid=...).
                 if steps.is_login_page(page):
-                    raise Problem('The ViaPath login did not work -- check the username in '
-                                  'settings.ini and run 3-save-password.bat again.')
+                    if page.get_by_text('Invalid credentials').count():
+                        raise Problem(f'ViaPath said "Invalid credentials" for {s.username}. '
+                                      'Check the username in settings.ini and run '
+                                      '3-save-password.bat again with the password that works.')
+                    raise Problem('Filled in the ViaPath login, but it stayed on the login page '
+                                  'with no message. See last_error.png.')
             try:
                 pdf = steps.export_report(page, day, grab_pdf)
             except Exception as e:

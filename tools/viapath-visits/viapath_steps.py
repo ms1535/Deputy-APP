@@ -27,13 +27,23 @@ def is_login_page(page):
 
 
 def log_in(page, username, password):
-    """ViaPath Command's sign-in box: Username, Password, Log in."""
+    """ViaPath Command's sign-in box: Username, Password, and a Log in button. Clicks the
+    button rather than pressing Enter, and waits for the form to go away."""
+    pw_box = page.locator('input[type="password"]:visible').first
     user_box = page.locator(
-        'input[type="email"], input[type="text"], input:not([type])').first
+        'input:visible:not([type="password"]):not([type="hidden"]):not([type="checkbox"])'
+        ':not([type="radio"]):not([type="submit"]):not([type="button"])').first
     user_box.fill(username)
-    pw_box = page.locator('input[type="password"]').first
     pw_box.fill(password)
-    pw_box.press('Enter')
+    button = page.get_by_role('button', name='Log in')
+    if button.count():
+        button.first.click()
+    else:
+        pw_box.press('Enter')
+    try:
+        page.locator('input[type="password"]').first.wait_for(state='hidden', timeout=30000)
+    except Exception:
+        pass                      # get_visits.py looks at what is on the screen and says why
     page.wait_for_load_state('networkidle', timeout=30000)
 
 

@@ -49,9 +49,12 @@ class Site(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == '/report':
             if not self.signed_in():
-                return self.send(200, '<form method=post action=/login>'
-                                      '<input name=u type=text><input name=p type=password>'
-                                      '<button>Sign in</button></form>')
+                bad = '<div>Invalid credentials</div>' if 'err=1' in u.query else ''
+                # Like ViaPath's: only the Log in button signs in -- Enter in a box does nothing.
+                return self.send(200, '<form method=post action=/login onsubmit="return window.__viaButton === true">'
+                                      '<label>Username: <input name=u type=text></label>'
+                                      '<label>Password: <input name=p type=password></label>'
+                                      '<button type=submit onclick="window.__viaButton = true">Log in</button></form>' + bad)
             target = ' target=_blank' if state['mode'] == 'tab' else ''
             return self.send(200, '<h1>Visitation Activity Report</h1>'
                                   f'<form action=/export{target}><label>Date <input id=d name=d></label>'
@@ -72,7 +75,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             # "Keep me signed in" when the flag is on; otherwise a cookie that dies with the browser.
             keep = '; Max-Age=86400' if state['remember'] else ''
             return self.send(303, '', headers={'Set-Cookie': 'sess=ok; Path=/' + keep, 'Location': '/report'})
-        self.send(303, '', headers={'Location': '/report'})
+        self.send(303, '', headers={'Location': '/report?err=1'})
 
 
 STEPS = '''
@@ -122,6 +125,13 @@ def main():
     check(code == 2 and 'no password is saved' in log_tail() and not slept,
           'no saved password: a plain reason, exit 2, no waiting to retry', f'{code} {log_tail()} {slept}')
     check(not target.exists(), 'and nothing is saved')
+
+    # 1b. The wrong password: ViaPath's own message, passed on; no retry.
+    gv.get_password = lambda u: 'wrong one'
+    slept.clear()
+    code = gv.main([])
+    check(code == 2 and 'Invalid credentials' in log_tail() and not slept,
+          'a wrong password: says ViaPath rejected it, exit 2, no retry', f'{code} {log_tail()}')
 
     # 2. With the password: logs in, exports today, saves it whole.
     gv.get_password = lambda u: PASSWORD if u == USER else None
