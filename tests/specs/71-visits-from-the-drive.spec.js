@@ -5,7 +5,7 @@
 //
 // The app never logs into ViaPath. It reads the report somebody saved into the Housing - Diet -
 // Visits folder inside the Deputy APP folder it already holds: when the folder is linked, on the
-// button, and every ten minutes. It takes the newest PDF with visits dated today, so tomorrow's
+// button, and once an hour (visits are booked 24 hours ahead, so more often was too much). It takes the newest PDF with visits dated today, so tomorrow's
 // report saved the night before doesn't push today's out, and it adds only new confirmation
 // numbers. A quiet check never raises the browser's Allow box and never puts up a message.
 
@@ -135,6 +135,12 @@ exports.run = async (base, t) => {
       'no report for today: the button says where to save it', r);
 
     t.ok(await page.evaluate(() => !!document.getElementById('visitDriveBtn')), 'the button is in the Video Visits tracker');
+    t.eq(await page.evaluate(() => VISIT_SCAN_MS), 3600000, 'it looks once an hour, not every ten minutes');
+    // Opened off the share, the page's origin is "null" and pdf.js wrapped its worker in an
+    // importScripts() the browser refused -- the red error bar on opening the new build. The app
+    // now starts the worker itself and hands pdf.js the port.
+    t.ok(await page.evaluate(() => pdfjsLib.GlobalWorkerOptions.workerPort instanceof Worker),
+      'the PDF reader runs on a worker the app started, so a page opened as a file reads PDFs with no error');
     t.eq(pageErrors.length, 0, 'no page errors', pageErrors.join(' | '));
   });
 

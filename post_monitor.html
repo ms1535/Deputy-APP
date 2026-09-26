@@ -1545,7 +1545,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.23 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.24 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1920,7 +1920,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.23</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.24</div>
 
 </div>
 
@@ -2307,11 +2307,20 @@
   function ensurePdfJs() {
     if (typeof pdfjsLib === 'undefined') runBundledLib('lib-pdfjs');
     if (typeof pdfjsLib === 'undefined') return false;
-    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc && !pdfjsLib.GlobalWorkerOptions.workerPort) {
       // The worker has to be a separate script; build one from the bundled source.
       const src = document.getElementById('lib-pdfworker').textContent;
-      pdfjsLib.GlobalWorkerOptions.workerSrc =
-        URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      // Started here and handed over as a port. Given only workerSrc, pdf.js decides a blob
+      // from a page opened off the share (origin "null") is cross-origin and wraps it in a
+      // second worker that importScripts() it -- which the browser refuses. pdf.js then fell
+      // back to reading on the page itself, so imports still worked, but the refusal landed
+      // on the red "That did not finish" bar every time a PDF was read.
+      try {
+        pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(url);
+      } catch (e) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = url;
+      }
     }
     return true;
   }
@@ -12127,14 +12136,16 @@
   // ---- Today's visits straight off the drive -----------------------------------------
   // "It's on the drive, I keep it there so everyone can see it" -- Deputy APP\Housing - Diet -
   // Visits. The app already holds the Deputy APP folder, so it reads the report from there:
-  // when the folder is linked, when the button is pressed, and every ten minutes, so a report
-  // saved mid-shift comes in without anybody touching the app. The app never goes near
+  // when the folder is linked, when the button is pressed, and once an hour after that. Visits
+  // are booked at least 24 hours ahead, so the day's list is set before the shift starts --
+  // the hourly look is only for a report saved after the app was opened. Each look lists the
+  // folder, and reads a PDF only when one has changed. The app never goes near
   // ViaPath itself -- somebody still runs the report and saves it there.
   //
   // It takes the newest PDF in the folder that has visits dated today, so tomorrow's report
   // saved the evening before doesn't push today's out. A file already read is not read again
   // until it changes. Only new confirmation numbers are added, as with a re-import by hand.
-  const VISIT_SCAN_MS = 10 * 60 * 1000;
+  const VISIT_SCAN_MS = 60 * 60 * 1000;
   const VISIT_SCAN_DAYS = 3;
   let visitFolderSeen = '';
   let visitScanBusy = false;
