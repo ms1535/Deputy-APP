@@ -39,6 +39,8 @@ When something is not found it stops, and writes:
 Usage:
   pull_roster.py                 do the whole thing (open the menu, fill, print, save)
   pull_roster.py --from-dialog   you already opened the Pod WorkSheet box; start from there
+  pull_roster.py --at-signin     what the sign-in task runs: wait for IMACS to finish opening,
+                                 pull the roster, then open Post Monitor in Edge
   pull_roster.py --dump          write down every IMACS window and what is on it
                                  (run it with the report on screen) -> screen_dump.txt
 """
@@ -109,6 +111,9 @@ class Settings:
         self.printer = get('output', 'printer', 'Microsoft Print to PDF') or 'Microsoft Print to PDF'
         self.pause = float(get('timing', 'pause_seconds', '1.2') or 1.2)
         self.report_wait = float(get('timing', 'report_wait_seconds', '60') or 60)
+        self.wait_minutes = float(get('signin', 'wait_for_imacs_minutes', '20') or 20)
+        self.settle = float(get('signin', 'settle_seconds', '15') or 15)
+        self.post_monitor = get('signin', 'post_monitor')
         self.close_report = get('imacs', 'close_report_when_done', 'yes').lower() in ('yes', 'true', '1')
         missing = [name for name, value in self.fields if not value]
         if missing:
@@ -480,7 +485,7 @@ def open_worksheet(im):
     log('Opened ' + ' -> '.join(im.s.menu_path))
 
 
-def find_worksheet(im, timeout=20):
+def find_worksheet(im, timeout=20, must=True):
     """The Pod WorkSheet box: an IMACS window with 'Worksheet' in its name and 4+ dropdowns.
 
     It can be its own window or sit inside the main window, so both are searched. Never the
@@ -496,6 +501,8 @@ def find_worksheet(im, timeout=20):
                 log(f'Found the "{name_of(c)}" box')
                 return c
         time.sleep(0.5)
+    if not must:
+        return None
     describe(uia(im.main_handle), ERROR_TEXT, 'Looking for the Pod WorkSheet box')
     raise Problem('The Pod WorkSheet box did not open (or has no Facility/Building/Floor/Pod '
                   'dropdowns). Open it yourself and run 3-pull-from-open-box.bat.')
@@ -740,9 +747,12 @@ def copy_to_share(s, day):
 def pull(s, from_dialog):
     day = dt.date.today()
     im = Imacs(s)
-    if not from_dialog:
+    # A box left open by a run that stopped part-way is used as it is, rather than opening a
+    # second one on top of it.
+    box = None if from_dialog else find_worksheet(im, timeout=1, must=False)
+    if box is None and not from_dialog:
         open_worksheet(im)
-    box = find_worksheet(im, timeout=20)
+    box = box or find_worksheet(im, timeout=20)
     fill_worksheet(im, box, s)
     known = im.handles()                  # everything IMACS has open before Print
     box_handle = box.handle
@@ -789,15 +799,99 @@ def dump(im=None, s=None):
     log(f'Wrote {DUMP_FILE} ({len(parts)} IMACS windows)')
 
 
+# ---- At Windows sign-in ----------------------------------------------------------------------
+
+def wait_for_imacs(s):
+    """Until IMACS is open AND has finished loading: its Control Panel is showing inside it.
+
+    IMACS is started by its own task at sign-in and takes a while; the main window appears
+    before it is ready to take menu clicks. The Control Panel is the screen it settles on.
+    """
+    deadline = time.time() + s.wait_minutes * 60
+    said = False
+    while time.time() < deadline:
+        try:
+            im = Imacs(s)
+            if any('control panel' in clean(w['title']) and w['visible'] for w in im.inner_windows()):
+                time.sleep(s.settle)
+                return
+        except Problem:
+            pass
+        if not said:
+            log('Waiting for IMACS to finish opening...')
+            said = True
+        time.sleep(10)
+    raise Problem(f'IMACS was not open and ready within {s.wait_minutes} minutes of sign-in.')
+
+
+def post_monitor_open():
+    """Is Post Monitor already open in a browser window? Then leave it -- a second copy of the
+    app goes into standby, and the open one picks up the new roster by itself."""
+    return any(w['visible'] and 'corrections post monitor' in w['title'].lower() for w in top_windows())
+
+
+def open_post_monitor(s):
+    if not s.post_monitor:
+        return
+    if post_monitor_open():
+        log('Post Monitor is already open; it loads the new roster by itself within a few minutes')
+        return
+    if not Path(s.post_monitor).exists():
+        log(f'Did not open Post Monitor: {s.post_monitor} is not there. Fix post_monitor = in settings.ini')
+        return
+    import subprocess
+    edge = next((p for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                             r'C:\Program Files\Microsoft\Edge\Application\msedge.exe') if Path(p).exists()), None)
+    # Edge, not whatever the default browser is: the app keeps its data in the browser it runs
+    # in, so opening it in a different one would show an empty app.
+    if edge:
+        subprocess.Popen([edge, s.post_monitor])
+    else:
+        os.startfile(s.post_monitor)
+    log(f'Opened Post Monitor ({s.post_monitor})')
+
+
+def at_signin(s):
+    """What the scheduled task runs: wait for IMACS, pull the roster, open Post Monitor.
+
+    A run that stops because something else was in front (somebody using the PC) tries again a
+    minute later, twice. Post Monitor is opened whether or not the pull worked -- the deputy
+    needs the app either way, and Upload PDF Roster is still there.
+    """
+    try:
+        wait_for_imacs(s)
+        for attempt in range(1, 4):
+            try:
+                pull(s, from_dialog=False)
+                break
+            except Problem as e:
+                log(f'FAILED (try {attempt}): {e}')
+                screenshot()
+                if 'not in front' not in str(e) or attempt == 3:
+                    break
+                time.sleep(60)
+    except Problem as e:
+        log(f'FAILED: {e}')
+    except Exception as e:
+        log(f'FAILED: {e.__class__.__name__}: {e}')
+        log(traceback.format_exc().strip().replace('\n', '\n    '))
+    open_post_monitor(s)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Print the IMACS Pod Worksheet to a PDF for Post Monitor.')
     ap.add_argument('--from-dialog', action='store_true', help='the Pod WorkSheet box is already open')
     ap.add_argument('--dump', action='store_true', help='write down every IMACS window and control')
+    ap.add_argument('--at-signin', action='store_true',
+                    help='wait for IMACS to open, pull the roster, then open Post Monitor')
     a = ap.parse_args(argv)
     try:
         s = Settings()
         if a.dump:
             dump(s=s)
+            return 0
+        if a.at_signin:
+            at_signin(s)
             return 0
         pull(s, from_dialog=a.from_dialog)
         return 0
