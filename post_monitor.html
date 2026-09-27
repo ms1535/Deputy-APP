@@ -1394,6 +1394,7 @@
         <button onclick="processPastedRoster()" style="background:var(--ok-dim); color:var(--ok); border:1px solid var(--ok); border-radius:4px; padding:6px; font-weight:bold; cursor:pointer;">Extract Inmates & Cells</button>
       </div>
 
+      <div id="rosterDriveNote" style="font-size:10px; color:var(--muted); margin-top:3px;"></div>
       <div class="list-container" id="rosterList" style="margin-top:8px;"></div>
       <div class="add-form roster">
         <input type="text" id="newCell" placeholder="Cell">
@@ -1545,7 +1546,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.25 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-27.26 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1920,7 +1921,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.25</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-27.26</div>
 
 </div>
 
@@ -4075,6 +4076,7 @@
     outDirHandle   = claim(/(handoff|backup|saved|output)/);
     visitsDirHandle = claim(/visit/);
     if (visitsDirHandle) setTimeout(() => checkVisitFolder({ quiet: true }).catch(() => {}), 0);
+    if (visitsDirHandle) setTimeout(() => checkRosterFolder().catch(() => {}), 0);
 
     // Only claim it's the wrong folder when both things point that way: its own name reads
     // like one of the inner folders, AND it doesn't hold the set of folders a unit folder
@@ -10054,9 +10056,12 @@
     return String(text || '').replace(/\d{1,2}\/\d{1,2}\/\d{2,4}[\s\S]{0,220}?Pod\s*Worksheet/gi, ' ');
   }
 
-  window.processPastedRoster = async function() {
-    const text = stripPageFurniture(document.getElementById('rosterPasteArea').value);
-    if(!text || text.trim() === "") return;
+  // opts.text / opts.quiet: the same import, fed the PDF's text straight from the drive with no
+  // message boxes -- see checkRosterFolder. Called from the buttons it behaves as it always did.
+  window.processPastedRoster = async function(opts) {
+    const quiet = !!(opts && opts.quiet);
+    const text = stripPageFurniture(opts && typeof opts.text === 'string' ? opts.text : document.getElementById('rosterPasteArea').value);
+    if(!text || text.trim() === "") return { imported: 0, empty: 0 };
 
     const tokens = text.split(/\s+/).filter(t => t.trim() !== "");
     let extracted = [];
@@ -10201,9 +10206,11 @@
       document.getElementById('importPanel').style.display = 'none';
       document.getElementById('rosterPasteArea').value = '';
       document.getElementById('pdfUploadInput').value = '';
-      await appAlert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+      if (!quiet) await appAlert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+      return { imported: finalRoster.length, empty: newOffline.length };
     } else {
-      await appAlert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+      if (!quiet) await appAlert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+      return { imported: 0, empty: 0 };
     }
   }
 
@@ -12230,6 +12237,60 @@
     }
   };
   setInterval(() => { if (!standbyCopy) checkVisitFolder({ quiet: true }).catch(() => {}); }, VISIT_SCAN_MS);
+
+  // ---- Today's roster straight off the drive -----------------------------------------
+  // On Michael's post PC a separate program (tools/imacs-roster) prints the IMACS Pod
+  // Worksheet at sign-in and saves it here as Housing_YYYY-MM-DD.pdf, so the roster is loaded
+  // before the shift starts. Kept deliberately small: "if someone besides me decides to use it,
+  // their computer won't have the scripts running." With no such file for today, nothing
+  // happens at all -- no message, no button, and Upload PDF Roster works as it always has.
+  //
+  // It only ever takes today's file by its exact name, reads it through the same import as the
+  // Upload button, never raises the Allow box, and never puts up a message. A file it has
+  // loaded is remembered by name and time saved, so reopening the app mid-shift doesn't put
+  // the morning's roster back over the corrections made since. Only a newer save of today's
+  // file -- somebody pulled the roster again -- loads again.
+  const ROSTER_DRIVE_KEY = 'jak_roster_drive_loaded';
+  let rosterScanBusy = false;
+
+  function rosterFileNameFor(d) {
+    return 'Housing_' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-'
+      + String(d.getDate()).padStart(2, '0') + '.pdf';
+  }
+
+  window.checkRosterFolder = async function() {
+    if (rosterScanBusy || standbyCopy || !handoffDirHandle || !visitsDirHandle) return;
+    if (!(await handoffPermissionGranted())) return;
+    rosterScanBusy = true;
+    try {
+      const want = rosterFileNameFor(new Date());
+      let file = null;
+      for await (const [name, h] of folderEntries(visitsDirHandle)) {
+        if (h && h.kind === 'file' && name === want) { file = await folderOp(h.getFile()); break; }
+      }
+      if (!file) return;
+      const sig = want + '@' + file.lastModified;
+      if (storageGet(ROSTER_DRIVE_KEY) === sig) return;
+      if (!ensurePdfJs()) return;
+      const text = await pdfPlainText(await folderOp(file.arrayBuffer()));
+      const r = await processPastedRoster({ text, quiet: true });
+      if (!r || !r.imported) return;       // not a roster after all -- leave everything be
+      storageSet(ROSTER_DRIVE_KEY, sig);
+      const d = new Date(file.lastModified);
+      const at = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const el = document.getElementById('rosterDriveNote');
+      if (el) el.textContent = `Loaded from the drive: ${want} (pulled from IMACS at ${at}) \u00b7 ${r.imported} inmates`;
+    } catch (e) {
+      // A share that is down is already reported by the folder checks; the roster just stays.
+    } finally {
+      rosterScanBusy = false;
+    }
+  };
+  // Every ten minutes, not hourly like the visits: at shift change the app may already be open
+  // from the last shift when the new roster lands, and it should be in before the briefing.
+  // A look only lists the folder; the PDF is read only when today's file is new or re-saved.
+  const ROSTER_SCAN_MS = 10 * 60 * 1000;
+  setInterval(() => { checkRosterFolder().catch(() => {}); }, ROSTER_SCAN_MS);
 
   async function importVisitList(found, opts) {
     const quiet = !!(opts && opts.quiet);
