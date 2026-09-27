@@ -199,6 +199,34 @@ def match_fields_to_combos(labels, combos, wanted):
     return picks
 
 
+def missing_choice(value, items, combo_name):
+    """If a dropdown's list is known and `value` is not in it, the real choices; else None.
+
+    Access fills a dropdown's list only once the one above it is set. Until then its list
+    holds just a placeholder named after the control ("cboPod"), which says nothing.
+    """
+    real = [i.strip() for i in items if i.strip() and clean(i) != clean(combo_name)]
+    if not real or any(clean(i) == clean(value) for i in real):
+        return None
+    return real
+
+
+def judge_readback(want, got):
+    """'ok', 'empty' (nothing selected), 'wrong', or 'unknown' (IMACS gave a number, not text).
+
+    Access dropdowns report "-1" when nothing is picked, and may report a record number
+    instead of the text on screen once something is.
+    """
+    g = (got or '').strip()
+    if clean(g) == clean(want):
+        return 'ok'
+    if g in ('', '-1'):
+        return 'empty'
+    if re.fullmatch(r'\d+', g) and not re.fullmatch(r'\d+', (want or '').strip()):
+        return 'unknown'
+    return 'wrong'
+
+
 def target_path(folder, prefix, day):
     return Path(folder) / f'{prefix}_{day:%Y-%m-%d}.pdf'
 
@@ -454,15 +482,30 @@ def find_worksheet(im, timeout=20):
 
 def fill_worksheet(im, box, s):
     box_handle = box.handle or im.main_handle
-    combos = descendants(box, control_type='ComboBox')
+    # Access lists each dropdown twice: the one on screen, and a zero-size copy holding its
+    # list. Only the ones on screen count for pairing with labels.
+    every_combo = descendants(box, control_type='ComboBox')
+    combos = [c for c in every_combo if area(rect_of(c)) > 0]
+
+    def list_items(combo):
+        # The list may hang off either copy, so look under both.
+        twins = [c for c in every_combo if name_of(c) == name_of(combo)] or [combo]
+        return [i for t in twins for i in descendants(t, control_type='ListItem')]
+
     labels = [(name_of(t), rect_of(t)) for t in descendants(box, control_type='Text')]
     wanted = [name for name, _ in s.fields]
     order = match_fields_to_combos(labels, [rect_of(c) for c in combos], wanted)
     if order is None:
-        log('Could not pair dropdowns with their labels; using IMACS order (worked before)')
+        log('Could not pair dropdowns with their labels; using IMACS order')
         order = list(range(len(wanted)))
     for (name, value), idx in zip(s.fields, order):
         combo = combos[idx]
+        items = [name_of(i) for i in list_items(combo)]
+        offered = missing_choice(value, items, name_of(combo))
+        if offered:
+            describe(box, ERROR_TEXT, f'{name}: "{value}" is not one of {offered}')
+            raise Problem(f'{name} has no "{value}" in IMACS. It offers: {", ".join(offered)}. '
+                          f'Change {name.lower()} = in settings.ini to one of those.')
         try:
             combo.select(value)
         except Exception:
@@ -470,34 +513,49 @@ def fill_worksheet(im, box, s):
             im.click(box_handle, combo)
             im.keys(box_handle, '^a{BACKSPACE}' + value + '{ENTER}')
         time.sleep(s.pause)          # Facility refills the Building list, and so on down
-        got = ''
-        for read in (lambda: combo.selected_text(), lambda: combo.window_text(), lambda: name_of(combo)):
-            try:
-                got = read() or ''
-            except Exception:
-                continue
-            if got:
-                break
-        if not got:
-            # Some IMACS dropdowns may not report their text to Windows. Say so; don't stop.
-            log(f'(Could not read {name} back to check it -- look at the PDF once)')
-        elif clean(got) != clean(value):
+        got = read_combo(combo, list_items(combo))
+        verdict = judge_readback(value, got)
+        if verdict == 'unknown':
+            log(f'(IMACS reports {name} as "{got}", not as text -- check the PDF once)')
+        elif verdict != 'ok':
             describe(box, ERROR_TEXT, f'{name} should be "{value}" but reads "{got}"')
-            raise Problem(f'{name} did not take: asked for "{value}", IMACS shows "{got}". '
-                          'Stopped before printing the wrong roster.')
+            shows = 'nothing selected' if verdict == 'empty' else f'"{got}"'
+            raise Problem(f'{name} did not take: asked for "{value}", IMACS shows {shows}. '
+                          'Stopped before printing the wrong roster. If IMACS has a message box '
+                          'open, close it.')
     log('Set ' + ', '.join(f'{n} {v}' for n, v in s.fields))
 
     if s.sort_by:
-        choice = find_control(box, s.sort_by, control_type='RadioButton', contains=True)
-        if choice is None:
+        # IMACS's Sort By is an Access option group: two tick boxes named "Check21"/"Check23",
+        # with "Inmate Name:" and "Housing:" as labels beside them. Pick by the label.
+        boxes = [c for c in descendants(box, control_type='CheckBox') if area(rect_of(c)) > 0]
+        pick = match_fields_to_combos(labels, [rect_of(c) for c in boxes], [s.sort_by])
+        if pick is None:
             log(f'No "{s.sort_by}" sort option found; leaving IMACS\'s default sort')
             describe(box, HERE / 'screen_worksheet.txt', 'The Pod WorkSheet box')
         else:
+            choice = boxes[pick[0]]
+            im.click(box_handle, choice)
+            time.sleep(0.3)
             try:
-                choice.select()
+                ticked = choice.get_toggle_state() == 1
             except Exception:
-                im.click(box_handle, choice)
-            log(f'Sort by {name_of(choice)}')
+                ticked = None
+            log(f'Sort by {s.sort_by}' + ('' if ticked else ' (could not confirm the tick)'))
+
+
+def read_combo(combo, items):
+    """What a dropdown shows: its selected list item, else what it reports as its value."""
+    for item in items:
+        try:
+            if item.is_selected():
+                return name_of(item)
+        except Exception:
+            continue
+    try:
+        return str(combo.selected_text() or '')
+    except Exception:
+        return ''
 
 
 def press_print_on_worksheet(im, box):

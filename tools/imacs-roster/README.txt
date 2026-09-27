@@ -3,7 +3,7 @@ IMACS ROSTER -- prints the E5 Pod Worksheet out of IMACS V into the Housing fold
 
 What it does
   With IMACS V open and signed in, it does the clicks a deputy does:
-    Reports -> Inmate Housing -> Pod WorkSheet, Facility JAK / Building 1 / Floor 2 / Pod E5,
+    Reports -> Inmate Housing -> Pod WorkSheet, Facility JK / Building 1 / Floor 2 / Pod E5,
     Print, then prints the report to "Microsoft Print to PDF"
   and saves it as
       G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits\Housing_YYYY-MM-DD.pdf

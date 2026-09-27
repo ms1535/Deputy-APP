@@ -94,6 +94,34 @@ check('combos: 2x2 grid listed backwards',
       pr.match_fields_to_combos(labels2, combos2[::-1], wanted), [3, 2, 1, 0])
 check('combos: a missing label -> fall back', pr.match_fields_to_combos(labels[:3], combos, wanted), None)
 
+# ---- dropdown choices and read-back (from the real Pod Worksheet box) -----------------------
+
+check('choices: JAK is not offered -> say what is', pr.missing_choice('JAK', ['CC', 'JK', 'MJ'], 'cboFacility'),
+      ['CC', 'JK', 'MJ'])
+check('choices: JK is offered', pr.missing_choice('JK', ['CC', 'JK', 'MJ'], 'cboFacility'), None)
+check('choices: list not filled yet (placeholder only) -> cannot tell, go on',
+      pr.missing_choice('E5', ['cboPod'], 'cboPod'), None)
+check('choices: no list at all', pr.missing_choice('2', [], 'cboJailFloor'), None)
+check('readback: same text', pr.judge_readback('JK', 'JK'), 'ok')
+check('readback: -1 means nothing picked', pr.judge_readback('JK', '-1'), 'empty')
+check('readback: blank', pr.judge_readback('E5', ''), 'empty')
+check('readback: other text is wrong', pr.judge_readback('E5', 'E4'), 'wrong')
+check('readback: record number for a text value cannot be checked', pr.judge_readback('E5', '37'), 'unknown')
+check('readback: numeric value, different number is wrong', pr.judge_readback('2', '3'), 'wrong')
+
+# Sort By: tick boxes named Check21/Check23, found by the label beside them.
+sort_labels = [('Inmate Name:', (423, 462, 522, 478)), ('Housing:', (423, 481, 522, 497)),
+               ('Sort By:', (423, 441, 490, 457))]
+ticks = [(529, 461, 550, 478), (529, 479, 551, 495)]
+check('sort: Housing -> Check23', pr.match_fields_to_combos(sort_labels, ticks, ['Housing']), [1])
+check('sort: Inmate Name -> Check21', pr.match_fields_to_combos(sort_labels, ticks, ['Inmate Name']), [0])
+
+# The real box: labels left of dropdowns, Facility has a colon, the others don't.
+real_labels = [('Facility:', (424, 341, 491, 357)), ('Building', (424, 360, 491, 376)),
+               ('Floor', (424, 379, 491, 395)), ('Pod', (424, 398, 491, 414))]
+real_combos = [(526, 341, 680, 357), (526, 360, 680, 376), (526, 379, 680, 395), (526, 398, 680, 414)]
+check('combos: the real Pod Worksheet box', pr.match_fields_to_combos(real_labels, real_combos, wanted), [0, 1, 2, 3])
+
 # ---- clean / blocked -------------------------------------------------------------------------
 
 check('clean: & and colon', pr.clean('&Print:'), 'print')
@@ -118,7 +146,7 @@ with tempfile.TemporaryDirectory() as d:
 # ---- settings.ini as shipped -----------------------------------------------------------------
 
 s = pr.Settings()
-check('settings: fields', s.fields, [('Facility', 'JAK'), ('Building', '1'), ('Floor', '2'), ('Pod', 'E5')])
+check('settings: fields', s.fields, [('Facility', 'JK'), ('Building', '1'), ('Floor', '2'), ('Pod', 'E5')])
 check('settings: menu path', s.menu_path, ['Reports', 'Inmate Housing', 'Pod WorkSheet'])
 check('settings: folder', str(s.folder).replace('/', '\\'), r'G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits')
 
