@@ -98,10 +98,11 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   It opens in its own window with no tabs or address bar (window = app in settings.ini).
   The full-screen button at the top right of the app still works as before.
 
-  An amber bar "NEWER APP IN THE UNIT FOLDER"? The server hands Edge the file named in
-  settings.ini [signin] post_monitor =. If a newer build was saved next to it under another
-  name ("post_monitor (1).html"), the old one is still what opens. Put the new build in place
-  under exactly that name, then close Post Monitor and open it from the shortcut again.
+  Which copy it serves: post_monitor.html in Deputy APP, or the one in the Post Monitor
+  Backup-Handoff Folder -- whichever has the newer build. An amber bar "There's a newer copy of
+  the app in the unit folder" means a newer one is there under another name
+  ("post_monitor (1).html"); rename it to post_monitor.html, then close Post Monitor and open it
+  from the shortcut again.
 
   The yellow "The browser is asking you something" note stays until Edge's own Allow question
   is answered. If you can't see the question, press Allow on it via the icon at the left end of

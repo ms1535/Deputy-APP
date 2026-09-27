@@ -63,6 +63,18 @@ with tempfile.TemporaryDirectory() as d:
     check('nothing else in the folder is served', get(port, '/secret.txt')[0], 404)
     check('no climbing out of the folder', get(port, '/../secret.txt')[0], 404)
 
+    # The unit keeps a copy in the handoff folder too -- where E5 runs it from. Newer wins.
+    hand = Path(d) / 'Post Monitor Backup-Handoff Folder'
+    hand.mkdir()
+    (hand / 'post_monitor.html').write_text('<title>Corrections Post Monitor</title> Build 2026-09-28.30')
+    check('a newer build in the handoff folder is the one served',
+          b'2026-09-28.30' in get(port, '/post_monitor.html')[1], True)
+    (hand / 'post_monitor.html').write_text('<title>Corrections Post Monitor</title> Build 2026-09-28.9')
+    check('numbers compared as numbers: .27 beats .9', b'2026-09-28.27' in get(port, '/')[1], True)
+    (hand / 'post_monitor.html').write_text('<title>Corrections Post Monitor</title> Build 2026-09-20.25')
+    check('an older copy in the handoff folder is not served', b'2026-09-28.27' in get(port, '/')[1], True)
+    (hand / 'post_monitor.html').unlink()
+
     app.unlink()
     code, body, _ = get(port, '/post_monitor.html')
     check('G: not there: 503 and a plain message', (code, b'Check the G: drive' in body), (503, True))

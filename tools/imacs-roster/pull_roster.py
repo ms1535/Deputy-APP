@@ -891,7 +891,8 @@ def open_post_monitor(s):
         except Exception:
             pass
         return
-    if not Path(s.post_monitor).exists():
+    import post_monitor_server
+    if post_monitor_server.newest_copy(s.post_monitor) is None:
         log(f'Did not open Post Monitor: {s.post_monitor} is not there. Fix post_monitor = in settings.ini')
         tell(f'Post Monitor was not opened: {s.post_monitor} could not be found. Is the G: drive connected?')
         return
