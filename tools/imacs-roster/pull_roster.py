@@ -119,6 +119,7 @@ class Settings:
         # where Edge can keep "Allow on every visit". file: opened as a file, as before.
         self.open_as = (get('signin', 'open_as', 'localhost') or 'localhost').lower()
         self.port = int(get('signin', 'port', '8765') or 8765)
+        self.window = (get('signin', 'window', 'app') or 'app').lower()
         self.close_report = get('imacs', 'close_report_when_done', 'yes').lower() in ('yes', 'true', '1')
         missing = [name for name, value in self.fields if not value]
         if missing:
@@ -910,7 +911,12 @@ def open_post_monitor(s):
                              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe') if Path(p).exists()), None)
     # Edge, not whatever the default browser is: the app keeps its data in the browser it runs
     # in, so opening it in a different one would show an empty app.
-    if edge:
+    # An app window: no tabs, no address bar -- how the post PC shows it. window = tab in
+    # settings.ini for an ordinary tab.
+    if edge and s.window == 'app':
+        url = target if target.startswith('http') else Path(target).as_uri()
+        subprocess.Popen([edge, f'--app={url}'])
+    elif edge:
         subprocess.Popen([edge, target])
     else:
         os.startfile(target)

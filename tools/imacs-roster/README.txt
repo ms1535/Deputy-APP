@@ -95,6 +95,19 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   data at the old address is still there as you left it; bring anything newer across with a
   handoff or backup the same way.
 
+  It opens in its own window with no tabs or address bar (window = app in settings.ini).
+  The full-screen button at the top right of the app still works as before.
+
+  An amber bar "NEWER APP IN THE UNIT FOLDER"? The server hands Edge the file named in
+  settings.ini [signin] post_monitor =. If a newer build was saved next to it under another
+  name ("post_monitor (1).html"), the old one is still what opens. Put the new build in place
+  under exactly that name, then close Post Monitor and open it from the shortcut again.
+
+  The yellow "The browser is asking you something" note stays until Edge's own Allow question
+  is answered. If you can't see the question, press Allow on it via the icon at the left end of
+  the address bar (in the app window: the ... menu at the top right, then Site permissions),
+  or close Post Monitor and open it from the shortcut again, then click anywhere once.
+
   If Edge still asks for Allow at every sign-in at the new address, say so -- then this did
   not help and open_as = file is the simpler way.
 
