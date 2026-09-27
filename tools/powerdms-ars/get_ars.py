@@ -45,6 +45,7 @@ HERE = Path(__file__).resolve().parent
 CONFIG_FILE = HERE / 'settings.ini'
 PROFILE_DIR = HERE / 'edge-profile'
 LOG_FILE = HERE / 'get_ars.log'
+LOGIN_URL = 'https://powerdms.com/ui/login.aspx?SiteID=FranklinCSD'
 MANIFEST_NAME = 'saved.json'
 LOG_KEEP_LINES = 3000
 MAX_FOLDERS = 500          # a runaway guard, far above any real AR tree
@@ -88,7 +89,7 @@ class Settings:
             raise Problem(f'settings.ini is missing -- it should be next to this script in {HERE}')
         cp.read(path, encoding='utf-8')
         get = lambda sec, key, default='': cp.get(sec, key, fallback=default).strip()
-        self.login_url = get('powerdms', 'login_url', 'https://powerdms.com') or 'https://powerdms.com'
+        self.login_url = get('powerdms', 'login_url', LOGIN_URL) or LOGIN_URL
         self.folder_url = get('powerdms', 'folder_url')
         self.folder = Path(get('output', 'folder'))
         self.document_link = re.compile(get('links', 'document', r'/documents?/(\d+)'), re.I)
