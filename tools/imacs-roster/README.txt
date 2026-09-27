@@ -51,7 +51,10 @@ FIRST RUN -- watch it
 
 AT SIGN-IN -- after a hand run has worked
   Double-click 5-schedule.bat once. It sets up two Windows tasks. "Post Monitor Server" keeps
-  Post Monitor's local address answering from sign-in on, for the shortcut and taskbar button.
+  Post Monitor's local address answering from sign-in on, for the shortcut and taskbar button;
+  if the server stops (ended in Task Manager, say), it is started again within 5 minutes.
+  "127.0.0.1 refused to connect" means it isn't running: double-click 5-schedule.bat to
+  start it now, then press Refresh.
   "IMACS Roster":
     1. At sign-in it waits for IMACS (started by its own task) to finish opening -- up to
        20 minutes, until IMACS shows its Control Panel.

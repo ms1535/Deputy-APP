@@ -32,6 +32,10 @@ Register-ScheduledTask -TaskName 'IMACS Roster' -Action $action -Trigger $trigge
 # otherwise be the server's too. A second copy exits at once, so starting it twice is harmless.
 $server   = New-ScheduledTaskAction -Execute $pyw -Argument "-3 `"$(Join-Path $here 'post_monitor_server.py')`"" -WorkingDirectory $here
 $sTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+# And every 5 minutes after: while the server is running the new start is skipped (IgnoreNew);
+# if it has stopped -- closed in Task Manager, or crashed -- this brings it back within 5 minutes.
+$sTrigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) `
+    -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
 $sSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName 'Post Monitor Server' -Action $server -Trigger $sTrigger `
@@ -41,5 +45,5 @@ Start-ScheduledTask -TaskName 'Post Monitor Server'
 
 Write-Host ''
 Write-Host 'Scheduled: "IMACS Roster" -- at sign-in.' -ForegroundColor Green
-Write-Host 'Scheduled: "Post Monitor Server" -- at sign-in, and started now.' -ForegroundColor Green
+Write-Host 'Scheduled: "Post Monitor Server" -- at sign-in, checked every 5 minutes, and started now.' -ForegroundColor Green
 Write-Host 'To change or remove it: Start > Task Scheduler > Task Scheduler Library > IMACS Roster.'
