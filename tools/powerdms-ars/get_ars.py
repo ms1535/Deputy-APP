@@ -130,10 +130,14 @@ SIGN_IN_HOSTS = ('signin.powerdms.com', 'accounts.powerdms.com')
 
 
 def looks_signed_out(page):
+    return looks_signed_out_url(live_url(page))
+
+
+def looks_signed_out_url(u):
     """On a PowerDMS sign-in screen. Judged by the address alone: the county sign-in asks for
     the username first and the password on a later screen, so 'is there a password box'
     missed it and a first run read the sign-in page as the AR folder."""
-    u = (page.url or '').lower()
+    u = (u or '').lower()
     host = u.split('://', 1)[-1].split('/', 1)[0]
     return host in SIGN_IN_HOSTS or 'login.aspx' in u or '/login' in u or 'eid-callback' in u
 
@@ -359,6 +363,16 @@ def open_tabs(ctx):
         return []
 
 
+def live_url(pg):
+    """The address the tab is really on, asked of the page itself. The sign-in bounces across
+    three PowerDMS sites, and after that Playwright's own record of the address was seen stuck
+    on the sign-in page while the window plainly showed a folder."""
+    try:
+        return pg.evaluate('location.href') or pg.url
+    except Exception:
+        return pg.url or ''
+
+
 def wait_for_person(ctx, s, need_folder=True):
     """Opens the sign-in page and waits for the deputy to log in and open a folder. Returns
     the tab they left it on -- the sign-in can hand over to a new tab, so it is whichever tab
@@ -384,16 +398,23 @@ def wait_for_person(ctx, s, need_folder=True):
         if not tabs:
             raise Problem('The Edge window was closed. Run it again and leave the Edge window '
                           'open -- log in and open the folder in that window.')
-        folders = [pg for pg in tabs if s.folder_link.search(pg.url or '')]
+        urls = [live_url(pg) for pg in tabs]
+        log('Tabs the script can see: ' + ' | '.join(u[:100] for u in urls))
+        folders = [pg for pg, u in zip(tabs, urls) if s.folder_link.search(u)]
         page = folders[-1] if folders else tabs[-1]
-        if looks_signed_out(page):
+        if folders and page.url != urls[tabs.index(page)]:
+            # Bring Playwright's record up to date by loading the folder the deputy is on.
+            page.goto(urls[tabs.index(page)], wait_until='domcontentloaded')
+            settle(page)
+        if not folders and any(looks_signed_out_url(u) for u in urls):
             print('\n The script\'s Edge window is still on the PowerDMS sign-in page.')
             print(' If you logged in in your usual Edge window, the script cannot see that one --')
             print(' log in in the window the script opened (it has no tabs or favorites of yours),')
             print(' open the folder there, then press Enter here.')
+            print(' (The addresses the script can see are listed just above.)')
             continue
         if need_folder and not folders:
-            print(f'\n That tab is not a PowerDMS folder -- its address is {page.url[:90]}')
+            print(f'\n That tab is not a PowerDMS folder -- its address is {urls[-1][:90]}')
             print(' Click into a folder (the address will have /folders/ in it), then press Enter.')
             continue
         page.bring_to_front()
@@ -410,7 +431,7 @@ def run(s, again=False, p=None):
     ctx = launch(p, s)
     try:
         page = wait_for_person(ctx, s)
-        start = page.url
+        start = live_url(page)
         if not s.folder_url:
             log(f'Starting from {start}  (put this after folder_url = in settings.ini to open it '
                 'straight away next time)')
