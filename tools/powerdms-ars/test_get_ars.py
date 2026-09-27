@@ -73,8 +73,14 @@ class Site(http.server.BaseHTTPRequestHandler):
               list.addEventListener('scroll', () => {{ if (list.scrollTop + list.clientHeight >= list.scrollHeight - 5) setTimeout(more, 100); }});
               more();</script>''')
         if u.path == '/ui/folders/2':
-            docs = ''.join(f'<p><a href="/ui/documents/{i}">{t}</a></p>' for i, t in SUB)
-            return self.send(200, chrome + f'<h1>Jail Ops</h1><a href="/ui/folders/1">Back up</a>{docs}')
+            # Like PowerDMS's older screens: the list is in a frame of its own.
+            return self.send(200, chrome + '<h1>Jail Ops</h1><iframe src="/list/2" width=800 height=300></iframe>')
+        if u.path == '/list/2':
+            docs = ''.join(f'<p><a target=_top href="/ui/documents/{i}">{t}</a></p>' for i, t in SUB)
+            return self.send(200, f'<a target=_top href="/ui/folders/1">Back up</a>{docs}')
+        if u.path == '/ui/folders/5':
+            # A list the script cannot read: rows with click handlers, no links.
+            return self.send(200, chrome + '<table><tr onclick="go(5)"><td>AR 500 Something</td></tr></table>')
         if u.path.startswith('/ui/documents/'):
             did = int(u.path.rsplit('/', 1)[1])
             state['fetches'][did] = state['fetches'].get(did, 0) + 1
@@ -100,7 +106,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length') or 0))
         state['signed_out'] = False
-        self.send(302, '', headers={'Location': '/ui/folders/1', 'Set-Cookie': 'sess=ok; Path=/'})
+        self.send(302, '', headers={'Location': state.get('after_login', '/ui/folders/1'), 'Set-Cookie': 'sess=ok; Path=/'})
 
 
 def main():
@@ -142,7 +148,7 @@ def main():
             tab.fill('input[name=u]', 'msimms')
             tab.fill('input[type=password]', 'pw')
             tab.click('button')
-            tab.wait_for_url('**/ui/folders/1')
+            tab.wait_for_url('**/ui/folders/*')
         return ''
     get_ars.input = person_logs_in
 
@@ -208,6 +214,20 @@ def main():
             finally:
                 get_ars.fetch_document = orig
             check(0 < len(get_ars.load_manifest(out)) < before, 'what was saved before the sign-out is kept')
+
+            # --- A folder whose list it cannot read: writes down the screen and says what to send.
+            s.folder_url = f'{base}/ui/folders/5'
+            state['after_login'] = '/ui/folders/5'
+            try:
+                get_ars.run(s, p=p)
+                check(False, 'unreadable folder stops the run')
+            except get_ars.Problem as e:
+                check('screen_folder.txt' in str(e), 'unreadable folder: says which files to send')
+            txt = (tmp / 'screen_folder.txt').read_text(encoding='utf-8')
+            check('onclick="go(5)"' in txt and 'AR 500 Something' in txt,
+                  'unreadable folder: rows and their click handlers written down')
+            check('IGNORED ' in txt and (tmp / 'network.txt').exists(),
+                  'unreadable folder: ignored side-tree links flagged; network.txt written')
     finally:
         srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

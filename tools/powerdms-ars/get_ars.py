@@ -92,7 +92,7 @@ class Settings:
         self.login_url = get('powerdms', 'login_url', LOGIN_URL) or LOGIN_URL
         self.folder_url = get('powerdms', 'folder_url')
         self.folder = Path(get('output', 'folder'))
-        self.document_link = re.compile(get('links', 'document', r'/documents?/(\d+)'), re.I)
+        self.document_link = re.compile(get('links', 'document', r'/(?:documents?|docs?)/(\d+)'), re.I)
         self.folder_link = re.compile(get('links', 'folder', r'/folders?/(\d+)'), re.I)
         self.pause = float(get('links', 'pause_seconds', '2') or 2)
         self.browser = get('browser', 'channel', 'msedge') or 'msedge'
@@ -114,7 +114,28 @@ def launch(p, s, profile=PROFILE_DIR):
         opts['executable_path'] = s.browser_path
     else:
         opts['channel'] = s.browser
-    return p.chromium.launch_persistent_context(str(profile), **opts)
+    ctx = p.chromium.launch_persistent_context(str(profile), **opts)
+    NETWORK.clear()
+
+    def note(resp):
+        try:
+            if resp.request.resource_type in ('document', 'xhr', 'fetch', 'other'):
+                ctype = (resp.headers.get('content-type') or '').split(';')[0]
+                # Addresses only -- no bodies, no cookies, no query strings (they can carry a
+                # sign-in token).
+                NETWORK.append(f'{resp.request.method} {resp.status} {ctype}  {resp.url.split("?")[0].split("#")[0]}')
+                del NETWORK[:-3000]
+        except Exception:
+            pass
+    ctx.on('response', note)
+    return ctx
+
+
+NETWORK = []
+
+
+def write_network():
+    (HERE / 'network.txt').write_text('\n'.join(NETWORK) + '\n', encoding='utf-8')
 
 
 def settle(page, timeout=20000):
@@ -167,19 +188,37 @@ LINKS_JS = r'''async () => {
   // those and one AR folder turns into all of PowerDMS. Only the folder's own list counts.
   const outside = '[role=tree], [role=treeitem], [role=navigation], nav, aside, header, ' +
     '[class*="tree" i], [class*="sidebar" i], [class*="breadcrumb" i], [aria-label*="breadcrumb" i]';
-  return [...document.querySelectorAll('a[href]')].filter((a) => !a.closest(outside)).map((a) => ({
+  return [...document.querySelectorAll('a[href]')].map((a) => ({
     href: a.href,
     text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(a.getAttribute('aria-label')),
+    outside: !!a.closest(outside),
   }));
 }'''
+
+
+def all_links(page):
+    """Every link on the page and in every frame inside it -- PowerDMS's older screens put
+    the folder list in a frame of its own."""
+    out = []
+    for frame in page.frames:
+        try:
+            for link in frame.evaluate(LINKS_JS):
+                link['href'] = urldefrag(urljoin(frame.url, link['href']))[0]
+                link['frame'] = frame.url
+                out.append(link)
+        except Exception:
+            pass                          # a frame that went away, or one we may not read
+    return out
 
 
 def read_folder(page, s):
     """The documents and sub-folders linked from the folder page now open:
     ([(id, url, name)], [(id, url, name)])."""
     docs, folders, seen = [], [], set()
-    for link in page.evaluate(LINKS_JS):
-        url = urldefrag(urljoin(page.url, link['href']))[0]
+    for link in all_links(page):
+        if link['outside']:
+            continue
+        url = link['href']
         name = link['text']
         for pattern, bucket, kind in ((s.document_link, docs, 'd'), (s.folder_link, folders, 'f')):
             m = pattern.search(url)
@@ -437,8 +476,14 @@ def run(s, again=False, p=None):
                 'straight away next time)')
         docs, paths = walk(page, s, start)
         if not docs:
-            raise Problem('Found no document links in that folder. Run inspect.bat and send the '
-                          'screen_* files and network.txt so the link settings can be fixed.')
+            page.goto(start, wait_until='domcontentloaded')
+            settle(page)
+            write_screen(page, 'folder')
+            write_network()
+            raise Problem(f'Found no documents in that folder -- PowerDMS lays out its list in a way '
+                          f'the script does not know yet. It has written down how the screen is '
+                          f'built. Send these three files from {HERE}: screen_folder.txt, '
+                          f'screen_folder.png and network.txt. (screen_folder.html stays here.)')
         confirm(docs, paths)
         todo = [d for d in docs if d[0] not in manifest]
         log(f'{len(docs)} documents found; {len(docs) - len(todo)} already saved; '
@@ -475,15 +520,19 @@ DESCRIBE_JS = r'''() => {
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
   const clip = (t, n) => (t || '').replace(/\s+/g, ' ').trim().slice(0, n || 80);
   const rows = [];
-  document.querySelectorAll('a, button, [role=button], [role=link], [role=row], [role=treeitem], [role=menuitem], iframe, embed, object')
+  document.querySelectorAll('a, button, tr, li, [role], [onclick], [ng-click], [data-ng-click], ' +
+      '[ui-sref], [routerlink], [data-id], [data-href], iframe, embed, object')
     .forEach((el) => {
-      if (!shown(el)) return;
+      if (!shown(el) || rows.length > 2500) return;
       const f = [el.tagName.toLowerCase()];
       const add = (k, v) => { if (v) f.push(k + '=' + JSON.stringify(v)); };
       add('href', el.getAttribute('href')); add('src', el.getAttribute('src') || el.getAttribute('data'));
-      add('role', el.getAttribute('role')); add('text', clip(el.innerText));
+      add('role', el.getAttribute('role'));
+      add('text', clip(el.innerText, ['tr', 'li'].includes(el.tagName.toLowerCase()) ? 120 : 80));
       add('aria', el.getAttribute('aria-label')); add('title', el.getAttribute('title'));
       add('id', el.id); add('class', clip(typeof el.className === 'string' ? el.className : '', 60));
+      ['onclick', 'ng-click', 'data-ng-click', 'ui-sref', 'routerlink'].forEach(a => add(a, clip(el.getAttribute(a), 120)));
+      [...el.attributes].filter(a => a.name.startsWith('data-')).slice(0, 5).forEach(a => add(a.name, clip(a.value, 60)));
       rows.push(f.join(' '));
     });
   return rows.join('\n');
@@ -491,8 +540,20 @@ DESCRIBE_JS = r'''() => {
 
 
 def write_screen(page, name):
-    (HERE / f'screen_{name}.txt').write_text(f'{page.url}\n{page.title()}\n\n' + page.evaluate(DESCRIBE_JS),
-                                            encoding='utf-8')
+    """What is on the screen, for fixing the script from a distance: every link, row and button
+    in the page and its frames (.txt, safe to send), a picture (.png -- look before sending), and
+    the page itself (.html -- stays on this PC; it can hold sign-in details)."""
+    parts = [f'{live_url(page)}\n{page.title()}\n']
+    for frame in page.frames:
+        parts.append(f'\n===== frame: {frame.url.split("?")[0]}  (name={frame.name!r})')
+        try:
+            parts.append(frame.evaluate(DESCRIBE_JS))
+        except Exception as e:
+            parts.append(f'(could not read: {e.__class__.__name__})')
+    parts.append('\n===== every link, and whether the script ignored it as side tree / breadcrumb')
+    for link in all_links(page):
+        parts.append(f'{"IGNORED " if link["outside"] else "        "}{link["href"][:160]}  {link["text"][:60]!r}')
+    (HERE / f'screen_{name}.txt').write_text('\n'.join(parts) + '\n', encoding='utf-8')
     (HERE / f'screen_{name}.html').write_text(page.content(), encoding='utf-8')
     page.screenshot(path=str(HERE / f'screen_{name}.png'), full_page=True)
     log(f'Wrote screen_{name}.txt / .png / .html')
@@ -500,15 +561,6 @@ def write_screen(page, name):
 
 def inspect(s, p):
     ctx = launch(p, s)
-    net = []
-
-    def note(resp):
-        rt = resp.request.resource_type
-        if rt in ('document', 'xhr', 'fetch', 'other'):
-            ctype = (resp.headers.get('content-type') or '').split(';')[0]
-            # Addresses only -- no bodies, no cookies, no headers that could carry a login.
-            net.append(f'{resp.request.method} {resp.status} {ctype}  {resp.url.split("?")[0]}')
-    ctx.on('response', note)
     try:
         page = wait_for_person(ctx, s, need_folder=False)
         settle(page)
@@ -525,7 +577,7 @@ def inspect(s, p):
             input()
             settle(page)
             write_screen(page, 'document')
-        (HERE / 'network.txt').write_text('\n'.join(net) + '\n', encoding='utf-8')
+        write_network()
         log('Wrote network.txt (addresses PowerDMS loaded; no passwords or contents)')
     finally:
         ctx.close()

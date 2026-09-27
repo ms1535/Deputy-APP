@@ -53,11 +53,13 @@ EACH TIME
   To fetch everything fresh (e.g. after ARs are revised): save-all-again.bat.
 
 IF IT FINDS NO DOCUMENTS
-  PowerDMS's addresses may not match what the script expects. Double-click inspect.bat, log in,
-  open the AR folder, press Enter. It writes down what is on the folder screen and one document
-  screen. Send the screen_*.txt, screen_*.png and network.txt files it makes. network.txt holds
-  only the addresses PowerDMS loaded -- no passwords, no document contents -- but the screenshots
-  show whatever was on screen, so look at them before sending.
+  It writes down how the PowerDMS screen is built, by itself, and says so. Send these three files
+  from this folder:
+      screen_folder.txt   every link, row and button on the screen (text only)
+      screen_folder.png   a picture of the screen -- look at it before sending
+      network.txt         the addresses PowerDMS loaded (no passwords, no document contents)
+  Keep screen_folder.html here -- it can hold sign-in details.
+  inspect.bat does the same on purpose, and also for one open document.
 
 If it stops
   * get_ars.log in this folder -- the last lines say why, in plain words.
