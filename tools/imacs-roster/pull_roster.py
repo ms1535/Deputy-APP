@@ -1,0 +1,697 @@
+"""
+IMACS Roster -- prints the E5 Pod Worksheet out of IMACS V and saves it as a PDF where Post
+Monitor's "Upload PDF Roster" can pick it up (Deputy APP\\Housing - Diet - Visits).
+
+This runs on the post PC as its own program. It is NOT part of Post Monitor: the app stays
+offline and only ever reads the PDF this leaves in the folder.
+
+How it works (the same clicks a deputy makes):
+  1. Finds the open IMACS V window. IMACS has to be open and signed in already.
+  2. Reports -> Inmate Housing -> Post Worksheet (or you open that yourself: --from-dialog).
+  3. Sets Facility / Building / Floor / Pod from settings.ini, checks each one took, and
+     presses Print. IMACS shows the report on screen.
+  4. Prints that report to "Microsoft Print to PDF", saves it on this PC first, then copies
+     it to the share as Housing_YYYY-MM-DD.pdf -- written under a temporary name and renamed,
+     so Post Monitor never reads half a file.
+
+Why it is built this way -- the first version (written elsewhere) went wrong in these ways:
+  * IMACS said "There is no menu", so it fell back to guessing with Alt keys and typed into
+    Corrections Post Monitor in Edge instead. Here every window it touches must belong to the
+    IMACS program (same process), and before any keystroke it checks the window in front is
+    still IMACS. If not, it stops.
+  * After Print, IMACS opens the report as a SECOND window that is also titled "IMACS V". The
+    old script skipped every window called "IMACS V", so it never found the report. Here it
+    remembers which IMACS window was the main one before starting; the report is the new one.
+  * It filled the dropdowns by position and never checked them. Here it matches each dropdown
+    to its label where it can, and reads every value back -- a wrong pod stops the run rather
+    than saving the wrong roster under today's name.
+  * The Windows Print box comes in two kinds (an old one with a printer dropdown and OK, a
+    newer one with a printer list and a Print button). Both are handled.
+
+When something is not found it stops, and writes:
+  imacs_roster.log   what it did; the last line says why it stopped, in plain words
+  last_error.png     a picture of the screen
+  last_error.txt     every box and button on the IMACS window it was working on
+
+Usage:
+  pull_roster.py                 do the whole thing (open the menu, fill, print, save)
+  pull_roster.py --from-dialog   you already opened the Post Worksheet box; start from there
+  pull_roster.py --dump          write down every IMACS window and what is on it
+                                 (run it with the report on screen) -> screen_dump.txt
+"""
+
+import argparse
+import configparser
+import datetime as dt
+import os
+import re
+import shutil
+import sys
+import time
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG_FILE = HERE / 'settings.ini'
+LOG_FILE = HERE / 'imacs_roster.log'
+ERROR_SHOT = HERE / 'last_error.png'
+ERROR_TEXT = HERE / 'last_error.txt'
+DUMP_FILE = HERE / 'screen_dump.txt'
+# Printed here on this PC first: the PDF printer's Save box is happier with a local path, and
+# the share only ever sees a finished file.
+LOCAL_PDF = HERE / 'printing.pdf'
+LOG_KEEP_LINES = 1000
+
+# Belt and braces on top of the same-process rule: never touch a window with these in its title.
+BLOCKED_TITLE_BITS = ('post monitor', 'corrections post', 'edge', 'chrome', 'grok')
+
+
+class Problem(Exception):
+    """A failure with a plain-English reason, logged as-is without a traceback."""
+
+
+# ---- Log -------------------------------------------------------------------------------------
+
+def log(msg):
+    line = f'{dt.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}'
+    print(line)
+    try:
+        old = LOG_FILE.read_text(encoding='utf-8').splitlines() if LOG_FILE.exists() else []
+        old.append(line)
+        LOG_FILE.write_text('\n'.join(old[-LOG_KEEP_LINES:]) + '\n', encoding='utf-8')
+    except OSError:
+        pass
+
+
+# ---- Settings --------------------------------------------------------------------------------
+
+class Settings:
+    def __init__(self):
+        cp = configparser.ConfigParser(interpolation=None)
+        if not CONFIG_FILE.exists():
+            raise Problem(f'settings.ini is missing -- it should be next to this script in {HERE}')
+        cp.read(CONFIG_FILE, encoding='utf-8')
+        get = lambda sec, key, default='': cp.get(sec, key, fallback=default).strip()
+        self.window_title = get('imacs', 'window_title', 'IMACS V') or 'IMACS V'
+        self.fields = [(name, get('imacs', name.lower())) for name in ('Facility', 'Building', 'Floor', 'Pod')]
+        self.sort_by = get('imacs', 'sort_by')
+        self.folder = Path(get('output', 'folder'))
+        self.prefix = get('output', 'filename_prefix', 'Housing') or 'Housing'
+        self.keep_days = int(get('output', 'keep_days', '7') or 7)
+        self.printer = get('output', 'printer', 'Microsoft Print to PDF') or 'Microsoft Print to PDF'
+        self.pause = float(get('timing', 'pause_seconds', '1.2') or 1.2)
+        self.report_wait = float(get('timing', 'report_wait_seconds', '60') or 60)
+        self.close_report = get('imacs', 'close_report_when_done', 'yes').lower() in ('yes', 'true', '1')
+        missing = [name for name, value in self.fields if not value]
+        if missing:
+            raise Problem('settings.ini has no value for ' + ', '.join(missing) + ' under [imacs]')
+        if not str(self.folder).strip():
+            raise Problem('settings.ini has no output folder')
+
+
+# ---- Plain logic (no Windows needed -- test_pull_roster.py checks these) ---------------------
+
+def clean(text):
+    """'&Print' / 'Facility:' / ' Pod ' -> 'print' / 'facility' / 'pod'."""
+    return re.sub(r'[\s:&]+', ' ', text or '').strip().lower()
+
+
+def title_blocked(title):
+    t = (title or '').lower()
+    return any(bit in t for bit in BLOCKED_TITLE_BITS)
+
+
+def area(rect):
+    left, top, right, bottom = rect
+    return max(0, right - left) * max(0, bottom - top)
+
+
+def pick_main(windows, title):
+    """The IMACS main window among top-level windows [{handle,pid,title,visible,rect,owner}].
+
+    More than one window can carry the exact title -- the report IMACS opens is also called
+    "IMACS V". The main one has no owner window; among those, the biggest.
+    """
+    hits = [w for w in windows
+            if w['visible'] and (w['title'] or '').strip() == title and not title_blocked(w['title'])]
+    if not hits:
+        return None
+    hits.sort(key=lambda w: (1 if w.get('owner') else 0, -area(w['rect'])))
+    return hits[0]
+
+
+def is_print_dialog(w):
+    return w.get('cls') == '#32770' and clean(w['title']) == 'print'
+
+
+def pick_report(windows, pid, known_handles, dialog_handle):
+    """The report IMACS opened after Print: a visible IMACS window that was not there before.
+
+    Only ever the same program as IMACS, never a window we already knew (so never the main
+    IMACS window), never the Post Worksheet box and never the Windows Print box.
+    """
+    fresh = [w for w in windows
+             if w['pid'] == pid and w['visible'] and w['handle'] not in known_handles
+             and w['handle'] != dialog_handle and not is_print_dialog(w)
+             and not title_blocked(w['title']) and w.get('cls') != '#32768'     # #32768 = a menu
+             and area(w['rect']) >= 200 * 150]                                # not a tooltip
+    fresh.sort(key=lambda w: -area(w['rect']))
+    return fresh[0] if fresh else None
+
+
+def match_fields_to_combos(labels, combos, wanted):
+    """Pair each wanted field ('Facility', ...) with its dropdown by where its label sits.
+
+    labels: [(text, rect)], combos: [rect] in the order IMACS lists them, wanted: [name].
+    A label's dropdown is the nearest one to its right on the same line, else the nearest one
+    below it. Returns [combo index per wanted name], or None if any label is missing or two
+    labels land on the same dropdown -- then the caller falls back to IMACS's own order.
+    """
+    picks = []
+    for name in wanted:
+        lab = next((r for t, r in labels if clean(t) == clean(name)), None)
+        if lab is None:
+            return None
+        l_left, l_top, l_right, l_bottom = lab
+        l_mid = (l_top + l_bottom) / 2
+        best = None
+        for i, (c_left, c_top, c_right, c_bottom) in enumerate(combos):
+            if c_top <= l_mid <= c_bottom and c_left >= l_left:        # same line, to the right
+                score = (0, c_left - l_right, 0)
+            elif c_top >= l_top and c_right >= l_left:                          # below
+                score = (1, c_top - l_bottom, abs(c_left - l_left))
+            else:
+                continue
+            if best is None or score < best[0]:
+                best = (score, i)
+        if best is None:
+            return None
+        picks.append(best[1])
+    if len(set(picks)) != len(picks):
+        return None
+    return picks
+
+
+def target_path(folder, prefix, day):
+    return Path(folder) / f'{prefix}_{day:%Y-%m-%d}.pdf'
+
+
+def tidy(folder, prefix, keep_days, today):
+    """Delete our own Housing_YYYY-MM-DD.pdf files older than keep_days. Nothing else."""
+    removed = []
+    cutoff = today - dt.timedelta(days=keep_days)
+    for f in Path(folder).glob(f'{prefix}_*.pdf'):
+        try:
+            day = dt.datetime.strptime(f.stem[len(prefix) + 1:], '%Y-%m-%d').date()
+        except ValueError:
+            continue                      # not one of ours -- leave it alone
+        if day < cutoff:
+            try:
+                f.unlink()
+                removed.append(f.name)
+            except OSError:
+                pass
+    return removed
+
+
+# ---- Windows plumbing ------------------------------------------------------------------------
+
+def top_windows():
+    """Every top-level window as plain data. Win32 view: it has real handles and owners."""
+    import win32con
+    import win32gui
+    from pywinauto import Desktop
+    out = []
+    for w in Desktop(backend='win32').windows():
+        try:
+            r = w.rectangle()
+            out.append({
+                'handle': int(w.handle), 'pid': int(w.process_id()), 'title': w.window_text() or '',
+                'cls': w.class_name() or '', 'visible': bool(w.is_visible()),
+                'rect': (r.left, r.top, r.right, r.bottom),
+                'owner': int(win32gui.GetWindow(int(w.handle), win32con.GW_OWNER) or 0),
+            })
+        except Exception:
+            continue
+    return out
+
+
+def uia(handle):
+    """The UI Automation view of a window -- it sees the dropdowns, list items and toolbars."""
+    from pywinauto import Desktop
+    return Desktop(backend='uia').window(handle=handle).wrapper_object()
+
+
+def uia_all(windows):
+    out = []
+    for w in windows:
+        try:
+            out.append(uia(w['handle']))
+        except Exception:
+            continue                      # closed in the meantime
+    return out
+
+
+def name_of(ctrl):
+    try:
+        return ctrl.element_info.name or ctrl.window_text() or ''
+    except Exception:
+        return ''
+
+
+def rect_of(ctrl):
+    r = ctrl.rectangle()
+    return (r.left, r.top, r.right, r.bottom)
+
+
+def descendants(win, **criteria):
+    try:
+        return list(win.descendants(**criteria))
+    except Exception:
+        return []
+
+
+def find_control(win, name, control_type=None, contains=False):
+    """First control whose name (without & or :) matches. Works on any wrapper."""
+    want = clean(name)
+    for c in descendants(win, **({'control_type': control_type} if control_type else {})):
+        have = clean(name_of(c))
+        if have == want or (contains and want in have):
+            return c
+    return None
+
+
+class Imacs:
+    """The IMACS program: its process and main window. Everything else hangs off these."""
+
+    def __init__(self, s):
+        self.s = s
+        main = pick_main(top_windows(), s.window_title)
+        if main is None:
+            raise Problem(f'IMACS is not open -- there is no window called "{s.window_title}". '
+                          'Open IMACS V and sign in, then run this again.')
+        self.pid = main['pid']
+        self.main_handle = main['handle']
+        log(f'Found IMACS (program {self.pid}, window {self.main_handle})')
+
+    def windows(self):
+        return [w for w in top_windows() if w['pid'] == self.pid]
+
+    def handles(self):
+        return {w['handle'] for w in self.windows()}
+
+    def bring_up(self, handle):
+        """Put an IMACS window in front, and prove it is in front before any key or click.
+
+        "In front" means the exact window (or the IMACS window it sits inside) -- not just any
+        IMACS window: Ctrl+P meant for the report must not land on the main screen.
+        """
+        import win32con
+        import win32gui
+        import win32process
+        try:
+            uia(handle).set_focus()
+        except Exception:
+            pass
+        time.sleep(0.3)
+        front = win32gui.GetForegroundWindow()
+        _, front_pid = win32process.GetWindowThreadProcessId(front)
+        if front_pid != self.pid or win32gui.GetAncestor(handle, win32con.GA_ROOT) != front:
+            raise Problem('Stopped: the IMACS window I was working on is not in front ("'
+                          f'{win32gui.GetWindowText(front)}" is). Nothing was typed or clicked. '
+                          'Close or move what is covering it and run again.')
+
+    def bring_up_any(self, handle):
+        """Same, for the Save box, which may belong to Windows' print helper rather than IMACS."""
+        import win32gui
+        try:
+            uia(handle).set_focus()
+        except Exception:
+            pass
+        time.sleep(0.3)
+        front = win32gui.GetForegroundWindow()
+        if front != handle:
+            raise Problem('Stopped: the Save Print Output As box is not in front ("'
+                          f'{win32gui.GetWindowText(front)}" is). Nothing was clicked.')
+
+    def keys(self, handle, keys):
+        from pywinauto.keyboard import send_keys
+        self.bring_up(handle)
+        send_keys(keys, with_spaces=True)
+
+    def click(self, handle, ctrl):
+        self.bring_up(handle)
+        ctrl.click_input()
+
+
+def describe(win, path, heading=''):
+    """Write every box and button on a window to a text file, for fixing the next step."""
+    lines = [heading] if heading else []
+    try:
+        lines.append(f'WINDOW  "{name_of(win)}"  class={win.element_info.class_name}  rect={rect_of(win)}')
+    except Exception:
+        pass
+    for c in descendants(win):
+        try:
+            info = c.element_info
+            lines.append(f'  {info.control_type:<12} "{name_of(c)}"  id={info.automation_id!r}  '
+                         f'class={info.class_name!r}  rect={rect_of(c)}')
+        except Exception:
+            continue
+    try:
+        Path(path).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    except OSError:
+        pass
+
+
+def screenshot():
+    # The whole screen, not one window: capture_as_image came back empty on IMACS's windows.
+    try:
+        from PIL import ImageGrab
+        ImageGrab.grab(all_screens=True).save(ERROR_SHOT)
+    except Exception as e:
+        log(f'(Could not save last_error.png: {e})')
+
+
+# ---- The steps -------------------------------------------------------------------------------
+
+def open_worksheet(im):
+    """Reports -> Inmate Housing -> Post Worksheet, by name only. No Alt-key guessing."""
+    main = uia(im.main_handle)
+    im.bring_up(im.main_handle)
+    for step in ('Reports', 'Inmate Housing', 'Post Worksheet'):
+        item = None
+        deadline = time.time() + 5
+        while item is None and time.time() < deadline:
+            # A dropped-down menu is its own little window in the IMACS program.
+            others = [x for x in im.windows() if x['visible'] and x['handle'] != im.main_handle]
+            for w in [main] + uia_all(others):
+                item = find_control(w, step, control_type='MenuItem')
+                if item:
+                    break
+            if item is None:
+                time.sleep(0.3)
+        if item is None:
+            describe(main, ERROR_TEXT, f'Looking for the menu item "{step}"')
+            raise Problem(f'Could not find "{step}" in the IMACS menus. Open Reports -> Inmate Housing '
+                          '-> Post Worksheet yourself, then run 3-pull-from-open-box.bat.')
+        im.click(im.main_handle, item)
+        time.sleep(0.6)
+    log('Opened Reports -> Inmate Housing -> Post Worksheet')
+
+
+def find_worksheet(im, timeout=20):
+    """The Post Worksheet box: an IMACS window with 'Worksheet' in its name and 4+ dropdowns.
+
+    It can be its own window or sit inside the main window, so both are searched. Never the
+    main IMACS window itself -- that once matched because the box's dropdowns are inside it.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        candidates = uia_all(w for w in im.windows()
+                             if w['visible'] and w['handle'] != im.main_handle and not title_blocked(w['title']))
+        candidates += descendants(uia(im.main_handle), control_type='Window')
+        for c in candidates:
+            if 'worksheet' in clean(name_of(c)) and len(descendants(c, control_type='ComboBox')) >= 4:
+                log(f'Found the "{name_of(c)}" box')
+                return c
+        time.sleep(0.5)
+    describe(uia(im.main_handle), ERROR_TEXT, 'Looking for the Post Worksheet box')
+    raise Problem('The Post Worksheet box did not open (or has no Facility/Building/Floor/Pod '
+                  'dropdowns). Open it yourself and run 3-pull-from-open-box.bat.')
+
+
+def fill_worksheet(im, box, s):
+    box_handle = box.handle or im.main_handle
+    combos = descendants(box, control_type='ComboBox')
+    labels = [(name_of(t), rect_of(t)) for t in descendants(box, control_type='Text')]
+    wanted = [name for name, _ in s.fields]
+    order = match_fields_to_combos(labels, [rect_of(c) for c in combos], wanted)
+    if order is None:
+        log('Could not pair dropdowns with their labels; using IMACS order (worked before)')
+        order = list(range(len(wanted)))
+    for (name, value), idx in zip(s.fields, order):
+        combo = combos[idx]
+        try:
+            combo.select(value)
+        except Exception:
+            # Typing needs the box in front -- click() and keys() check that first.
+            im.click(box_handle, combo)
+            im.keys(box_handle, '^a{BACKSPACE}' + value + '{ENTER}')
+        time.sleep(s.pause)          # Facility refills the Building list, and so on down
+        got = ''
+        for read in (lambda: combo.selected_text(), lambda: combo.window_text(), lambda: name_of(combo)):
+            try:
+                got = read() or ''
+            except Exception:
+                continue
+            if got:
+                break
+        if not got:
+            # Some IMACS dropdowns may not report their text to Windows. Say so; don't stop.
+            log(f'(Could not read {name} back to check it -- look at the PDF once)')
+        elif clean(got) != clean(value):
+            describe(box, ERROR_TEXT, f'{name} should be "{value}" but reads "{got}"')
+            raise Problem(f'{name} did not take: asked for "{value}", IMACS shows "{got}". '
+                          'Stopped before printing the wrong roster.')
+    log('Set ' + ', '.join(f'{n} {v}' for n, v in s.fields))
+
+    if s.sort_by:
+        choice = find_control(box, s.sort_by, control_type='RadioButton', contains=True)
+        if choice is None:
+            log(f'No "{s.sort_by}" sort option found; leaving IMACS\'s default sort')
+            describe(box, HERE / 'screen_worksheet.txt', 'The Post Worksheet box')
+        else:
+            try:
+                choice.select()
+            except Exception:
+                im.click(box_handle, choice)
+            log(f'Sort by {name_of(choice)}')
+
+
+def press_print_on_worksheet(im, box):
+    button = find_control(box, 'Print', control_type='Button')
+    if button is None:
+        describe(box, ERROR_TEXT, 'Looking for Print on the Post Worksheet box')
+        raise Problem('No Print button on the Post Worksheet box.')
+    # click_input, not invoke(): invoke waits for the button's work to finish, and here that
+    # work opens the report window -- the script would sit there until someone closed it.
+    im.click(box.handle or im.main_handle, button)
+    log('Pressed Print on the Post Worksheet box')
+
+
+def find_print_dialog(im, timeout):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for w in im.windows():
+            if w['visible'] and is_print_dialog(w):
+                return w
+        time.sleep(0.3)
+    return None
+
+
+def wait_for_report(im, known, box_handle, timeout):
+    """After Print IMACS either shows the report, or goes straight to the Windows Print box."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        windows = im.windows()
+        pd = next((w for w in windows if w['visible'] and is_print_dialog(w)), None)
+        if pd:
+            return None, pd
+        rep = pick_report(windows, im.pid, known, box_handle)
+        if rep:
+            time.sleep(1.5)               # let it finish drawing page 1 before pressing things
+            return rep, None
+        time.sleep(0.5)
+    return None, None
+
+
+def print_report(im, report, s):
+    """From the report on screen to the Windows Print box: its Print button, else Ctrl+P."""
+    win = uia(report['handle'])
+    log(f'Report is on screen ("{report["title"]}", window {report["handle"]})')
+    attempts = []
+    button = next((b for b in descendants(win, control_type='Button')
+                   if clean(name_of(b)) in ('print', 'print report', 'print document')), None)
+    if button is not None:
+        attempts.append(('its Print button', lambda: im.click(report['handle'], button)))
+    attempts.append(('Ctrl+P', lambda: im.keys(report['handle'], '^p')))
+    for label, act in attempts:
+        act()
+        pd = find_print_dialog(im, timeout=8)
+        if pd:
+            log(f'Opened the Windows Print box with {label}')
+            return pd
+        log(f'{label} did not open the Windows Print box')
+    describe(win, ERROR_TEXT, 'The report window -- how does it print?')
+    raise Problem('The report is on screen but I could not open its Print box. last_error.txt '
+                  'lists every button on the report window -- send it over with this log.')
+
+
+def choose_printer_and_print(im, pd, s):
+    win = uia(pd['handle'])
+    want = clean(s.printer)
+    # Newer Print box: a list of printer icons, and a Print button.
+    item = next((i for i in descendants(win, control_type='ListItem') if clean(name_of(i)) == want), None)
+    if item is not None:
+        item.select()
+        ok = item.is_selected()
+    else:
+        # Older Print box: a Name dropdown (control 1139), and OK.
+        combos = descendants(win, control_type='ComboBox')
+        combo = next((c for c in combos if c.element_info.automation_id == '1139'), combos[0] if combos else None)
+        ok = False
+        if combo is not None:
+            try:
+                combo.select(s.printer)
+                ok = clean(combo.selected_text()) == want
+            except Exception:
+                ok = False
+    if not ok:
+        describe(win, ERROR_TEXT, 'The Windows Print box')
+        raise Problem(f'Could not pick the printer "{s.printer}" in the Print box. Is it installed '
+                      '(Settings > Printers)? Nothing was printed.')
+    log(f'Printer: {s.printer}')
+    time.sleep(s.pause)
+    go = None
+    for label in ('Print', 'OK'):
+        go = next((b for b in descendants(win, control_type='Button') if clean(name_of(b)) == clean(label)), None)
+        if go:
+            break
+    if go is None:
+        describe(win, ERROR_TEXT, 'The Windows Print box')
+        raise Problem('No Print/OK button on the Windows Print box.')
+    im.click(pd['handle'], go)
+
+
+def save_pdf(im, s):
+    """Microsoft Print to PDF asks where to save. Answer with the local file, then wait for it."""
+    box = None
+    deadline = time.time() + 30
+    while box is None and time.time() < deadline:
+        for w in top_windows():
+            # Any program: for a 32-bit IMACS, Windows shows this box from its print helper
+            # (splwow64), not from IMACS. The title is specific enough.
+            if w['visible'] and w['title'].strip() == 'Save Print Output As':
+                box = w
+                break
+        time.sleep(0.3)
+    if box is None:
+        raise Problem('The "Save Print Output As" box never came up. Is the printer set to '
+                      'Microsoft Print to PDF?')
+    if LOCAL_PDF.exists():
+        LOCAL_PDF.unlink()                # no "already exists, replace?" question to answer
+    win = uia(box['handle'])
+    edits = descendants(win, control_type='Edit')
+    name_box = next((e for e in edits if e.element_info.automation_id == '1001'), edits[0] if edits else None)
+    if name_box is None:
+        describe(win, ERROR_TEXT, 'The Save Print Output As box')
+        raise Problem('No file name box on the Save Print Output As box.')
+    name_box.set_edit_text(str(LOCAL_PDF))
+    time.sleep(0.3)
+    save = next((b for b in descendants(win, control_type='Button') if clean(name_of(b)) == 'save'), None)
+    if save is None:
+        raise Problem('No Save button on the Save Print Output As box.')
+    im.bring_up_any(box['handle'])
+    save.click_input()
+    log(f'Saving to {LOCAL_PDF}')
+    # Done when it exists, is a PDF, and has stopped growing.
+    last, deadline = -1, time.time() + 60
+    while time.time() < deadline:
+        if LOCAL_PDF.exists():
+            size = LOCAL_PDF.stat().st_size
+            if size > 1000 and size == last:
+                with open(LOCAL_PDF, 'rb') as f:
+                    if f.read(5) == b'%PDF-':
+                        return size
+            last = size
+        time.sleep(1)
+    raise Problem(f'The PDF never finished saving to {LOCAL_PDF}.')
+
+
+def copy_to_share(s, day):
+    if not s.folder.is_dir():
+        raise Problem(f'Cannot reach the folder {s.folder} -- is the G: drive connected? '
+                      f'The PDF is still at {LOCAL_PDF}.')
+    final = target_path(s.folder, s.prefix, day)
+    part = final.with_name(final.name + '.part')
+    shutil.copyfile(LOCAL_PDF, part)
+    os.replace(part, final)
+    return final
+
+
+def pull(s, from_dialog):
+    day = dt.date.today()
+    im = Imacs(s)
+    if not from_dialog:
+        open_worksheet(im)
+    box = find_worksheet(im, timeout=20)
+    fill_worksheet(im, box, s)
+    known = im.handles()                  # everything IMACS has open before Print
+    box_handle = box.handle
+    press_print_on_worksheet(im, box)
+    report, pd = wait_for_report(im, known, box_handle, s.report_wait)
+    if report is None and pd is None:
+        dump(im)
+        raise Problem('Pressed Print, but no report and no Print box appeared in '
+                      f'{int(s.report_wait)} seconds. screen_dump.txt lists what IMACS has open.')
+    if pd is None:
+        pd = print_report(im, report, s)
+    choose_printer_and_print(im, pd, s)
+    size = save_pdf(im, s)
+    final = copy_to_share(s, day)
+    log(f'Saved {final} ({size // 1024} KB)')
+    for name in tidy(s.folder, s.prefix, s.keep_days, day):
+        log(f'Removed old roster {name}')
+    if report is not None and s.close_report:
+        try:
+            # Only ever the report window this run saw open -- never the main IMACS window.
+            if report['handle'] != im.main_handle:
+                uia(report['handle']).close()
+        except Exception:
+            pass
+    return final
+
+
+def dump(im=None, s=None):
+    """Every IMACS window and every control on it -> screen_dump.txt."""
+    im = im or Imacs(s)
+    parts = []
+    for w in sorted(im.windows(), key=lambda w: w['handle'] != im.main_handle):
+        if not w['visible']:
+            continue
+        tmp = HERE / '_one.txt'
+        tag = ' (MAIN)' if w['handle'] == im.main_handle else ''
+        describe(uia(w['handle']), tmp,
+                 f'==== "{w["title"]}"{tag}  window={w["handle"]}  class={w["cls"]}  owner={w["owner"]}')
+        parts.append(tmp.read_text(encoding='utf-8'))
+        tmp.unlink()
+    DUMP_FILE.write_text('\n'.join(parts), encoding='utf-8')
+    log(f'Wrote {DUMP_FILE} ({len(parts)} IMACS windows)')
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Print the IMACS Pod Worksheet to a PDF for Post Monitor.')
+    ap.add_argument('--from-dialog', action='store_true', help='the Post Worksheet box is already open')
+    ap.add_argument('--dump', action='store_true', help='write down every IMACS window and control')
+    a = ap.parse_args(argv)
+    try:
+        s = Settings()
+        if a.dump:
+            dump(s=s)
+            return 0
+        pull(s, from_dialog=a.from_dialog)
+        return 0
+    except Problem as e:
+        log(f'FAILED: {e}')
+        screenshot()
+        return 2
+    except Exception as e:
+        log(f'FAILED: {e.__class__.__name__}: {e}')
+        log(traceback.format_exc().strip().replace('\n', '\n    '))
+        screenshot()
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
