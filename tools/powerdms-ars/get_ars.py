@@ -151,7 +151,12 @@ LINKS_JS = r'''async () => {
     if (count() === before) break;
   }
   const clip = (t) => (t || '').replace(/\s+/g, ' ').trim();
-  return [...document.querySelectorAll('a[href]')].map((a) => ({
+  // PowerDMS keeps a folder tree down the left side and a breadcrumb trail along the top, and
+  // both link to folders OUTSIDE the one being read (every top-level folder; the parent). Follow
+  // those and one AR folder turns into all of PowerDMS. Only the folder's own list counts.
+  const outside = '[role=tree], [role=treeitem], [role=navigation], nav, aside, header, ' +
+    '[class*="tree" i], [class*="sidebar" i], [class*="breadcrumb" i], [aria-label*="breadcrumb" i]';
+  return [...document.querySelectorAll('a[href]')].filter((a) => !a.closest(outside)).map((a) => ({
     href: a.href,
     text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(a.getAttribute('aria-label')),
   }));
@@ -182,8 +187,11 @@ def read_folder(page, s):
 
 
 def walk(page, s, start_url):
-    """Every document under start_url: [(id, url, name, [folder names])]."""
-    out, seen_docs, seen_folders = [], set(), set()
+    """Every document under start_url: ([(id, url, name, [folder names])], [folder paths])."""
+    out, seen_docs, seen_folders, paths = [], set(), set(), []
+    m = s.folder_link.search(start_url)
+    if m:
+        seen_folders.add(m.group(1) if m.groups() else start_url)   # never come back up to it
     queue = [(start_url, [], None)]
     while queue:
         url, path, fid = queue.pop(0)
@@ -201,6 +209,8 @@ def walk(page, s, start_url):
             raise Problem('PowerDMS signed you out part-way through. Run it again and log in; '
                           'it will carry on from where it stopped.')
         docs, folders = read_folder(page, s)
+        if path:
+            paths.append('/'.join(path))
         where = '/'.join(path) or '(top folder)'
         log(f'Folder {where}: {len(docs)} documents, {len(folders)} folders')
         for did, durl, name in docs:
@@ -210,7 +220,25 @@ def walk(page, s, start_url):
         for fid2, furl, name in folders:
             if fid2 not in seen_folders:
                 queue.append((furl, path + [safe_name(name or f'Folder {fid2}')], fid2))
-    return out
+    return out, paths
+
+
+def confirm(docs, paths):
+    """Shows what was found and waits for the deputy to say go, before anything is saved.
+    The one check that does not depend on guessing how PowerDMS lays out its screens."""
+    print()
+    print('=' * 78)
+    print(f' Found {len(docs)} documents, in the folder you opened and these {len(paths)} inside it:')
+    for p in paths[:60]:
+        print(f'   {p}')
+    if len(paths) > 60:
+        print(f'   ... and {len(paths) - 60} more (all listed in get_ars.log)')
+    print()
+    print(' Nothing has been saved yet. Press Enter to start saving, or close this window to stop.')
+    print('=' * 78)
+    for p in paths:
+        log(f'  folder to save: {p}')
+    input()
 
 
 # ---- Saving a document -----------------------------------------------------------------------
@@ -349,10 +377,11 @@ def run(s, again=False, p=None):
         if not s.folder_url:
             log(f'Starting from {start}  (put this after folder_url = in settings.ini to open it '
                 'straight away next time)')
-        docs = walk(page, s, start)
+        docs, paths = walk(page, s, start)
         if not docs:
             raise Problem('Found no document links in that folder. Run inspect.bat and send the '
                           'screen_* files and network.txt so the link settings can be fixed.')
+        confirm(docs, paths)
         todo = [d for d in docs if d[0] not in manifest]
         log(f'{len(docs)} documents found; {len(docs) - len(todo)} already saved; '
             f'{len(todo)} to fetch.')

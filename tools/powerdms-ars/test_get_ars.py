@@ -56,10 +56,16 @@ class Site(http.server.BaseHTTPRequestHandler):
                                   '<input type=password name=p><button>Log in</button></form>')
         if not signed_in:
             return self.send(302, '', headers={'Location': '/login'})
+        chrome = ('<aside class="folder-tree"><ul role=tree><li role=treeitem><a href="/ui/folders/1">Administrative Regulations</a></li>'
+                  '<li role=treeitem><a href="/ui/folders/3">Forms</a></li></ul></aside>'
+                  '<div class="breadcrumbs"><a href="/ui/folders/0">Documents</a></div>')
+        if u.path in ('/ui/folders/0', '/ui/folders/3'):
+            state['outside'] = True
+            return self.send(200, chrome + '<a href="/ui/documents/777">Some Form</a>')
         if u.path == '/ui/folders/1':
             # Drawn by script, 10 rows at a time as the list box is scrolled -- like an app list.
             items = ''.join(f'<a href="/ui/documents/{i}"><span>{t}</span></a>' for i, t in TOP)
-            return self.send(200, f'''<h1>Policies</h1><a href="/ui/folders/2">Jail Ops</a>
+            return self.send(200, chrome + f'''<h1>Policies</h1><a href="/ui/folders/2">Jail Ops</a>
               <div id=list style="height:200px;overflow-y:auto"></div>
               <script>const all = `{items}`.split('</a>').filter(Boolean).map(x => x + '</a>');
               let shown = 0; const list = document.getElementById('list');
@@ -68,7 +74,7 @@ class Site(http.server.BaseHTTPRequestHandler):
               more();</script>''')
         if u.path == '/ui/folders/2':
             docs = ''.join(f'<p><a href="/ui/documents/{i}">{t}</a></p>' for i, t in SUB)
-            return self.send(200, f'<h1>Jail Ops</h1><a href="/ui/folders/1">Back up</a>{docs}')
+            return self.send(200, chrome + f'<h1>Jail Ops</h1><a href="/ui/folders/1">Back up</a>{docs}')
         if u.path.startswith('/ui/documents/'):
             did = int(u.path.rsplit('/', 1)[1])
             state['fetches'][did] = state['fetches'].get(did, 0) + 1
@@ -158,6 +164,9 @@ def main():
             log = get_ars.LOG_FILE.read_text(encoding='utf-8')
             check('not saved: AR 999 Broken' in log, 'broken document listed at the end of the log')
             check(state['fetches'].get(101) == 1, 'each document opened once')
+            check(not state.get('outside') and 777 not in state['fetches'],
+                  'side folder tree and breadcrumb are not followed out of the AR folder')
+            check('folder to save: Jail Ops' in log, 'folders found are listed before saving')
 
             # --- Second run: only what is missing.
             state['fetches'].clear()

@@ -35,10 +35,13 @@ EACH TIME
   1. Double-click 2-save-ars.bat. An Edge window and a black window open.
   2. In Edge: log in to PowerDMS the way you normally do. This script never sees or keeps your
      password.
-  3. In Edge: open the folder that holds your ARs (the top one -- folders inside it are
-     included).
-  4. Click the black window and press Enter. Leave both windows alone while it works. It goes
-     one document at a time, with a pause between each.
+  3. In Edge: open the folder you want saved. Everything inside it is included, folders and
+     all. Open "Administrative Regulations" for just the ARs, or the top "Documents" folder
+     for everything under it. ("Standards Manuals" sits outside Documents -- run it a second
+     time from there if you want those too.)
+  4. Click the black window and press Enter. It reads the folders first and lists what it
+     found. Nothing is saved yet. Press Enter again to start saving. Leave both windows alone
+     while it works. It goes one document at a time, with a pause between each.
   5. When it says Done, the last lines list anything it could not save.
 
   After the first run, get_ars.log shows the folder's address ("Starting from ..."). Paste that
