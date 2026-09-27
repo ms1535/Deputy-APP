@@ -1,0 +1,145 @@
+"""
+Post Monitor on this PC's own address -- http://127.0.0.1:8765/ -- instead of opened as a file.
+
+Why: opened as a file off G:, Edge will not keep "Allow on every visit" for the Deputy APP
+folder, so it asked for Allow again at every sign-in. A page with a real address can keep it.
+
+What it serves: ONE file -- post_monitor.html on G: -- read fresh on every load. Not a copy:
+whatever build is on G: is what opens, the same one everyone else uses. Nothing else in the
+folder is served, and it listens on 127.0.0.1 only, so nothing off this PC can reach it.
+Nothing goes out on the network.
+
+Which post_monitor.html: the unit keeps the app in two places -- Deputy APP itself, and the
+"Post Monitor Backup-Handoff Folder" inside it, which is where E5 actually runs it from. The
+first try served only the one named in settings.ini, an older copy, while the new build sat in
+the handoff folder -- and the app's own "newer copy in the unit folder" bar said so. So it
+looks in both, the same two places the app checks, and serves the newer build.
+
+The app works exactly as it does from the file. Handoff, backups, forms and the post lock all
+go through the Deputy APP folder it links, which is the same folder either way. What is not
+shared is Edge's own storage for the page: the address is new to Edge, so the first time it
+opens empty and the shift is brought over from a handoff or backup (README.txt).
+
+Usage:
+  post_monitor_server.py           run the server (the sign-in task and the shortcut start it)
+"""
+
+import http.server
+import re
+import socketserver
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+HOST = '127.0.0.1'
+ALIVE_PATH = '/__post_monitor_server'
+ALIVE_TEXT = b'post monitor server'
+
+
+BUILD_RE = re.compile(rb'Build (\d{4}-\d{2}-\d{2})\.([\d.]+)')
+BUILD_HEAD_BYTES = 900000                 # the marker sits ~580KB in, after the PDF libraries
+
+
+def build_of(path):
+    """(date, (n, ...)) from a copy's build marker, or None if unreadable or unmarked."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(BUILD_HEAD_BYTES)
+            m = BUILD_RE.search(head) or BUILD_RE.search(head + f.read())
+    except OSError:
+        return None
+    if not m:
+        return None
+    return (m.group(1).decode(), tuple(int(n) for n in m.group(2).decode().strip('.').split('.') if n))
+
+
+def candidates(app_file):
+    """The named file, plus the same name in a handoff/backup folder beside it."""
+    app_file = Path(app_file)
+    out = [app_file]
+    try:
+        for d in sorted(app_file.parent.iterdir()):
+            if d.is_dir() and re.search(r'handoff|backup', d.name, re.I):
+                out.append(d / app_file.name)
+    except OSError:
+        pass
+    return out
+
+
+def newest_copy(app_file):
+    """The copy with the newest build; ties and unmarked copies go to the named file first."""
+    best, best_build = None, None
+    for c in candidates(app_file):
+        if not c.is_file():
+            continue
+        b = build_of(c)
+        if best is None or (b is not None and (best_build is None or b > best_build)):
+            best, best_build = c, b
+    return best
+
+
+def make_handler(app_file):
+    app_file = Path(app_file)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass                          # it runs windowless; nobody reads a request log
+
+        def send(self, code, body, ctype='text/html; charset=utf-8'):
+            self.send_response(code)
+            self.send_header('Content-Type', ctype)
+            # Never cached: a reload must pick up a new build put on G:, as opening the file did.
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split('?', 1)[0].split('#', 1)[0]
+            if path == ALIVE_PATH:
+                return self.send(200, ALIVE_TEXT, 'text/plain')
+            if path not in ('/', '/' + app_file.name):
+                return self.send(404, b'Not here. Post Monitor is at /' + app_file.name.encode())
+            try:
+                body = (newest_copy(app_file) or app_file).read_bytes()
+            except OSError:
+                msg = (f'<h2>Cannot reach {app_file}</h2><p>Post Monitor is read from that file. '
+                       'Check the G: drive is connected, then reload this page.</p>')
+                return self.send(503, msg.encode('utf-8'))
+            self.send(200, body)
+
+        def do_HEAD(self):
+            self.send(405, b'')
+
+    return Handler
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False           # a second copy must fail to start, not share the port
+
+
+def serve(app_file, port):
+    with Server((HOST, port), make_handler(app_file)) as srv:
+        srv.serve_forever()
+
+
+def main():
+    import pull_roster
+    s = pull_roster.Settings()
+    if not s.post_monitor:
+        pull_roster.log('Server not started: settings.ini [signin] post_monitor is blank')
+        return 2
+    try:
+        serve(s.post_monitor, s.port)
+    except OSError as e:
+        # Almost always: it is already running. The caller checks before starting one.
+        pull_roster.log(f'Server not started on port {s.port}: {e}')
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

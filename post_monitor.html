@@ -1394,6 +1394,7 @@
         <button onclick="processPastedRoster()" style="background:var(--ok-dim); color:var(--ok); border:1px solid var(--ok); border-radius:4px; padding:6px; font-weight:bold; cursor:pointer;">Extract Inmates & Cells</button>
       </div>
 
+      <div id="rosterDriveNote" style="font-size:10px; color:var(--muted); margin-top:3px;"></div>
       <div class="list-container" id="rosterList" style="margin-top:8px;"></div>
       <div class="add-form roster">
         <input type="text" id="newCell" placeholder="Cell">
@@ -1545,7 +1546,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-20.25 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-27.27 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1619,6 +1620,24 @@
         The overdue voice says &ldquo;Security round overdue, 3 minutes&rdquo; every 10 seconds (every 30 with the beep).
         If there is no voice, or the voice doesn't start, stops with an error, or stalls part way, it beeps instead. It can't tell whether the speakers are on &mdash; press HEAR IT to check.
         <span id="voiceStatus"></span>
+      </div>
+
+      <div class="interval-row">
+        <label>Voice</label>
+        <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+          <select id="alarmVoiceSelect" class="custom-select" onchange="setAlarmVoice(this.value)" title="Voices on this computer only">
+            <option value="">Automatic (first US English voice)</option>
+          </select>
+          <select id="voiceRateSelect" class="custom-select" onchange="setVoiceRate(this.value)" title="How fast the voice speaks">
+            <option value="0.85">Slower</option>
+            <option value="1" selected>Normal</option>
+            <option value="1.15">Faster</option>
+            <option value="1.3">Fastest</option>
+          </select>
+        </div>
+      </div>
+      <div class="alert-style-caption" style="display:block; color:var(--muted);">
+        Only voices installed on this computer are listed. Add more in Windows: Settings &rarr; Time &amp; language &rarr; Speech &rarr; Add voices, then reopen the app. Picking one plays it.
       </div>
 
       <div class="interval-row">
@@ -1920,7 +1939,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-20.25</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-27.27</div>
 
 </div>
 
@@ -3075,7 +3094,11 @@
     try {
       if (!window.speechSynthesis) { alarmVoice = null; return; }
       const local = speechSynthesis.getVoices().filter(v => v.localService);
-      alarmVoice = local.find(v => /^en[-_]US/i.test(v.lang)) || local.find(v => /^en/i.test(v.lang)) || null;
+      // The one picked in Post Settings, if it is still on this computer; otherwise the first
+      // US English voice, as before.
+      const want = storageGet('jail_alarm_voice') || '';
+      alarmVoice = (want && local.find(v => v.name === want))
+        || local.find(v => /^en[-_]US/i.test(v.lang)) || local.find(v => /^en/i.test(v.lang)) || null;
     } catch (e) { alarmVoice = null; }
   }
   try {
@@ -3114,7 +3137,7 @@
       u.voice = alarmVoice;
       u.lang = alarmVoice.lang;
       u.volume = Math.max(0, Math.min(1, alarmVolume));
-      u.rate = 1;
+      u.rate = voiceRate();
       u.onstart = () => {
         started = true;
         setTimeout(() => {
@@ -3171,7 +3194,46 @@
     overdueSound = (v === 'voice' || v === 'both') ? v : 'beep';
     storageSet('jail_overdue_sound', overdueSound);
   };
+  // Speed of every spoken line. Slower is easier to catch across a dayroom; faster is less of
+  // an interruption. Stored as a number; anything odd reads as normal.
+  const VOICE_RATES = { '0.85': 'Slower', '1': 'Normal', '1.15': 'Faster', '1.3': 'Fastest' };
+  function voiceRate() {
+    const r = storageGet('jail_voice_rate');
+    return (r && VOICE_RATES[r]) ? Number(r) : 1;
+  }
+
+  // Post Settings > Voice: every voice on THIS computer, and nothing from a server. Filled in
+  // again whenever the browser's list changes, which is how a voice added in Windows turns up.
+  function renderVoiceChoices() {
+    const sel = document.getElementById('alarmVoiceSelect');
+    if (sel) {
+      let local = [];
+      try { local = window.speechSynthesis ? speechSynthesis.getVoices().filter(v => v.localService) : []; } catch (e) {}
+      const want = storageGet('jail_alarm_voice') || '';
+      const esc = escapeHTML;
+      sel.innerHTML = '<option value="">Automatic (first US English voice)</option>'
+        + local.map(v => `<option value="${esc(v.name)}">${esc(v.name.replace(/^Microsoft\s+/, '').replace(/\s+-\s+/, ' \u2014 '))}</option>`).join('')
+        + (want && !local.some(v => v.name === want)
+            ? `<option value="${esc(want)}" disabled>${esc(want)} (not on this computer)</option>` : '');
+      sel.value = (want && local.some(v => v.name === want)) ? want : '';
+    }
+    const rs = document.getElementById('voiceRateSelect');
+    if (rs) rs.value = String(voiceRate());
+  }
+  window.setAlarmVoice = function(name) {
+    storageSet('jail_alarm_voice', name || '');     // empty: automatic
+    pickAlarmVoice(); showVoiceStatus();
+    initAudio();
+    speakAlarm(warningPhrase(240), () => playTone('warning'));
+  };
+  window.setVoiceRate = function(v) {
+    storageSet('jail_voice_rate', VOICE_RATES[v] ? v : '1');
+    initAudio();
+    speakAlarm(warningPhrase(240), () => playTone('warning'));
+  };
+
   function showVoiceStatus() {
+    renderVoiceChoices();
     const el = document.getElementById('voiceStatus');
     if (!el) return;
     el.textContent = alarmVoice
@@ -3409,7 +3471,8 @@
   // backup taken on the post computer onto a second machine and both would answer to the same
   // id, so the second could claim a post the first is actively holding. The live-copy register
   // is the same mistake one layer down. Neither is shift data; both stay where they are made.
-  const MACHINE_ONLY_KEYS = ['jail_instance_id', 'jail_live_copies', 'jail_active_window'];
+  // jail_alarm_voice names a voice installed on this PC -- another PC may not have it.
+  const MACHINE_ONLY_KEYS = ['jail_instance_id', 'jail_live_copies', 'jail_active_window', 'jail_alarm_voice'];
   function appStorageKeys() {
     return Object.keys(localStorage).filter(k =>
       APP_KEY_PREFIXES.some(p => k.startsWith(p)) && MACHINE_ONLY_KEYS.indexOf(k) === -1);
@@ -4075,6 +4138,7 @@
     outDirHandle   = claim(/(handoff|backup|saved|output)/);
     visitsDirHandle = claim(/visit/);
     if (visitsDirHandle) setTimeout(() => checkVisitFolder({ quiet: true }).catch(() => {}), 0);
+    if (visitsDirHandle) setTimeout(() => checkRosterFolder().catch(() => {}), 0);
 
     // Only claim it's the wrong folder when both things point that way: its own name reads
     // like one of the inner folders, AND it doesn't hold the set of folders a unit folder
@@ -10054,9 +10118,12 @@
     return String(text || '').replace(/\d{1,2}\/\d{1,2}\/\d{2,4}[\s\S]{0,220}?Pod\s*Worksheet/gi, ' ');
   }
 
-  window.processPastedRoster = async function() {
-    const text = stripPageFurniture(document.getElementById('rosterPasteArea').value);
-    if(!text || text.trim() === "") return;
+  // opts.text / opts.quiet: the same import, fed the PDF's text straight from the drive with no
+  // message boxes -- see checkRosterFolder. Called from the buttons it behaves as it always did.
+  window.processPastedRoster = async function(opts) {
+    const quiet = !!(opts && opts.quiet);
+    const text = stripPageFurniture(opts && typeof opts.text === 'string' ? opts.text : document.getElementById('rosterPasteArea').value);
+    if(!text || text.trim() === "") return { imported: 0, empty: 0 };
 
     const tokens = text.split(/\s+/).filter(t => t.trim() !== "");
     let extracted = [];
@@ -10201,9 +10268,11 @@
       document.getElementById('importPanel').style.display = 'none';
       document.getElementById('rosterPasteArea').value = '';
       document.getElementById('pdfUploadInput').value = '';
-      await appAlert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+      if (!quiet) await appAlert(`Success! Imported ${finalRoster.length} inmates. Auto-routed ${newOffline.length} empty cells to the Availability Tracker.`);
+      return { imported: finalRoster.length, empty: newOffline.length };
     } else {
-      await appAlert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+      if (!quiet) await appAlert("Could not automatically detect standard cell structures. Make sure you pasted the grid section of the roster.");
+      return { imported: 0, empty: 0 };
     }
   }
 
@@ -12230,6 +12299,60 @@
     }
   };
   setInterval(() => { if (!standbyCopy) checkVisitFolder({ quiet: true }).catch(() => {}); }, VISIT_SCAN_MS);
+
+  // ---- Today's roster straight off the drive -----------------------------------------
+  // On Michael's post PC a separate program (tools/imacs-roster) prints the IMACS Pod
+  // Worksheet at sign-in and saves it here as Housing_YYYY-MM-DD.pdf, so the roster is loaded
+  // before the shift starts. Kept deliberately small: "if someone besides me decides to use it,
+  // their computer won't have the scripts running." With no such file for today, nothing
+  // happens at all -- no message, no button, and Upload PDF Roster works as it always has.
+  //
+  // It only ever takes today's file by its exact name, reads it through the same import as the
+  // Upload button, never raises the Allow box, and never puts up a message. A file it has
+  // loaded is remembered by name and time saved, so reopening the app mid-shift doesn't put
+  // the morning's roster back over the corrections made since. Only a newer save of today's
+  // file -- somebody pulled the roster again -- loads again.
+  const ROSTER_DRIVE_KEY = 'jak_roster_drive_loaded';
+  let rosterScanBusy = false;
+
+  function rosterFileNameFor(d) {
+    return 'Housing_' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-'
+      + String(d.getDate()).padStart(2, '0') + '.pdf';
+  }
+
+  window.checkRosterFolder = async function() {
+    if (rosterScanBusy || standbyCopy || !handoffDirHandle || !visitsDirHandle) return;
+    if (!(await handoffPermissionGranted())) return;
+    rosterScanBusy = true;
+    try {
+      const want = rosterFileNameFor(new Date());
+      let file = null;
+      for await (const [name, h] of folderEntries(visitsDirHandle)) {
+        if (h && h.kind === 'file' && name === want) { file = await folderOp(h.getFile()); break; }
+      }
+      if (!file) return;
+      const sig = want + '@' + file.lastModified;
+      if (storageGet(ROSTER_DRIVE_KEY) === sig) return;
+      if (!ensurePdfJs()) return;
+      const text = await pdfPlainText(await folderOp(file.arrayBuffer()));
+      const r = await processPastedRoster({ text, quiet: true });
+      if (!r || !r.imported) return;       // not a roster after all -- leave everything be
+      storageSet(ROSTER_DRIVE_KEY, sig);
+      const d = new Date(file.lastModified);
+      const at = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const el = document.getElementById('rosterDriveNote');
+      if (el) el.textContent = `Loaded from the drive: ${want} (pulled from IMACS at ${at}) \u00b7 ${r.imported} inmates`;
+    } catch (e) {
+      // A share that is down is already reported by the folder checks; the roster just stays.
+    } finally {
+      rosterScanBusy = false;
+    }
+  };
+  // Every ten minutes, not hourly like the visits: at shift change the app may already be open
+  // from the last shift when the new roster lands, and it should be in before the briefing.
+  // A look only lists the folder; the PDF is read only when today's file is new or re-saved.
+  const ROSTER_SCAN_MS = 10 * 60 * 1000;
+  setInterval(() => { checkRosterFolder().catch(() => {}); }, ROSTER_SCAN_MS);
 
   async function importVisitList(found, opts) {
     const quiet = !!(opts && opts.quiet);

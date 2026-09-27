@@ -1,0 +1,99 @@
+"""
+Checks post_monitor_server.py: it serves the one Post Monitor file, read fresh each time (so a
+new build on G: is what opens), nothing else, only on 127.0.0.1, and says plainly when G: is
+not there. Also that pull_roster finds it running by its answer, not just an open port.
+
+Run:  python3 test_post_monitor_server.py
+"""
+
+import http.client
+import socket
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import post_monitor_server as pms  # noqa: E402
+import pull_roster as pr  # noqa: E402
+
+failures = []
+
+
+def check(name, got, want):
+    if got != want:
+        failures.append(f'{name}: got {got!r}, want {want!r}')
+
+
+def free_port():
+    with socket.socket() as so:
+        so.bind(('127.0.0.1', 0))
+        return so.getsockname()[1]
+
+
+def get(port, path):
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    c.request('GET', path)
+    r = c.getresponse()
+    return r.status, r.read(), r.getheader('Cache-Control')
+
+
+with tempfile.TemporaryDirectory() as d:
+    app = Path(d) / 'post_monitor.html'
+    (Path(d) / 'secret.txt').write_text('not for serving')
+    app.write_text('<title>Corrections Post Monitor</title> Build 2026-09-27.26')
+    port = free_port()
+    threading.Thread(target=pms.serve, args=(app, port), daemon=True).start()
+    for _ in range(50):
+        if pr.server_alive(port):
+            break
+        time.sleep(0.1)
+
+    check('alive: our server is recognised', pr.server_alive(port), True)
+    code, body, cache = get(port, '/post_monitor.html')
+    check('serves the app', (code, b'Build 2026-09-27.26' in body), (200, True))
+    check('never cached, so a reload gets a new build', cache, 'no-store')
+    check('/ is the app too', get(port, '/')[0], 200)
+
+    app.write_text('<title>Corrections Post Monitor</title> Build 2026-09-28.27')
+    check('read fresh: a new build on G: is what the next load gets',
+          b'2026-09-28.27' in get(port, '/post_monitor.html')[1], True)
+
+    check('nothing else in the folder is served', get(port, '/secret.txt')[0], 404)
+    check('no climbing out of the folder', get(port, '/../secret.txt')[0], 404)
+
+    # The unit keeps a copy in the handoff folder too -- where E5 runs it from. Newer wins.
+    hand = Path(d) / 'Post Monitor Backup-Handoff Folder'
+    hand.mkdir()
+    (hand / 'post_monitor.html').write_text('<title>Corrections Post Monitor</title> Build 2026-09-28.30')
+    check('a newer build in the handoff folder is the one served',
+          b'2026-09-28.30' in get(port, '/post_monitor.html')[1], True)
+    (hand / 'post_monitor.html').write_text('<title>Corrections Post Monitor</title> Build 2026-09-28.9')
+    check('numbers compared as numbers: .27 beats .9', b'2026-09-28.27' in get(port, '/')[1], True)
+    (hand / 'post_monitor.html').write_text('<title>Corrections Post Monitor</title> Build 2026-09-20.25')
+    check('an older copy in the handoff folder is not served', b'2026-09-28.27' in get(port, '/')[1], True)
+    (hand / 'post_monitor.html').unlink()
+
+    app.unlink()
+    code, body, _ = get(port, '/post_monitor.html')
+    check('G: not there: 503 and a plain message', (code, b'Check the G: drive' in body), (503, True))
+
+    other = free_port()
+    with socket.socket() as busy:            # something else on a port is not "our server"
+        busy.bind(('127.0.0.1', other))
+        busy.listen(1)
+        check('alive: some other program on the port is not taken for ours', pr.server_alive(other), False)
+
+    check('alive: nothing on the port', pr.server_alive(free_port()), False)
+
+    try:
+        pms.serve(app, port)
+        failures.append('a second server on the same port started')
+    except OSError:
+        pass
+
+if failures:
+    print('FAILED:\n  ' + '\n  '.join(failures))
+    sys.exit(1)
+print('All post_monitor_server checks passed.')
