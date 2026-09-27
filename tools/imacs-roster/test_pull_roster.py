@@ -157,6 +157,7 @@ with tempfile.TemporaryDirectory() as d:
 s = pr.Settings()
 check('settings: fields', s.fields, [('Facility', 'JK'), ('Building', '1'), ('Floor', '2'), ('Pod', 'E5')])
 check('settings: sort by Housing', s.sort_by, 'Housing')
+check('settings: opens at the local address', (s.open_as, s.port), ('localhost', 8765))
 check('settings: menu path', s.menu_path, ['Reports', 'Inmate Housing', 'Pod WorkSheet'])
 check('settings: folder', str(s.folder).replace('/', '\\'), r'G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits')
 

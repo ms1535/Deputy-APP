@@ -54,14 +54,49 @@ AT SIGN-IN -- after a hand run has worked
     1. At sign-in it waits for IMACS (started by its own task) to finish opening -- up to
        20 minutes, until IMACS shows its Control Panel.
     2. Pulls the roster into Housing - Diet - Visits.
-    3. Opens Post Monitor in Edge, which loads the roster. If Post Monitor is already open,
-       it leaves it be; that copy picks the roster up within ten minutes.
+    3. Opens Post Monitor in Edge (at its local address, below), which loads the roster.
+       If Post Monitor is already open, it leaves it be; that copy picks the roster up
+       within ten minutes.
   Keep off the mouse for the first couple of minutes after signing in while it clicks through
   IMACS. If you grab it, the run stops safely and tries again a minute later (three tries).
   Post Monitor opens either way.
   Check settings.ini [signin] post_monitor = points at the Post Monitor file you normally open
   -- a different copy of the file opens without your data.
   Turn it off: Start > Task Scheduler > Task Scheduler Library > IMACS Roster > Disable.
+
+POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
+  Why: opened as a file off G:, Edge forgets "Allow on every visit" for the Deputy APP folder
+  and asks at every sign-in. Opened at http://127.0.0.1:8765/post_monitor.html it can keep it.
+  post_monitor_server.py hands Edge the post_monitor.html on G: -- the same file, the same
+  build everyone else uses, read fresh on every load. It serves that one file and nothing
+  else, to this PC only. Nothing goes out on the network.
+
+  What stays shared with everyone opening it from G:: shift handoff, the end-of-shift backups,
+  completed forms, the unit sheets, visits and roster, and the one-post-at-a-time lock -- all
+  of that goes through the Deputy APP folder, which is the same folder either way.
+
+  What does not carry over by itself: Edge keeps the app's own storage per address, so the
+  first time it opens at the new address it is EMPTY. Move it over once:
+    1. In Post Monitor as you open it now (from G:): Backup & restore -> "Save a backup file".
+       It goes to Downloads. Close that Post Monitor window.
+    2. Double-click 6-make-shortcut.bat. A "Post Monitor" shortcut appears on the desktop.
+    3. Double-click the shortcut. Post Monitor opens at 127.0.0.1 -- empty, that is expected.
+    4. Post Settings -> LINK -> pick the Deputy APP folder on G:. When Edge asks, choose
+       "Allow on every visit".
+    5. Backup & restore -> "Restore from a backup" -> the file from step 1.
+    6. Check the roster, rounds and log look right.
+  From then on, on this PC:
+    * Open Post Monitor ONLY from the desktop shortcut, never the file on G:. Two windows at
+      different addresses can't see each other on the same PC (the folder lock still stops
+      both running the post, but don't rely on it).
+    * If you have an older Task Scheduler task that opens post_monitor.html at sign-in, turn
+      it off -- the IMACS Roster task now opens Post Monitor after the roster is saved.
+  To go back: set open_as = file in settings.ini, and open the file from G: as before. Your
+  data at the old address is still there as you left it; bring anything newer across with a
+  handoff or backup the same way.
+
+  If Edge still asks for Allow at every sign-in at the new address, say so -- then this did
+  not help and open_as = file is the simpler way.
 
 If it stops working
   * imacs_roster.log -- the last line says why, in plain words.
@@ -74,4 +109,8 @@ Files
   1-install.bat  2-pull-now.bat  3-pull-from-open-box.bat  4-write-down-screens.bat
   5-schedule.bat           sets up the sign-in task
   schedule.ps1             used by 5-schedule.bat
+  6-make-shortcut.bat      puts the "Post Monitor" shortcut on the desktop
+  make_shortcut.ps1        used by 6-make-shortcut.bat
+  post_monitor_server.py   serves Post Monitor at http://127.0.0.1:8765/ (this PC only)
+  test_post_monitor_server.py   developer check of the server; not needed on the PC
   test_pull_roster.py      developer check of which window/dropdown it picks; not needed on the PC

@@ -41,6 +41,7 @@ Usage:
   pull_roster.py --from-dialog   you already opened the Pod WorkSheet box; start from there
   pull_roster.py --at-signin     what the sign-in task runs: wait for IMACS to finish opening,
                                  pull the roster, then open Post Monitor in Edge
+  pull_roster.py --open          open Post Monitor (what the desktop shortcut runs)
   pull_roster.py --dump          write down every IMACS window and what is on it
                                  (run it with the report on screen) -> screen_dump.txt
 """
@@ -114,6 +115,10 @@ class Settings:
         self.wait_minutes = float(get('signin', 'wait_for_imacs_minutes', '20') or 20)
         self.settle = float(get('signin', 'settle_seconds', '15') or 15)
         self.post_monitor = get('signin', 'post_monitor')
+        # localhost: Post Monitor opens at http://127.0.0.1:<port>/ (post_monitor_server.py),
+        # where Edge can keep "Allow on every visit". file: opened as a file, as before.
+        self.open_as = (get('signin', 'open_as', 'localhost') or 'localhost').lower()
+        self.port = int(get('signin', 'port', '8765') or 8765)
         self.close_report = get('imacs', 'close_report_when_done', 'yes').lower() in ('yes', 'true', '1')
         missing = [name for name, value in self.fields if not value]
         if missing:
@@ -830,25 +835,86 @@ def post_monitor_open():
     return any(w['visible'] and 'corrections post monitor' in w['title'].lower() for w in top_windows())
 
 
+def post_monitor_url(s):
+    return f'http://127.0.0.1:{s.port}/{Path(s.post_monitor).name}'
+
+
+def server_alive(port):
+    """Is OUR server answering on the port? (Not just anything -- it checks the reply.)"""
+    import http.client
+    try:
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+        c.request('GET', '/__post_monitor_server')
+        r = c.getresponse()
+        return r.status == 200 and r.read() == b'post monitor server'
+    except OSError:
+        return False
+
+
+def ensure_server(s):
+    """Start post_monitor_server.py in the background unless it is already running."""
+    if server_alive(s.port):
+        return True
+    import subprocess
+    exe = Path(sys.executable)
+    windowless = exe.with_name('pythonw.exe')
+    exe = windowless if windowless.exists() else exe
+    flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    subprocess.Popen([str(exe), str(HERE / 'post_monitor_server.py')], cwd=str(HERE),
+                     creationflags=flags, close_fds=True)
+    for _ in range(20):
+        time.sleep(0.5)
+        if server_alive(s.port):
+            log(f'Started the Post Monitor server on 127.0.0.1:{s.port}')
+            return True
+    return False
+
+
+def tell(message):
+    """A plain Windows message box -- for the sign-in task, which has no window of its own."""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, message, 'Post Monitor', 0x40)
+    except Exception:
+        pass
+
+
 def open_post_monitor(s):
     if not s.post_monitor:
         return
-    if post_monitor_open():
+    open_now = [w for w in top_windows() if w['visible'] and 'corrections post monitor' in w['title'].lower()]
+    if open_now:
         log('Post Monitor is already open; it loads the new roster by itself within a few minutes')
+        try:
+            uia(open_now[0]['handle']).set_focus()
+        except Exception:
+            pass
         return
     if not Path(s.post_monitor).exists():
         log(f'Did not open Post Monitor: {s.post_monitor} is not there. Fix post_monitor = in settings.ini')
+        tell(f'Post Monitor was not opened: {s.post_monitor} could not be found. Is the G: drive connected?')
         return
+    if s.open_as == 'localhost':
+        if not ensure_server(s):
+            # Not the file instead: from the file Edge keeps different storage, so it would open
+            # the app without this PC's shift in it. Better to say so than to show the wrong one.
+            log(f'Did not open Post Monitor: its server would not start on port {s.port}')
+            tell('Post Monitor\'s local server did not start, so it was not opened.\n\n'
+                 'Double-click the Post Monitor shortcut on the desktop to try again.')
+            return
+        target = post_monitor_url(s)
+    else:
+        target = s.post_monitor
     import subprocess
     edge = next((p for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
                              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe') if Path(p).exists()), None)
     # Edge, not whatever the default browser is: the app keeps its data in the browser it runs
     # in, so opening it in a different one would show an empty app.
     if edge:
-        subprocess.Popen([edge, s.post_monitor])
+        subprocess.Popen([edge, target])
     else:
-        os.startfile(s.post_monitor)
-    log(f'Opened Post Monitor ({s.post_monitor})')
+        os.startfile(target)
+    log(f'Opened Post Monitor ({target})')
 
 
 def at_signin(s):
@@ -882,6 +948,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='Print the IMACS Pod Worksheet to a PDF for Post Monitor.')
     ap.add_argument('--from-dialog', action='store_true', help='the Pod WorkSheet box is already open')
     ap.add_argument('--dump', action='store_true', help='write down every IMACS window and control')
+    ap.add_argument('--open', action='store_true',
+                    help='open Post Monitor (starting its local server if needed) -- the desktop shortcut')
     ap.add_argument('--at-signin', action='store_true',
                     help='wait for IMACS to open, pull the roster, then open Post Monitor')
     a = ap.parse_args(argv)
@@ -889,6 +957,9 @@ def main(argv=None):
         s = Settings()
         if a.dump:
             dump(s=s)
+            return 0
+        if a.open:
+            open_post_monitor(s)
             return 0
         if a.at_signin:
             at_signin(s)
