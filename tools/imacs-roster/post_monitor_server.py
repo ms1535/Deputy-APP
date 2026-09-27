@@ -26,6 +26,7 @@ Usage:
 
 import http.server
 import re
+import time
 import socketserver
 import sys
 from pathlib import Path
@@ -170,18 +171,35 @@ def make_handler(app_file):
                     return self.send(404, b'')
             if path not in ('/', '/' + app_file.name):
                 return self.send(404, b'Not here. Post Monitor is at /' + app_file.name.encode())
+            started = time.perf_counter()
             try:
-                body = read_cached(newest_copy(app_file) or app_file)
+                src = newest_copy(app_file) or app_file
+                fresh = ('bytes', str(src)) not in _cache or _cache[('bytes', str(src))][0] != _stamp(src)
+                body = read_cached(src)
             except OSError:
                 msg = (f'<h2>Cannot reach {app_file}</h2><p>Post Monitor is read from that file. '
                        'Check the G: drive is connected, then reload this page.</p>')
                 return self.send(503, msg.encode('utf-8'))
+            ready = time.perf_counter()
             self.send(200, with_icon(body))
+            done = time.perf_counter()
+            # One line per open, so a slow start can be pinned on the server or not.
+            note(f'Served Post Monitor ({src.parent.name}\\{src.name}, '
+                 f'{"read from G:" if fresh else "from memory"}): '
+                 f'ready in {int((ready - started) * 1000)} ms, sent in {int((done - ready) * 1000)} ms')
 
         def do_HEAD(self):
             self.send(405, b'')
 
     return Handler
+
+
+def note(line):
+    try:
+        import pull_roster
+        pull_roster.log(line)
+    except Exception:
+        pass
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
