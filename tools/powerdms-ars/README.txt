@@ -32,9 +32,12 @@ ONE-TIME SETUP (about 10 minutes)
   3. Open settings.ini in Notepad and check the output folder. Save and close.
 
 EACH TIME
-  1. Double-click 2-save-ars.bat. An Edge window and a black window open.
-  2. In Edge: log in to PowerDMS the way you normally do. This script never sees or keeps your
-     password.
+  1. Double-click 2-save-ars.bat. A black window opens, then a NEW Edge window showing the
+     PowerDMS sign-in page. This new window is the script's own -- it has none of your tabs or
+     favorites. Do everything in THIS window, not your usual Edge. The script cannot see your
+     usual Edge window.
+  2. In that window: log in to PowerDMS the way you normally do. This script never sees or
+     keeps your password. The first time, it will not remember you; after that it may.
   3. In Edge: open the folder you want saved. Everything inside it is included, folders and
      all. Open "Administrative Regulations" for just the ARs, or the top "Documents" folder
      for everything under it. ("Standards Manuals" sits outside Documents -- run it a second
@@ -59,6 +62,9 @@ IF IT FINDS NO DOCUMENTS
 If it stops
   * get_ars.log in this folder -- the last lines say why, in plain words.
   * "signed you out" -- PowerDMS ended the session. Run it again and log in; it carries on.
+  * "still on the sign-in page" -- you logged in in your usual Edge. Log in in the window the
+    script opened instead, then press Enter again. It waits; no need to start over.
+  * "the Edge window was closed" -- leave the script's Edge window open until it says Done.
 
 Files
   get_ars.py          the program

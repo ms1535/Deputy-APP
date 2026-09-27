@@ -126,13 +126,23 @@ def main():
         return ctx
     get_ars.launch = launch
 
+    presses = {'n': 0}
+
     def person_logs_in(*_):
+        # The first time, Enter is pressed with the script's window still on the sign-in page
+        # (the deputy logged in in their usual Edge instead). The script must wait, not stop.
+        # Then they log in -- and PowerDMS carries on in a new tab.
+        presses['n'] += 1
         pg = pages[-1]
+        if '/login' in pg.url and presses['n'] == 1:
+            return ''
         if '/login' in pg.url:
-            pg.fill('input[name=u]', 'msimms')
-            pg.fill('input[type=password]', 'pw')
-            pg.click('button')
-            pg.wait_for_url('**/ui/folders/1')
+            tab = pg.context.new_page()
+            tab.goto(pg.url)
+            tab.fill('input[name=u]', 'msimms')
+            tab.fill('input[type=password]', 'pw')
+            tab.click('button')
+            tab.wait_for_url('**/ui/folders/1')
         return ''
     get_ars.input = person_logs_in
 
@@ -149,6 +159,7 @@ def main():
             # --- First run: everything.
             rc = get_ars.run(s, p=p)
             check(rc == 1, f'first run reports the one broken document (rc={rc})')
+            check(presses['n'] >= 3, 'Enter on the sign-in page waits for the login instead of stopping')
             files = {f.relative_to(out).as_posix(): f.read_bytes() for f in out.rglob('*') if f.is_file()}
             check(files.get('AR 101 Use of Force [101].pdf') == PDF, 'PDF in a frame saved as the file itself')
             check(files.get('AR 102 Searches Shakedowns [102].docx') == DOCX,

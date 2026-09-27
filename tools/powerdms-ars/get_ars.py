@@ -126,10 +126,16 @@ def settle(page, timeout=20000):
         pass
 
 
+SIGN_IN_HOSTS = ('signin.powerdms.com', 'accounts.powerdms.com')
+
+
 def looks_signed_out(page):
+    """On a PowerDMS sign-in screen. Judged by the address alone: the county sign-in asks for
+    the username first and the password on a later screen, so 'is there a password box'
+    missed it and a first run read the sign-in page as the AR folder."""
     u = (page.url or '').lower()
-    return any(w in u for w in ('/login', '/signin', '/sign-in', 'sso', 'auth')) and \
-        page.locator('input[type=password]').count() > 0
+    host = u.split('://', 1)[-1].split('/', 1)[0]
+    return host in SIGN_IN_HOSTS or 'login.aspx' in u or '/login' in u or 'eid-callback' in u
 
 
 # ---- Reading a folder ------------------------------------------------------------------------
@@ -346,22 +352,52 @@ def save_manifest(folder, manifest):
 
 # ---- The run ---------------------------------------------------------------------------------
 
-def wait_for_person(page, s):
+def open_tabs(ctx):
+    try:
+        return [pg for pg in ctx.pages if not pg.is_closed()]
+    except Exception:
+        return []
+
+
+def wait_for_person(ctx, s, need_folder=True):
+    """Opens the sign-in page and waits for the deputy to log in and open a folder. Returns
+    the tab they left it on -- the sign-in can hand over to a new tab, so it is whichever tab
+    is showing a folder, not necessarily the one it opened."""
+    first = open_tabs(ctx)
+    page = first[0] if first else ctx.new_page()
     page.goto(s.folder_url or s.login_url, wait_until='domcontentloaded')
     print()
     print('=' * 78)
-    print(' In the Edge window that just opened:')
-    print('   1. Log in to PowerDMS if it asks (this script never sees your password).')
+    print(' In the NEW Edge window this just opened (it is showing the PowerDMS sign-in page,')
+    print(' with no tabs or favorites of yours -- NOT your usual Edge window):')
+    print('   1. Log in to PowerDMS (this script never sees your password).')
     if s.folder_url:
-        print('   2. Make sure it is showing the folder with your ARs.')
+        print('   2. Make sure it is showing the folder you want saved.')
     else:
-        print('   2. Open the folder that holds your ARs.')
+        print('   2. Open the folder you want saved (e.g. Documents).')
     print('   3. Come back to THIS window and press Enter.')
+    print(' Leave the Edge window open the whole time -- closing it stops the script.')
     print('=' * 78)
-    input()
-    if looks_signed_out(page):
-        raise Problem('The Edge window is still on the login page. Log in first, then press Enter.')
-    return page.url
+    while True:
+        input()
+        tabs = open_tabs(ctx)
+        if not tabs:
+            raise Problem('The Edge window was closed. Run it again and leave the Edge window '
+                          'open -- log in and open the folder in that window.')
+        folders = [pg for pg in tabs if s.folder_link.search(pg.url or '')]
+        page = folders[-1] if folders else tabs[-1]
+        if looks_signed_out(page):
+            print('\n The script\'s Edge window is still on the PowerDMS sign-in page.')
+            print(' If you logged in in your usual Edge window, the script cannot see that one --')
+            print(' log in in the window the script opened (it has no tabs or favorites of yours),')
+            print(' open the folder there, then press Enter here.')
+            continue
+        if need_folder and not folders:
+            print(f'\n That tab is not a PowerDMS folder -- its address is {page.url[:90]}')
+            print(' Click into a folder (the address will have /folders/ in it), then press Enter.')
+            continue
+        page.bring_to_front()
+        return page
 
 
 def run(s, again=False, p=None):
@@ -373,8 +409,8 @@ def run(s, again=False, p=None):
     manifest = {} if again else load_manifest(out_dir)
     ctx = launch(p, s)
     try:
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        start = wait_for_person(page, s)
+        page = wait_for_person(ctx, s)
+        start = page.url
         if not s.folder_url:
             log(f'Starting from {start}  (put this after folder_url = in settings.ini to open it '
                 'straight away next time)')
@@ -453,8 +489,7 @@ def inspect(s, p):
             net.append(f'{resp.request.method} {resp.status} {ctype}  {resp.url.split("?")[0]}')
     ctx.on('response', note)
     try:
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        wait_for_person(page, s)
+        page = wait_for_person(ctx, s, need_folder=False)
         settle(page)
         write_screen(page, 'folder')
         docs, folders = read_folder(page, s)
@@ -495,6 +530,10 @@ def main(argv=None):
         log('Stopped by you. Run it again to carry on -- saved documents are not fetched twice.')
         return 2
     except Exception as e:
+        if 'has been closed' in str(e):
+            log('STOPPED: the Edge window was closed. Run it again and leave it open while it '
+                'works -- documents already saved are not fetched twice.')
+            return 2
         log(f'STOPPED: {e.__class__.__name__}: {e}')
         log(traceback.format_exc().strip().replace('\n', '\n    '))
         return 1
