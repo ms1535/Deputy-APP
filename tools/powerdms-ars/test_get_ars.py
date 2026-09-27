@@ -12,6 +12,7 @@ Run:  xvfb-run -a python3 test_get_ars.py   (needs: pip install playwright; a Ch
 """
 
 import http.server
+import json
 import os
 import shutil
 import sys
@@ -34,6 +35,66 @@ TOP = [(101, 'AR 101 Use of Force'), (102, 'AR 102: Searches / Shakedowns')] + \
       [(200 + i, f'AR 2{i:02d} Filler') for i in range(30)]           # enough to need scrolling
 SUB = [(300, 'AR 300 Key Control'), (301, 'AR 301 Count Procedure'), (999, 'AR 999 Broken')]
 state = {'signed_out': False, 'fetches': {}}
+
+
+def powerdms_page(current):
+    """A folder screen built the way the real one is (seen Sept 2026): a Kendo grid with NO links,
+    10 to a page here, drawn a moment after the page loads; and a folder tree down the left that
+    holds the real links but only draws the rows in view, expanded down to the open folder."""
+    tree = [(0, 'Document', '/docs/555', 'AR 101 Use of Force'),        # same name, elsewhere
+            (0, 'DocumentContainer', '/folders/0/view', 'Documents'),
+            (1, 'Folder', '/folders/1/view', 'Administrative Regulations'),
+            (2, 'Folder', '/folders/2/view', 'Jail Ops')]
+    if current == 2:
+        tree += [(3, 'Document', f'/docs/{i}', t) for i, t in SUB]
+    tree += [(2, 'Document', f'/docs/{i}', t) for i, t in TOP]
+    tree += [(1, 'Folder', '/folders/3/view', 'Forms'), (1, 'Document', '/docs/777', 'Records Retention 2026'),
+             (0, 'Binder', '/binders/9/view', 'Standards Manuals')]
+    grid = [t for _, t in SUB] if current == 2 else ['Jail Ops'] + [t for _, t in TOP]
+    return '''<div style="display:flex">
+      <div role=tree id=main class="tree-viewport-container" style="width:300px;height:300px;overflow-y:auto;position:relative">
+        <div id=spacer></div></div>
+      <div><div class="breadcrumb"><a class="navigatable-breadcrumb-link">Documents</a></div>
+        <kendo-grid><table><tbody id=rows></tbody></table>
+        <div>Showing <span id=range></span> of %d items
+          <button aria-label="Go to the first page" id=first>First</button>
+          <button aria-label="Go to the next page" id=next>Next</button></div></kendo-grid></div></div>
+      <script>
+      const T = %s, G = %s, H = 28, tree = document.getElementById('main');
+      document.getElementById('spacer').style.height = (T.length * H) + 'px';
+      function drawTree() {
+        tree.querySelectorAll('[role=treeitem]').forEach(n => n.remove());
+        const from = Math.floor(tree.scrollTop / H);
+        T.slice(from, from + 12).forEach(([lvl, type, href, name], k) => {
+          const d = document.createElement('div');
+          d.setAttribute('role', 'treeitem');
+          d.style = `position:absolute;top:${(from + k) * H}px;left:${lvl * 16}px;height:${H}px`;
+          d.innerHTML = `<div class="defaultDmsObjectTreeItem" data-object-type="${type}"><a class="defaultDmsObjectTreeItem_link"></a></div>`;
+          const a = d.querySelector('a'); a.href = href; a.textContent = name;
+          tree.appendChild(d);
+        });
+      }
+      tree.addEventListener('scroll', () => requestAnimationFrame(drawTree));
+      drawTree();
+      let pg = 0;
+      function drawGrid() {
+        const rows = G.slice(pg * 10, pg * 10 + 10);
+        document.getElementById('rows').innerHTML = '';
+        rows.forEach((name) => {
+          const tr = document.createElement('tr'); tr.className = 'k-master-row k-table-row';
+          tr.onclick = () => {};
+          tr.innerHTML = '<td data-kendo-grid-column-index="0"></td><td data-kendo-grid-column-index="1">05/01/2026</td>';
+          tr.firstChild.textContent = name;
+          document.getElementById('rows').appendChild(tr);
+        });
+        document.getElementById('range').textContent = (pg * 10 + 1) + '-' + (pg * 10 + rows.length);
+        document.getElementById('next').disabled = (pg + 1) * 10 >= G.length;
+        document.getElementById('first').disabled = pg === 0;
+      }
+      document.getElementById('next').onclick = () => { pg++; setTimeout(drawGrid, 200); };
+      document.getElementById('first').onclick = () => { pg = 0; setTimeout(drawGrid, 200); };
+      setTimeout(drawGrid, 1500);     // drawn after the page has loaded, like the real one
+      </script>''' % (len(grid), json.dumps(tree), json.dumps(grid))
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -62,27 +123,16 @@ class Site(http.server.BaseHTTPRequestHandler):
         if u.path in ('/ui/folders/0', '/ui/folders/3'):
             state['outside'] = True
             return self.send(200, chrome + '<a href="/ui/documents/777">Some Form</a>')
-        if u.path == '/ui/folders/1':
-            # Drawn by script, 10 rows at a time as the list box is scrolled -- like an app list.
-            items = ''.join(f'<a href="/ui/documents/{i}"><span>{t}</span></a>' for i, t in TOP)
-            return self.send(200, chrome + f'''<h1>Policies</h1><a href="/ui/folders/2">Jail Ops</a>
-              <div id=list style="height:200px;overflow-y:auto"></div>
-              <script>const all = `{items}`.split('</a>').filter(Boolean).map(x => x + '</a>');
-              let shown = 0; const list = document.getElementById('list');
-              const more = () => {{ all.slice(shown, shown + 10).forEach(h => list.insertAdjacentHTML('beforeend', '<div style="height:40px">' + h + '</div>')); shown += 10; }};
-              list.addEventListener('scroll', () => {{ if (list.scrollTop + list.clientHeight >= list.scrollHeight - 5) setTimeout(more, 100); }});
-              more();</script>''')
-        if u.path == '/ui/folders/2':
-            # Like PowerDMS's older screens: the list is in a frame of its own.
-            return self.send(200, chrome + '<h1>Jail Ops</h1><iframe src="/list/2" width=800 height=300></iframe>')
-        if u.path == '/list/2':
-            docs = ''.join(f'<p><a target=_top href="/ui/documents/{i}">{t}</a></p>' for i, t in SUB)
-            return self.send(200, f'<a target=_top href="/ui/folders/1">Back up</a>{docs}')
+        if u.path in ('/folders/0/view', '/folders/3/view'):
+            state['outside'] = True
+            return self.send(200, powerdms_page(0))
+        if u.path in ('/folders/1/view', '/folders/2/view'):
+            return self.send(200, powerdms_page(int(u.path.split('/')[2])))
         if u.path == '/ui/folders/5':
             # A list the script cannot read: rows with click handlers, no links.
             return self.send(200, chrome + '<table><tr onclick="go(5)"><td>AR 500 Something</td></tr></table>')
-        if u.path.startswith('/ui/documents/'):
-            did = int(u.path.rsplit('/', 1)[1])
+        if u.path.startswith('/docs/'):
+            did = int(u.path.split('/')[2])
             state['fetches'][did] = state['fetches'].get(did, 0) + 1
             if did == 101:
                 return self.send(200, '<h1>AR 101</h1><iframe src="/files/101.pdf" width=600 height=400></iframe>')
@@ -106,7 +156,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length') or 0))
         state['signed_out'] = False
-        self.send(302, '', headers={'Location': state.get('after_login', '/ui/folders/1'), 'Set-Cookie': 'sess=ok; Path=/'})
+        self.send(302, '', headers={'Location': state.get('after_login', '/folders/1/view'), 'Set-Cookie': 'sess=ok; Path=/'})
 
 
 def main():
@@ -116,7 +166,7 @@ def main():
     tmp = Path(tempfile.mkdtemp())
     out = tmp / 'ARs'
     ini = tmp / 'settings.ini'
-    ini.write_text(f'[powerdms]\nlogin_url = {base}/ui/folders/1\n[output]\nfolder = {out}\n'
+    ini.write_text(f'[powerdms]\nlogin_url = {base}/folders/1/view\n[output]\nfolder = {out}\n'
                    f'[links]\npause_seconds = 0\n[browser]\npath = {CHROME}\n', encoding='utf-8')
     get_ars.PROFILE_DIR = tmp / 'profile'
     get_ars.LOG_FILE = tmp / 'get_ars.log'
@@ -148,7 +198,7 @@ def main():
             tab.fill('input[name=u]', 'msimms')
             tab.fill('input[type=password]', 'pw')
             tab.click('button')
-            tab.wait_for_url('**/ui/folders/*')
+            tab.wait_for_url('**/folders/**')
         return ''
     get_ars.input = person_logs_in
 
@@ -181,9 +231,10 @@ def main():
             log = get_ars.LOG_FILE.read_text(encoding='utf-8')
             check('not saved: AR 999 Broken' in log, 'broken document listed at the end of the log')
             check(state['fetches'].get(101) == 1, 'each document opened once')
-            check(not state.get('outside') and 777 not in state['fetches'],
+            check(not state.get('outside') and 777 not in state['fetches'] and 555 not in state['fetches'],
                   'side folder tree and breadcrumb are not followed out of the AR folder')
             check('folder to save: Jail Ops' in log, 'folders found are listed before saving')
+            check('WARNING' not in log, 'every name in the paged list matched a link in the tree')
 
             # --- Second run: only what is missing.
             state['fetches'].clear()

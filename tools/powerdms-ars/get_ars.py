@@ -47,7 +47,7 @@ PROFILE_DIR = HERE / 'edge-profile'
 LOG_FILE = HERE / 'get_ars.log'
 LOGIN_URL = 'https://powerdms.com/ui/login.aspx?SiteID=FranklinCSD'
 # Printed in the log at every start, so a log sent in shows which copy of the script ran.
-VERSION = '2026-09-27.6'
+VERSION = '2026-09-27.7'
 MANIFEST_NAME = 'saved.json'
 LOG_KEEP_LINES = 3000
 MAX_FOLDERS = 500          # a runaway guard, far above any real AR tree
@@ -213,10 +213,155 @@ def all_links(page):
     return out
 
 
+# ---- PowerDMS's own folder screen -------------------------------------------------------------
+#
+# Seen on the real thing (Franklin County, folders/157980/view, Sept 2026):
+#   * The folder's contents are a Kendo grid -- rows with click handlers and NO links -- shown 50
+#     to a page with a pager ("Showing 1-50 of 161 items", a "Go to the next page" button).
+#   * The folder tree down the left DOES have real links (/docs/877752, /folders/157980/view),
+#     each in a node marked data-object-type="Document" / "Folder" / "DocumentContainer". It is
+#     expanded down to the open folder, with that folder's contents listed right under it --
+#     but it only draws the forty-odd rows in view and swaps them as it scrolls.
+# So: page through the grid for the exact names in this folder, scroll the tree top to bottom
+# for every link, and take the links whose names are in the grid, starting under the open
+# folder. The pager's total is the check that nothing was missed.
+
+TREE_JS = r'''async () => {
+  const pause = (ms) => new Promise(r => setTimeout(r, ms));
+  const clip = (t) => (t || '').replace(/\s+/g, ' ').trim();
+  const first = document.querySelector('[data-object-type]');
+  if (!first) return null;
+  let sc = first.closest('[role=tree]') || first.parentElement;
+  while (sc && !(sc.scrollHeight > sc.clientHeight + 5 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY)))
+    sc = sc.parentElement;
+  const seen = new Set(), out = [];
+  const grab = () => document.querySelectorAll('[data-object-type]').forEach((n) => {
+    const a = n.querySelector('a[href]') || n.closest('[role=treeitem]')?.querySelector('a[href]');
+    if (!a || seen.has(a.href)) return;
+    seen.add(a.href);
+    out.push({ type: n.getAttribute('data-object-type'), href: a.href,
+               text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(n.innerText) });
+  });
+  if (!sc) { grab(); return out; }
+  sc.scrollTop = 0; await pause(400);
+  for (let i = 0, last = -1; i < 2000; i++) {
+    grab();
+    if (sc.scrollTop === last) break;
+    last = sc.scrollTop;
+    sc.scrollTop += Math.max(40, Math.floor(sc.clientHeight * 0.6));
+    await pause(250);
+  }
+  return out;
+}'''
+
+GRID_CELLS = 'tr.k-master-row td[data-kendo-grid-column-index="0"]'
+
+
+def norm(name):
+    return re.sub(r'\s+', ' ', name or '').strip().lower()
+
+
+def grid_names(page):
+    """Every name in the open folder's grid, all pages. None if there is no such grid."""
+    if not page.locator(GRID_CELLS).count():
+        return None if not page.locator('.k-grid-norecords, kendo-grid').count() else []
+
+    def enabled(btn):
+        if not btn.count():
+            return False
+        b = btn.first
+        cls = b.get_attribute('class') or ''
+        return b.is_enabled() and 'disabled' not in cls and b.get_attribute('aria-disabled') != 'true'
+
+    first_page = page.locator('button[aria-label="Go to the first page"]')
+    if enabled(first_page):
+        top = page.locator(GRID_CELLS).first.inner_text()
+        first_page.first.click()
+        wait_for_change(page, top)
+    names = []
+    for _ in range(200):
+        cells = [c.strip() for c in page.locator(GRID_CELLS).all_inner_texts()]
+        names += cells
+        nxt = page.locator('button[aria-label="Go to the next page"]')
+        if not cells or not enabled(nxt):
+            break
+        nxt.first.click()
+        if not wait_for_change(page, cells[0]):
+            break
+    return names
+
+
+def wait_for_change(page, old_first, wait_s=15):
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        page.wait_for_timeout(300)
+        try:
+            if page.locator(GRID_CELLS).first.inner_text().strip() != old_first.strip():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def pager_total(page):
+    m = re.search(r'of\s+([\d,]+)\s+items', page.locator('body').inner_text(), re.I)
+    return int(m.group(1).replace(',', '')) if m else None
+
+
+def powerdms_children(page, s):
+    """(docs, folders) for the open folder, read PowerDMS's way. None if this is not that screen."""
+    names = grid_names(page)
+    if names is None:
+        return None
+    tree = page.evaluate(TREE_JS) or []
+    here = s.folder_link.search(live_url(page))
+    start = 0
+    if here:
+        for i, it in enumerate(tree):
+            m = s.folder_link.search(it['href'])
+            if m and m.group(0) == here.group(0):
+                start = i + 1
+                break
+    wanted = {}
+    for n in names:
+        wanted[norm(n)] = wanted.get(norm(n), 0) + 1
+    docs, folders, seen = [], [], set()
+    # Under the open folder first; then the rest of the tree, in case the open folder's node
+    # was not found.
+    for it in tree[start:] + tree[:start]:
+        k = norm(it['text'])
+        if not wanted.get(k) or it['href'] in seen:
+            continue
+        seen.add(it['href'])
+        wanted[k] -= 1
+        dm, fm = s.document_link.search(it['href']), s.folder_link.search(it['href'])
+        if dm:
+            docs.append((dm.group(1) if dm.groups() else it['href'], it['href'], it['text']))
+        elif fm:
+            folders.append((fm.group(1) if fm.groups() else it['href'], it['href'], it['text']))
+        else:
+            log(f'  skipped (not a document or folder PowerDMS link): {it["text"]}  {it["href"]}')
+    missing = [n for n, c in wanted.items() for _ in range(c)]
+    total = pager_total(page)
+    if missing:
+        log(f'  WARNING: {len(missing)} names in the list had no link in the folder tree: '
+            + '; '.join(missing[:20]))
+    if total is not None and total != len(names):
+        log(f'  WARNING: PowerDMS says {total} items; read {len(names)} from its list.')
+    return docs, folders
+
+
 def read_folder_when_drawn(page, s, wait_s=15):
     """read_folder, giving PowerDMS time to draw the list. Its page finishes loading before
     the list is filled in: a real run read the AR folder one second after arriving and found
-    nothing. An empty folder costs the full wait; that is rare and only 15 seconds."""
+    nothing."""
+    try:
+        page.wait_for_selector(f'{GRID_CELLS}, .k-grid-norecords', timeout=wait_s * 1000)
+    except Exception:
+        pass
+    got = powerdms_children(page, s)
+    if got is not None:
+        return got
     deadline = time.time() + wait_s
     while True:
         docs, folders = read_folder(page, s)
@@ -334,6 +479,10 @@ def fetch_document(page, url):
     try:
         first = page.goto(url, wait_until='domcontentloaded')
         settle(page)
+        # PowerDMS draws its screens after the page has loaded (the folder list did); give the
+        # document viewer the same chance to ask for the file before deciding there is none.
+        page.wait_for_timeout(2500)
+        settle(page, timeout=10000)
     finally:
         page.remove_listener('response', handler)
     if looks_signed_out(page):
@@ -579,7 +728,7 @@ def inspect(s, p):
         page = wait_for_person(ctx, s, need_folder=False)
         settle(page)
         write_screen(page, 'folder')
-        docs, folders = read_folder(page, s)
+        docs, folders = read_folder_when_drawn(page, s)
         log(f'With the current link settings: {len(docs)} documents, {len(folders)} folders on this screen.')
         if docs:
             page.goto(docs[0][1], wait_until='domcontentloaded')

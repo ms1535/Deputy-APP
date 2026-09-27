@@ -11,6 +11,10 @@ What it does
   Run it again later and it only fetches documents it has not saved yet. Stop it any time
   (close the black window, or Ctrl+C) and it carries on from there next time.
 
+  It reads the folder list PowerDMS shows in the middle of the screen (all pages of it), and
+  finds each document's link in the folder tree on the left. Leave the Edge window alone while it
+  does -- it scrolls the tree and clicks Next through the list by itself.
+
   It saves the file PowerDMS holds (PDF or Word) when there is one. When a document is only
   text on screen, it saves a PDF printout of it.
 
