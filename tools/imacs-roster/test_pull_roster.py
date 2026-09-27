@@ -119,6 +119,12 @@ ticks = [(529, 461, 550, 478), (529, 479, 551, 495)]
 check('sort: Housing -> Check23', pr.match_fields_to_combos(sort_labels, ticks, ['Housing']), [1])
 check('sort: Inmate Name -> Check21', pr.match_fields_to_combos(sort_labels, ticks, ['Inmate Name']), [0])
 
+check('sort tick: ours reads ticked', pr.judge_sort([0, 1], 1), 'ok')
+check('sort tick: the other one reads ticked -> missed', pr.judge_sort([1, 0], 1), 'wrong')
+check('sort tick: all read 0 (what Access did on the post PC, ticked on screen) -> go on',
+      pr.judge_sort([0, 0], 1), 'unknown')
+check('sort tick: cannot read at all', pr.judge_sort([None, None], 1), 'unknown')
+
 # The real box: labels left of dropdowns, Facility has a colon, the others don't.
 real_labels = [('Facility:', (424, 341, 491, 357)), ('Building', (424, 360, 491, 376)),
                ('Floor', (424, 379, 491, 395)), ('Pod', (424, 398, 491, 414))]

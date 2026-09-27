@@ -234,6 +234,20 @@ def judge_readback(want, got):
     return 'wrong'
 
 
+def judge_sort(states, mine):
+    """'ok', 'wrong' or 'unknown' from the Sort By tick boxes' states after clicking ours.
+
+    Access option groups keep the choice on the group, not the boxes: on the post PC Housing
+    showed ticked on screen while every box told Windows 0. So all-zero means "Access does
+    not say" -- only another box reading ticked is proof the click missed.
+    """
+    if states[mine] == 1:
+        return 'ok'
+    if any(st == 1 for i, st in enumerate(states) if i != mine):
+        return 'wrong'
+    return 'unknown'
+
+
 def target_path(folder, prefix, day):
     return Path(folder) / f'{prefix}_{day:%Y-%m-%d}.pdf'
 
@@ -544,15 +558,18 @@ def fill_worksheet(im, box, s):
     choice = boxes[pick[0]]
     im.click(box_handle, choice)
     time.sleep(0.3)
-    try:
-        ticked = choice.get_toggle_state() == 1
-    except Exception:
-        ticked = None                 # Access did not say; the click is the same one by hand
-    if ticked is False:
-        describe(box, ERROR_TEXT, f'Sort By "{s.sort_by}" did not tick')
-        raise Problem(f'Sort By "{s.sort_by}" did not tick. Stopped rather than print the '
-                      'roster in the wrong order.')
-    log(f'Sort by {s.sort_by}' + ('' if ticked else ' (Access did not confirm the tick)'))
+    states = []
+    for c in boxes:
+        try:
+            states.append(c.get_toggle_state())
+        except Exception:
+            states.append(None)
+    verdict = judge_sort(states, pick[0])
+    if verdict == 'wrong':
+        describe(box, ERROR_TEXT, f'Sort By "{s.sort_by}" did not tick (states {states})')
+        raise Problem(f'Sort By "{s.sort_by}" did not tick -- another option is ticked. Stopped '
+                      'rather than print the roster in the wrong order.')
+    log(f'Sort by {s.sort_by}' + ('' if verdict == 'ok' else ' (clicked; Access does not report the tick)'))
 
 
 def read_combo(combo, items):
