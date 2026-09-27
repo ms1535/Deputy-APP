@@ -107,6 +107,11 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   the installed app, and the pin and the open window are one button. Without installing, the
   shortcut works but the open window shows as a second Edge icon beside the pin.
 
+  The icon (the badge and "POST MONITOR") is in the icon folder here. The server links it into
+  the page as it hands it out -- the file on G: is not changed. An app installed before the icon
+  was added keeps Edge's icon: uninstall it (Start > right-click Post Monitor > Uninstall; your
+  data stays), install it again, and pin it again.
+
   Which copy it serves: post_monitor.html in Deputy APP, or the one in the Post Monitor
   Backup-Handoff Folder -- whichever has the newer build. An amber bar "There's a newer copy of
   the app in the unit folder" means a newer one is there under another name
@@ -135,5 +140,6 @@ Files
   6-make-shortcut.bat      puts the "Post Monitor" shortcut (Edge, app window) on the desktop
   make_shortcut.ps1        used by 6-make-shortcut.bat
   post_monitor_server.py   serves Post Monitor at http://127.0.0.1:8765/ (this PC only)
+  icon\                    Post Monitor's icon, for the installed app and the shortcut
   test_post_monitor_server.py   developer check of the server; not needed on the PC
   test_pull_roster.py      developer check of which window/dropdown it picks; not needed on the PC

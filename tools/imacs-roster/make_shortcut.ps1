@@ -25,7 +25,8 @@ $s = $sh.CreateShortcut($link)
 $s.TargetPath = $edge
 $s.Arguments = "--app=$url"
 $s.WorkingDirectory = Split-Path $edge
-$s.IconLocation = "$edge,0"
+$ico = Join-Path $here 'icon\post_monitor.ico'
+$s.IconLocation = $(if (Test-Path $ico) { "$ico,0" } else { "$edge,0" })
 $s.Description = "Opens Post Monitor on this PC ($url)"
 $s.Save()
 

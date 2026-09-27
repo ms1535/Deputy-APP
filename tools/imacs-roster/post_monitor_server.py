@@ -38,6 +38,30 @@ ALIVE_PATH = '/__post_monitor_server'
 ALIVE_TEXT = b'post monitor server'
 
 
+# The Post Monitor icon, for the installed app, its taskbar button and the tab. Served from
+# the icon folder here, and linked into the page as it is handed out -- the file on G: is not
+# changed, so nobody else's copy is affected.
+ICON_DIR = HERE / 'icon'
+ICON_FILES = {'/icon-192.png': ('icon-192.png', 'image/png'),
+              '/icon-512.png': ('icon-512.png', 'image/png'),
+              '/favicon.ico': ('post_monitor.ico', 'image/x-icon')}
+MANIFEST = (b'{"name":"Post Monitor","short_name":"Post Monitor",'
+            b'"start_url":"/post_monitor.html","scope":"/","display":"standalone",'
+            b'"background_color":"#0b1220","theme_color":"#0b1220","icons":['
+            b'{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},'
+            b'{"src":"/icon-512.png","sizes":"512x512","type":"image/png"}]}')
+HEAD_LINKS = (b'<link rel="icon" href="/favicon.ico">'
+              b'<link rel="apple-touch-icon" href="/icon-192.png">'
+              b'<link rel="manifest" href="/manifest.webmanifest">')
+
+
+def with_icon(html):
+    """The page with the icon and manifest linked in its <head>, once, if the icon is here."""
+    if not (ICON_DIR / 'icon-192.png').is_file() or b'rel="manifest"' in html:
+        return html
+    return html.replace(b'<head>', b'<head>' + HEAD_LINKS, 1)
+
+
 BUILD_RE = re.compile(rb'Build (\d{4}-\d{2}-\d{2})\.([\d.]+)')
 BUILD_HEAD_BYTES = 900000                 # the marker sits ~580KB in, after the PDF libraries
 
@@ -100,6 +124,14 @@ def make_handler(app_file):
             path = self.path.split('?', 1)[0].split('#', 1)[0]
             if path == ALIVE_PATH:
                 return self.send(200, ALIVE_TEXT, 'text/plain')
+            if path == '/manifest.webmanifest':
+                return self.send(200, MANIFEST, 'application/manifest+json')
+            if path in ICON_FILES:
+                name, ctype = ICON_FILES[path]
+                try:
+                    return self.send(200, (ICON_DIR / name).read_bytes(), ctype)
+                except OSError:
+                    return self.send(404, b'')
             if path not in ('/', '/' + app_file.name):
                 return self.send(404, b'Not here. Post Monitor is at /' + app_file.name.encode())
             try:
@@ -108,7 +140,7 @@ def make_handler(app_file):
                 msg = (f'<h2>Cannot reach {app_file}</h2><p>Post Monitor is read from that file. '
                        'Check the G: drive is connected, then reload this page.</p>')
                 return self.send(503, msg.encode('utf-8'))
-            self.send(200, body)
+            self.send(200, with_icon(body))
 
         def do_HEAD(self):
             self.send(405, b'')

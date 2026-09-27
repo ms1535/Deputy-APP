@@ -42,7 +42,7 @@ def get(port, path):
 with tempfile.TemporaryDirectory() as d:
     app = Path(d) / 'post_monitor.html'
     (Path(d) / 'secret.txt').write_text('not for serving')
-    app.write_text('<title>Corrections Post Monitor</title> Build 2026-09-27.26')
+    app.write_text('<html><head><title>Corrections Post Monitor</title></head> Build 2026-09-27.26')
     port = free_port()
     threading.Thread(target=pms.serve, args=(app, port), daemon=True).start()
     for _ in range(50):
@@ -56,9 +56,19 @@ with tempfile.TemporaryDirectory() as d:
     check('never cached, so a reload gets a new build', cache, 'no-store')
     check('/ is the app too', get(port, '/')[0], 200)
 
-    app.write_text('<title>Corrections Post Monitor</title> Build 2026-09-28.27')
+    app.write_text('<html><head><title>Corrections Post Monitor</title></head> Build 2026-09-28.27')
     check('read fresh: a new build on G: is what the next load gets',
           b'2026-09-28.27' in get(port, '/post_monitor.html')[1], True)
+
+    # The icon: linked into the page as served, the file itself untouched.
+    code, body, _ = get(port, '/post_monitor.html')
+    check('the page links the icon and the app manifest', (b'rel="manifest"' in body, b'favicon.ico' in body), (True, True))
+    check('the file on G: is not changed', b'rel="manifest"' in app.read_bytes(), False)
+    check('the icon is served', get(port, '/icon-192.png')[0], 200)
+    check('the favicon is served', get(port, '/favicon.ico')[0], 200)
+    code, body, _ = get(port, '/manifest.webmanifest')
+    check('the manifest names it and points at the icons', (code, b'"Post Monitor"' in body, b'icon-512.png' in body), (200, True, True))
+    check('linked once only', pms.with_icon(pms.with_icon(b'<head><title>x</title>')).count(b'rel="manifest"'), 1)
 
     check('nothing else in the folder is served', get(port, '/secret.txt')[0], 404)
     check('no climbing out of the folder', get(port, '/../secret.txt')[0], 404)
