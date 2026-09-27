@@ -52,15 +52,16 @@ def powerdms_page(current):
              (0, 'Binder', '/binders/9/view', 'Standards Manuals')]
     grid = [t for _, t in SUB] if current == 2 else ['Jail Ops'] + [t for _, t in TOP]
     return '''<div style="display:flex">
-      <div role=tree id=main class="tree-viewport-container" style="width:300px;height:300px;overflow-y:auto;position:relative">
-        <div id=spacer></div></div>
+      <div role=tree id=main class="tree-viewport-container" style="width:300px">
+        <div class="cdk-virtual-scroll-viewport" id=vp style="height:300px;overflow-y:auto;position:relative">
+          <div id=spacer></div></div></div>
       <div><div class="breadcrumb"><a class="navigatable-breadcrumb-link">Documents</a></div>
         <kendo-grid><table><tbody id=rows></tbody></table>
         <div>Showing <span id=range></span> of %d items
           <button aria-label="Go to the first page" id=first>First</button>
           <button aria-label="Go to the next page" id=next>Next</button></div></kendo-grid></div></div>
       <script>
-      const T = %s, G = %s, H = 28, tree = document.getElementById('main');
+      const T = %s, G = %s, H = 28, tree = document.getElementById('vp');   // the box that scrolls is INSIDE the tree, as on the real one
       document.getElementById('spacer').style.height = (T.length * H) + 'px';
       function drawTree() {
         tree.querySelectorAll('[role=treeitem]').forEach(n => n.remove());

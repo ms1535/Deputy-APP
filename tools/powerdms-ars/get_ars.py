@@ -47,7 +47,7 @@ PROFILE_DIR = HERE / 'edge-profile'
 LOG_FILE = HERE / 'get_ars.log'
 LOGIN_URL = 'https://powerdms.com/ui/login.aspx?SiteID=FranklinCSD'
 # Printed in the log at every start, so a log sent in shows which copy of the script ran.
-VERSION = '2026-09-27.7'
+VERSION = '2026-09-27.8'
 MANIFEST_NAME = 'saved.json'
 LOG_KEEP_LINES = 3000
 MAX_FOLDERS = 500          # a runaway guard, far above any real AR tree
@@ -226,33 +226,57 @@ def all_links(page):
 # for every link, and take the links whose names are in the grid, starting under the open
 # folder. The pager's total is the check that nothing was missed.
 
-TREE_JS = r'''async () => {
-  const pause = (ms) => new Promise(r => setTimeout(r, ms));
+# The tree rows drawn right now, in order, plus where the tree sits on screen.
+TREE_NOW_JS = r'''() => {
   const clip = (t) => (t || '').replace(/\s+/g, ' ').trim();
-  const first = document.querySelector('[data-object-type]');
-  if (!first) return null;
-  let sc = first.closest('[role=tree]') || first.parentElement;
-  while (sc && !(sc.scrollHeight > sc.clientHeight + 5 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY)))
-    sc = sc.parentElement;
-  const seen = new Set(), out = [];
-  const grab = () => document.querySelectorAll('[data-object-type]').forEach((n) => {
+  const nodes = [...document.querySelectorAll('[data-object-type]')];
+  if (!nodes.length) return null;
+  const tree = nodes[0].closest('[role=tree]') || nodes[0].parentElement;
+  const r = tree.getBoundingClientRect();
+  const items = [];
+  nodes.forEach((n) => {
     const a = n.querySelector('a[href]') || n.closest('[role=treeitem]')?.querySelector('a[href]');
-    if (!a || seen.has(a.href)) return;
-    seen.add(a.href);
-    out.push({ type: n.getAttribute('data-object-type'), href: a.href,
-               text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(n.innerText) });
+    if (a) items.push({ type: n.getAttribute('data-object-type'), href: a.href,
+                        text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(n.innerText),
+                        top: n.getBoundingClientRect().top });
   });
-  if (!sc) { grab(); return out; }
-  sc.scrollTop = 0; await pause(400);
-  for (let i = 0, last = -1; i < 2000; i++) {
-    grab();
-    if (sc.scrollTop === last) break;
-    last = sc.scrollTop;
-    sc.scrollTop += Math.max(40, Math.floor(sc.clientHeight * 0.6));
-    await pause(250);
-  }
-  return out;
+  items.sort((x, y) => x.top - y.top);
+  return { items, box: { x: r.left, y: r.top, w: r.width, h: r.height } };
 }'''
+
+
+def read_tree(page):
+    """Every link in PowerDMS's folder tree, top to bottom. The tree only draws the rows in view
+    (a real run got 46 of 161 by reading it where it stood), so it is scrolled through with the
+    mouse wheel over it -- the way a person scrolls it, whichever box inside actually scrolls."""
+    now = page.evaluate(TREE_NOW_JS)
+    if not now:
+        return []
+    box = now['box']
+    page.mouse.move(box['x'] + min(box['w'] / 2, 150), box['y'] + min(box['h'] / 2, 200))
+    # To the top first.
+    for _ in range(200):
+        before = [it['href'] for it in page.evaluate(TREE_NOW_JS)['items'][:3]]
+        page.mouse.wheel(0, -3000)
+        page.wait_for_timeout(250)
+        if [it['href'] for it in page.evaluate(TREE_NOW_JS)['items'][:3]] == before:
+            break
+    step = max(100, int(box['h'] * 0.6))
+    out, seen, idle = [], set(), 0
+    for _ in range(3000):
+        fresh = 0
+        for it in page.evaluate(TREE_NOW_JS)['items']:
+            if it['href'] not in seen:
+                seen.add(it['href'])
+                out.append(it)
+                fresh += 1
+        idle = idle + 1 if not fresh else 0
+        if idle >= 4:                     # four turns of the wheel and nothing new: the bottom
+            break
+        page.mouse.wheel(0, step)
+        page.wait_for_timeout(300)
+    return out
+
 
 GRID_CELLS = 'tr.k-master-row td[data-kendo-grid-column-index="0"]'
 
@@ -313,7 +337,7 @@ def powerdms_children(page, s):
     names = grid_names(page)
     if names is None:
         return None
-    tree = page.evaluate(TREE_JS) or []
+    tree = read_tree(page)
     here = s.folder_link.search(live_url(page))
     start = 0
     if here:
@@ -343,6 +367,8 @@ def powerdms_children(page, s):
             log(f'  skipped (not a document or folder PowerDMS link): {it["text"]}  {it["href"]}')
     missing = [n for n, c in wanted.items() for _ in range(c)]
     total = pager_total(page)
+    log(f'  list: {len(names)} names (PowerDMS says {total}); folder tree: {len(tree)} links; '
+        f'matched {len(docs)} documents and {len(folders)} folders')
     if missing:
         log(f'  WARNING: {len(missing)} names in the list had no link in the folder tree: '
             + '; '.join(missing[:20]))
