@@ -101,7 +101,8 @@ class Settings:
         path = get('imacs', 'menu_path', 'Reports > Inmate Housing > Pod WorkSheet')
         self.menu_path = [p.strip() for p in path.split('>') if p.strip()]
         self.fields = [(name, get('imacs', name.lower())) for name in ('Facility', 'Building', 'Floor', 'Pod')]
-        self.sort_by = get('imacs', 'sort_by')
+        # Housing, not IMACS's own default (Inmate Name): the roster is read cell by cell.
+        self.sort_by = get('imacs', 'sort_by', 'Housing') or 'Housing'
         self.folder = Path(get('output', 'folder'))
         self.prefix = get('output', 'filename_prefix', 'Housing') or 'Housing'
         self.keep_days = int(get('output', 'keep_days', '7') or 7)
@@ -199,6 +200,11 @@ def match_fields_to_combos(labels, combos, wanted):
     return picks
 
 
+def send_keys_text(text):
+    """Text for send_keys, with its special characters (+ ^ % ~ ( ) { } [ ]) taken literally."""
+    return re.sub(r'([+^%~(){}\[\]])', r'{\1}', text)
+
+
 def missing_choice(value, items, combo_name):
     """If a dropdown's list is known and `value` is not in it, the real choices; else None.
 
@@ -214,16 +220,17 @@ def missing_choice(value, items, combo_name):
 def judge_readback(want, got):
     """'ok', 'empty' (nothing selected), 'wrong', or 'unknown' (IMACS gave a number, not text).
 
-    Access dropdowns report "-1" when nothing is picked, and may report a record number
-    instead of the text on screen once something is.
+    Access dropdowns report "-1" when nothing is picked, and may report a list position or
+    record number instead of the text on screen once something is -- so any other number
+    cannot be judged either way (for Building "1" vs "0" could be either).
     """
     g = (got or '').strip()
     if clean(g) == clean(want):
         return 'ok'
     if g in ('', '-1'):
         return 'empty'
-    if re.fullmatch(r'\d+', g) and not re.fullmatch(r'\d+', (want or '').strip()):
-        return 'unknown'
+    if re.fullmatch(r'\d+', g):
+        return 'unknown'                  # a list position or record number, not the text
     return 'wrong'
 
 
@@ -506,12 +513,13 @@ def fill_worksheet(im, box, s):
             describe(box, ERROR_TEXT, f'{name}: "{value}" is not one of {offered}')
             raise Problem(f'{name} has no "{value}" in IMACS. It offers: {", ".join(offered)}. '
                           f'Change {name.lower()} = in settings.ini to one of those.')
-        try:
-            combo.select(value)
-        except Exception:
-            # Typing needs the box in front -- click() and keys() check that first.
-            im.click(box_handle, combo)
-            im.keys(box_handle, '^a{BACKSPACE}' + value + '{ENTER}')
+        # Typed, the way a deputy does it. Picking the item through Windows (select()) reported
+        # success but Access never took it -- the box still read "-1", nothing chosen -- and
+        # Building's list would not fill either, because Access only runs a dropdown's
+        # after-update step on real input. Tab commits it and moves on, like by hand.
+        # click() and keys() both check the box is in front first.
+        im.click(box_handle, combo)
+        im.keys(box_handle, '{HOME}+{END}' + send_keys_text(value) + '{TAB}')
         time.sleep(s.pause)          # Facility refills the Building list, and so on down
         got = read_combo(combo, list_items(combo))
         verdict = judge_readback(value, got)
@@ -525,23 +533,26 @@ def fill_worksheet(im, box, s):
                           'open, close it.')
     log('Set ' + ', '.join(f'{n} {v}' for n, v in s.fields))
 
-    if s.sort_by:
-        # IMACS's Sort By is an Access option group: two tick boxes named "Check21"/"Check23",
-        # with "Inmate Name:" and "Housing:" as labels beside them. Pick by the label.
-        boxes = [c for c in descendants(box, control_type='CheckBox') if area(rect_of(c)) > 0]
-        pick = match_fields_to_combos(labels, [rect_of(c) for c in boxes], [s.sort_by])
-        if pick is None:
-            log(f'No "{s.sort_by}" sort option found; leaving IMACS\'s default sort')
-            describe(box, HERE / 'screen_worksheet.txt', 'The Pod WorkSheet box')
-        else:
-            choice = boxes[pick[0]]
-            im.click(box_handle, choice)
-            time.sleep(0.3)
-            try:
-                ticked = choice.get_toggle_state() == 1
-            except Exception:
-                ticked = None
-            log(f'Sort by {s.sort_by}' + ('' if ticked else ' (could not confirm the tick)'))
+    # IMACS's Sort By is an Access option group: two tick boxes named "Check21"/"Check23",
+    # with "Inmate Name:" and "Housing:" as labels beside them. Pick by the label.
+    boxes = [c for c in descendants(box, control_type='CheckBox') if area(rect_of(c)) > 0]
+    pick = match_fields_to_combos(labels, [rect_of(c) for c in boxes], [s.sort_by])
+    if pick is None:
+        describe(box, ERROR_TEXT, f'Looking for the "{s.sort_by}" Sort By box')
+        raise Problem(f'Could not find "{s.sort_by}" under Sort By. Stopped rather than print '
+                      'the roster in the wrong order.')
+    choice = boxes[pick[0]]
+    im.click(box_handle, choice)
+    time.sleep(0.3)
+    try:
+        ticked = choice.get_toggle_state() == 1
+    except Exception:
+        ticked = None                 # Access did not say; the click is the same one by hand
+    if ticked is False:
+        describe(box, ERROR_TEXT, f'Sort By "{s.sort_by}" did not tick')
+        raise Problem(f'Sort By "{s.sort_by}" did not tick. Stopped rather than print the '
+                      'roster in the wrong order.')
+    log(f'Sort by {s.sort_by}' + ('' if ticked else ' (Access did not confirm the tick)'))
 
 
 def read_combo(combo, items):

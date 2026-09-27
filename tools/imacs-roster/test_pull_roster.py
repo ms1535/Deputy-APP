@@ -107,7 +107,10 @@ check('readback: -1 means nothing picked', pr.judge_readback('JK', '-1'), 'empty
 check('readback: blank', pr.judge_readback('E5', ''), 'empty')
 check('readback: other text is wrong', pr.judge_readback('E5', 'E4'), 'wrong')
 check('readback: record number for a text value cannot be checked', pr.judge_readback('E5', '37'), 'unknown')
-check('readback: numeric value, different number is wrong', pr.judge_readback('2', '3'), 'wrong')
+check('readback: a number for a number cannot be judged (may be a list position)',
+      pr.judge_readback('1', '0'), 'unknown')
+check('send_keys: plain', pr.send_keys_text('E5'), 'E5')
+check('send_keys: specials are literal', pr.send_keys_text('A+B(1)'), 'A{+}B{(}1{)}')
 
 # Sort By: tick boxes named Check21/Check23, found by the label beside them.
 sort_labels = [('Inmate Name:', (423, 462, 522, 478)), ('Housing:', (423, 481, 522, 497)),
@@ -147,6 +150,7 @@ with tempfile.TemporaryDirectory() as d:
 
 s = pr.Settings()
 check('settings: fields', s.fields, [('Facility', 'JK'), ('Building', '1'), ('Floor', '2'), ('Pod', 'E5')])
+check('settings: sort by Housing', s.sort_by, 'Housing')
 check('settings: menu path', s.menu_path, ['Reports', 'Inmate Housing', 'Pod WorkSheet'])
 check('settings: folder', str(s.folder).replace('/', '\\'), r'G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits')
 
