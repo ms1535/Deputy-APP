@@ -931,6 +931,12 @@ def at_signin(s):
     minute later, twice. Post Monitor is opened whether or not the pull worked -- the deputy
     needs the app either way, and Upload PDF Roster is still there.
     """
+    # The server first, so the pinned Post Monitor button works while this waits for IMACS.
+    if s.post_monitor and s.open_as == 'localhost':
+        try:
+            ensure_server(s)
+        except Exception as e:
+            log(f'Could not start the Post Monitor server: {e}')
     try:
         wait_for_imacs(s)
         for attempt in range(1, 4):

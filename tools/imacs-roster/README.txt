@@ -50,7 +50,9 @@ FIRST RUN -- watch it
      screen_dump.txt, last_error.txt and imacs_roster.log.
 
 AT SIGN-IN -- after a hand run has worked
-  Double-click 5-schedule.bat once. It sets up the Windows task "IMACS Roster":
+  Double-click 5-schedule.bat once. It sets up two Windows tasks. "Post Monitor Server" keeps
+  Post Monitor's local address answering from sign-in on, for the shortcut and taskbar button.
+  "IMACS Roster":
     1. At sign-in it waits for IMACS (started by its own task) to finish opening -- up to
        20 minutes, until IMACS shows its Control Panel.
     2. Pulls the roster into Housing - Diet - Visits.
@@ -80,6 +82,8 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
     1. In Post Monitor as you open it now (from G:): Backup & restore -> "Save a backup file".
        It goes to Downloads. Close that Post Monitor window.
     2. Double-click 6-make-shortcut.bat. A "Post Monitor" shortcut appears on the desktop.
+       To pin it: right-click it > Show more options > Pin to taskbar. (Pin the shortcut, not
+       the open Post Monitor window -- that pins plain Edge.)
     3. Double-click the shortcut. Post Monitor opens at 127.0.0.1 -- empty, that is expected.
     4. Post Settings -> LINK -> pick the Deputy APP folder on G:. When Edge asks, choose
        "Allow on every visit".
@@ -123,7 +127,7 @@ Files
   1-install.bat  2-pull-now.bat  3-pull-from-open-box.bat  4-write-down-screens.bat
   5-schedule.bat           sets up the sign-in task
   schedule.ps1             used by 5-schedule.bat
-  6-make-shortcut.bat      puts the "Post Monitor" shortcut on the desktop
+  6-make-shortcut.bat      puts the "Post Monitor" shortcut (Edge, app window) on the desktop
   make_shortcut.ps1        used by 6-make-shortcut.bat
   post_monitor_server.py   serves Post Monitor at http://127.0.0.1:8765/ (this PC only)
   test_post_monitor_server.py   developer check of the server; not needed on the PC

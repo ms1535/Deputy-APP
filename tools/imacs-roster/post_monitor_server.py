@@ -132,6 +132,8 @@ def main():
     if not s.post_monitor:
         pull_roster.log('Server not started: settings.ini [signin] post_monitor is blank')
         return 2
+    if pull_roster.server_alive(s.port):
+        return 0                          # already running (sign-in task and shortcut both start it)
     try:
         serve(s.post_monitor, s.port)
     except OSError as e:
