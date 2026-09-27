@@ -70,6 +70,23 @@ with tempfile.TemporaryDirectory() as d:
     check('the manifest names it and points at the icons', (code, b'"Post Monitor"' in body, b'icon-512.png' in body), (200, True, True))
     check('linked once only', pms.with_icon(pms.with_icon(b'<head><title>x</title>')).count(b'rel="manifest"'), 1)
 
+    # Kept in memory: a second load with the file unchanged reads nothing from disk.
+    import os
+    reads = []
+    real = Path.read_bytes
+    Path.read_bytes = lambda self: (reads.append(str(self)), real(self))[1]
+    try:
+        get(port, '/post_monitor.html'); reads.clear()
+        get(port, '/post_monitor.html')
+        check('an unchanged file is not read again', [r for r in reads if r.endswith('post_monitor.html')], [])
+        time.sleep(0.01)
+        app.write_text(app.read_text() + ' ')
+        os.utime(app, None)
+        get(port, '/post_monitor.html')
+        check('a changed file is read again', any(r.endswith('post_monitor.html') for r in reads), True)
+    finally:
+        Path.read_bytes = real
+
     check('nothing else in the folder is served', get(port, '/secret.txt')[0], 404)
     check('no climbing out of the folder', get(port, '/../secret.txt')[0], 404)
 

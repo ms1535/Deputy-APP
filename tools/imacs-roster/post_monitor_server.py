@@ -66,8 +66,44 @@ BUILD_RE = re.compile(rb'Build (\d{4}-\d{2}-\d{2})\.([\d.]+)')
 BUILD_HEAD_BYTES = 900000                 # the marker sits ~580KB in, after the PDF libraries
 
 
+# Kept in memory by (path, size, time saved), so a load reads nothing from G: unless the file
+# there has changed -- only a quick look at its size and date. Reading 4MB, plus the head of
+# the other copy, off the share on every open is what made startup lag.
+_cache = {}
+
+
+def _stamp(path):
+    st = Path(path).stat()
+    return (st.st_size, st.st_mtime_ns)
+
+
+def read_cached(path):
+    """The file's bytes, from memory unless it changed on disk since last read."""
+    key = str(path)
+    stamp = _stamp(path)
+    hit = _cache.get(('bytes', key))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    data = Path(path).read_bytes()
+    _cache[('bytes', key)] = (stamp, data)
+    return data
+
+
 def build_of(path):
     """(date, (n, ...)) from a copy's build marker, or None if unreadable or unmarked."""
+    try:
+        stamp = _stamp(path)
+    except OSError:
+        return None
+    hit = _cache.get(('build', str(path)))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    build = _read_build(path)
+    _cache[('build', str(path))] = (stamp, build)
+    return build
+
+
+def _read_build(path):
     try:
         with open(path, 'rb') as f:
             head = f.read(BUILD_HEAD_BYTES)
@@ -129,13 +165,13 @@ def make_handler(app_file):
             if path in ICON_FILES:
                 name, ctype = ICON_FILES[path]
                 try:
-                    return self.send(200, (ICON_DIR / name).read_bytes(), ctype)
+                    return self.send(200, read_cached(ICON_DIR / name), ctype)
                 except OSError:
                     return self.send(404, b'')
             if path not in ('/', '/' + app_file.name):
                 return self.send(404, b'Not here. Post Monitor is at /' + app_file.name.encode())
             try:
-                body = (newest_copy(app_file) or app_file).read_bytes()
+                body = read_cached(newest_copy(app_file) or app_file)
             except OSError:
                 msg = (f'<h2>Cannot reach {app_file}</h2><p>Post Monitor is read from that file. '
                        'Check the G: drive is connected, then reload this page.</p>')
