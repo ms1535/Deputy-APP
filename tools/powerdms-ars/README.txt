@@ -1,0 +1,64 @@
+POWERDMS ARs -- saves a copy of every AR in PowerDMS to a folder on this PC
+============================================================================
+
+What it does
+  Opens PowerDMS in its own Edge window. You log in and open the folder that holds the ARs,
+  then press Enter. It goes through that folder and every folder inside it and saves each
+  document to  C:\PowerDMS ARs  (change it in settings.ini), with the same folder layout:
+      C:\PowerDMS ARs\Jail Operations\AR 300 Key Control [123456].pdf
+  The number in [brackets] is the document's PowerDMS number.
+
+  Run it again later and it only fetches documents it has not saved yet. Stop it any time
+  (close the black window, or Ctrl+C) and it carries on from there next time.
+
+  It saves the file PowerDMS holds (PDF or Word) when there is one. When a document is only
+  text on screen, it saves a PDF printout of it.
+
+  This is a separate program. It is not part of Post Monitor.
+
+Before you use it
+  ARs are agency documents. Check that your agency allows keeping copies before you run it, and
+  keep the copies where agency policy says they may be kept.
+
+Where to put it
+  Copy this whole folder to  C:\PowerDMSTool  on the PC. It keeps a signed-in PowerDMS browser
+  profile in here (edge-profile), so keep it off shared drives.
+
+ONE-TIME SETUP (about 10 minutes)
+  1. Install Python 3 from python.org. On the first installer screen, tick
+     "Add python.exe to PATH". Keep "py launcher" ticked.
+  2. Double-click 1-install.bat. It downloads Playwright (needs pypi.org reachable -- if it
+     fails there, IT has to allow it). It uses the Edge already on the PC.
+  3. Open settings.ini in Notepad and check the output folder. Save and close.
+
+EACH TIME
+  1. Double-click 2-save-ars.bat. An Edge window and a black window open.
+  2. In Edge: log in to PowerDMS the way you normally do. This script never sees or keeps your
+     password.
+  3. In Edge: open the folder that holds your ARs (the top one -- folders inside it are
+     included).
+  4. Click the black window and press Enter. Leave both windows alone while it works. It goes
+     one document at a time, with a pause between each.
+  5. When it says Done, the last lines list anything it could not save.
+
+  After the first run, get_ars.log shows the folder's address ("Starting from ..."). Paste that
+  after  folder_url =  in settings.ini and Edge opens straight to it next time.
+
+  To fetch everything fresh (e.g. after ARs are revised): save-all-again.bat.
+
+IF IT FINDS NO DOCUMENTS
+  PowerDMS's addresses may not match what the script expects. Double-click inspect.bat, log in,
+  open the AR folder, press Enter. It writes down what is on the folder screen and one document
+  screen. Send the screen_*.txt, screen_*.png and network.txt files it makes. network.txt holds
+  only the addresses PowerDMS loaded -- no passwords, no document contents -- but the screenshots
+  show whatever was on screen, so look at them before sending.
+
+If it stops
+  * get_ars.log in this folder -- the last lines say why, in plain words.
+  * "signed you out" -- PowerDMS ended the session. Run it again and log in; it carries on.
+
+Files
+  get_ars.py          the program
+  settings.ini        output folder, PowerDMS addresses, link settings
+  1-install.bat  2-save-ars.bat  save-all-again.bat  inspect.bat
+  test_get_ars.py     developer check against a stand-in site; not needed on the PC

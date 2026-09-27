@@ -1,0 +1,474 @@
+"""
+PowerDMS ARs -- saves a copy of every document in a PowerDMS folder (and the folders inside
+it) to a folder on this PC, so the ARs can be read without opening PowerDMS one at a time.
+
+This is its own program. It is NOT part of Post Monitor.
+
+How it works:
+  * Opens PowerDMS in Microsoft Edge (already on the PC), in its own Edge profile kept in the
+    edge-profile folder next to this file -- your normal Edge windows are left alone.
+  * YOU log in, by hand, in that window. The script never sees or keeps your password, so
+    county sign-in, two-step codes and all, works the way it always does.
+  * You open the folder that holds the ARs and press Enter in the black window. From there it
+    reads every document link in that folder and every folder inside it, and saves each one:
+      - if PowerDMS hands over a file (PDF, Word), that file as it is;
+      - otherwise, if the document has a Download button, what that button gives;
+      - otherwise, a PDF printout of the document as it shows on screen.
+  * Folders on PowerDMS become folders on disk. Each file is named after the document, with
+    its PowerDMS number in [brackets] so two documents with the same name never collide.
+  * saved.json in the output folder remembers what is done. Run it again and it only fetches
+    documents it has not saved yet -- stop it any time and pick up where it left off.
+    --again fetches everything fresh (e.g. after ARs are revised).
+  * Everything it does goes in get_ars.log. Documents it could not save are listed at the end.
+
+Usage:
+  get_ars.py             log in, then save every document not saved yet
+  get_ars.py --again     the same, but fetch everything again
+  get_ars.py --inspect   log in, then write down what is on the folder and document screens
+                         (screen_*.txt / .png / .html, network.txt) -- for fixing the script
+                         if PowerDMS's screens do not match what it expects
+"""
+
+import argparse
+import configparser
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+import traceback
+from pathlib import Path
+from urllib.parse import urljoin, urldefrag
+
+HERE = Path(__file__).resolve().parent
+CONFIG_FILE = HERE / 'settings.ini'
+PROFILE_DIR = HERE / 'edge-profile'
+LOG_FILE = HERE / 'get_ars.log'
+MANIFEST_NAME = 'saved.json'
+LOG_KEEP_LINES = 3000
+MAX_FOLDERS = 500          # a runaway guard, far above any real AR tree
+
+FILE_TYPES = {             # what PowerDMS may hand over, by the start of the Content-Type
+    'application/pdf': '.pdf',
+    'application/msword': '.doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+    'application/vnd.ms-excel': '.xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+    'application/vnd.ms-powerpoint': '.ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+    'application/rtf': '.rtf',
+}
+
+
+class Problem(Exception):
+    """A failure with a plain-English reason, logged as-is without a traceback."""
+
+
+# ---- Log -------------------------------------------------------------------------------------
+
+def log(msg):
+    line = f'{dt.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}'
+    print(line, flush=True)
+    try:
+        old = LOG_FILE.read_text(encoding='utf-8').splitlines() if LOG_FILE.exists() else []
+        old.append(line)
+        LOG_FILE.write_text('\n'.join(old[-LOG_KEEP_LINES:]) + '\n', encoding='utf-8')
+    except OSError:
+        pass
+
+
+# ---- Settings --------------------------------------------------------------------------------
+
+class Settings:
+    def __init__(self, path=CONFIG_FILE):
+        # No interpolation: PowerDMS addresses can carry %2F and the like.
+        cp = configparser.ConfigParser(interpolation=None)
+        if not path.exists():
+            raise Problem(f'settings.ini is missing -- it should be next to this script in {HERE}')
+        cp.read(path, encoding='utf-8')
+        get = lambda sec, key, default='': cp.get(sec, key, fallback=default).strip()
+        self.login_url = get('powerdms', 'login_url', 'https://powerdms.com') or 'https://powerdms.com'
+        self.folder_url = get('powerdms', 'folder_url')
+        self.folder = Path(get('output', 'folder'))
+        self.document_link = re.compile(get('links', 'document', r'/documents?/(\d+)'), re.I)
+        self.folder_link = re.compile(get('links', 'folder', r'/folders?/(\d+)'), re.I)
+        self.pause = float(get('links', 'pause_seconds', '2') or 2)
+        self.browser = get('browser', 'channel', 'msedge') or 'msedge'
+        self.browser_path = get('browser', 'path')
+        if not str(self.folder).strip() or str(self.folder) == '.':
+            raise Problem('settings.ini has no output folder (folder = under [output])')
+
+
+# ---- Browser ---------------------------------------------------------------------------------
+
+def launch(p, s, profile=PROFILE_DIR):
+    opts = dict(headless=False, accept_downloads=True, viewport={'width': 1400, 'height': 900},
+                # Without these the page can tell it is being driven, and a county sign-in
+                # page may refuse to log in.
+                ignore_default_args=['--enable-automation'],
+                args=['--disable-blink-features=AutomationControlled'],
+                chromium_sandbox=(os.name == 'nt'))
+    if s.browser_path:
+        opts['executable_path'] = s.browser_path
+    else:
+        opts['channel'] = s.browser
+    return p.chromium.launch_persistent_context(str(profile), **opts)
+
+
+def settle(page, timeout=20000):
+    """Waits for PowerDMS to finish loading. It is a single-page app that keeps a connection
+    open, so 'nothing more on the wire' may never come -- a timeout here is not a failure."""
+    try:
+        page.wait_for_load_state('networkidle', timeout=timeout)
+    except Exception:
+        pass
+
+
+def looks_signed_out(page):
+    u = (page.url or '').lower()
+    return any(w in u for w in ('/login', '/signin', '/sign-in', 'sso', 'auth')) and \
+        page.locator('input[type=password]').count() > 0
+
+
+# ---- Reading a folder ------------------------------------------------------------------------
+
+# Every link on the page with its text, after scrolling every scrollable box to the bottom so a
+# list that loads more as you scroll has loaded all of it.
+LINKS_JS = r'''async () => {
+  const pause = (ms) => new Promise(r => setTimeout(r, ms));
+  const count = () => document.querySelectorAll('a[href]').length;
+  for (let round = 0; round < 40; round++) {
+    const before = count();
+    window.scrollTo(0, document.body.scrollHeight);
+    document.querySelectorAll('*').forEach((el) => {
+      if (el.scrollHeight > el.clientHeight + 20) {
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === 'auto' || oy === 'scroll') el.scrollTop = el.scrollHeight;
+      }
+    });
+    await pause(400);
+    if (count() === before) break;
+  }
+  const clip = (t) => (t || '').replace(/\s+/g, ' ').trim();
+  return [...document.querySelectorAll('a[href]')].map((a) => ({
+    href: a.href,
+    text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(a.getAttribute('aria-label')),
+  }));
+}'''
+
+
+def read_folder(page, s):
+    """The documents and sub-folders linked from the folder page now open:
+    ([(id, url, name)], [(id, url, name)])."""
+    docs, folders, seen = [], [], set()
+    for link in page.evaluate(LINKS_JS):
+        url = urldefrag(urljoin(page.url, link['href']))[0]
+        name = link['text']
+        for pattern, bucket, kind in ((s.document_link, docs, 'd'), (s.folder_link, folders, 'f')):
+            m = pattern.search(url)
+            if m:
+                key = (kind, m.group(1) if m.groups() else url)
+                if key not in seen:
+                    seen.add(key)
+                    bucket.append((key[1], url, name))
+                elif name:
+                    # The same document is often linked twice (icon and title); keep the name.
+                    for i, (k, u, n) in enumerate(bucket):
+                        if k == key[1] and not n:
+                            bucket[i] = (k, u, name)
+                break
+    return docs, folders
+
+
+def walk(page, s, start_url):
+    """Every document under start_url: [(id, url, name, [folder names])]."""
+    out, seen_docs, seen_folders = [], set(), set()
+    queue = [(start_url, [], None)]
+    while queue:
+        url, path, fid = queue.pop(0)
+        if fid is not None:
+            if fid in seen_folders:
+                continue
+            seen_folders.add(fid)
+        if len(seen_folders) > MAX_FOLDERS:
+            raise Problem(f'Found more than {MAX_FOLDERS} folders -- stopping in case the '
+                          'folder link setting is matching things that are not folders.')
+        if url != page.url:
+            page.goto(url, wait_until='domcontentloaded')
+        settle(page)
+        if looks_signed_out(page):
+            raise Problem('PowerDMS signed you out part-way through. Run it again and log in; '
+                          'it will carry on from where it stopped.')
+        docs, folders = read_folder(page, s)
+        where = '/'.join(path) or '(top folder)'
+        log(f'Folder {where}: {len(docs)} documents, {len(folders)} folders')
+        for did, durl, name in docs:
+            if did not in seen_docs:
+                seen_docs.add(did)
+                out.append((did, durl, name, path))
+        for fid2, furl, name in folders:
+            if fid2 not in seen_folders:
+                queue.append((furl, path + [safe_name(name or f'Folder {fid2}')], fid2))
+    return out
+
+
+# ---- Saving a document -----------------------------------------------------------------------
+
+def safe_name(name, limit=120):
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', name or '')
+    name = re.sub(r'\s+', ' ', name).strip(' .')
+    return name[:limit].rstrip(' .') or 'Untitled'
+
+
+def file_type(resp):
+    ctype = (resp.headers.get('content-type') or '').split(';')[0].strip().lower()
+    disp = resp.headers.get('content-disposition') or ''
+    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disp, re.I)
+    if ctype in FILE_TYPES:
+        return FILE_TYPES[ctype]
+    if m and ctype in ('application/octet-stream', 'binary/octet-stream', ''):
+        ext = Path(m.group(1)).suffix.lower()
+        if ext in FILE_TYPES.values():
+            return ext
+    return None
+
+
+def fetch_document(page, url):
+    """Opens a document and returns (bytes, extension, how)."""
+    seen = []
+    handler = lambda resp: seen.append(resp)
+    page.on('response', handler)
+    try:
+        first = page.goto(url, wait_until='domcontentloaded')
+        settle(page)
+    finally:
+        page.remove_listener('response', handler)
+    if looks_signed_out(page):
+        raise Problem('PowerDMS signed you out part-way through. Run it again and log in; '
+                      'it will carry on from where it stopped.')
+    if first is not None and first.status >= 400:
+        # An error page would otherwise be 'saved' as a printout that looks like a document.
+        raise RuntimeError(f'PowerDMS answered with error {first.status}')
+
+    # 1. The document's own file, as the viewer loaded it. The biggest one wins -- a page can
+    #    load a small PDF icon or a thumbnail alongside the real thing.
+    best = None
+    for resp in seen:
+        ext = file_type(resp)
+        if not ext:
+            continue
+        good = lambda b: len(b) > 1024 and (ext != '.pdf' or b[:5] == b'%PDF-')
+        try:
+            body = resp.body()
+        except Exception:
+            body = b''
+        if not good(body):
+            # A PDF in a frame goes to Edge's own viewer, and Playwright gets the viewer's
+            # wrapper (or nothing) back instead of the file. Ask for it again with the same login.
+            try:
+                again = page.context.request.get(resp.url, timeout=60000)
+                body = again.body() if again.ok else b''
+            except Exception:
+                continue
+        if good(body) and (best is None or len(body) > len(best[0])):
+            best = (body, ext)
+    if best and len(best[0]) > 1024:
+        return best[0], best[1], 'file'
+
+    # 2. A Download button.
+    for role in ('button', 'link', 'menuitem'):
+        btn = page.get_by_role(role, name=re.compile(r'download', re.I))
+        if btn.count() and btn.first.is_visible():
+            try:
+                with page.expect_download(timeout=30000) as dl:
+                    btn.first.click()
+                d = dl.value
+                ext = Path(d.suggested_filename or '').suffix.lower() or '.pdf'
+                return Path(d.path()).read_bytes(), ext, 'download button'
+            except Exception:
+                break
+
+    # 3. A printout of the screen.
+    page.emulate_media(media='print')
+    try:
+        return page.pdf(format='Letter', print_background=True), '.pdf', 'printout'
+    finally:
+        page.emulate_media(media=None)
+
+
+def write_file(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + '.part')
+    part.write_bytes(body)
+    os.replace(part, path)
+
+
+def load_manifest(folder):
+    try:
+        return json.loads((folder / MANIFEST_NAME).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_manifest(folder, manifest):
+    write_file(folder / MANIFEST_NAME, json.dumps(manifest, indent=1, sort_keys=True).encode('utf-8'))
+
+
+# ---- The run ---------------------------------------------------------------------------------
+
+def wait_for_person(page, s):
+    page.goto(s.folder_url or s.login_url, wait_until='domcontentloaded')
+    print()
+    print('=' * 78)
+    print(' In the Edge window that just opened:')
+    print('   1. Log in to PowerDMS if it asks (this script never sees your password).')
+    if s.folder_url:
+        print('   2. Make sure it is showing the folder with your ARs.')
+    else:
+        print('   2. Open the folder that holds your ARs.')
+    print('   3. Come back to THIS window and press Enter.')
+    print('=' * 78)
+    input()
+    if looks_signed_out(page):
+        raise Problem('The Edge window is still on the login page. Log in first, then press Enter.')
+    return page.url
+
+
+def run(s, again=False, p=None):
+    out_dir = s.folder
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise Problem(f'Cannot make or reach the output folder {out_dir}')
+    manifest = {} if again else load_manifest(out_dir)
+    ctx = launch(p, s)
+    try:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        start = wait_for_person(page, s)
+        if not s.folder_url:
+            log(f'Starting from {start}  (put this after folder_url = in settings.ini to open it '
+                'straight away next time)')
+        docs = walk(page, s, start)
+        if not docs:
+            raise Problem('Found no document links in that folder. Run inspect.bat and send the '
+                          'screen_* files and network.txt so the link settings can be fixed.')
+        todo = [d for d in docs if d[0] not in manifest]
+        log(f'{len(docs)} documents found; {len(docs) - len(todo)} already saved; '
+            f'{len(todo)} to fetch.')
+        failed = []
+        for n, (did, url, name, path) in enumerate(todo, 1):
+            try:
+                body, ext, how = fetch_document(page, url)
+                title = name or safe_name(page.title()) or f'Document {did}'
+                dest = out_dir.joinpath(*path) / f'{safe_name(title)} [{did}]{ext}'
+                write_file(dest, body)
+                manifest[did] = {'file': str(dest.relative_to(out_dir)), 'title': title, 'url': url,
+                                 'how': how, 'saved': f'{dt.datetime.now():%Y-%m-%d %H:%M}'}
+                save_manifest(out_dir, manifest)
+                log(f'[{n}/{len(todo)}] saved {dest.relative_to(out_dir)}  ({how})')
+            except Problem:
+                raise
+            except Exception as e:
+                failed.append((did, name, url))
+                log(f'[{n}/{len(todo)}] COULD NOT SAVE {name or did}: {e.__class__.__name__}: '
+                    f'{str(e).splitlines()[0] if str(e) else ""}')
+            time.sleep(s.pause)       # one document at a time, at a person's pace
+        log(f'Done. {len(todo) - len(failed)} saved to {out_dir}. {len(failed)} could not be saved.')
+        for did, name, url in failed:
+            log(f'  not saved: {name or did}  {url}')
+        return 1 if failed else 0
+    finally:
+        ctx.close()
+
+
+# Every visible link and button with the names that stay put, for fixing the link settings.
+DESCRIBE_JS = r'''() => {
+  const shown = (el) => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+  const clip = (t, n) => (t || '').replace(/\s+/g, ' ').trim().slice(0, n || 80);
+  const rows = [];
+  document.querySelectorAll('a, button, [role=button], [role=link], [role=row], [role=treeitem], [role=menuitem], iframe, embed, object')
+    .forEach((el) => {
+      if (!shown(el)) return;
+      const f = [el.tagName.toLowerCase()];
+      const add = (k, v) => { if (v) f.push(k + '=' + JSON.stringify(v)); };
+      add('href', el.getAttribute('href')); add('src', el.getAttribute('src') || el.getAttribute('data'));
+      add('role', el.getAttribute('role')); add('text', clip(el.innerText));
+      add('aria', el.getAttribute('aria-label')); add('title', el.getAttribute('title'));
+      add('id', el.id); add('class', clip(typeof el.className === 'string' ? el.className : '', 60));
+      rows.push(f.join(' '));
+    });
+  return rows.join('\n');
+}'''
+
+
+def write_screen(page, name):
+    (HERE / f'screen_{name}.txt').write_text(f'{page.url}\n{page.title()}\n\n' + page.evaluate(DESCRIBE_JS),
+                                            encoding='utf-8')
+    (HERE / f'screen_{name}.html').write_text(page.content(), encoding='utf-8')
+    page.screenshot(path=str(HERE / f'screen_{name}.png'), full_page=True)
+    log(f'Wrote screen_{name}.txt / .png / .html')
+
+
+def inspect(s, p):
+    ctx = launch(p, s)
+    net = []
+
+    def note(resp):
+        rt = resp.request.resource_type
+        if rt in ('document', 'xhr', 'fetch', 'other'):
+            ctype = (resp.headers.get('content-type') or '').split(';')[0]
+            # Addresses only -- no bodies, no cookies, no headers that could carry a login.
+            net.append(f'{resp.request.method} {resp.status} {ctype}  {resp.url.split("?")[0]}')
+    ctx.on('response', note)
+    try:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        wait_for_person(page, s)
+        settle(page)
+        write_screen(page, 'folder')
+        docs, folders = read_folder(page, s)
+        log(f'With the current link settings: {len(docs)} documents, {len(folders)} folders on this screen.')
+        if docs:
+            page.goto(docs[0][1], wait_until='domcontentloaded')
+            settle(page)
+            write_screen(page, 'document')
+        else:
+            print('\nNo document links recognised. Open one AR in the Edge window, wait for it to '
+                  'show, then press Enter here.')
+            input()
+            settle(page)
+            write_screen(page, 'document')
+        (HERE / 'network.txt').write_text('\n'.join(net) + '\n', encoding='utf-8')
+        log('Wrote network.txt (addresses PowerDMS loaded; no passwords or contents)')
+    finally:
+        ctx.close()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Save a copy of every document in a PowerDMS folder.')
+    ap.add_argument('--again', action='store_true', help='fetch everything, even ones already saved')
+    ap.add_argument('--inspect', action='store_true', help='write down what is on the PowerDMS screens')
+    a = ap.parse_args(argv)
+    try:
+        s = Settings()
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            if a.inspect:
+                inspect(s, p)
+                return 0
+            return run(s, again=a.again, p=p)
+    except Problem as e:
+        log(f'STOPPED: {e}')
+        return 2
+    except KeyboardInterrupt:
+        log('Stopped by you. Run it again to carry on -- saved documents are not fetched twice.')
+        return 2
+    except Exception as e:
+        log(f'STOPPED: {e.__class__.__name__}: {e}')
+        log(traceback.format_exc().strip().replace('\n', '\n    '))
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
