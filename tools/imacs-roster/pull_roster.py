@@ -871,6 +871,35 @@ def ensure_server(s):
     return False
 
 
+def installed_app_shortcut(s):
+    """The Start menu shortcut Edge made when Post Monitor was installed as an app, if it was.
+
+    Installed ("... > Apps > Install this site as an app"), the app has its own identity in
+    Windows: the pinned taskbar button and the open window are ONE button. Opened with
+    msedge --app, the window is Edge's and sits beside the pin as a second icon. So when it is
+    installed, open it the way the Start menu does -- through Edge's own shortcut for it.
+    """
+    try:
+        import win32com.client
+        shell = win32com.client.Dispatch('WScript.Shell')
+    except Exception:
+        return None
+    want = f'127.0.0.1:{s.port}'
+    roots = [Path(os.environ.get('APPDATA', '')) / 'Microsoft/Windows/Start Menu/Programs']
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for lnk in root.rglob('*.lnk'):
+            try:
+                sc = shell.CreateShortcut(str(lnk))
+                args = sc.Arguments or ''
+                if '--app-id=' in args and (want in args or lnk.stem.lower() == 'corrections post monitor'):
+                    return lnk
+            except Exception:
+                continue
+    return None
+
+
 def tell(message):
     """A plain Windows message box -- for the sign-in task, which has no window of its own."""
     try:
@@ -914,6 +943,11 @@ def open_post_monitor(s):
     # in, so opening it in a different one would show an empty app.
     # An app window: no tabs, no address bar -- how the post PC shows it. window = tab in
     # settings.ini for an ordinary tab.
+    app = installed_app_shortcut(s) if s.open_as == 'localhost' and s.window == 'app' else None
+    if app:
+        os.startfile(str(app))
+        log(f'Opened Post Monitor (installed app: {app.name})')
+        return
     if edge and s.window == 'app':
         url = target if target.startswith('http') else Path(target).as_uri()
         subprocess.Popen([edge, f'--app={url}'])

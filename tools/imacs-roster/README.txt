@@ -82,8 +82,6 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
     1. In Post Monitor as you open it now (from G:): Backup & restore -> "Save a backup file".
        It goes to Downloads. Close that Post Monitor window.
     2. Double-click 6-make-shortcut.bat. A "Post Monitor" shortcut appears on the desktop.
-       To pin it: right-click it > Show more options > Pin to taskbar. (Pin the shortcut, not
-       the open Post Monitor window -- that pins plain Edge.)
     3. Double-click the shortcut. Post Monitor opens at 127.0.0.1 -- empty, that is expected.
     4. Post Settings -> LINK -> pick the Deputy APP folder on G:. When Edge asks, choose
        "Allow on every visit".
@@ -101,6 +99,13 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
 
   It opens in its own window with no tabs or address bar (window = app in settings.ini).
   The full-screen button at the top right of the app still works as before.
+
+  ONE TASKBAR BUTTON -- install it as an app (once). With Post Monitor open from the shortcut:
+  the ... menu at the top right of its window (in an ordinary Edge tab, the ... on the toolbar)
+  > Apps > Install this site as an app > Install. Right-click the installed app's taskbar button
+  > Pin to taskbar, and unpin or delete the older shortcut. From then on the sign-in task opens
+  the installed app, and the pin and the open window are one button. Without installing, the
+  shortcut works but the open window shows as a second Edge icon beside the pin.
 
   Which copy it serves: post_monitor.html in Deputy APP, or the one in the Post Monitor
   Backup-Handoff Folder -- whichever has the newer build. An amber bar "There's a newer copy of
