@@ -46,6 +46,8 @@ CONFIG_FILE = HERE / 'settings.ini'
 PROFILE_DIR = HERE / 'edge-profile'
 LOG_FILE = HERE / 'get_ars.log'
 LOGIN_URL = 'https://powerdms.com/ui/login.aspx?SiteID=FranklinCSD'
+# Printed in the log at every start, so a log sent in shows which copy of the script ran.
+VERSION = '2026-09-27.6'
 MANIFEST_NAME = 'saved.json'
 LOG_KEEP_LINES = 3000
 MAX_FOLDERS = 500          # a runaway guard, far above any real AR tree
@@ -211,6 +213,18 @@ def all_links(page):
     return out
 
 
+def read_folder_when_drawn(page, s, wait_s=15):
+    """read_folder, giving PowerDMS time to draw the list. Its page finishes loading before
+    the list is filled in: a real run read the AR folder one second after arriving and found
+    nothing. An empty folder costs the full wait; that is rare and only 15 seconds."""
+    deadline = time.time() + wait_s
+    while True:
+        docs, folders = read_folder(page, s)
+        if docs or folders or time.time() > deadline:
+            return docs, folders
+        page.wait_for_timeout(1000)
+
+
 def read_folder(page, s):
     """The documents and sub-folders linked from the folder page now open:
     ([(id, url, name)], [(id, url, name)])."""
@@ -258,7 +272,7 @@ def walk(page, s, start_url):
         if looks_signed_out(page):
             raise Problem('PowerDMS signed you out part-way through. Run it again and log in; '
                           'it will carry on from where it stopped.')
-        docs, folders = read_folder(page, s)
+        docs, folders = read_folder_when_drawn(page, s)
         if path:
             paths.append('/'.join(path))
         where = '/'.join(path) or '(top folder)'
@@ -589,6 +603,7 @@ def main(argv=None):
     ap.add_argument('--inspect', action='store_true', help='write down what is on the PowerDMS screens')
     a = ap.parse_args(argv)
     try:
+        log(f'PowerDMS ARs version {VERSION}, running from {HERE}')
         s = Settings()
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:

@@ -24,6 +24,13 @@ Where to put it
   Copy this whole folder to  C:\PowerDMSTool  on the PC. It keeps a signed-in PowerDMS browser
   profile in here (edge-profile), so keep it off shared drives.
 
+GETTING A NEW VERSION
+  The zip holds a folder called powerdms-ars. Open the zip, open that folder, select everything
+  in it, and copy it into C:\PowerDMSTool -- choose "Replace the files in the destination".
+  Do not extract the zip into C:\PowerDMSTool as it is: that makes C:\PowerDMSTool\powerdms-ars
+  and the old copy keeps running. Leave edge-profile alone so you stay signed in.
+  The first line of every run in get_ars.log says which version ran.
+
 ONE-TIME SETUP (about 10 minutes)
   1. Install Python 3 from python.org. On the first installer screen, tick
      "Add python.exe to PATH". Keep "py launcher" ticked.
