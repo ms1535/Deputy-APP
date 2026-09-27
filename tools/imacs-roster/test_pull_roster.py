@@ -60,6 +60,15 @@ check('report: never Post Monitor even in-process',
 check('report: box that was not known before is still skipped',
       pr.pick_report([box], 100, {10}, 30), None)
 
+# IMACS is an Access program: the report can open INSIDE the main window, next to the
+# Control Panel form that was already there.
+panel = win(70, 'Incarceration Management and Cost Recovery System Control Panel', cls='OFormNoClose')
+inner_report = win(71, 'Pod WorkSheet', cls='OReport', rect=(46, 92, 1073, 953))
+check('report: an Access report inside the main window',
+      pr.pick_report([main, panel, box, inner_report], 100, {10, 30, 70}, 30)['handle'], 71)
+check('report: the Control Panel that was already open is not it',
+      pr.pick_report([main, panel], 100, {10, 30, 70}, 30), None)
+
 # ---- is_print_dialog -------------------------------------------------------------------------
 
 check('print box: #32770 "Print"', pr.is_print_dialog(print_box), True)
@@ -110,6 +119,7 @@ with tempfile.TemporaryDirectory() as d:
 
 s = pr.Settings()
 check('settings: fields', s.fields, [('Facility', 'JAK'), ('Building', '1'), ('Floor', '2'), ('Pod', 'E5')])
+check('settings: menu path', s.menu_path, ['Reports', 'Inmate Housing', 'Pod WorkSheet'])
 check('settings: folder', str(s.folder).replace('/', '\\'), r'G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits')
 
 if failures:

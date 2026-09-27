@@ -1,6 +1,6 @@
 @echo off
-rem Use when 2-pull-now.bat cannot open the menu: open Reports -^> Inmate Housing -^> Post
-rem Worksheet in IMACS yourself first, then run this. It fills the box and does the rest.
+rem Use when 2-pull-now.bat cannot open the menu: open Reports -^> Inmate Housing -^> Pod
+rem WorkSheet in IMACS yourself first, then run this. It fills the box and does the rest.
 cd /d "%~dp0"
 py -3 pull_roster.py --from-dialog
 echo.

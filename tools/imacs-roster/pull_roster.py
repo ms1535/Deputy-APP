@@ -7,7 +7,7 @@ offline and only ever reads the PDF this leaves in the folder.
 
 How it works (the same clicks a deputy makes):
   1. Finds the open IMACS V window. IMACS has to be open and signed in already.
-  2. Reports -> Inmate Housing -> Post Worksheet (or you open that yourself: --from-dialog).
+  2. Reports -> Inmate Housing -> Pod WorkSheet (or you open that yourself: --from-dialog).
   3. Sets Facility / Building / Floor / Pod from settings.ini, checks each one took, and
      presses Print. IMACS shows the report on screen.
   4. Prints that report to "Microsoft Print to PDF", saves it on this PC first, then copies
@@ -25,6 +25,9 @@ Why it is built this way -- the first version (written elsewhere) went wrong in 
   * It filled the dropdowns by position and never checked them. Here it matches each dropdown
     to its label where it can, and reads every value back -- a wrong pod stops the run rather
     than saving the wrong roster under today's name.
+  * IMACS is a Microsoft Access program: its forms and reports can open INSIDE the main
+    window (class OForm / OReport under the MDIClient "Workspace") rather than as windows of
+    their own. Both places are searched.
   * The Windows Print box comes in two kinds (an old one with a printer dropdown and OK, a
     newer one with a printer list and a Print button). Both are handled.
 
@@ -35,7 +38,7 @@ When something is not found it stops, and writes:
 
 Usage:
   pull_roster.py                 do the whole thing (open the menu, fill, print, save)
-  pull_roster.py --from-dialog   you already opened the Post Worksheet box; start from there
+  pull_roster.py --from-dialog   you already opened the Pod WorkSheet box; start from there
   pull_roster.py --dump          write down every IMACS window and what is on it
                                  (run it with the report on screen) -> screen_dump.txt
 """
@@ -93,6 +96,10 @@ class Settings:
         cp.read(CONFIG_FILE, encoding='utf-8')
         get = lambda sec, key, default='': cp.get(sec, key, fallback=default).strip()
         self.window_title = get('imacs', 'window_title', 'IMACS V') or 'IMACS V'
+        # The menu item is "Pod WorkSheet" -- not "Post Worksheet", which is what it was first
+        # guessed to be. Kept in settings so a renamed menu is a Notepad fix.
+        path = get('imacs', 'menu_path', 'Reports > Inmate Housing > Pod WorkSheet')
+        self.menu_path = [p.strip() for p in path.split('>') if p.strip()]
         self.fields = [(name, get('imacs', name.lower())) for name in ('Facility', 'Building', 'Floor', 'Pod')]
         self.sort_by = get('imacs', 'sort_by')
         self.folder = Path(get('output', 'folder'))
@@ -148,7 +155,7 @@ def pick_report(windows, pid, known_handles, dialog_handle):
     """The report IMACS opened after Print: a visible IMACS window that was not there before.
 
     Only ever the same program as IMACS, never a window we already knew (so never the main
-    IMACS window), never the Post Worksheet box and never the Windows Print box.
+    IMACS window), never the Pod WorkSheet box and never the Windows Print box.
     """
     fresh = [w for w in windows
              if w['pid'] == pid and w['visible'] and w['handle'] not in known_handles
@@ -297,8 +304,28 @@ class Imacs:
     def windows(self):
         return [w for w in top_windows() if w['pid'] == self.pid]
 
+    def inner_windows(self):
+        """Forms and reports open inside the main window (Access's MDIClient "Workspace")."""
+        import win32con
+        import win32gui
+        out = []
+        mdi = win32gui.FindWindowEx(self.main_handle, 0, 'MDIClient', None)
+        child = win32gui.GetWindow(mdi, win32con.GW_CHILD) if mdi else 0
+        while child:
+            try:
+                out.append({'handle': int(child), 'pid': self.pid, 'title': win32gui.GetWindowText(child),
+                            'cls': win32gui.GetClassName(child), 'visible': bool(win32gui.IsWindowVisible(child)),
+                            'rect': tuple(win32gui.GetWindowRect(child)), 'owner': 0})
+            except Exception:
+                pass
+            child = win32gui.GetWindow(child, win32con.GW_HWNDNEXT)
+        return out
+
+    def all_windows(self):
+        return self.windows() + self.inner_windows()
+
     def handles(self):
-        return {w['handle'] for w in self.windows()}
+        return {w['handle'] for w in self.all_windows()}
 
     def bring_up(self, handle):
         """Put an IMACS window in front, and prove it is in front before any key or click.
@@ -370,16 +397,20 @@ def screenshot():
         from PIL import ImageGrab
         ImageGrab.grab(all_screens=True).save(ERROR_SHOT)
     except Exception as e:
-        log(f'(Could not save last_error.png: {e})')
+        log(f'(Could not save last_error.png: {e} -- run 1-install.bat once to fix)')
 
 
 # ---- The steps -------------------------------------------------------------------------------
 
 def open_worksheet(im):
-    """Reports -> Inmate Housing -> Post Worksheet, by name only. No Alt-key guessing."""
+    """Reports -> Inmate Housing -> Pod WorkSheet (settings.ini menu_path), by name only.
+
+    No Alt-key guessing. IMACS's menus are Office command bars; UI Automation sees them as
+    MenuItems, and each dropped-down level shows up under the main window.
+    """
     main = uia(im.main_handle)
     im.bring_up(im.main_handle)
-    for step in ('Reports', 'Inmate Housing', 'Post Worksheet'):
+    for step in im.s.menu_path:
         item = None
         deadline = time.time() + 5
         while item is None and time.time() < deadline:
@@ -393,15 +424,15 @@ def open_worksheet(im):
                 time.sleep(0.3)
         if item is None:
             describe(main, ERROR_TEXT, f'Looking for the menu item "{step}"')
-            raise Problem(f'Could not find "{step}" in the IMACS menus. Open Reports -> Inmate Housing '
-                          '-> Post Worksheet yourself, then run 3-pull-from-open-box.bat.')
+            raise Problem(f'Could not find "{step}" in the IMACS menus. Check menu_path in settings.ini, '
+                          'or open the Pod WorkSheet box yourself and run 3-pull-from-open-box.bat.')
         im.click(im.main_handle, item)
         time.sleep(0.6)
-    log('Opened Reports -> Inmate Housing -> Post Worksheet')
+    log('Opened ' + ' -> '.join(im.s.menu_path))
 
 
 def find_worksheet(im, timeout=20):
-    """The Post Worksheet box: an IMACS window with 'Worksheet' in its name and 4+ dropdowns.
+    """The Pod WorkSheet box: an IMACS window with 'Worksheet' in its name and 4+ dropdowns.
 
     It can be its own window or sit inside the main window, so both are searched. Never the
     main IMACS window itself -- that once matched because the box's dropdowns are inside it.
@@ -416,8 +447,8 @@ def find_worksheet(im, timeout=20):
                 log(f'Found the "{name_of(c)}" box')
                 return c
         time.sleep(0.5)
-    describe(uia(im.main_handle), ERROR_TEXT, 'Looking for the Post Worksheet box')
-    raise Problem('The Post Worksheet box did not open (or has no Facility/Building/Floor/Pod '
+    describe(uia(im.main_handle), ERROR_TEXT, 'Looking for the Pod WorkSheet box')
+    raise Problem('The Pod WorkSheet box did not open (or has no Facility/Building/Floor/Pod '
                   'dropdowns). Open it yourself and run 3-pull-from-open-box.bat.')
 
 
@@ -460,7 +491,7 @@ def fill_worksheet(im, box, s):
         choice = find_control(box, s.sort_by, control_type='RadioButton', contains=True)
         if choice is None:
             log(f'No "{s.sort_by}" sort option found; leaving IMACS\'s default sort')
-            describe(box, HERE / 'screen_worksheet.txt', 'The Post Worksheet box')
+            describe(box, HERE / 'screen_worksheet.txt', 'The Pod WorkSheet box')
         else:
             try:
                 choice.select()
@@ -472,12 +503,12 @@ def fill_worksheet(im, box, s):
 def press_print_on_worksheet(im, box):
     button = find_control(box, 'Print', control_type='Button')
     if button is None:
-        describe(box, ERROR_TEXT, 'Looking for Print on the Post Worksheet box')
-        raise Problem('No Print button on the Post Worksheet box.')
+        describe(box, ERROR_TEXT, 'Looking for Print on the Pod WorkSheet box')
+        raise Problem('No Print button on the Pod WorkSheet box.')
     # click_input, not invoke(): invoke waits for the button's work to finish, and here that
     # work opens the report window -- the script would sit there until someone closed it.
     im.click(box.handle or im.main_handle, button)
-    log('Pressed Print on the Post Worksheet box')
+    log('Pressed Print on the Pod WorkSheet box')
 
 
 def find_print_dialog(im, timeout):
@@ -494,7 +525,7 @@ def wait_for_report(im, known, box_handle, timeout):
     """After Print IMACS either shows the report, or goes straight to the Windows Print box."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        windows = im.windows()
+        windows = im.all_windows()
         pd = next((w for w in windows if w['visible'] and is_print_dialog(w)), None)
         if pd:
             return None, pd
@@ -647,7 +678,9 @@ def pull(s, from_dialog):
         try:
             # Only ever the report window this run saw open -- never the main IMACS window.
             if report['handle'] != im.main_handle:
-                uia(report['handle']).close()
+                import win32con
+                import win32gui
+                win32gui.PostMessage(report['handle'], win32con.WM_CLOSE, 0, 0)
         except Exception:
             pass
     return final
@@ -657,7 +690,7 @@ def dump(im=None, s=None):
     """Every IMACS window and every control on it -> screen_dump.txt."""
     im = im or Imacs(s)
     parts = []
-    for w in sorted(im.windows(), key=lambda w: w['handle'] != im.main_handle):
+    for w in sorted(im.all_windows(), key=lambda w: w['handle'] != im.main_handle):
         if not w['visible']:
             continue
         tmp = HERE / '_one.txt'
@@ -672,7 +705,7 @@ def dump(im=None, s=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Print the IMACS Pod Worksheet to a PDF for Post Monitor.')
-    ap.add_argument('--from-dialog', action='store_true', help='the Post Worksheet box is already open')
+    ap.add_argument('--from-dialog', action='store_true', help='the Pod WorkSheet box is already open')
     ap.add_argument('--dump', action='store_true', help='write down every IMACS window and control')
     a = ap.parse_args(argv)
     try:

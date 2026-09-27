@@ -3,7 +3,7 @@ IMACS ROSTER -- prints the E5 Pod Worksheet out of IMACS V into the Housing fold
 
 What it does
   With IMACS V open and signed in, it does the clicks a deputy does:
-    Reports -> Inmate Housing -> Post Worksheet, Facility JAK / Building 1 / Floor 2 / Pod E5,
+    Reports -> Inmate Housing -> Pod WorkSheet, Facility JAK / Building 1 / Floor 2 / Pod E5,
     Print, then prints the report to "Microsoft Print to PDF"
   and saves it as
       G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits\Housing_YYYY-MM-DD.pdf
@@ -36,8 +36,10 @@ FIRST RUN -- watch it
   2. Double-click 2-pull-now.bat. Take your hand off the mouse.
   3. The last lines tell you where it saved, or why it stopped.
 
-  If it says it could not find "Reports" in the menus:
-     Open Reports -> Inmate Housing -> Post Worksheet yourself, then double-click
+  If it says "No module named 'PIL'": run 1-install.bat once -- it adds the screenshot part.
+
+  If it says it could not find something in the menus:
+     Open Reports -> Inmate Housing -> Pod WorkSheet yourself, then double-click
      3-pull-from-open-box.bat. It fills the box and does the rest.
 
   If it stops at the report ("could not open its Print box"):
