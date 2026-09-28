@@ -47,7 +47,7 @@ PROFILE_DIR = HERE / 'edge-profile'
 LOG_FILE = HERE / 'get_ars.log'
 LOGIN_URL = 'https://powerdms.com/ui/login.aspx?SiteID=FranklinCSD'
 # Printed in the log at every start, so a log sent in shows which copy of the script ran.
-VERSION = '2026-09-27.8'
+VERSION = '2026-09-28.1'
 MANIFEST_NAME = 'saved.json'
 LOG_KEEP_LINES = 3000
 MAX_FOLDERS = 500          # a runaway guard, far above any real AR tree
@@ -226,55 +226,69 @@ def all_links(page):
 # for every link, and take the links whose names are in the grid, starting under the open
 # folder. The pager's total is the check that nothing was missed.
 
-# The tree rows drawn right now, in order, plus where the tree sits on screen.
+# The tree rows drawn right now, each with its place in the whole tree (pixels from the top of
+# the scrolled list), plus the box that scrolls. On PowerDMS that box is a
+# cdk-virtual-scroll-viewport INSIDE the role=tree element, one row every 28px, and only the
+# rows in view (plus a margin) exist in the page at all.
 TREE_NOW_JS = r'''() => {
   const clip = (t) => (t || '').replace(/\s+/g, ' ').trim();
   const nodes = [...document.querySelectorAll('[data-object-type]')];
   if (!nodes.length) return null;
   const tree = nodes[0].closest('[role=tree]') || nodes[0].parentElement;
-  const r = tree.getBoundingClientRect();
+  const scrolls = (el) => el && el.scrollHeight > el.clientHeight + 5 &&
+                          /(auto|scroll)/.test(getComputedStyle(el).overflowY);
+  let vp = tree.querySelector('cdk-virtual-scroll-viewport, .cdk-virtual-scroll-viewport');
+  if (!scrolls(vp)) vp = [tree, ...tree.querySelectorAll('*')].find(scrolls) || null;
+  if (!vp) { let el = tree.parentElement; while (el && !scrolls(el)) el = el.parentElement; vp = el; }
+  const vr = vp ? vp.getBoundingClientRect() : { top: 0 };
   const items = [];
   nodes.forEach((n) => {
     const a = n.querySelector('a[href]') || n.closest('[role=treeitem]')?.querySelector('a[href]');
-    if (a) items.push({ type: n.getAttribute('data-object-type'), href: a.href,
-                        text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(n.innerText),
-                        top: n.getBoundingClientRect().top });
+    if (!a) return;
+    const r = n.getBoundingClientRect();
+    items.push({ type: n.getAttribute('data-object-type'), href: a.href,
+                 text: clip(a.innerText) || clip(a.getAttribute('title')) || clip(n.innerText),
+                 pos: (vp ? vp.scrollTop : 0) + r.top - vr.top });
   });
-  items.sort((x, y) => x.top - y.top);
-  return { items, box: { x: r.left, y: r.top, w: r.width, h: r.height } };
+  window.__treeBox = vp;             // for the scrolling below
+  return { items, nodes: nodes.length,
+           box: vp ? { top: vp.scrollTop, height: vp.scrollHeight, view: vp.clientHeight,
+                       tag: vp.tagName.toLowerCase() } : null };
 }'''
 
 
 def read_tree(page):
     """Every link in PowerDMS's folder tree, top to bottom. The tree only draws the rows in view
-    (a real run got 46 of 161 by reading it where it stood), so it is scrolled through with the
-    mouse wheel over it -- the way a person scrolls it, whichever box inside actually scrolls."""
+    (a run got 46 of 161 reading it where it stood, and a mouse-wheel version 7), so its scroll
+    box is moved through the whole list a half-screen at a time, collecting as it goes."""
     now = page.evaluate(TREE_NOW_JS)
     if not now:
         return []
+    found = {}
+
+    def grab(n):
+        for it in n['items']:
+            found.setdefault(it['href'], it)
+
+    grab(now)
     box = now['box']
-    page.mouse.move(box['x'] + min(box['w'] / 2, 150), box['y'] + min(box['h'] / 2, 200))
-    # To the top first.
-    for _ in range(200):
-        before = [it['href'] for it in page.evaluate(TREE_NOW_JS)['items'][:3]]
-        page.mouse.wheel(0, -3000)
-        page.wait_for_timeout(250)
-        if [it['href'] for it in page.evaluate(TREE_NOW_JS)['items'][:3]] == before:
-            break
-    step = max(100, int(box['h'] * 0.6))
-    out, seen, idle = [], set(), 0
-    for _ in range(3000):
-        fresh = 0
-        for it in page.evaluate(TREE_NOW_JS)['items']:
-            if it['href'] not in seen:
-                seen.add(it['href'])
-                out.append(it)
-                fresh += 1
-        idle = idle + 1 if not fresh else 0
-        if idle >= 4:                     # four turns of the wheel and nothing new: the bottom
-            break
-        page.mouse.wheel(0, step)
-        page.wait_for_timeout(300)
+    if box:
+        step = max(56, int(box['view'] * 0.5))
+        y, height = 0, box['height']
+        while y <= height + step:
+            page.evaluate('(y) => { if (window.__treeBox) window.__treeBox.scrollTop = y; }', y)
+            page.wait_for_timeout(250)
+            n = page.evaluate(TREE_NOW_JS)
+            if not n:
+                break
+            grab(n)
+            height = max(height, (n['box'] or {}).get('height', 0))   # it can grow as it loads
+            y += step
+        page.evaluate('() => { if (window.__treeBox) window.__treeBox.scrollTop = 0; }')
+    out = sorted(found.values(), key=lambda it: it['pos'])
+    log(f'  folder tree: {now["nodes"]} rows drawn at a time; scroll box '
+        f'{box["tag"] + " " + str(box["height"]) + "px tall" if box else "NOT FOUND"}; '
+        f'{len(out)} links collected')
     return out
 
 
