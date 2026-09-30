@@ -26,7 +26,9 @@ Usage:
 
 import http.server
 import json
+import os
 import re
+import socket
 import time
 import socketserver
 import sys
@@ -37,7 +39,14 @@ sys.path.insert(0, str(HERE))
 
 HOST = '127.0.0.1'
 ALIVE_PATH = '/__post_monitor_server'
-ALIVE_TEXT = b'post monitor server'
+# The answer to "are you there": the name, then this copy's version. Bump SERVER_VERSION with
+# every change to this file. A newer copy asks an older one to stop and takes the port --
+# without that, starting the new one found the old one answering and quietly left it running,
+# and a week of fixes never reached the post PC. (Copies before version 2 answer the bare name
+# and cannot be asked to stop; they have to be ended once in Task Manager.)
+SERVER_VERSION = 2
+ALIVE_TEXT = b'post monitor server v%d' % SERVER_VERSION
+QUIT_PATH = '/__post_monitor_server_quit'
 
 
 # The Post Monitor icon, for the installed app, its taskbar button and the tab. Served from
@@ -215,6 +224,12 @@ def make_handler(app_file):
                  f'ready in {int((ready - started) * 1000)} ms, sent in {int((done - ready) * 1000)} ms')
 
         def do_POST(self):
+            if self.path == QUIT_PATH:
+                # A newer copy taking over. Answer first, then stop serving.
+                self.send(204, b'')
+                import threading
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             if self.path != TIMING_PATH:
                 return self.send(404, b'')
             try:
@@ -251,12 +266,51 @@ def note(line):
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
-    allow_reuse_address = False           # a second copy must fail to start, not share the port
+    # A second copy must fail to start while one is listening, but a newer copy taking over must
+    # be able to bind straight after the old one stops. On Linux SO_REUSEADDR gives exactly that.
+    # On Windows it would let two copies share the port, so there it is SO_EXCLUSIVEADDRUSE.
+    allow_reuse_address = os.name != 'nt'
+
+    def server_bind(self):
+        if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def serve(app_file, port):
     with Server((HOST, port), make_handler(app_file)) as srv:
         srv.serve_forever()
+
+
+def running_version(port):
+    """None if nothing of ours answers on the port; else its version (0 = before versions)."""
+    import http.client
+    try:
+        c = http.client.HTTPConnection(HOST, port, timeout=2)
+        c.request('GET', ALIVE_PATH)
+        r = c.getresponse()
+        body = r.read()
+    except OSError:
+        return None
+    if r.status != 200 or not body.startswith(b'post monitor server'):
+        return None
+    m = re.search(rb' v(\d+)$', body)
+    return int(m.group(1)) if m else 0
+
+
+def ask_to_quit(port):
+    import http.client
+    try:
+        c = http.client.HTTPConnection(HOST, port, timeout=2)
+        c.request('POST', QUIT_PATH, body=b'')
+        c.getresponse().read()
+    except OSError:
+        pass
+    for _ in range(40):                   # up to 4 s for the port to come free
+        if running_version(port) is None:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def main():
@@ -265,15 +319,29 @@ def main():
     if not s.post_monitor:
         pull_roster.log('Server not started: settings.ini [signin] post_monitor is blank')
         return 2
-    if pull_roster.server_alive(s.port):
-        return 0                          # already running (sign-in task and shortcut both start it)
-    try:
-        serve(s.post_monitor, s.port)
-    except OSError as e:
-        # Almost always: it is already running. The caller checks before starting one.
-        pull_roster.log(f'Server not started on port {s.port}: {e}')
-        return 1
-    return 0
+    running = running_version(s.port)
+    if running is not None and running >= SERVER_VERSION:
+        return 0                          # this version, or newer, is already running
+    if running is not None:
+        if running == 0 or not ask_to_quit(s.port):
+            note(f'An older Post Monitor server is still running on port {s.port} and could not be '
+                 'stopped from here. End pythonw.exe in Task Manager, then run 5-schedule.bat.')
+            return 1
+        note(f'Replaced the older Post Monitor server (version {running}) with version {SERVER_VERSION}')
+    # Straight after an older copy stops, its port can take a moment to come free -- so a
+    # takeover tries for up to ten seconds. A fresh start that cannot bind is some other program
+    # on the port, and trying again will not change that.
+    tries = 10 if running is not None else 1
+    for attempt in range(tries):
+        try:
+            serve(s.post_monitor, s.port)
+            return 0
+        except OSError as e:
+            if attempt == tries - 1:
+                pull_roster.log(f'Server not started on port {s.port}: {e}')
+                return 1
+            time.sleep(1)
+    return 1
 
 
 if __name__ == '__main__':

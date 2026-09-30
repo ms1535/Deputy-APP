@@ -98,6 +98,10 @@ with tempfile.TemporaryDirectory() as d:
     line = pms.timing_line({'request': 5, 'arrived': 200, 'parsed': 300, 'ready': 1100, 'overlay': True}, None)
     check('and they read plainly', 'ready to use at 1100 ms' in line and 'Edge itself' in line, True)
 
+    # Versions: this copy says which it is, and can be asked to stop by a newer one.
+    check('it answers with its version', pms.running_version(port), pms.SERVER_VERSION)
+    check('and counts as current', pr.server_alive(port, current=True), True)
+
     check('nothing else in the folder is served', get(port, '/secret.txt')[0], 404)
     check('no climbing out of the folder', get(port, '/../secret.txt')[0], 404)
 
@@ -130,6 +134,49 @@ with tempfile.TemporaryDirectory() as d:
         failures.append('a second server on the same port started')
     except OSError:
         pass
+
+# ---- An older copy on the port -------------------------------------------------------------------
+import http.server as hs  # noqa: E402
+
+
+class OldStyle(hs.BaseHTTPRequestHandler):
+    # How every copy before version 2 answered: the bare name, and no way to ask it to stop.
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'post monitor server')
+
+
+old_port = free_port()
+old = hs.HTTPServer(('127.0.0.1', old_port), OldStyle)
+threading.Thread(target=old.serve_forever, daemon=True).start()
+check('a pre-version copy is recognised as ours, version 0', pms.running_version(old_port), 0)
+check('it is ours, but not current', (pr.server_alive(old_port), pr.server_alive(old_port, current=True)), (True, False))
+old.shutdown()
+
+with tempfile.TemporaryDirectory() as d:
+    app = Path(d) / 'post_monitor.html'
+    app.write_text('<html><head></head><body>Build 2026-09-30.30</body></html>')
+    port = free_port()
+    t1 = threading.Thread(target=pms.serve, args=(app, port), daemon=True)
+    t1.start()
+    for _ in range(50):
+        if pms.running_version(port) is not None:
+            break
+        time.sleep(0.1)
+    check('a running copy can be asked to stop, and the port comes free', pms.ask_to_quit(port), True)
+    t1.join(5)
+    check('its thread has ended', t1.is_alive(), False)
+    t2 = threading.Thread(target=pms.serve, args=(app, port), daemon=True)
+    t2.start()
+    for _ in range(50):
+        if pms.running_version(port) is not None:
+            break
+        time.sleep(0.1)
+    check('and a new copy takes the same port', pms.running_version(port), pms.SERVER_VERSION)
 
 if failures:
     print('FAILED:\n  ' + '\n  '.join(failures))

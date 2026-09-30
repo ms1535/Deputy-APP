@@ -840,22 +840,18 @@ def post_monitor_url(s):
     return f'http://127.0.0.1:{s.port}/{Path(s.post_monitor).name}'
 
 
-def server_alive(port):
-    """Is OUR server answering on the port? (Not just anything -- it checks the reply.)"""
-    import http.client
-    try:
-        c = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
-        c.request('GET', '/__post_monitor_server')
-        r = c.getresponse()
-        return r.status == 200 and r.read() == b'post monitor server'
-    except OSError:
-        return False
+def server_alive(port, current=False):
+    """Is OUR server answering on the port? current=True: and is it this version (or newer)?"""
+    import post_monitor_server as pms
+    v = pms.running_version(port)
+    return v is not None and (not current or v >= pms.SERVER_VERSION)
 
 
 def ensure_server(s):
     """Start post_monitor_server.py in the background unless it is already running."""
-    if server_alive(s.port):
+    if server_alive(s.port, current=True):
         return True
+    # Nothing running, or an older copy: start this one, which takes over from an older copy.
     import subprocess
     exe = Path(sys.executable)
     windowless = exe.with_name('pythonw.exe')
@@ -865,7 +861,7 @@ def ensure_server(s):
                      creationflags=flags, close_fds=True)
     for _ in range(20):
         time.sleep(0.5)
-        if server_alive(s.port):
+        if server_alive(s.port, current=True):
             log(f'Started the Post Monitor server on 127.0.0.1:{s.port}')
             return True
     return False
@@ -926,7 +922,12 @@ def open_post_monitor(s):
         tell(f'Post Monitor was not opened: {s.post_monitor} could not be found. Is the G: drive connected?')
         return
     if s.open_as == 'localhost':
-        if not ensure_server(s):
+        if not ensure_server(s) and server_alive(s.port):
+            # An old copy is still answering and would not stop. It still serves the app, so open
+            # it -- slower and without the latest server fixes -- and say how to clear it.
+            log('An older Post Monitor server is running. End pythonw.exe in Task Manager, then '
+                'run 5-schedule.bat, to start the current one.')
+        elif not server_alive(s.port):
             # Not the file instead: from the file Edge keeps different storage, so it would open
             # the app without this PC's shift in it. Better to say so than to show the wrong one.
             log(f'Did not open Post Monitor: its server would not start on port {s.port}')

@@ -55,6 +55,10 @@ AT SIGN-IN -- after a hand run has worked
   if the server stops (ended in Task Manager, say), it is started again within 5 minutes.
   "127.0.0.1 refused to connect" means it isn't running: double-click 5-schedule.bat to
   start it now, then press Refresh.
+  A new post_monitor_server.py takes over from the one already running by itself (from
+  version 2 on). ONCE, to clear a copy from before that: Task Manager > end every pythonw.exe,
+  then double-click 5-schedule.bat. imacs_roster.log says "An older Post Monitor server is
+  still running" when this is needed.
   "IMACS Roster":
     1. At sign-in it waits for IMACS (started by its own task) to finish opening -- up to
        20 minutes, until IMACS shows its Control Panel.
