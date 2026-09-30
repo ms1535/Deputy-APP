@@ -1546,7 +1546,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.28 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.29 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1590,6 +1590,19 @@
           <option value="5" selected>5 Minutes Prior</option>
           <option value="3">3 Minutes Prior</option>
           <option value="0">Off (No Warning)</option>
+        </select>
+      </div>
+
+      <!-- The round after the tray pass is the trays-and-trash pickup, which takes longer than a
+           plain round -- so that one countdown is cut short and the deputy gets up sooner. -->
+      <div class="interval-row">
+        <label title="After the tray pass, the next round is collecting trays and trash">Trays &amp; Trash Round</label>
+        <select id="trashEarlySelect" class="custom-select">
+          <option value="0">Normal time</option>
+          <option value="5">Due 5 min sooner</option>
+          <option value="10" selected>Due 10 min sooner</option>
+          <option value="15">Due 15 min sooner</option>
+          <option value="20">Due 20 min sooner</option>
         </select>
       </div>
 
@@ -1939,7 +1952,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.28</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.29</div>
 
 </div>
 
@@ -12690,6 +12703,46 @@
   // The interval runs from the time the round was logged in, not from when it was started
   // -- that is how the count is kept on the post, so a long tray or med pass doesn't eat
   // into the next window.
+  // "I want the security timer to shorten itself to go off sooner after the tray pass is
+  //  completed, so the next round is trays and trash ... it takes a little bit of time."
+  // After a tray pass the trays and the trash still have to come back off the unit, and that
+  // round runs long. So the countdown after the tray pass is cut short by the amount set in
+  // Post Settings: the deputy gets up that much sooner, and is back within the normal time.
+  // Only that one countdown -- it goes back to normal from the round after. Never less than
+  // five minutes away, so it can't come due the moment the pass is logged.
+  const TRASH_EARLY_KEY = 'jail_trash_early_mins';
+  const trashEarlySelect = document.getElementById('trashEarlySelect');
+  function trashEarlyMins() {
+    const v = parseInt(storageGet(TRASH_EARLY_KEY) ?? '10', 10);
+    return isNaN(v) || v < 0 ? 10 : Math.min(v, 60);
+  }
+  if (trashEarlySelect) {
+    trashEarlySelect.value = String(trashEarlyMins());
+    trashEarlySelect.addEventListener('change', () => {
+      storageSet(TRASH_EARLY_KEY, trashEarlySelect.value);
+      if (!isOnRound && deadline && lastRoundCompleteTime) {
+        deadline = nextRoundDeadline(lastRoundCompleteTime);
+        saveState();
+      }
+    });
+  }
+  // Is this countdown the one cut short for trays and trash? Only straight after the round
+  // that had the tray pass in it, while the trays are still out, and when a sooner time is set.
+  // Keyed to that round -- a pickup nobody pressed the button for must not shorten every
+  // countdown after it.
+  function trashRoundNext() {
+    if (!traysAwaitingPickup || trashEarlyMins() <= 0) return false;
+    const last = log.filter(e => e.type === 'complete')
+                    .sort((a, b) => new Date(a.time) - new Date(b.time)).pop();
+    return !!(last && last.hadTrays);
+  }
+  function nextRoundDeadline(compObj) {
+    const t = new Date(compObj).getTime();
+    const normal = calculateSmartDeadline(new Date(t));
+    if (!trashRoundNext()) return normal;
+    return Math.max(t + 5 * 60000, normal - trashEarlyMins() * 60000);
+  }
+
   function calculateSmartDeadline(compObj) {
     let deadMs = compObj.getTime() + (intervalMinutes * 60 * 1000);
     const sEnd = getShiftEndDate();
@@ -12843,7 +12896,7 @@
   function updateIntervalDisplay() {
     intervalDisplay.textContent = intervalMinutes;
     if (!isOnRound && deadline && lastRoundCompleteTime) {
-      deadline = calculateSmartDeadline(lastRoundCompleteTime);
+      deadline = nextRoundDeadline(lastRoundCompleteTime);
     }
     saveState();
   }
@@ -16376,7 +16429,9 @@
       masterBtn.textContent = startupButtonText();
       // One assignment, so an unchanged class does not restart the flash every second.
       masterBtn.className = (state !== 'ok' && tickSafe(bodyCamOn, false)) ? "action-btn cam-due" : "action-btn";
-      clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
+      clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}`
+        + (tickSafe(trashRoundNext, false) ? ` · trays & trash next, due ${trashEarlyMins()} min sooner` : '')
+        : "Pending shift start";
     } else {
       document.body.classList.remove('flash-bg');
       clockPanel.classList.remove('overdue-glow');
@@ -16479,7 +16534,7 @@
       // real movement -- nobody has to remember to switch the correction mode back off.
       setBoardFix(false);
 
-      deadline = calculateSmartDeadline(now);
+      deadline = nextRoundDeadline(now);
 
       // The trays coming back is its own step after the round closes, so that flag is the
       // one thing here that has to survive -- clearing it took the button's third press away.
