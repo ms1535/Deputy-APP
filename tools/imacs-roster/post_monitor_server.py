@@ -25,6 +25,7 @@ Usage:
 """
 
 import http.server
+import json
 import re
 import time
 import socketserver
@@ -61,6 +62,30 @@ def with_icon(html):
     if not (ICON_DIR / 'icon-192.png').is_file() or b'rel="manifest"' in html:
         return html
     return html.replace(b'<head>', b'<head>' + HEAD_LINKS, 1)
+
+
+# "It happened when we switched the program to run locally." Timed off the PC it opens in about
+# a second either way, so the rest is on the post PC -- and only the post PC can say where. The
+# copy handed to Edge carries this timer (the file on G: does not): once the app is ready it
+# posts its own timings back here, and they go in imacs_roster.log next to the server's line.
+# Talks only to this server on 127.0.0.1.
+TIMING_PATH = '/__timing'
+TIMING_SCRIPT = (b'<script>(function(){var t0=Date.now(),sent=false;function send(){if(sent)return;sent=true;'
+                 b'try{var n=performance.getEntriesByType("navigation")[0]||{},o=document.getElementById("loadingOverlay");'
+                 b'fetch("/__timing",{method:"POST",body:JSON.stringify({start:Math.round(performance.timeOrigin),'
+                 b'request:Math.round(n.requestStart||0),arrived:Math.round(n.responseEnd||0),'
+                 b'parsed:Math.round(n.domContentLoadedEventEnd||0),ready:Math.round(performance.now()),'
+                 b'overlay:!!(o&&o.style.display==="none")})}).catch(function(){});}catch(e){}}'
+                 b'var iv=setInterval(function(){var o=document.getElementById("loadingOverlay");'
+                 b'if((o&&o.style.display==="none")||Date.now()-t0>60000){clearInterval(iv);send();}},100);})();</script>')
+
+
+def with_timer(html):
+    """The page with the startup timer added at the very end, once."""
+    if b'/__timing' in html:
+        return html
+    i = html.rfind(b'</body>')
+    return html[:i] + TIMING_SCRIPT + html[i:] if i != -1 else html + TIMING_SCRIPT
 
 
 BUILD_RE = re.compile(rb'Build (\d{4}-\d{2}-\d{2})\.([\d.]+)')
@@ -181,17 +206,39 @@ def make_handler(app_file):
                        'Check the G: drive is connected, then reload this page.</p>')
                 return self.send(503, msg.encode('utf-8'))
             ready = time.perf_counter()
-            self.send(200, with_icon(body))
+            self.send(200, with_timer(with_icon(body)))
+            self.server.last_served = time.time()
             done = time.perf_counter()
             # One line per open, so a slow start can be pinned on the server or not.
             note(f'Served Post Monitor ({src.parent.name}\\{src.name}, '
                  f'{"read from G:" if fresh else "from memory"}): '
                  f'ready in {int((ready - started) * 1000)} ms, sent in {int((done - ready) * 1000)} ms')
 
+        def do_POST(self):
+            if self.path != TIMING_PATH:
+                return self.send(404, b'')
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+                t = json.loads(self.rfile.read(min(n, 4096)) or b'{}')
+                note(timing_line(t, getattr(self.server, 'last_served', None)))
+            except Exception:
+                pass
+            self.send(204, b'')
+
         def do_HEAD(self):
             self.send(405, b'')
 
     return Handler
+
+
+def timing_line(t, served_at):
+    """One plain line from the page's own timings (milliseconds from when Edge began opening it)."""
+    ms = lambda k: int(t.get(k) or 0)
+    line = (f'Post Monitor opened: Edge asked for the page at {ms("request")} ms, it arrived at '
+            f'{ms("arrived")} ms, was read at {ms("parsed")} ms, and was ready to use at {ms("ready")} ms')
+    if not t.get('overlay'):
+        line += ' (the loading screen was still up after 60 s)'
+    return line + ' -- anything longer than that on the clock is Edge itself starting up'
 
 
 def note(line):

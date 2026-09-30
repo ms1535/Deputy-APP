@@ -87,6 +87,17 @@ with tempfile.TemporaryDirectory() as d:
     finally:
         Path.read_bytes = real
 
+    # The startup timer: in the copy handed out, once, before </body>; the file itself untouched.
+    body = get(port, '/post_monitor.html')[1]
+    check('the served page carries the startup timer', body.count(b'/__timing'), 1)
+    check('twice-wrapped is still once', pms.with_timer(pms.with_timer(b'<body></body>')).count(b'/__timing'), 1)
+    check('the file on G: has no timer', b'/__timing' in app.read_bytes(), False)
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    c.request('POST', '/__timing', body=b'{"request":5,"arrived":200,"parsed":300,"ready":1100,"overlay":true}')
+    check('the page can report its timings', c.getresponse().status, 204)
+    line = pms.timing_line({'request': 5, 'arrived': 200, 'parsed': 300, 'ready': 1100, 'overlay': True}, None)
+    check('and they read plainly', 'ready to use at 1100 ms' in line and 'Edge itself' in line, True)
+
     check('nothing else in the folder is served', get(port, '/secret.txt')[0], 404)
     check('no climbing out of the folder', get(port, '/../secret.txt')[0], 404)
 

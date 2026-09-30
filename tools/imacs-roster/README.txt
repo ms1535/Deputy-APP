@@ -115,6 +115,11 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   was added keeps Edge's icon: uninstall it (Start > right-click Post Monitor > Uninstall; your
   data stays), install it again, and pin it again.
 
+  Timing a slow start: every open writes two lines to imacs_roster.log -- how long the server
+  took, and (from a small timer the server adds to the copy it hands Edge; the file on G: is not
+  changed) when Edge asked for the page, when it arrived, and when Post Monitor was ready. Time
+  on the clock beyond "ready to use" is Edge itself starting up.
+
   Which copy it serves: post_monitor.html in Deputy APP, or the one in the Post Monitor
   Backup-Handoff Folder -- whichever has the newer build. An amber bar "There's a newer copy of
   the app in the unit folder" means a newer one is there under another name
