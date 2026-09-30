@@ -1533,7 +1533,7 @@
         <button class="quick-btn" style="flex:1;" onclick="printMovementSheet()" title="Inmate Movement Sheet, on paper">🖨️ Movement</button>
       </div>
       <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Cell Searches (attach the saved PDFs)</button>
-      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder -- open them from there to print. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
+      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder, then offer to print the paper copy. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
       <div class="log-empty" style="margin-top:4px;">Starting a <i>fresh</i> rec sheet or movement sheet is still done in its own panel. The shift log spreadsheet is <b>EXPORT CSV</b>, up by the Shift Activity History.</div>
     </div>
   </div>
@@ -1546,7 +1546,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-27.27 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.28 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1939,7 +1939,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-27.27</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.28</div>
 
 </div>
 
@@ -7869,6 +7869,17 @@
     await printThenRecord('movement sheet', () => log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' }));
   };
 
+  // "I thought we made the post monitor able to print straight when we hit the green button."
+  // Only the inventory did. The three sheets are saved and printed together at the end of the
+  // shift, so each save now offers the printout the same way the inventory does. It prints the
+  // paper layout below -- the same as the 🖨️ button -- because a browser page cannot send an
+  // .xlsx or .docx to a printer. "Did it print?" is still asked, and only a yes is logged.
+  async function offerPrintAfterSave(message, what, printIt) {
+    const go = await appConfirm(message + `\n\nPrint the ${what} now? You can print it again later `
+      + 'from End of Shift Paperwork.', 'Saved', false, '\u{1F5A8}\u{FE0F} Print It', 'Done');
+    if (go) await printIt();
+  }
+
   window.exportRecSheetXLSX = async function() {
     if (!ensureExcelJS()) { await appAlert("Export engine failed to start. Please reload the page and try again."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
@@ -7951,7 +7962,8 @@
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
     const recName = `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`;
     const recSaved = await downloadWorkbook(wb, recName);
-    await appAlert(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note);
+    await offerPrintAfterSave(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note,
+      'rec sheet', window.printRecSheet);
   }
 
   // The two deputies on the floor. Handles either entry style: one name in each of the
@@ -8136,7 +8148,8 @@
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const saved = await saveSheetFile(bytes, fileName,
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    await appAlert(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note);
+    await offerPrintAfterSave(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note,
+      'movement sheet', window.printMovementSheet);
   }
 
   // Fixed physical layout of the E5 housing floorboard: which pod sits at which
@@ -8496,9 +8509,11 @@
     });
     if (unplaced.length > 0) {
       const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
-      await appAlert(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note);
+      await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note,
+        'floorboard', window.printFloorboard);
     } else {
-      await appAlert(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note);
+      await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note,
+        'floorboard', window.printFloorboard);
     }
   }
 
