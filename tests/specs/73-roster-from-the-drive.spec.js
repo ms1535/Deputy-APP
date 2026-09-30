@@ -129,6 +129,22 @@ exports.run = async (base, t) => {
     t.eq(JSON.stringify(r.cells), JSON.stringify(['1A', '1B', '2A', '2B']), 'a file with no roster in it changes nothing');
     t.eq(r.said, 0, 'and still says nothing');
 
+    // ---- The visits check leaves the roster file alone -----------------------------------------
+    // It reads every recent PDF in the folder looking for today's visits, newest first -- and the
+    // roster saved at sign-in is usually the newest. It was being read off the share on every open.
+    r = await page.evaluate(async () => {
+      const opened = [];
+      for (const n of Object.keys(__files)) {
+        const f = __files[n];
+        const real = f.arrayBuffer.bind(f);
+        f.arrayBuffer = () => { opened.push(n); return real(); };
+      }
+      visitFolderSeen = '';
+      await checkVisitFolder({ quiet: true });
+      return opened;
+    });
+    t.ok(!r.some((n) => /^Housing_/.test(n)), 'the visits check does not open the roster PDF', JSON.stringify(r));
+
     // ---- The upload by hand still says what it did -------------------------------------------
     r = await page.evaluate(async () => {
       document.getElementById('rosterPasteArea').value = '01-A ALPHA ANDREW W 0003428 20260519028 VFEL';

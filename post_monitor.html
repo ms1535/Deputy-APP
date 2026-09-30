@@ -1533,7 +1533,7 @@
         <button class="quick-btn" style="flex:1;" onclick="printMovementSheet()" title="Inmate Movement Sheet, on paper">🖨️ Movement</button>
       </div>
       <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Cell Searches (attach the saved PDFs)</button>
-      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder -- open them from there to print. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
+      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder, then offer to print the paper copy. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
       <div class="log-empty" style="margin-top:4px;">Starting a <i>fresh</i> rec sheet or movement sheet is still done in its own panel. The shift log spreadsheet is <b>EXPORT CSV</b>, up by the Shift Activity History.</div>
     </div>
   </div>
@@ -1546,7 +1546,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-27.27 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.30 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1590,6 +1590,19 @@
           <option value="5" selected>5 Minutes Prior</option>
           <option value="3">3 Minutes Prior</option>
           <option value="0">Off (No Warning)</option>
+        </select>
+      </div>
+
+      <!-- The round after the tray pass is the trays-and-trash pickup, which takes longer than a
+           plain round -- so that one countdown is cut short and the deputy gets up sooner. -->
+      <div class="interval-row">
+        <label title="After the tray pass, the next round is collecting trays and trash">Trays &amp; Trash Round</label>
+        <select id="trashEarlySelect" class="custom-select">
+          <option value="0">Normal time</option>
+          <option value="5">Due 5 min sooner</option>
+          <option value="10" selected>Due 10 min sooner</option>
+          <option value="15">Due 15 min sooner</option>
+          <option value="20">Due 20 min sooner</option>
         </select>
       </div>
 
@@ -1939,7 +1952,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-27.27</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.30</div>
 
 </div>
 
@@ -7869,6 +7882,17 @@
     await printThenRecord('movement sheet', () => log.push({ type: 'event', time: new Date(), text: 'MOVEMENT SHEET PRINTED' }));
   };
 
+  // "I thought we made the post monitor able to print straight when we hit the green button."
+  // Only the inventory did. The three sheets are saved and printed together at the end of the
+  // shift, so each save now offers the printout the same way the inventory does. It prints the
+  // paper layout below -- the same as the 🖨️ button -- because a browser page cannot send an
+  // .xlsx or .docx to a printer. "Did it print?" is still asked, and only a yes is logged.
+  async function offerPrintAfterSave(message, what, printIt) {
+    const go = await appConfirm(message + `\n\nPrint the ${what} now? You can print it again later `
+      + 'from End of Shift Paperwork.', 'Saved', false, '\u{1F5A8}\u{FE0F} Print It', 'Done');
+    if (go) await printIt();
+  }
+
   window.exportRecSheetXLSX = async function() {
     if (!ensureExcelJS()) { await appAlert("Export engine failed to start. Please reload the page and try again."); return; }
     if (currentRoster.length === 0) { await appAlert("Roster is empty -- import or add inmates first."); return; }
@@ -7951,7 +7975,8 @@
     const post2 = (postInput.value || "Unit").replace(/[^a-zA-Z0-9]/g, '');
     const recName = `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`;
     const recSaved = await downloadWorkbook(wb, recName);
-    await appAlert(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note);
+    await offerPrintAfterSave(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note,
+      'rec sheet', window.printRecSheet);
   }
 
   // The two deputies on the floor. Handles either entry style: one name in each of the
@@ -8136,7 +8161,8 @@
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const saved = await saveSheetFile(bytes, fileName,
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    await appAlert(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note);
+    await offerPrintAfterSave(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note,
+      'movement sheet', window.printMovementSheet);
   }
 
   // Fixed physical layout of the E5 housing floorboard: which pod sits at which
@@ -8496,9 +8522,11 @@
     });
     if (unplaced.length > 0) {
       const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
-      await appAlert(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note);
+      await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note,
+        'floorboard', window.printFloorboard);
     } else {
-      await appAlert(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note);
+      await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note,
+        'floorboard', window.printFloorboard);
     }
   }
 
@@ -12257,6 +12285,10 @@
       const pdfs = [];
       for await (const [name, h] of folderEntries(visitsDirHandle)) {
         if (!h || h.kind !== 'file' || !/\.pdf$/i.test(name)) continue;
+        // The roster the IMACS program saves here at sign-in (Housing_YYYY-MM-DD.pdf) is the
+        // newest PDF in the folder most mornings, so it was the first one read off the share and
+        // searched for visits -- on every open of the app, for a file that never has any.
+        if (/^Housing_\d{4}-\d{2}-\d{2}\.pdf$/i.test(name)) continue;
         const f = await folderOp(h.getFile());
         if (f.lastModified >= cutoff) pdfs.push({ name, file: f });
       }
@@ -12675,6 +12707,46 @@
   // The interval runs from the time the round was logged in, not from when it was started
   // -- that is how the count is kept on the post, so a long tray or med pass doesn't eat
   // into the next window.
+  // "I want the security timer to shorten itself to go off sooner after the tray pass is
+  //  completed, so the next round is trays and trash ... it takes a little bit of time."
+  // After a tray pass the trays and the trash still have to come back off the unit, and that
+  // round runs long. So the countdown after the tray pass is cut short by the amount set in
+  // Post Settings: the deputy gets up that much sooner, and is back within the normal time.
+  // Only that one countdown -- it goes back to normal from the round after. Never less than
+  // five minutes away, so it can't come due the moment the pass is logged.
+  const TRASH_EARLY_KEY = 'jail_trash_early_mins';
+  const trashEarlySelect = document.getElementById('trashEarlySelect');
+  function trashEarlyMins() {
+    const v = parseInt(storageGet(TRASH_EARLY_KEY) ?? '10', 10);
+    return isNaN(v) || v < 0 ? 10 : Math.min(v, 60);
+  }
+  if (trashEarlySelect) {
+    trashEarlySelect.value = String(trashEarlyMins());
+    trashEarlySelect.addEventListener('change', () => {
+      storageSet(TRASH_EARLY_KEY, trashEarlySelect.value);
+      if (!isOnRound && deadline && lastRoundCompleteTime) {
+        deadline = nextRoundDeadline(lastRoundCompleteTime);
+        saveState();
+      }
+    });
+  }
+  // Is this countdown the one cut short for trays and trash? Only straight after the round
+  // that had the tray pass in it, while the trays are still out, and when a sooner time is set.
+  // Keyed to that round -- a pickup nobody pressed the button for must not shorten every
+  // countdown after it.
+  function trashRoundNext() {
+    if (!traysAwaitingPickup || trashEarlyMins() <= 0) return false;
+    const last = log.filter(e => e.type === 'complete')
+                    .sort((a, b) => new Date(a.time) - new Date(b.time)).pop();
+    return !!(last && last.hadTrays);
+  }
+  function nextRoundDeadline(compObj) {
+    const t = new Date(compObj).getTime();
+    const normal = calculateSmartDeadline(new Date(t));
+    if (!trashRoundNext()) return normal;
+    return Math.max(t + 5 * 60000, normal - trashEarlyMins() * 60000);
+  }
+
   function calculateSmartDeadline(compObj) {
     let deadMs = compObj.getTime() + (intervalMinutes * 60 * 1000);
     const sEnd = getShiftEndDate();
@@ -12828,7 +12900,7 @@
   function updateIntervalDisplay() {
     intervalDisplay.textContent = intervalMinutes;
     if (!isOnRound && deadline && lastRoundCompleteTime) {
-      deadline = calculateSmartDeadline(lastRoundCompleteTime);
+      deadline = nextRoundDeadline(lastRoundCompleteTime);
     }
     saveState();
   }
@@ -16361,7 +16433,9 @@
       masterBtn.textContent = startupButtonText();
       // One assignment, so an unchanged class does not restart the flash every second.
       masterBtn.className = (state !== 'ok' && tickSafe(bodyCamOn, false)) ? "action-btn cam-due" : "action-btn";
-      clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}` : "Pending shift start";
+      clockSub.textContent = lastRoundCompleteTime ? `Last back at desk: ${fmtTime(lastRoundCompleteTime)}`
+        + (tickSafe(trashRoundNext, false) ? ` · trays & trash next, due ${trashEarlyMins()} min sooner` : '')
+        : "Pending shift start";
     } else {
       document.body.classList.remove('flash-bg');
       clockPanel.classList.remove('overdue-glow');
@@ -16464,7 +16538,7 @@
       // real movement -- nobody has to remember to switch the correction mode back off.
       setBoardFix(false);
 
-      deadline = calculateSmartDeadline(now);
+      deadline = nextRoundDeadline(now);
 
       // The trays coming back is its own step after the round closes, so that flag is the
       // one thing here that has to survive -- clearing it took the button's third press away.

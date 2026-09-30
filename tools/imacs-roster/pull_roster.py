@@ -120,6 +120,7 @@ class Settings:
         self.open_as = (get('signin', 'open_as', 'localhost') or 'localhost').lower()
         self.port = int(get('signin', 'port', '8765') or 8765)
         self.window = (get('signin', 'window', 'app') or 'app').lower()
+        self.use_installed_app = get('signin', 'use_installed_app', 'no').lower() in ('yes', 'true', '1')
         self.close_report = get('imacs', 'close_report_when_done', 'yes').lower() in ('yes', 'true', '1')
         missing = [name for name, value in self.fields if not value]
         if missing:
@@ -840,22 +841,18 @@ def post_monitor_url(s):
     return f'http://127.0.0.1:{s.port}/{Path(s.post_monitor).name}'
 
 
-def server_alive(port):
-    """Is OUR server answering on the port? (Not just anything -- it checks the reply.)"""
-    import http.client
-    try:
-        c = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
-        c.request('GET', '/__post_monitor_server')
-        r = c.getresponse()
-        return r.status == 200 and r.read() == b'post monitor server'
-    except OSError:
-        return False
+def server_alive(port, current=False):
+    """Is OUR server answering on the port? current=True: and is it this version (or newer)?"""
+    import post_monitor_server as pms
+    v = pms.running_version(port)
+    return v is not None and (not current or v >= pms.SERVER_VERSION)
 
 
 def ensure_server(s):
     """Start post_monitor_server.py in the background unless it is already running."""
-    if server_alive(s.port):
+    if server_alive(s.port, current=True):
         return True
+    # Nothing running, or an older copy: start this one, which takes over from an older copy.
     import subprocess
     exe = Path(sys.executable)
     windowless = exe.with_name('pythonw.exe')
@@ -865,10 +862,39 @@ def ensure_server(s):
                      creationflags=flags, close_fds=True)
     for _ in range(20):
         time.sleep(0.5)
-        if server_alive(s.port):
+        if server_alive(s.port, current=True):
             log(f'Started the Post Monitor server on 127.0.0.1:{s.port}')
             return True
     return False
+
+
+def installed_app_shortcut(s):
+    """The Start menu shortcut Edge made when Post Monitor was installed as an app, if it was.
+
+    Installed ("... > Apps > Install this site as an app"), the app has its own identity in
+    Windows: the pinned taskbar button and the open window are ONE button. Opened with
+    msedge --app, the window is Edge's and sits beside the pin as a second icon. So when it is
+    installed, open it the way the Start menu does -- through Edge's own shortcut for it.
+    """
+    try:
+        import win32com.client
+        shell = win32com.client.Dispatch('WScript.Shell')
+    except Exception:
+        return None
+    want = f'127.0.0.1:{s.port}'
+    roots = [Path(os.environ.get('APPDATA', '')) / 'Microsoft/Windows/Start Menu/Programs']
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for lnk in root.rglob('*.lnk'):
+            try:
+                sc = shell.CreateShortcut(str(lnk))
+                args = sc.Arguments or ''
+                if '--app-id=' in args and (want in args or lnk.stem.lower() == 'corrections post monitor'):
+                    return lnk
+            except Exception:
+                continue
+    return None
 
 
 def tell(message):
@@ -897,7 +923,12 @@ def open_post_monitor(s):
         tell(f'Post Monitor was not opened: {s.post_monitor} could not be found. Is the G: drive connected?')
         return
     if s.open_as == 'localhost':
-        if not ensure_server(s):
+        if not ensure_server(s) and server_alive(s.port):
+            # An old copy is still answering and would not stop. It still serves the app, so open
+            # it -- slower and without the latest server fixes -- and say how to clear it.
+            log('An older Post Monitor server is running. End pythonw.exe in Task Manager, then '
+                'run 5-schedule.bat, to start the current one.')
+        elif not server_alive(s.port):
             # Not the file instead: from the file Edge keeps different storage, so it would open
             # the app without this PC's shift in it. Better to say so than to show the wrong one.
             log(f'Did not open Post Monitor: its server would not start on port {s.port}')
@@ -914,6 +945,15 @@ def open_post_monitor(s):
     # in, so opening it in a different one would show an empty app.
     # An app window: no tabs, no address bar -- how the post PC shows it. window = tab in
     # settings.ini for an ordinary tab.
+    # Off by default. Timed on the post PC: the installed app took 10 s to open, a plain
+    # msedge --app window 3 s, the page itself 1 s -- the difference is Edge's installed-app
+    # launcher (msedge_proxy.exe). The price is a second taskbar icon beside a pin.
+    app = (installed_app_shortcut(s)
+           if s.use_installed_app and s.open_as == 'localhost' and s.window == 'app' else None)
+    if app:
+        os.startfile(str(app))
+        log(f'Opened Post Monitor (installed app: {app.name})')
+        return
     if edge and s.window == 'app':
         url = target if target.startswith('http') else Path(target).as_uri()
         subprocess.Popen([edge, f'--app={url}'])
@@ -931,6 +971,12 @@ def at_signin(s):
     minute later, twice. Post Monitor is opened whether or not the pull worked -- the deputy
     needs the app either way, and Upload PDF Roster is still there.
     """
+    # The server first, so the pinned Post Monitor button works while this waits for IMACS.
+    if s.post_monitor and s.open_as == 'localhost':
+        try:
+            ensure_server(s)
+        except Exception as e:
+            log(f'Could not start the Post Monitor server: {e}')
     try:
         wait_for_imacs(s)
         for attempt in range(1, 4):

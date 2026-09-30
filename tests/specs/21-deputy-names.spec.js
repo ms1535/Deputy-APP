@@ -16,6 +16,7 @@ const { withApp } = require('../lib');
 
 const recHeader = (page) => page.evaluate(async () => {
   appAlert = async () => {};
+  appConfirm = async () => false;   // the save now offers to print: answer Done
   currentRoster = [{ id: '1', cell: '1A', name: 'ALPHA, ANDREW', tags: [] }];
   window.__wb = null;
   saveSheetFile = async (b) => { window.__wb = b; return { where: 'test', note: '' }; };

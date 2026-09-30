@@ -50,7 +50,16 @@ FIRST RUN -- watch it
      screen_dump.txt, last_error.txt and imacs_roster.log.
 
 AT SIGN-IN -- after a hand run has worked
-  Double-click 5-schedule.bat once. It sets up the Windows task "IMACS Roster":
+  Double-click 5-schedule.bat once. It sets up two Windows tasks. "Post Monitor Server" keeps
+  Post Monitor's local address answering from sign-in on, for the shortcut and taskbar button;
+  if the server stops (ended in Task Manager, say), it is started again within 5 minutes.
+  "127.0.0.1 refused to connect" means it isn't running: double-click 5-schedule.bat to
+  start it now, then press Refresh.
+  A new post_monitor_server.py takes over from the one already running by itself (from
+  version 2 on). ONCE, to clear a copy from before that: Task Manager > end every pythonw.exe,
+  then double-click 5-schedule.bat. imacs_roster.log says "An older Post Monitor server is
+  still running" when this is needed.
+  "IMACS Roster":
     1. At sign-in it waits for IMACS (started by its own task) to finish opening -- up to
        20 minutes, until IMACS shows its Control Panel.
     2. Pulls the roster into Housing - Diet - Visits.
@@ -98,6 +107,27 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   It opens in its own window with no tabs or address bar (window = app in settings.ini).
   The full-screen button at the top right of the app still works as before.
 
+  SPEED: timed on the post PC, the installed app took 10 seconds to open, the plain app window
+  from the 6-make-shortcut.bat shortcut 3 seconds. So the plain window is the default now
+  (use_installed_app = no); the trade is a separate Edge icon beside the pin while it is open.
+
+  ONE TASKBAR BUTTON, SLOWER (use_installed_app = yes) -- install it as an app (once). With Post Monitor open from the shortcut:
+  the ... menu at the top right of its window (in an ordinary Edge tab, the ... on the toolbar)
+  > Apps > Install this site as an app > Install. Right-click the installed app's taskbar button
+  > Pin to taskbar, and unpin or delete the older shortcut. From then on the sign-in task opens
+  the installed app, and the pin and the open window are one button. Without installing, the
+  shortcut works but the open window shows as a second Edge icon beside the pin.
+
+  The icon (the badge and "POST MONITOR") is in the icon folder here. The server links it into
+  the page as it hands it out -- the file on G: is not changed. An app installed before the icon
+  was added keeps Edge's icon: uninstall it (Start > right-click Post Monitor > Uninstall; your
+  data stays), install it again, and pin it again.
+
+  Timing a slow start: every open writes two lines to imacs_roster.log -- how long the server
+  took, and (from a small timer the server adds to the copy it hands Edge; the file on G: is not
+  changed) when Edge asked for the page, when it arrived, and when Post Monitor was ready. Time
+  on the clock beyond "ready to use" is Edge itself starting up.
+
   Which copy it serves: post_monitor.html in Deputy APP, or the one in the Post Monitor
   Backup-Handoff Folder -- whichever has the newer build. An amber bar "There's a newer copy of
   the app in the unit folder" means a newer one is there under another name
@@ -123,8 +153,9 @@ Files
   1-install.bat  2-pull-now.bat  3-pull-from-open-box.bat  4-write-down-screens.bat
   5-schedule.bat           sets up the sign-in task
   schedule.ps1             used by 5-schedule.bat
-  6-make-shortcut.bat      puts the "Post Monitor" shortcut on the desktop
+  6-make-shortcut.bat      puts the "Post Monitor" shortcut (Edge, app window) on the desktop
   make_shortcut.ps1        used by 6-make-shortcut.bat
   post_monitor_server.py   serves Post Monitor at http://127.0.0.1:8765/ (this PC only)
+  icon\                    Post Monitor's icon, for the installed app and the shortcut
   test_post_monitor_server.py   developer check of the server; not needed on the PC
   test_pull_roster.py      developer check of which window/dropdown it picks; not needed on the PC
