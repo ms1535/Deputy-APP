@@ -107,7 +107,11 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   It opens in its own window with no tabs or address bar (window = app in settings.ini).
   The full-screen button at the top right of the app still works as before.
 
-  ONE TASKBAR BUTTON -- install it as an app (once). With Post Monitor open from the shortcut:
+  SPEED: timed on the post PC, the installed app took 10 seconds to open, the plain app window
+  from the 6-make-shortcut.bat shortcut 3 seconds. So the plain window is the default now
+  (use_installed_app = no); the trade is a separate Edge icon beside the pin while it is open.
+
+  ONE TASKBAR BUTTON, SLOWER (use_installed_app = yes) -- install it as an app (once). With Post Monitor open from the shortcut:
   the ... menu at the top right of its window (in an ordinary Edge tab, the ... on the toolbar)
   > Apps > Install this site as an app > Install. Right-click the installed app's taskbar button
   > Pin to taskbar, and unpin or delete the older shortcut. From then on the sign-in task opens

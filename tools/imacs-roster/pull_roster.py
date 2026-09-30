@@ -120,6 +120,7 @@ class Settings:
         self.open_as = (get('signin', 'open_as', 'localhost') or 'localhost').lower()
         self.port = int(get('signin', 'port', '8765') or 8765)
         self.window = (get('signin', 'window', 'app') or 'app').lower()
+        self.use_installed_app = get('signin', 'use_installed_app', 'no').lower() in ('yes', 'true', '1')
         self.close_report = get('imacs', 'close_report_when_done', 'yes').lower() in ('yes', 'true', '1')
         missing = [name for name, value in self.fields if not value]
         if missing:
@@ -944,7 +945,11 @@ def open_post_monitor(s):
     # in, so opening it in a different one would show an empty app.
     # An app window: no tabs, no address bar -- how the post PC shows it. window = tab in
     # settings.ini for an ordinary tab.
-    app = installed_app_shortcut(s) if s.open_as == 'localhost' and s.window == 'app' else None
+    # Off by default. Timed on the post PC: the installed app took 10 s to open, a plain
+    # msedge --app window 3 s, the page itself 1 s -- the difference is Edge's installed-app
+    # launcher (msedge_proxy.exe). The price is a second taskbar icon beside a pin.
+    app = (installed_app_shortcut(s)
+           if s.use_installed_app and s.open_as == 'localhost' and s.window == 'app' else None)
     if app:
         os.startfile(str(app))
         log(f'Opened Post Monitor (installed app: {app.name})')
