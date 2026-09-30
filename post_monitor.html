@@ -1546,7 +1546,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.30 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.31 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1952,7 +1952,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.30</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.31</div>
 
 </div>
 
@@ -2550,9 +2550,16 @@
   // An empty selection is still a useful entry: "NO REFUSALS" records that the question was
   // asked and everybody took them, which is different from nobody having recorded anything.
   let medRefusalResolve = null;
+  // This pass belongs to the displayed inmates, even if the roster refreshes before Record.
+  let medRefusalDraft = null;
 
   function updateMedRefusalCount() {
     const checked = document.querySelectorAll('#medRefusalList input:checked').length;
+    if (medRefusalDraft) {
+      medRefusalDraft.selected = Array.from(document.querySelectorAll('#medRefusalList input:checked'))
+        .map(cb => Number(cb.value));
+      storageSet(MED_REFUSALS_PENDING, JSON.stringify(medRefusalDraft));
+    }
     const count = document.getElementById('medRefusalCount');
     const save = document.getElementById('medRefusalSave');
     count.textContent = checked
@@ -2563,14 +2570,15 @@
     save.textContent = `Record ${checked} Refusal${checked === 1 ? '' : 's'}`;
   }
 
-  function promptMedRefusals() {
+  function promptMedRefusals(draft) {
     return new Promise(resolve => {
       medRefusalResolve = resolve;
+      medRefusalDraft = draft;
       const list = document.getElementById('medRefusalList');
-      list.innerHTML = currentRoster.length
-        ? currentRoster.map((r, i) =>
+      list.innerHTML = draft.inmates.length
+        ? draft.inmates.map((r, i) =>
             `<label class="vio-cb" style="display:flex; gap:9px; align-items:flex-start; padding:8px 5px;">`
-            + `<input type="checkbox" value="${i}" onchange="updateMedRefusalCount()">`
+            + `<input type="checkbox" value="${i}"${draft.selected.includes(i) ? ' checked' : ''} onchange="updateMedRefusalCount()">`
             + `<span><b>${escapeHTML(r.cell)} — ${escapeHTML(r.name)}</b></span></label>`).join('')
         : '<div class="log-empty" style="padding:10px 5px;">No inmates are currently on the roster.</div>';
       updateMedRefusalCount();
@@ -2583,12 +2591,13 @@
     if (!medRefusalResolve) return;
     const picked = hasRefusals
       ? Array.from(document.querySelectorAll('#medRefusalList input:checked'))
-          .map(cb => currentRoster[Number(cb.value)]).filter(Boolean)
+          .map(cb => medRefusalDraft.inmates[Number(cb.value)]).filter(Boolean)
       : [];
     if (hasRefusals && !picked.length) return;
     document.getElementById('medRefusalOverlay').classList.remove('open');
     const resolve = medRefusalResolve;
     medRefusalResolve = null;
+    medRefusalDraft = null;
     resolve(picked);
   };
 
@@ -12294,7 +12303,10 @@
       }
       noteFolderReachable();
       pdfs.sort((a, b) => b.file.lastModified - a.file.lastModified);
-      const sig = pdfs.map(p => p.name + '@' + p.file.lastModified).join('|');
+      // A report saved for tomorrow becomes today's at midnight without a file changing.
+      const visitDay = new Date();
+      const sig = [visitDay.getFullYear(), visitDay.getMonth(), visitDay.getDate()].join('-')
+        + '|' + pdfs.map(p => p.name + '@' + p.file.lastModified).join('|');
       if (quiet && sig && sig === visitFolderSeen) return;
 
       let hit = null;
@@ -13224,8 +13236,22 @@
   // an app that opens with one owed puts it straight back up.
   const MED_REFUSALS_PENDING = 'jail_med_refusals_pending';
   async function recordMedRefusals(reopened) {
-    storageSet(MED_REFUSALS_PENDING, new Date().toISOString());
-    const refused = await promptMedRefusals();
+    let draft = null;
+    if (reopened) {
+      try {
+        const saved = JSON.parse(storageGet(MED_REFUSALS_PENDING));
+        if (saved && saved.version === 1 && Array.isArray(saved.inmates) &&
+            saved.inmates.every(r => r && typeof r.cell === 'string' && typeof r.name === 'string') &&
+            Array.isArray(saved.selected)) {
+          draft = saved;
+          draft.selected = saved.selected.filter(i => Number.isInteger(i) && i >= 0 && i < saved.inmates.length);
+        }
+      } catch (e) { /* Older builds saved just a timestamp: reopen against today's roster. */ }
+    }
+    if (!draft) draft = { version: 1, openedAt: new Date().toISOString(),
+      inmates: currentRoster.map(r => ({ id: r.id, cell: String(r.cell || ''), name: String(r.name || '') })), selected: [] };
+    storageSet(MED_REFUSALS_PENDING, JSON.stringify(draft));
+    const refused = await promptMedRefusals(draft);
     const note = reopened ? ' (checklist reopened after the app was closed)' : '';
     if (refused.length) {
       refused.forEach(r => ihNote(r.cell, r.name, 'medication', 'Medication offered and refused' + note));
@@ -13239,7 +13265,7 @@
     saveState();
   }
   function resumePendingMedRefusals() {
-    if (!storageGet(MED_REFUSALS_PENDING)) return;
+    if (medRefusalResolve || !storageGet(MED_REFUSALS_PENDING)) return;
     recordMedRefusals(true).catch(e => console.error('Med refusal checklist could not reopen', e));
   }
 
@@ -17525,6 +17551,7 @@
       .sort((a, b) => Math.abs(new Date(a.time) - manualEndTime) - Math.abs(new Date(b.time) - manualEndTime));
     let correcting = false;
     let correctedFrom = null;
+    let correctedActivities = null;
     if (near.length && !isOnRound) {
       const target = near[0];
       correcting = await appConfirm(
@@ -17536,6 +17563,7 @@
       if (correcting) {
         const ci = log.indexOf(target);
         if (ci >= 0) {
+          correctedActivities = { hadTrays: !!target.hadTrays, hadMeds: !!target.hadMeds, hadCount: !!target.hadCount };
           let si = -1;
           for (let i = ci - 1; i >= 0; i--) { if (log[i].type === 'start') { si = i; break; } }
           // Held before it goes, so the correction can be written down rather than just made.
@@ -17552,7 +17580,10 @@
     log.push({ type: 'start', time: manualStartTime, isManual: true });
     log.push({
       type: 'complete', time: manualEndTime, durationSeconds: durationSeconds, gapSeconds,
-      allowedMinutes: intervalMinutes, hadTrays: false, hadMeds: false, hadCount: false,
+      allowedMinutes: intervalMinutes,
+      hadTrays: !!(correctedActivities && correctedActivities.hadTrays),
+      hadMeds: !!(correctedActivities && correctedActivities.hadMeds),
+      hadCount: !!(correctedActivities && correctedActivities.hadCount),
       isManual: true, manualNote: reason || null
     });
     // A log book gets a line through the mistake and the correction beside it, not a clean
@@ -17575,7 +17606,7 @@
       isOnRound = false;
       lastRoundCompleteTime = manualEndTime;
       roundStartTime = manualStartTime;
-      deadline = calculateSmartDeadline(manualEndTime);
+      deadline = nextRoundDeadline(manualEndTime);
     }
 
     // The round is on the log now, so an interrupted-shift bar that was waiting on this one

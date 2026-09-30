@@ -28,7 +28,7 @@
 </style></head><body>
 
 <h1>Corrections Post Monitor — Quick Reference</h1>
-<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-09-30.30</div>
+<div class="sub">E5 Housing Unit &middot; keep this by the computer &middot; app build 2026-09-30.31</div>
 
 <section>
 <h2>1. Before your first round</h2>
@@ -153,10 +153,10 @@ Slating gets one Miscellaneous Update per inmate named, each listing that man's 
     <p><b>Getting up for something that isn't a round</b> &mdash; the door, one cell, a quick errand? Press <b>&#128694; AWAY FROM DESK (NOT A ROUND)</b> under the round button. You get the same body camera check, and the round timer keeps running &mdash; if a round comes due while you're up, the alarm still goes. The button then reads <b>BACK AT DESK</b>; press it when you sit down. Starting a round clears it too. Nothing about it goes in the shift log.</p>
     <h3>Trays and meds</h3>
     <p>Press <b>TRAYS</b> or <b>MEDS</b> instead of the big button and it starts the round for you. Press the same button again when that job is done. Both can run at once.</p>
-    <p>Pressed <b>COMPLETE ROUND</b> with Trays or Meds still running? That finishes them too, the same as their own buttons would &mdash; the tray pass goes in the book, <b>TRAYS &amp; TRASH IN</b> is still waiting, and the <b>med refusal checklist</b> opens. If the app is closed while that checklist is open, it comes back the next time the app opens.</p>
+    <p>Pressed <b>COMPLETE ROUND</b> with Trays or Meds still running? That finishes them too, the same as their own buttons would &mdash; the tray pass goes in the book, <b>TRAYS &amp; TRASH IN</b> is still waiting, and the <b>med refusal checklist</b> opens. If the app is closed while that checklist is open, it comes back with your selections the next time the app opens. The checklist keeps the inmates and cells shown when the pass ended, even if a newer roster loads before you record it.</p>
     <h3>The tray button has a third press</h3>
     <p>Finish the tray pass and the button turns blue and reads <b>TRAYS &amp; TRASH IN</b>. Press it once more when the trays and the trash come back off the unit and it logs that too. It doesn't start another round.</p>
-    <p><b>The round after the tray pass comes due sooner.</b> That round is the trays-and-trash pickup, and it takes longer, so the countdown after a tray pass is cut short &mdash; 10 minutes by default &mdash; and the line under the clock says <i>trays &amp; trash next, due 10 min sooner</i>. Only that one countdown; the round after it is back to normal. Change or turn it off in <b>Post Settings &rarr; Trays &amp; Trash Round</b>.</p>
+    <p><b>The round after the tray pass comes due sooner.</b> That round is the trays-and-trash pickup, and it takes longer, so the countdown after a tray pass is cut short &mdash; 10 minutes by default &mdash; and the line under the clock says <i>trays &amp; trash next, due 10 min sooner</i>. Only that one countdown; the round after it is back to normal. Correcting that round's time keeps its tray pass and the shorter pickup countdown. Change or turn it off in <b>Post Settings &rarr; Trays &amp; Trash Round</b>.</p>
   </div>
 </div>
 <div class="box"><b>The app puts COUNT on the two formal rounds automatically.</b>
@@ -360,7 +360,7 @@ enter it again. Anything meant to run for days is a sanction: use <b>LOSS OF REC
 <p>Nothing about meds prints on the floorboard.</p>
 
 <h3>Video visits</h3>
-<p>Run the <b>Visitation Activity Report</b> in ViaPath and save the PDF to <b>Deputy APP &rarr; Housing - Diet - Visits</b>. The app loads today's visits from there by itself &mdash; inmate, cell, and the visit window &mdash; when the app opens and once an hour after, so a report saved after you opened the app still comes in on its own. <b>&#128194; Load Today's Visits from the Drive</b> does it right now. Only new ones are added, and a report for tomorrow saved the night before doesn't replace today's. The line under the button says which file it used and when it last looked. On a day with nobody booked it says <b>Report loaded &middot; no visits today</b>. Picking the PDF by hand in the box underneath still works. On a PC with the <b>ViaPath Visits</b> task set up (see <i>tools\viapath-visits\README.txt</i>), the report is saved there for you at 07:30 each morning.</p>
+<p>Run the <b>Visitation Activity Report</b> in ViaPath and save the PDF to <b>Deputy APP &rarr; Housing - Diet - Visits</b>. The app loads today's visits from there by itself &mdash; inmate, cell, and the visit window &mdash; when the app opens and once an hour after, so a report saved after you opened the app still comes in on its own. <b>&#128194; Load Today's Visits from the Drive</b> does it right now. Only new ones are added, and a report for tomorrow saved the night before doesn't replace today's. After midnight, the next automatic check looks again for the new day's visits even if the report files have not changed. The line under the button says which file it used and when it last looked. On a day with nobody booked it says <b>Report loaded &middot; no visits today</b>. Picking the PDF by hand in the box underneath still works. On a PC with the <b>ViaPath Visits</b> task set up (see <i>tools\viapath-visits\README.txt</i>), the report is saved there for you at 07:30 each morning.</p>
 <p><b>The roster, the same way.</b> If today's Pod Worksheet is in that folder as <b>Housing_</b><i>date</i><b>.pdf</b>, the app loads it into the roster when it opens (or within ten minutes, if it was already open) &mdash; once. The line above the roster says which file and what time it was pulled. It won't load the same file again over changes you have made since. No file, nothing changes: <b>Upload PDF Roster</b> works as before. On a PC with the <b>IMACS Roster</b> program set up (see <i>tools\imacs-roster\README.txt</i>), the file is made for you at sign-in.</p>
 
 <h3>Haircut list</h3>
