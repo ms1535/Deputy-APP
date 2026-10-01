@@ -278,7 +278,11 @@
   .ub-pod { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 12px; padding: 8px; min-width: 150px; flex: 1 1 150px; }
   .ub-pod h4 { margin: 0 0 6px; font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
   .ub-cell { display: flex; align-items: center; gap: 6px; border-radius: 8px; padding: 6px 8px; margin-bottom: 5px;
-    background: #1b222b; border-left: 6px solid var(--panel-edge); min-height: 34px; }
+    background: #1b222b; border: 1px solid var(--panel-edge); border-left-width: 6px; min-height: 44px;
+    width: 100%; color: var(--text); text-align: left; cursor: pointer; font-family: inherit; }
+  .ub-cell:hover { box-shadow: inset 0 0 0 1px var(--info); }
+  .ub-cell:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+  .ub-extra .ub-cell { display: inline-flex; width: auto; min-width: 180px; margin: 6px 6px 0 0; }
   .ub-id { font: 800 15px 'JetBrains Mono', monospace; min-width: 30px; }
   .ub-name { font-size: 13px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ub-state { font-size: 11px; font-weight: 900; padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
@@ -841,6 +845,8 @@
   .modal-message { font-size: 13px; color: var(--text); line-height: 1.5; margin-bottom: 14px; white-space: pre-wrap; }
   .modal-input { width: 100%; background: #12161a; border: 1px solid var(--panel-edge); color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 13px; margin-bottom: 14px; font-family: inherit; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .modal-actions.board-choices { flex-direction: column; max-height: 55vh; overflow-y: auto; }
+  .board-choices .modal-btn { min-height: 44px; font-size: 13px; text-align: left; text-transform: none; letter-spacing: normal; }
   .modal-btn { padding: 9px 16px; border-radius: 6px; border: 1px solid var(--panel-edge); background: #22292f; color: var(--text); font-size: 11px; font-weight: 700; cursor: pointer; text-transform: uppercase; letter-spacing: 0.04em; font-family: inherit; }
   .modal-btn.primary { background: var(--info-dim); color: var(--info); border-color: var(--info); }
   .modal-btn.danger { background: var(--over-dim); color: var(--over); border-color: var(--over); }
@@ -1580,7 +1586,7 @@
         <button class="quick-btn" style="flex:1;" onclick="printMovementSheet()" title="Inmate Movement Sheet, on paper">🖨️ Movement</button>
       </div>
       <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Cell Searches (attach the saved PDFs)</button>
-      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder, then offer to print the paper copy. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
+      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder, then offer to print the saved Excel or Word file itself (the paper copy if the app was opened as a plain file). If no folder is linked they go to Downloads instead, and the app tells you which.</div>
       <div class="log-empty" style="margin-top:4px;">Starting a <i>fresh</i> rec sheet or movement sheet is still done in its own panel. The shift log spreadsheet is <b>EXPORT CSV</b>, up by the Shift Activity History.</div>
     </div>
   </div>
@@ -1593,7 +1599,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.32 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.34 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1999,7 +2005,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.32</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.34</div>
 
 </div>
 
@@ -2442,6 +2448,7 @@
 
   function resolveModal(value) {
     modalOverlay.classList.remove('open');
+    modalActionsEl.classList.remove('board-choices');
     modalInputEl.style.display = 'none';
     modalSelectEl.style.display = 'none';
     modalWhenEl.style.display = 'none';
@@ -2524,7 +2531,10 @@
     if (e.target === modalOverlay && modalResolve) resolveModal(null);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modalOverlay.classList.contains('open') && modalResolve) resolveModal(null);
+    if (e.key === 'Escape' && modalOverlay.classList.contains('open') && modalResolve) {
+      e.preventDefault();
+      resolveModal(null);
+    }
   });
 
   // ---- When something fails part way ---------------------------------------------------------
@@ -5955,19 +5965,28 @@
 
   window.updateOfflineCellStatus = async function(index, newStatus) {
     const cell = offlineCells[index];
+    if (!cell) return;
     const wasClosed = isClosedStatus(cell.status);
     const closedAt = cell.since;      // cleared below, but the reopen email still wants it
+    let note = cell.archibus || '';
+    if (isClosedStatus(newStatus) && !note) {
+      const typed = await appPrompt(newStatus === 'DEEPCLEAN'
+        ? `What does cell ${cell.cell} need? (optional)`
+        : `Enter Archibus Work Order # for cell ${cell.cell} (optional):`);
+      note = (typed || '').trim();
+    }
+    // A roster from the drive can arrive while the note box is open. Never close a cell
+    // that has since become occupied, or write through an offline row that was replaced.
+    if (!offlineCells.includes(cell) || currentRoster.some(r => r.cell === cell.cell)) {
+      await appAlert('This cell changed while the options were open. Check its current status before changing it.');
+      return false;
+    }
     cell.status = newStatus;
     if (isClosedStatus(newStatus)) {
       // Reopening and re-closing restarts the clock; switching between the two closed
       // states keeps it, since the cell never came back into service.
       if (!wasClosed || !cell.since) cell.since = Date.now();
-      if (!cell.archibus) {
-        const note = await appPrompt(newStatus === 'DEEPCLEAN'
-          ? `What does cell ${cell.cell} need? (optional)`
-          : `Enter Archibus Work Order # for cell ${cell.cell} (optional):`);
-        cell.archibus = (note || '').trim();
-      }
+      cell.archibus = note;
     } else {
       cell.archibus = '';
       cell.since = undefined;
@@ -5978,6 +5997,7 @@
     // closed states isn't -- the cell never reopened.
     if (!wasClosed && isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, cell.archibus, true, cell.since);
     else if (wasClosed && !isClosedStatus(newStatus)) await offerCellEmail(cell.cell, newStatus, '', false, closedAt);
+    return true;
   }
 
   function renderOfflineCells() {
@@ -7409,8 +7429,10 @@
 
   async function saveSheetFile(bytes, fileName, mime) {
     const dir = await sheetsMonthDir();
-    return saveFormFile(bytes, fileName, mime, dir || handoffDirHandle,
+    const saved = await saveFormFile(bytes, fileName, mime, dir || handoffDirHandle,
       dir ? `${handoffDirHandle.name}\\Sheets\\${dir.name}` : undefined);
+    // Kept with the answer so the print offer can send this exact file (offerPrintAfterSave).
+    return Object.assign({}, saved, { bytes, fileName });
   }
 
   // Tries the local folder. Returns its name when the file landed, null when there is no
@@ -7943,13 +7965,35 @@
 
   // "I thought we made the post monitor able to print straight when we hit the green button."
   // Only the inventory did. The three sheets are saved and printed together at the end of the
-  // shift, so each save now offers the printout the same way the inventory does. It prints the
-  // paper layout below -- the same as the 🖨️ button -- because a browser page cannot send an
-  // .xlsx or .docx to a printer. "Did it print?" is still asked, and only a yes is logged.
-  async function offerPrintAfterSave(message, what, printIt) {
+  // shift, so each save now offers the printout the same way the inventory does.
+  //
+  // Then: "it doesn't print from the Excel or Word file, it prints a PDF version, which is not
+  // what I wanted." A browser page cannot hand an .xlsx or .docx to a printer -- but the Post
+  // Monitor server on the post PC can (tools/imacs-roster/post_monitor_server.py). When the app
+  // is opened from it, the server adds window.postMonitorPrintFile to the page, and Print It
+  // sends the file just saved: Windows prints it the way right-click > Print does, with Excel's
+  // or Word's own page setup. This file makes no request of its own. Opened any other way, it
+  // prints the paper layout below -- the same as the 🖨️ button -- as before.
+  // "Did it print?" is still asked, and only a yes is logged.
+  async function offerPrintAfterSave(message, what, printIt, saved, logText) {
+    const realFile = typeof window.postMonitorPrintFile === 'function' && saved && saved.bytes && saved.fileName;
     const go = await appConfirm(message + `\n\nPrint the ${what} now? You can print it again later `
       + 'from End of Shift Paperwork.', 'Saved', false, '\u{1F5A8}\u{FE0F} Print It', 'Done');
-    if (go) await printIt();
+    if (!go) return;
+    if (!realFile) { await printIt(); return; }
+    let res;
+    try { res = await window.postMonitorPrintFile(saved.bytes, saved.fileName); }
+    catch (e) { res = { ok: false, error: e && e.message ? e.message : String(e) }; }
+    if (!res || !res.ok) {
+      await appAlert(`Could not send ${saved.fileName} to the printer: ${(res && res.error) || 'no answer'}.\n\n`
+        + `Printing the app's paper copy of the ${what} instead.`);
+      await printIt();
+      return;
+    }
+    const printed = await appConfirm(`Did the ${what} print?`, 'Printed?', false, 'Yes, it printed', 'No');
+    if (!printed) return;
+    log.push({ type: 'event', time: new Date(), text: logText || `${what.toUpperCase()} PRINTED` });
+    renderLog(); saveState();
   }
 
   window.exportRecSheetXLSX = async function() {
@@ -8035,7 +8079,7 @@
     const recName = `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`;
     const recSaved = await downloadWorkbook(wb, recName);
     await offerPrintAfterSave(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note,
-      'rec sheet', window.printRecSheet);
+      'rec sheet', window.printRecSheet, recSaved, 'REC SHEET PRINTED');
   }
 
   // The two deputies on the floor. Handles either entry style: one name in each of the
@@ -8633,7 +8677,7 @@
     const saved = await saveSheetFile(bytes, fileName,
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     await offerPrintAfterSave(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note,
-      'movement sheet', window.printMovementSheet);
+      'movement sheet', window.printMovementSheet, saved, 'MOVEMENT SHEET PRINTED');
   }
 
   // Fixed physical layout of the E5 housing floorboard: which pod sits at which
@@ -8994,10 +9038,10 @@
     if (unplaced.length > 0) {
       const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
       await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note,
-        'floorboard', window.printFloorboard);
+        'floorboard', window.printFloorboard, fbSaved, `FLOORBOARD PRINTED: ${floorCount()} on the unit`);
     } else {
       await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note,
-        'floorboard', window.printFloorboard);
+        'floorboard', window.printFloorboard, fbSaved, `FLOORBOARD PRINTED: ${floorCount()} on the unit`);
     }
   }
 
@@ -9049,6 +9093,8 @@
     if (target && target.tablet && !(await appConfirm(
         `${target.name} (${target.cell}) took a tablet out.\n\nHave you got it back?`,
         'Tablet Back?', false, 'Got it back', 'Not yet'))) return;
+    const liveIndex = activeRec.indexOf(target);
+    if (liveIndex < 0) return;
     if(target) {
         const minsOut = Math.floor((Date.now() - target.startTime) / 60000);
         if (target.tablet) {
@@ -9062,7 +9108,7 @@
           saveRecRoundLog();
         }
     }
-    activeRec.splice(index, 1);
+    activeRec.splice(liveIndex, 1);
     saveRecData();
     renderRecTracker();
     filterRoster();
@@ -9902,7 +9948,10 @@
     if (target.tablet && !(await appConfirm(
         `${target.name} (${target.cell}) took a tablet out.\n\nHave you got it back before locking him down?`,
         'Tablet Back?', false, 'Got it back', 'Not yet'))) return;
+    if (!activeRec.includes(target)) return;
     if (!(await lockDownInmate({ cell: target.cell, name: target.name }))) return;
+    const liveIndex = activeRec.indexOf(target);
+    if (liveIndex < 0) return;
 
     const minsOut = Math.floor((Date.now() - target.startTime) / 60000);
     if (target.tablet) log.push({ type: 'event', time: new Date(),
@@ -9913,7 +9962,7 @@
       recRoundLog[target.cell].timeIn = fmtHHMM(new Date());
       saveRecRoundLog();
     }
-    activeRec.splice(index, 1);
+    activeRec.splice(liveIndex, 1);
     saveRecData();
     renderRecTracker();
     filterRoster();
@@ -11392,8 +11441,13 @@
         (e.charge ? `\n${e.charge}` : '') +
         `\n\nSend him out for rec anyway?`, 'On Loss of Rec', true, 'Send him out anyway', 'Keep him in');
       if (!ok) return;
+      if (!currentRoster.includes(r)) { await appAlert('The roster changed while the rec question was open. Select the inmate again.'); return; }
       log.push({ type: 'event', time: new Date(),
         text: `LOSS OF REC OVERRIDDEN: ${r.name} (${r.cell}) sent out on day ${d.dayNo} of ${e.days}` });
+    }
+    if (activeEscorts.some(x => x.cell === r.cell && x.name === r.name) ||
+        (lockdowns[r.cell] && lockdowns[r.cell].name === r.name)) {
+      await appAlert(`${r.name} is off the unit or locked down. Clear that status before sending them to rec.`); return;
     }
     sendToRec(r.cell, r.name);
   };
@@ -11661,12 +11715,15 @@
     if (ic && ic.children.length) displayIntercomResults();
   }
 
-  window.addInmate = async function() {
-    const c = normalizeCellId(document.getElementById('newCell').value.trim());
-    const n = document.getElementById('newInmate').value.trim();
-    const s = document.getElementById('newSO').value.trim();
-    const stat = document.getElementById('newStatus').value;
+  window.addInmate = async function(details) {
+    const supplied = details && typeof details.cell === 'string';
+    const c = normalizeCellId(supplied ? details.cell : document.getElementById('newCell').value.trim());
+    const n = supplied ? details.name.trim() : document.getElementById('newInmate').value.trim();
+    const s = supplied ? details.so.trim() : document.getElementById('newSO').value.trim();
+    const stat = supplied ? 'NONE' : document.getElementById('newStatus').value;
     if(c && n) {
+      if (currentRoster.some(r => r.cell === c)) { await appAlert(`Cell ${c} is already occupied. Choose an open cell.`); return; }
+      if (supplied && !boardCellReady(c)) { await appAlert(`Cell ${c} is not ready for a new inmate. Mark it ready when the work is finished.`); return; }
       let newTags = [];
       let ks = [];
       let dt = '', de = '';
@@ -11724,10 +11781,12 @@
           renderOfflineCells();
       }
 
-      document.getElementById('newCell').value = '';
-      document.getElementById('newInmate').value = '';
-      document.getElementById('newSO').value = '';
-      document.getElementById('newStatus').value = 'NONE';
+      if (!supplied) {
+        document.getElementById('newCell').value = '';
+        document.getElementById('newInmate').value = '';
+        document.getElementById('newSO').value = '';
+        document.getElementById('newStatus').value = 'NONE';
+      }
       filterRoster();
       populateVisitDropdown();
 
@@ -11808,6 +11867,8 @@
 
     const occupant = currentRoster.find(r => r.cell === toCell);
     if (occupant) { await appAlert(`Cell ${toCell} already has ${occupant.name} in it.`); return; }
+    if (!currentRoster.includes(inmate)) { await appAlert('The roster changed while the move was open. Select the inmate again.'); return; }
+    if (!boardCellReady(toCell)) { await appAlert(`Cell ${toCell} needs cleaning or maintenance. Mark it ready before moving someone in.`); return; }
 
     // Keep separate entries about him carry his cell, which is what tells him from a namesake.
     // They move with him, found while he is still in the old cell so the match is certain.
@@ -16457,10 +16518,11 @@
     return { none: true };
   }
 
-  window.handleEscortClick = async function() {
-    const typed = await appPrompt("Which cell or inmate is being escorted out?", "", "Escort Out");
+  window.handleEscortClick = async function(selectedInmate, selectedDestination) {
+    const fromBoard = selectedInmate && typeof selectedInmate.cell === 'string';
+    const typed = fromBoard ? selectedInmate.cell : await appPrompt("Which cell or inmate is being escorted out?", "", "Escort Out");
     if (!typed || !typed.trim()) return;
-    const hit = await pickRosterInmate(typed);
+    const hit = fromBoard ? { inmate: selectedInmate } : await pickRosterInmate(typed);
     if (hit.cancelled) return;
     if (hit.none && currentRoster.length && !(await appConfirm(
         `Nobody on the roster matches "${typed.trim()}".\n\nLog the escort against "${normalizeCellId(typed.trim())}" anyway?`,
@@ -16469,7 +16531,7 @@
     const cellClean = inmate ? inmate.cell : normalizeCellId(typed.trim());
     const name = inmate ? inmate.name : cellClean;
 
-    const picked = await appSelect(`Where is ${name} being escorted to?`,
+    const picked = selectedDestination || await appSelect(`Where is ${name} being escorted to?`,
       ESCORT_DESTINATIONS.map(d => ({ value: d, label: d })).concat([{ value: '__other', label: 'Other...' }]),
       'Escort Destination');
     if (picked === null) return;
@@ -16490,6 +16552,15 @@
       return;
     }
 
+    if (fromBoard && !currentRoster.includes(inmate)) {
+      await appAlert('The roster changed while the escort was open. Select the inmate again.'); return;
+    }
+    if (activeEscorts.some(e => e.cell === cellClean && e.name === name)) {
+      await appAlert(`${name} is already logged as off the unit.`); return;
+    }
+    if (activeRec.some(a => a.cell === cellClean && a.name === name)) {
+      await appAlert(`${name} is still logged as out for rec. Secure them from rec first.`); return;
+    }
     const escort = { id: Date.now(), name, cell: cellClean, so: inmate ? inmate.id : soFor(cellClean, name), destination: destination, timeOutMs: outAt.getTime() };
     activeEscorts.push(escort);
     saveActiveEscorts();
@@ -17296,13 +17367,143 @@
   // "An at a glance mode: the whole housing unit as a status board -- occupancy, timer condition,
   //  special status, and nothing else." The full app stays as it is; this is a second way to
   // look at the same state, laid out the way the unit is (the floorboard's own pods and beds),
-  // big enough to read from the door. Nothing on it is pressed -- it is for looking. The round
+  // big enough to read from the door. A cell opens the actions for its current occupant/status. The round
   // timer, the alarm and the keyboard keep working while it is up, and it stays up across a
   // reload so a post computer can sit on it all shift.
   let boardOpen = false;
   let lastBoardHtml = '';
   // Coloured exactly as the printed floorboard colours each tag (see .ub-cell .ub-badge.tag-XX).
   const BOARD_BADGES = { WM: 'WORKS', '2DM': '2 DEP', NR: 'NO RAZOR', SP: 'SP', PC: 'PC', DIET: 'DIET', KS: 'K/S' };
+  let boardActionBusy = false;
+  function boardCellReady(cell) {
+    return !currentRoster.some(r => r.cell === cell) &&
+      !offlineCells.some(c => c.cell === cell && c.status !== 'EMPTY');
+  }
+  function boardInmateStillHere(who) {
+    return currentRoster.find(r => r.cell === who.cell && r.name === who.name && String(r.id) === String(who.id));
+  }
+  function boardChoice(title, message, choices) {
+    const answer = openModal({ title, message, showCancel: false });
+    modalActionsEl.innerHTML = '';
+    modalActionsEl.classList.add('board-choices');
+    choices.concat([{value:'cancel',label:'Cancel'}]).forEach((c, i) => {
+      const b = document.createElement('button');
+      b.className = 'modal-btn' + (i === 0 ? ' primary' : '');
+      b.dataset.boardAction = c.value;
+      b.textContent = c.label;
+      b.onclick = () => resolveModal(c.value);
+      modalActionsEl.appendChild(b);
+    });
+    modalActionsEl.querySelector('button').focus();
+    return answer;
+  }
+  window.openBoardCell = async function(cell) {
+    if (boardActionBusy || standbyCopy || somethingOnScreen()) return;
+    boardActionBusy = true;
+    try {
+      const occupant = currentRoster.find(r => r.cell === cell);
+      const who = occupant ? {cell:occupant.cell,name:occupant.name,id:occupant.id} : null;
+      const off = offlineCells.find(c => c.cell === cell);
+      const escort = who && activeEscorts.find(e => e.cell === cell && e.name === who.name);
+      const rec = who && activeRec.find(a => a.cell === cell && a.name === who.name);
+      const locked = who && lockdowns[cell] && lockdowns[cell].name === who.name;
+      const choices = [];
+      let message = who ? who.name + (realSoOf(who) ? '\nSO # ' + who.id : '') : 'No inmate in this cell.';
+      if (who) {
+        const safety = (occupant.tags || []).map(t => BOARD_BADGES[t]).filter(Boolean);
+        if (safety.length) message += '\n' + safety.join(' · ');
+        if (escort) {
+          message += '\nOut to ' + escort.destination + ' since ' + escortOutLabel(escort.timeOutMs);
+          choices.push({value:'return',label:'Returned from ' + escort.destination}, {value:'out-time',label:'Correct time out'});
+        } else if (rec) {
+          message += '\nOut for recreation' + (rec.tablet ? ' — tablet still out' : '');
+          choices.push({value:'secure',label:'Back from rec / secure'},
+            {value:'tablet',label:rec.tablet ? 'Tablet returned' : 'Tablet given out'},
+            {value:'lock',label:'End rec early / lock down'});
+        } else if (locked) {
+          message += '\nLocked down — ' + lockdowns[cell].reason;
+          choices.push({value:'lift',label:'Lift lockdown'});
+        } else {
+          const restricted = recLossFor(cell, who.name);
+          if (restricted) message += '\nOn loss of recreation';
+          choices.push({value:'rec',label:restricted ? 'Rec — check restriction' : 'Out for recreation'},
+            {value:'court',label:'Out to court'}, {value:'escort',label:'Off unit — medical, visit, or other'},
+            {value:'no-rec',label:'Record rec refusal / not taken'});
+        }
+        if (!escort && !rec) choices.push({value:'move',label:'Move to another cell'});
+        // The removal workflow closes an off-unit escort. Rec must be secured first,
+        // including the tablet check, before the inmate leaves the count.
+        if (!rec) choices.push({value:'remove',label:'Release / transfer off the count'});
+        choices.push({value:'history',label:'Inmate history / recorded rec'});
+      } else {
+        const status = off ? off.status : 'EMPTY';
+        message += '\n' + (status === 'EMPTY' ? 'Open and ready' : status === 'CLEANING' ? 'Needs cleaning' : status === 'DEEPCLEAN' ? 'Closed for deep cleaning' : 'Closed for maintenance');
+        if (status === 'EMPTY') choices.push({value:'admit',label:'Put a new inmate in this cell'});
+        else choices.push({value:'ready',label:status === 'CLEANING' ? 'Cell cleaned — ready to use' : 'Work finished — reopen cell'});
+        if (status !== 'CLEANING') choices.push({value:'dirty',label:'Needs cleaning'});
+        if (status !== 'DEEPCLEAN') choices.push({value:'deep',label:'Close for deep cleaning'});
+        if (status !== 'MAINTENANCE') choices.push({value:'maintenance',label:'Close for maintenance'});
+      }
+      const action = await boardChoice(slotLabel(cell) + ' — Cell Options', message, choices);
+      if (!action || action === 'cancel') return;
+      if (who) {
+        const r = boardInmateStillHere(who);
+        if (!r) { await appAlert('The inmate in this cell changed. Click the cell again to see the current options.'); return; }
+        const ri = currentRoster.indexOf(r);
+        const ei = activeEscorts.find(e => e.cell === cell && e.name === r.name);
+        const ai = activeRec.findIndex(a => a.cell === cell && a.name === r.name);
+        if (action === 'return' || action === 'out-time') {
+          if (!ei || (escort && ei.id !== escort.id)) return;
+          if (action === 'return') await returnEscort(ei.id); else await editEscortTime(ei.id);
+        } else if (['secure','tablet','lock'].includes(action)) {
+          if (ai < 0 || activeRec[ai] !== rec) return;
+          if (action === 'secure') await returnFromRec(ai);
+          else if (action === 'tablet') toggleRecTablet(ai);
+          else await lockDownFromRec(ai);
+        } else if (action === 'lift') await liftLockdownAt(ri);
+        else if (action === 'history') { toggleUnitBoard(false); openInmateHistory(ri); }
+        else if (action === 'remove') {
+          if (await appConfirm('Take ' + r.name + ' (' + cell + ') off this unit’s count?',
+              'Release / Transfer', true, 'Take off the count', 'Keep on the roster')) {
+            const live = boardInmateStillHere(who);
+            if (live) await deleteInmate(currentRoster.indexOf(live));
+          }
+        }
+        else if (ei || ai >= 0) { await appAlert('This inmate is now logged as out. Click the cell again for the return options.'); return; }
+        else if (action === 'rec') await sendToRecAt(ri);
+        else if (action === 'court' || action === 'escort') await handleEscortClick(r, action === 'court' ? 'Court' : null);
+        else if (action === 'no-rec') {
+          const reason = await appSelect('Why did ' + r.name + ' not take rec?', RC_REFUSAL_REASONS.map(v => ({value:v,label:v})), 'Rec Not Taken');
+          if (reason && boardInmateStillHere(who)) logRecReasonForInmate(cell, r.name, reason);
+        } else if (action === 'move') await moveInmateCell(cell);
+      } else {
+        if (currentRoster.some(r => r.cell === cell)) { await appAlert('This cell is now occupied. Click it again for the inmate options.'); return; }
+        if (action === 'admit') {
+          const name = await appPrompt('New inmate in ' + slotLabel(cell) + ': last, first name', '', 'New Inmate');
+          if (!name || !name.trim()) return;
+          const so = await appPrompt('SO number for ' + name.trim() + ' (optional)', '', 'New Inmate');
+          if (so === null) return;
+          await addInmate({cell, name:name.trim(), so:so.trim()});
+        } else {
+          const status = {ready:'EMPTY',dirty:'CLEANING',deep:'DEEPCLEAN',maintenance:'MAINTENANCE'}[action];
+          if (!status) return;
+          let index = offlineCells.findIndex(c => c.cell === cell);
+          if (index < 0) { offlineCells.push({cell,status:'EMPTY',archibus:''}); index = offlineCells.length - 1; }
+          if (!(await updateOfflineCellStatus(index, status))) return;
+          log.push({type:'event',time:new Date(),text:'CELL STATUS: ' + cell + ' — ' +
+            ({EMPTY:'READY TO USE',CLEANING:'NEEDS CLEANING',DEEPCLEAN:'CLOSED FOR DEEP CLEANING',MAINTENANCE:'CLOSED FOR MAINTENANCE'}[status])});
+          renderLog(); saveState();
+        }
+      }
+    } finally {
+      boardActionBusy = false;
+      renderUnitBoard();
+      if (boardOpen && !somethingOnScreen()) {
+        const tile = Array.from(document.querySelectorAll('[data-board-cell]')).find(b => b.dataset.boardCell === cell);
+        if (tile) tile.focus({preventScroll:true});
+      }
+    }
+  };
   function boardLastName(n) { return String(n || '').split(',')[0].trim(); }
   function boardCellHtml(id) {
     const r = currentRoster.find(x => String(x.cell) === id);
@@ -17312,11 +17513,11 @@
       const st = off ? off.status : 'EMPTY';
       const cls = st === 'MAINTENANCE' ? 'down' : (st === 'CLEANING' || st === 'DEEPCLEAN') ? 'dirty' : 'empty';
       const word = st === 'MAINTENANCE' ? 'DOWN' : st === 'DEEPCLEAN' ? 'DEEP CLEAN' : st === 'CLEANING' ? 'DIRTY' : 'EMPTY';
-      return `<div class="ub-cell ${cls}"><span class="ub-id">${esc(slotLabel(id))}</span>`
-        + `<span class="ub-name"></span><span class="ub-state">${word}</span></div>`;
+      return `<button type="button" class="ub-cell ${cls}" data-board-cell="${esc(id)}" onclick="openBoardCell(this.dataset.boardCell)" aria-label="${esc(slotLabel(id) + ' — ' + word + ' — cell options')}"><span class="ub-id">${esc(slotLabel(id))}</span> `
+        + `<span class="ub-name"></span><span class="ub-state">${word}</span></button>`;
     }
     const escort = activeEscorts.find(e => e.cell === id && e.name === r.name);
-    const atRec = activeRec.some(a => a.cell === id);
+    const atRec = activeRec.some(a => a.cell === id && a.name === r.name);
     const locked = lockdowns[id] && lockdowns[id].name === r.name;
     let cls = '', state = '';
     if (escort) { cls = 'out'; state = String(escort.destination || 'OUT').toUpperCase().slice(0, 10); }
@@ -17333,10 +17534,10 @@
     if (recLossFor(id, r.name)) badges.push('<span class="ub-badge">NO REC</span>');
     if (activeSharps.some(sp => sp.cell === id)) badges.push('<span class="ub-badge hot">RAZOR OUT</span>');
     const fill = tagList.includes('WM') ? ' fill-WM' : tagList.includes('2DM') ? ' fill-2DM' : '';
-    return `<div class="ub-cell ${cls}${fill}"><span class="ub-id">${esc(slotLabel(id))}</span>`
+    return `<button type="button" class="ub-cell ${cls}${fill}" data-board-cell="${esc(id)}" onclick="openBoardCell(this.dataset.boardCell)" aria-label="${esc(slotLabel(id) + ' — ' + r.name + ' — inmate options')}"><span class="ub-id">${esc(slotLabel(id))}</span> `
       + `<span class="ub-name">${esc(boardLastName(r.name))}</span>`
       + (badges.length ? `<span class="ub-badges">${badges.join('')}</span>` : '')
-      + (state ? `<span class="ub-state">${esc(state)}</span>` : '') + '</div>';
+      + (state ? `<span class="ub-state">${esc(state)}</span>` : '') + '</button>';
   }
   function renderUnitBoard() {
     if (!boardOpen) return;
@@ -17376,7 +17577,7 @@
     // Anybody on the roster the layout has no slot for is still shown, not dropped.
     const loose = currentRoster.filter(r => !placed.has(String(r.cell)));
     const extraHtml = loose.length ? 'Not on the board layout: '
-      + loose.map(r => escapeHTML(r.cell + ' ' + boardLastName(r.name))).join(', ') : '';
+      + loose.map(r => boardCellHtml(String(r.cell))).join('') : '';
 
     const html = factsHtml + '|' + gridHtml + '|' + extraHtml;
     if (html === lastBoardHtml) return;          // redrawn only when something changed
@@ -17416,7 +17617,7 @@
     return !!(lo && getComputedStyle(lo).display !== 'none');
   }
   document.addEventListener('keydown', (e) => {
-    if (!shortcutsOn || standbyCopy || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.defaultPrevented || !shortcutsOn || standbyCopy || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     const t = e.target;
     if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (somethingOnScreen()) return;

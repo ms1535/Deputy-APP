@@ -80,6 +80,14 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   build everyone else uses, read fresh on every load. It serves that one file and nothing
   else, to this PC only. Nothing goes out on the network.
 
+  Printing the real file: opened this way, Print It after saving the floorboard, rec sheet or
+  movement sheet prints the saved Excel or Word file itself -- Windows prints it the way
+  right-click > Print does, on this PC's default printer, with the file's own page setup.
+  The server only takes .xlsx and .docx, only from the Post Monitor page. If it can't, the app
+  says why and prints its paper copy instead. Opened as a plain file, there is no server, so
+  Print It prints the paper copy as before. The print copies wait in %TEMP%\PostMonitorPrint
+  and are cleared after a day.
+
   What stays shared with everyone opening it from G:: shift handoff, the end-of-shift backups,
   completed forms, the unit sheets, visits and roster, and the one-post-at-a-time lock -- all
   of that goes through the Deputy APP folder, which is the same folder either way.
