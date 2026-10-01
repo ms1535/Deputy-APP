@@ -44,7 +44,7 @@ ALIVE_PATH = '/__post_monitor_server'
 # without that, starting the new one found the old one answering and quietly left it running,
 # and a week of fixes never reached the post PC. (Copies before version 2 answer the bare name
 # and cannot be asked to stop; they have to be ended once in Task Manager.)
-SERVER_VERSION = 2
+SERVER_VERSION = 3
 ALIVE_TEXT = b'post monitor server v%d' % SERVER_VERSION
 QUIT_PATH = '/__post_monitor_server_quit'
 
@@ -87,6 +87,67 @@ TIMING_SCRIPT = (b'<script>(function(){var t0=Date.now(),sent=false;function sen
                  b'overlay:!!(o&&o.style.display==="none")})}).catch(function(){});}catch(e){}}'
                  b'var iv=setInterval(function(){var o=document.getElementById("loadingOverlay");'
                  b'if((o&&o.style.display==="none")||Date.now()-t0>60000){clearInterval(iv);send();}},100);})();</script>')
+
+
+# "It prints a PDF version, which is not what I wanted." A page cannot hand an .xlsx or .docx
+# to a printer, so the app printed its own paper layout of each sheet. This server can: it is a
+# program on this PC, and Windows will print a file the same way right-click > Print does --
+# Excel prints the workbook with the page setup saved in it, Word prints the document.
+#
+# The app hands over the file it has just saved and the name; it lands in a temp folder here
+# and goes to Windows' default printer. Only the three paperwork types, only from this page:
+# the custom header makes any other web page's request a CORS preflight this server never
+# answers, so nothing else open in Edge can make the post PC print.
+PRINT_PATH = '/__print'
+PRINT_TYPES = {'.xlsx', '.docx'}
+PRINT_MAX_BYTES = 20 * 1024 * 1024
+PRINT_DIR = Path(os.environ.get('TEMP') or os.environ.get('TMP') or HERE) / 'PostMonitorPrint'
+PRINT_SCRIPT = (b'<script>window.postMonitorPrintFile=function(bytes,name){'
+                b'return fetch("/__print",{method:"POST",headers:{"X-Post-Monitor":"print",'
+                b'"X-File-Name":encodeURIComponent(name)},body:bytes})'
+                b'.then(function(r){return r.json();})'
+                b'.catch(function(e){return {ok:false,error:"the Post Monitor server did not answer"};});};</script>')
+
+
+def print_file(data, name, opener=None):
+    """Writes `data` to the print folder as `name` and asks Windows to print it. Returns
+    (ok, message). `opener` is os.startfile(path, 'print') on Windows; tests pass a stand-in."""
+    # Either slash: a name is a name, never a path, on any system.
+    name = re.split(r'[\\/]', name or '')[-1].strip()
+    if name in ('', '.', '..'):
+        return False, 'no file name'
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in PRINT_TYPES:
+        return False, f'only {", ".join(sorted(PRINT_TYPES))} files are printed this way'
+    if not data or len(data) > PRINT_MAX_BYTES:
+        return False, 'the file was empty or too big'
+    if opener is None:
+        if not hasattr(os, 'startfile'):
+            return False, 'printing a file needs Windows'
+        opener = lambda path: os.startfile(path, 'print')
+    PRINT_DIR.mkdir(parents=True, exist_ok=True)
+    # Old copies go after a day. A file Excel still has open just stays until next time.
+    for old in PRINT_DIR.glob('*'):
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                old.unlink()
+        except OSError:
+            pass
+    target = PRINT_DIR / name
+    target.write_bytes(data)
+    try:
+        opener(str(target))
+    except OSError as e:
+        return False, f'Windows would not print it ({e.strerror or e})'
+    return True, 'sent to ' + ('Excel' if ext == '.xlsx' else 'Word')
+
+
+def with_print(html):
+    """The page with window.postMonitorPrintFile added at the end, once."""
+    if b'postMonitorPrintFile=function' in html:
+        return html
+    i = html.rfind(b'</body>')
+    return html[:i] + PRINT_SCRIPT + html[i:] if i != -1 else html + PRINT_SCRIPT
 
 
 def with_timer(html):
@@ -215,7 +276,7 @@ def make_handler(app_file):
                        'Check the G: drive is connected, then reload this page.</p>')
                 return self.send(503, msg.encode('utf-8'))
             ready = time.perf_counter()
-            self.send(200, with_timer(with_icon(body)))
+            self.send(200, with_print(with_timer(with_icon(body))))
             self.server.last_served = time.time()
             done = time.perf_counter()
             # One line per open, so a slow start can be pinned on the server or not.
@@ -230,6 +291,8 @@ def make_handler(app_file):
                 import threading
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
+            if self.path == PRINT_PATH:
+                return self.handle_print()
             if self.path != TIMING_PATH:
                 return self.send(404, b'')
             try:
@@ -239,6 +302,26 @@ def make_handler(app_file):
             except Exception:
                 pass
             self.send(204, b'')
+
+        def handle_print(self):
+            reply = lambda ok, msg: self.send(200 if ok else 400,
+                json.dumps({'ok': ok, 'message' if ok else 'error': msg}).encode(), 'application/json')
+            # Only this page: it sends the header, and anything from another origin is turned away.
+            origin = self.headers.get('Origin')
+            if self.headers.get('X-Post-Monitor') != 'print' or (origin and not re.match(r'^https?://(127\.0\.0\.1|localhost)(:\d+)?$', origin)):
+                return reply(False, 'not from Post Monitor')
+            name = ''
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+                if n <= 0 or n > PRINT_MAX_BYTES:
+                    return reply(False, 'the file was empty or too big')
+                from urllib.parse import unquote
+                name = unquote(self.headers.get('X-File-Name') or '')
+                ok, msg = print_file(self.rfile.read(n), name, getattr(self.server, 'print_opener', None))
+            except Exception as e:
+                ok, msg = False, f'{e.__class__.__name__}: {e}'
+            note(f'Print {name or "?"}: {msg}')
+            return reply(ok, msg)
 
         def do_HEAD(self):
             self.send(405, b'')

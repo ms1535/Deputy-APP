@@ -178,6 +178,60 @@ with tempfile.TemporaryDirectory() as d:
         time.sleep(0.1)
     check('and a new copy takes the same port', pms.running_version(port), pms.SERVER_VERSION)
 
+# ---- Printing the saved file itself -----------------------------------------------------------
+# "It prints a PDF version, which is not what I wanted." The app hands the server the .xlsx or
+# .docx it just saved; the server asks Windows to print it (right-click > Print). Only this page
+# can ask, and only for the paperwork file types. os.startfile is Windows-only, so a stand-in
+# records what would have been printed.
+import os as _os
+printed = []
+_os.startfile = lambda path, verb='open': printed.append((path, verb, Path(path).read_bytes()))
+
+def post(port, path, body, headers):
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    c.request('POST', path, body=body, headers=headers)
+    r = c.getresponse()
+    return r.status, r.read()
+
+with tempfile.TemporaryDirectory() as d:
+    pms.PRINT_DIR = Path(d) / 'print'
+    app = Path(d) / 'post_monitor.html'
+    app.write_text('<html><head></head><body>Build 2026-10-01.33</body></html>')
+    port = free_port()
+    threading.Thread(target=pms.serve, args=(app, port), daemon=True).start()
+    for _ in range(50):
+        if pms.running_version(port) is not None:
+            break
+        time.sleep(0.1)
+    body = get(port, '/post_monitor.html')[1]
+    check('the page is handed the print helper, once', body.count(b'postMonitorPrintFile=function'), 1)
+    check('the file on G: is not changed', b'postMonitorPrintFile' in app.read_bytes(), False)
+
+    XLSX = b'PK\x03\x04 a workbook'
+    ok_headers = {'X-Post-Monitor': 'print', 'X-File-Name': 'Floorboard_E5_2026-10-01.xlsx',
+                  'Origin': f'http://127.0.0.1:{port}'}
+    code, out = post(port, '/__print', XLSX, ok_headers)
+    check('a saved floorboard is printed', code, 200)
+    check('by Windows print, the file itself, under its own name',
+          [(Path(p).name, v, b) for p, v, b in printed],
+          [('Floorboard_E5_2026-10-01.xlsx', 'print', XLSX)])
+    check('and the app is told it went to Excel', b'Excel' in out, True)
+
+    printed.clear()
+    code, _ = post(port, '/__print', b'PK docx', dict(ok_headers, **{'X-File-Name': 'Movement_Sheet_E5.docx'}))
+    check('a movement sheet goes to Word', (code, printed[0][0].endswith('Movement_Sheet_E5.docx')), (200, True))
+
+    printed.clear()
+    code, _ = post(port, '/__print', XLSX, {'X-File-Name': 'x.xlsx'})
+    check('without the Post Monitor header: refused, nothing printed', (code, printed), (400, []))
+    code, _ = post(port, '/__print', XLSX, dict(ok_headers, Origin='https://example.com'))
+    check('from another web site: refused, nothing printed', (code, printed), (400, []))
+    code, _ = post(port, '/__print', b'MZ', dict(ok_headers, **{'X-File-Name': 'run.exe'}))
+    check('only .xlsx and .docx', (code, printed), (400, []))
+    code, _ = post(port, '/__print', XLSX, dict(ok_headers, **{'X-File-Name': '..%5C..%5Cx.xlsx'}))
+    check('a name cannot climb out of the print folder',
+          (code, Path(printed[0][0]).parent == pms.PRINT_DIR, Path(printed[0][0]).name), (200, True, 'x.xlsx'))
+
 if failures:
     print('FAILED:\n  ' + '\n  '.join(failures))
     sys.exit(1)

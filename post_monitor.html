@@ -1580,7 +1580,7 @@
         <button class="quick-btn" style="flex:1;" onclick="printMovementSheet()" title="Inmate Movement Sheet, on paper">🖨️ Movement</button>
       </div>
       <button class="quick-btn" style="width:100%; margin-top:4px;" onclick="emailCellSearches()">📧 Email Cell Searches (attach the saved PDFs)</button>
-      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder, then offer to print the paper copy. If no folder is linked they go to Downloads instead, and the app tells you which.</div>
+      <div class="log-empty" style="margin-top:6px;">All three save into the <b>Deputy APP</b> folder, then offer to print the saved Excel or Word file itself (the paper copy if the app was opened as a plain file). If no folder is linked they go to Downloads instead, and the app tells you which.</div>
       <div class="log-empty" style="margin-top:4px;">Starting a <i>fresh</i> rec sheet or movement sheet is still done in its own panel. The shift log spreadsheet is <b>EXPORT CSV</b>, up by the Shift Activity History.</div>
     </div>
   </div>
@@ -1593,7 +1593,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.32 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.33 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1999,7 +1999,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.32</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.33</div>
 
 </div>
 
@@ -7409,8 +7409,10 @@
 
   async function saveSheetFile(bytes, fileName, mime) {
     const dir = await sheetsMonthDir();
-    return saveFormFile(bytes, fileName, mime, dir || handoffDirHandle,
+    const saved = await saveFormFile(bytes, fileName, mime, dir || handoffDirHandle,
       dir ? `${handoffDirHandle.name}\\Sheets\\${dir.name}` : undefined);
+    // Kept with the answer so the print offer can send this exact file (offerPrintAfterSave).
+    return Object.assign({}, saved, { bytes, fileName });
   }
 
   // Tries the local folder. Returns its name when the file landed, null when there is no
@@ -7943,13 +7945,35 @@
 
   // "I thought we made the post monitor able to print straight when we hit the green button."
   // Only the inventory did. The three sheets are saved and printed together at the end of the
-  // shift, so each save now offers the printout the same way the inventory does. It prints the
-  // paper layout below -- the same as the 🖨️ button -- because a browser page cannot send an
-  // .xlsx or .docx to a printer. "Did it print?" is still asked, and only a yes is logged.
-  async function offerPrintAfterSave(message, what, printIt) {
+  // shift, so each save now offers the printout the same way the inventory does.
+  //
+  // Then: "it doesn't print from the Excel or Word file, it prints a PDF version, which is not
+  // what I wanted." A browser page cannot hand an .xlsx or .docx to a printer -- but the Post
+  // Monitor server on the post PC can (tools/imacs-roster/post_monitor_server.py). When the app
+  // is opened from it, the server adds window.postMonitorPrintFile to the page, and Print It
+  // sends the file just saved: Windows prints it the way right-click > Print does, with Excel's
+  // or Word's own page setup. This file makes no request of its own. Opened any other way, it
+  // prints the paper layout below -- the same as the 🖨️ button -- as before.
+  // "Did it print?" is still asked, and only a yes is logged.
+  async function offerPrintAfterSave(message, what, printIt, saved, logText) {
+    const realFile = typeof window.postMonitorPrintFile === 'function' && saved && saved.bytes && saved.fileName;
     const go = await appConfirm(message + `\n\nPrint the ${what} now? You can print it again later `
       + 'from End of Shift Paperwork.', 'Saved', false, '\u{1F5A8}\u{FE0F} Print It', 'Done');
-    if (go) await printIt();
+    if (!go) return;
+    if (!realFile) { await printIt(); return; }
+    let res;
+    try { res = await window.postMonitorPrintFile(saved.bytes, saved.fileName); }
+    catch (e) { res = { ok: false, error: e && e.message ? e.message : String(e) }; }
+    if (!res || !res.ok) {
+      await appAlert(`Could not send ${saved.fileName} to the printer: ${(res && res.error) || 'no answer'}.\n\n`
+        + `Printing the app's paper copy of the ${what} instead.`);
+      await printIt();
+      return;
+    }
+    const printed = await appConfirm(`Did the ${what} print?`, 'Printed?', false, 'Yes, it printed', 'No');
+    if (!printed) return;
+    log.push({ type: 'event', time: new Date(), text: logText || `${what.toUpperCase()} PRINTED` });
+    renderLog(); saveState();
   }
 
   window.exportRecSheetXLSX = async function() {
@@ -8035,7 +8059,7 @@
     const recName = `Rec_Sheet_${post2}_${new Date().toISOString().split('T')[0]}.xlsx`;
     const recSaved = await downloadWorkbook(wb, recName);
     await offerPrintAfterSave(`Rec sheet saved to ${recSaved.where} as ${recName}.` + recSaved.note,
-      'rec sheet', window.printRecSheet);
+      'rec sheet', window.printRecSheet, recSaved, 'REC SHEET PRINTED');
   }
 
   // The two deputies on the floor. Handles either entry style: one name in each of the
@@ -8633,7 +8657,7 @@
     const saved = await saveSheetFile(bytes, fileName,
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     await offerPrintAfterSave(`Movement sheet saved to ${saved.where} as ${fileName}.` + saved.note,
-      'movement sheet', window.printMovementSheet);
+      'movement sheet', window.printMovementSheet, saved, 'MOVEMENT SHEET PRINTED');
   }
 
   // Fixed physical layout of the E5 housing floorboard: which pod sits at which
@@ -8994,10 +9018,10 @@
     if (unplaced.length > 0) {
       const list = unplaced.map(r => `${r.cell} (${r.name})`).join(', ');
       await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}, but ${unplaced.length} roster entr${unplaced.length === 1 ? 'y' : 'ies'} didn't match a known housing slot and were left off: ${list}` + fbSaved.note,
-        'floorboard', window.printFloorboard);
+        'floorboard', window.printFloorboard, fbSaved, `FLOORBOARD PRINTED: ${floorCount()} on the unit`);
     } else {
       await offerPrintAfterSave(`Floorboard saved to ${fbSaved.where} as ${fbName}.` + fbSaved.note,
-        'floorboard', window.printFloorboard);
+        'floorboard', window.printFloorboard, fbSaved, `FLOORBOARD PRINTED: ${floorCount()} on the unit`);
     }
   }
 
