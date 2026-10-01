@@ -661,6 +661,26 @@
      a prompt is always the thing being answered. */
   .cs-overlay.stacked { z-index: 1150; }
 
+  /* Deputy roster */
+  label.dep-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .dep-open { background: none; border: 1px solid var(--panel-edge); color: var(--accent, #4aa3ff); border-radius: 3px;
+    font-size: 9px; line-height: 1; padding: 1px 6px; cursor: pointer; text-transform: none; letter-spacing: 0;
+    white-space: nowrap; flex-shrink: 0; }
+  .dep-open:hover { border-color: var(--accent, #4aa3ff); }
+  .dep-inbox { position: relative; }
+  .dep-inbox input { width: 100%; box-sizing: border-box; padding-right: 30px; }
+  .dep-open.dep-in { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); border: none; font-size: 12px; padding: 2px 3px; }
+  .dep-hint { font-size: 11px; color: var(--muted); margin: 0 0 6px; }
+  .dep-list { max-height: 50vh; overflow-y: auto; margin-bottom: 6px; }
+  .dep-band { font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 8px 0 3px; }
+  .dep-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--panel-edge); }
+  .dep-row.on { background: rgba(74,163,255,0.10); }
+  .dep-who { flex: 0 1 auto; font-size: 12px; color: var(--text); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  button.dep-pick-name { background: none; border: none; padding: 0; text-align: left; }
+  button.dep-pick-name:hover b { text-decoration: underline; }
+  .dep-title { flex: 1; font-size: 10px; color: var(--muted); min-width: 0; }
+  .dep-star { background: none; border: none; color: #e8c547; font-size: 15px; cursor: pointer; padding: 0 4px; }
+
   /* The app is a dark screen; this is a sheet of paper. Nothing carries over.
      #printSheet is a direct child of body so everything else can be hidden in one rule. */
   #printSheet { display: none; }
@@ -847,6 +867,30 @@
      the two things a relief gets asked about at the door, and both live only inside this
      screen. This is the one page you can pin to the board or drop in the logbook. Empty on
      screen, filled in the moment PRINT is pressed. -->
+
+<!-- Deputy roster: pick the Officer, Who is on the post, or Deputies on Duty from the list. -->
+<div class="cs-overlay" id="depRosterOverlay">
+  <div class="cs-box">
+    <div class="cs-title">&#128101; Deputy Roster &mdash; <span id="depRosterTitle">Officer</span></div>
+    <div class="dep-hint" id="depRosterHint"></div>
+    <div class="dep-hint" id="depRosterInfo"></div>
+    <div class="cs-field"><input type="text" id="depRosterFilter" placeholder="Name or badge" oninput="renderDepRoster()"></div>
+    <div id="depRosterList" class="dep-list"></div>
+    <div id="depDutyActions">
+      <div class="dep-hint">On duty: <b id="depDutyPicked"></b></div>
+    </div>
+    <div class="cs-actions">
+      <button type="button" class="modal-btn" style="margin-right:auto; font-size:10px;" onclick="checkDeputyRosterFile({ quiet: false })">Read from the drive</button>
+      <button type="button" class="modal-btn" style="font-size:10px;" onclick="document.getElementById('depRosterFile').click()">Pick a file&hellip;</button>
+      <input type="file" id="depRosterFile" accept=".xlsx,.csv,.json" style="display:none;" onchange="importDeputyRosterFile(event)">
+      <button type="button" class="modal-btn" onclick="closeDepRoster()">Close</button>
+    </div>
+    <div class="cs-actions" id="depDutyButtons" style="border-top:none; padding-top:0;">
+      <button type="button" class="modal-btn" onclick="tickStarredForDuty()">Tick starred</button>
+      <button type="button" class="modal-btn primary" onclick="applyDepDuty()">Set Deputies on Duty</button>
+    </div>
+  </div>
+</div>
 <div id="printSheet" aria-hidden="true"></div>
 
 <!-- A second window of the app on this computer. Above everything, and the only way on is to
@@ -1047,8 +1091,11 @@
 
   <div class="profile-panel sidebar-col">
     <div class="profile-group">
-      <label>Officer Name / Badge</label>
-      <input type="text" id="officerInput" placeholder="e.g., Deputy Smith #402">
+      <label for="officerInput">Officer Name / Badge</label>
+      <div class="dep-inbox">
+        <input type="text" id="officerInput" placeholder="e.g., Simms #1535">
+        <button type="button" class="dep-open dep-in" onclick="openDepRoster('officer')" title="Pick from the deputy roster" aria-label="Pick from the deputy roster">&#128101;</button>
+      </div>
     </div>
     <div class="profile-group">
       <label>Housing Post / Pod</label>
@@ -1165,8 +1212,8 @@
         <div class="panel-footnote-title">Set once at the start of the shift</div>
         <div class="profile-panel" style="padding:0; margin-bottom:10px;">
           <div class="profile-group">
-            <label>Deputies on Duty</label>
-            <input type="text" id="dutyNamesInput" placeholder="e.g., Smith/Jones" oninput="saveAcoBcoDebounced()">
+            <label class="dep-label">Deputies on Duty <button type="button" class="dep-open" onclick="openDepRoster('duty')" title="Pick from the deputy roster">&#128101; Pick</button></label>
+            <input type="text" id="dutyNamesInput" placeholder="e.g., Simms #1535 / Payne #1531" oninput="saveAcoBcoDebounced()">
           </div>
         </div>
         <div class="panel-footnote-title">Rec sheet</div>
@@ -1224,8 +1271,8 @@
         <input type="time" id="soLastRound">
       </div>
       <div class="cs-field">
-        <label>Who is on the post</label>
-        <input type="text" id="soDeputy" placeholder="e.g., Dep. Smith #402">
+        <label class="dep-label">Who is on the post <button type="button" class="dep-open" onclick="openDepRoster('shiftStart')" title="Pick from the deputy roster">&#128101; Pick</button></label>
+        <input type="text" id="soDeputy" placeholder="e.g., Simms #1535">
       </div>
       <div class="cs-field">
         <label>Beginning count</label>
@@ -1546,7 +1593,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.31 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.32 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1952,7 +1999,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.31</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.32</div>
 
 </div>
 
@@ -4159,7 +4206,10 @@
     formsDirHandle = claim(/(form|blank|template)/);
     outDirHandle   = claim(/(handoff|backup|saved|output)/);
     visitsDirHandle = claim(/visit/);
-    if (visitsDirHandle) setTimeout(() => checkVisitFolder({ quiet: true }).catch(() => {}), 0);
+    if (visitsDirHandle) setTimeout(() => {
+      checkVisitFolder({ quiet: true }).catch(() => {});
+      checkDeputyRosterFile({ quiet: true }).catch(() => {});
+    }, 0);
     if (visitsDirHandle) setTimeout(() => checkRosterFolder().catch(() => {}), 0);
 
     // Only claim it's the wrong folder when both things point that way: its own name reads
@@ -8011,6 +8061,11 @@
       .split(/\s+/).filter(Boolean).sort().join(' ');
   }
   function samePerson(a, b) {
+    // Two badge numbers settle it either way. The JAK list has five surnames shared by two
+    // deputies each, so "Jones #1234" and "Jones #5678" are two people, not one typed twice.
+    const ba = (String(a || '').match(/#\s*(\d+)/) || [])[1];
+    const bb = (String(b || '').match(/#\s*(\d+)/) || [])[1];
+    if (ba && bb) return ba === bb;
     const ka = personKey(a), kb = personKey(b);
     if (!ka || !kb) return false;
     if (ka === kb) return true;
@@ -8031,6 +8086,413 @@
     });
     return out;
   }
+
+
+  // ==========================================
+  // DEPUTY ROSTER -- names and badges picked from a list
+  // ==========================================
+  // "Add the deputy roster so they can be selected from a list and already have their badge
+  //  number." The list is the JAK seniority spreadsheet, kept in Deputy APP\Housing - Diet -
+  //  Visits beside the visit reports and the pod worksheet: the newest .xlsx, .csv or .json
+  //  there with "deputy" or "seniority" in its name. It is read when the folder links and on
+  //  the hourly look (only when the file has changed), and a copy is kept on this computer so
+  //  the picker still works with the share down. Nothing is built into the app: a transfer or
+  //  a new hire is one edit to the spreadsheet, not a new build.
+  //
+  // Picking writes the same boxes typing does, in the form deputies already type them:
+  // Officer "Simms #1535", Deputies on Duty "Simms #1535 / Payne #1531". The badge goes with
+  // every name because the list has five surnames shared by two deputies each.
+  const DEPUTY_DIR_KEY = 'jail_deputy_directory';
+  const DEPUTY_META_KEY = 'jail_deputy_directory_meta';
+  const DEPUTY_FAV_KEY = 'jail_deputy_favorites';
+  const DEPUTY_FILE_RE = /(deput|senior)/i;
+  let depPickFor = 'officer';     // 'officer' | 'duty' | 'shiftStart'
+  let depDutyPicks = [];          // badges ticked for Deputies on Duty, in the order ticked
+  let depRosterBusy = false;
+
+  function titleCaseLast(s) {
+    return String(s || '').toLowerCase().replace(/(^|[^a-z])([a-z])/g, function(m, pre, ch) {
+      return pre + ch.toUpperCase();
+    });
+  }
+  function dedupeDeputies(list) {
+    const seen = {};
+    const out = [];
+    (list || []).forEach(function(d) {
+      if (!d || !d.last || d.badge == null || String(d.badge).trim() === '') return;
+      const b = String(d.badge).trim();
+      if (seen[b]) return;
+      seen[b] = true;
+      const rec = { last: String(d.last).trim(), first: String(d.first || '').trim(), badge: b, title: String(d.title || '').trim() };
+      if (d.note) rec.note = String(d.note).trim();
+      if (d.sen != null && String(d.sen).trim() !== '' && !isNaN(Number(d.sen))) rec.sen = Number(d.sen);
+      out.push(rec);
+    });
+    return out;
+  }
+  function sortDeputies(list) {
+    return list.slice().sort(function(a, b) {
+      const sa = Number.isFinite(a.sen) ? a.sen : 9999;
+      const sb = Number.isFinite(b.sen) ? b.sen : 9999;
+      if (sa !== sb) return sa - sb;
+      return titleCaseLast(a.last).localeCompare(titleCaseLast(b.last))
+        || titleCaseLast(a.first).localeCompare(titleCaseLast(b.first));
+    });
+  }
+  function normalizeDeputy(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const last = String(raw.last || raw.LAST || raw.Last || raw['Last Name'] || '').trim();
+    const first = String(raw.first || raw.FIRST || raw.First || raw['First Name'] || '').trim();
+    let badge = raw.badge != null ? raw.badge : (raw.BADGE != null ? raw.BADGE : raw.Badge);
+    badge = String(badge == null ? '' : badge).trim().replace(/\.0$/, '');
+    // Badges on this list are plain numbers. Rejects a merged title cell that Excel
+    // copies into every column of the header row (it would otherwise look like a person).
+    if (!/^\d{2,6}$/.test(badge)) return null;
+    const title = String(raw.title || raw.TITLE || raw.rank || raw['RANK/TITLE'] || raw.Rank || '').trim();
+    const note = String(raw.note || raw.notes || raw.NOTE || raw.Notes || '').trim();
+    const sen = raw.sen != null ? raw.sen : raw.seniority;
+    if (!last || !badge || /^(last|badge)$/i.test(last)) return null;
+    const rec = { last: last, first: first, badge: badge, title: title };
+    if (note) rec.note = note;
+    if (sen != null && String(sen).trim() !== '' && !isNaN(Number(sen))) rec.sen = Number(sen);
+    return rec;
+  }
+  function splitCsvLine(line) {
+    const out = [];
+    let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') { cur += '"'; i++; }
+          else q = false;
+        } else cur += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === ',' || ch === '\t' || ch === ';') { out.push(cur.trim()); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  }
+  function headerMap(head) {
+    const idx = function(names) {
+      for (let i = 0; i < head.length; i++) if (names.indexOf(head[i]) !== -1) return i;
+      return -1;
+    };
+    return {
+      last: idx(['last', 'last name', 'surname']),
+      first: idx(['first', 'first name']),
+      badge: idx(['badge', 'badge #', 'badge number', 'badge#']),
+      title: idx(['title', 'rank', 'rank/title', 'rank / title']),
+      note: idx(['note', 'notes']),
+      sen: idx(['sen', 'seniority', 'seniority#', 'seniority #', '#'])
+    };
+  }
+  function rowToDeputy(c, map) {
+    if (map) {
+      const get = function(k) { return map[k] >= 0 ? c[map[k]] : ''; };
+      return normalizeDeputy({ last: get('last'), first: get('first'), badge: get('badge'), title: get('title'), note: get('note'), sen: get('sen') });
+    }
+    const badgeD = String(c[3] || '').replace(/\.0$/, '');
+    if (c[1] && /^\d+$/.test(badgeD)) {
+      return normalizeDeputy({ sen: c[0], last: c[1], first: c[2], badge: badgeD, title: c[4], note: c[5] });
+    }
+    return normalizeDeputy({ last: c[0], first: c[1], badge: c[2], title: c[3], note: c[4] });
+  }
+  function deputiesFromRows(rows, asOf) {
+    let map = null;
+    let dated = asOf || '';
+    const deputies = [];
+    rows.forEach(function(c, i) {
+      const cells = (c || []).map(function(v) { return String(v == null ? '' : v).trim(); });
+      const joined = cells.filter(Boolean).join(' ');
+      if (!joined) return;
+      const dm = joined.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+      const head = cells.map(function(h) { return h.toLowerCase(); });
+      const looksHeader = head.indexOf('last') !== -1 || head.indexOf('last name') !== -1 || head.indexOf('badge') !== -1;
+      if (looksHeader && map === null && deputies.length === 0) { map = headerMap(head); return; }
+      const uniq = Array.from(new Set(cells.filter(Boolean)));
+      // A merged title ("SENIORITY LIST - 08/24/2026") is repeated in every column.
+      if (!map && uniq.length === 1 && (dm || uniq[0].length > 24)) {
+        if (dm && !dated) dated = dm[1];
+        return;
+      }
+      if (!map && dm && !cells[1] && !/^\d+$/.test(String(cells[3] || '').replace(/\.0$/, ''))) {
+        if (!dated) dated = dm[1];
+        return;
+      }
+      const rec = rowToDeputy(cells, map);
+      if (rec) deputies.push(rec);
+      else if (dm && !dated && deputies.length === 0) dated = dm[1];
+    });
+    return { deputies: dedupeDeputies(deputies), asOf: dated };
+  }
+  function deputiesFromCsv(text) {
+    const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(function(l) { return l.trim(); });
+    return deputiesFromRows(lines.map(splitCsvLine), '');
+  }
+  function deputiesFromJson(text) {
+    const data = JSON.parse(text);
+    let list = null, asOf = '', title = '';
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === 'object') {
+      list = data.deputies || data.directory || data.roster || null;
+      asOf = data.asOf || data.asof || '';
+      title = data.title || '';
+    }
+    if (!Array.isArray(list)) throw new Error('JSON needs an array of deputies, or { "deputies": [ ... ] }.');
+    if (!asOf && title) {
+      const m = String(title).match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+      if (m) asOf = m[1];
+    }
+    return { deputies: dedupeDeputies(list.map(normalizeDeputy).filter(Boolean)), asOf: asOf };
+  }
+  function excelCellText(cell) {
+    const v = cell ? cell.value : null;
+    if (v == null) return '';
+    if (typeof v === 'object') {
+      if (Array.isArray(v.richText)) return v.richText.map(function(t) { return t.text || ''; }).join('').trim();
+      if (v.text != null) return String(v.text).trim();
+      if (v.result != null) return String(v.result).trim();
+      if (v instanceof Date) return '';
+    }
+    return String(v).trim();
+  }
+  async function deputiesFromXlsx(buf) {
+    if (!ensureExcelJS()) throw new Error('The Excel reader in this file did not start.');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    if (!ws) throw new Error('That workbook has no sheet.');
+    const rows = [];
+    let asOf = '';
+    ws.eachRow(function(row) {
+      const c = [];
+      for (let i = 1; i <= 8; i++) c.push(excelCellText(row.getCell(i)));
+      const joined = c.filter(Boolean).join(' ');
+      const m = joined.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+      const uniq = Array.from(new Set(c.filter(Boolean)));
+      if (m && !asOf && (!c[1] || uniq.length === 1)) asOf = m[1];
+      rows.push(c);
+    });
+    const parsed = deputiesFromRows(rows, asOf);
+    if (!parsed.asOf) parsed.asOf = asOf;
+    return parsed;
+  }
+
+  function deputyDirectory() { return savedList(DEPUTY_DIR_KEY).filter(d => d && d.last && d.badge); }
+  function deputyMetaInfo() { return savedMap(DEPUTY_META_KEY); }
+  // Stars are badge numbers, not records, so savedList (records only) would drop every one.
+  function deputyFavorites() {
+    try {
+      const v = JSON.parse(storageGet(DEPUTY_FAV_KEY) || '[]');
+      return Array.isArray(v) ? v.map(x => String(x == null ? '' : x)).filter(x => /^\d+$/.test(x)) : [];
+    } catch (e) { return []; }
+  }
+  function deputyByBadgeNo(badge) { return deputyDirectory().find(d => String(d.badge) === String(badge)) || null; }
+  // "Simms #1535" -- the way it is typed on this post.
+  function deputyLabel(d) { return titleCaseLast(d.last) + ' #' + d.badge; }
+
+  function saveDeputyDirectory(list, meta) {
+    const clean = sortDeputies(dedupeDeputies(list));
+    storageSet(DEPUTY_DIR_KEY, JSON.stringify(clean));
+    storageSet(DEPUTY_META_KEY, JSON.stringify(Object.assign({ importedAt: new Date().toISOString(), count: clean.length }, meta || {})));
+    // A starred deputy who has left the list goes off the stars too.
+    const keep = deputyFavorites().filter(b => clean.some(d => String(d.badge) === b));
+    storageSet(DEPUTY_FAV_KEY, JSON.stringify(keep));
+    return clean;
+  }
+
+  async function readDeputyFile(file) {
+    const name = String(file.name || '').toLowerCase();
+    if (name.endsWith('.xlsx')) return deputiesFromXlsx(await file.arrayBuffer());
+    const text = await file.text();
+    const t = text.trim();
+    if (name.endsWith('.json') || t.charAt(0) === '{' || t.charAt(0) === '[') return deputiesFromJson(text);
+    return deputiesFromCsv(text);
+  }
+
+  // The drive copy. Quiet: no Allow box, no messages, and nothing read unless the file changed.
+  window.checkDeputyRosterFile = async function(opts) {
+    const quiet = !!(opts && opts.quiet);
+    if (depRosterBusy) return;
+    if (!handoffDirHandle) { if (!quiet) await appAlert('The Deputy APP folder is not linked. Press LINK in Post Settings first.'); return; }
+    const allowed = quiet ? await handoffPermissionGranted() : await handoffPermission(handoffDirHandle, false);
+    if (!allowed) return;
+    if (!visitsDirHandle) await resolveUnitSubfolders().catch(() => {});
+    if (!visitsDirHandle) {
+      if (!quiet) await appAlert('There is no "Housing - Diet - Visits" folder inside Deputy APP to read the deputy roster from.');
+      return;
+    }
+    depRosterBusy = true;
+    try {
+      let newest = null;
+      for await (const [name, h] of folderEntries(visitsDirHandle)) {
+        if (!h || h.kind !== 'file' || !/\.(xlsx|csv|json)$/i.test(name) || !DEPUTY_FILE_RE.test(name)) continue;
+        const f = await folderOp(h.getFile());
+        if (!newest || f.lastModified > newest.lastModified) newest = f;
+      }
+      noteFolderReachable();
+      if (!newest) {
+        if (!quiet) await appAlert('No deputy roster in Deputy APP → Housing - Diet - Visits.\n\n'
+          + 'Save the seniority list there as an Excel file with "Deputy" or "Seniority" in its name -- for example Deputy Roster.xlsx.');
+        return;
+      }
+      const sig = newest.name + '@' + newest.lastModified;
+      if (quiet && deputyMetaInfo().sig === sig && deputyDirectory().length) return;
+      const parsed = await readDeputyFile(newest);
+      if (!parsed.deputies.length) {
+        if (!quiet) await appAlert(`Read ${newest.name}, but found no deputies in it. Each row needs a last name and a badge number.`);
+        return;
+      }
+      const list = saveDeputyDirectory(parsed.deputies, { asOf: parsed.asOf || '', source: newest.name, sig });
+      renderDepRosterBits();
+      if (!quiet) await appAlert(`Deputy roster loaded: ${list.length} deputies from ${newest.name}` + (parsed.asOf ? `, list dated ${parsed.asOf}.` : '.'));
+    } catch (e) {
+      noteFolderUnreachable(e);
+      if (!quiet) await appAlert('Could not read the deputy roster: ' + (e && e.message ? e.message : e));
+    } finally {
+      depRosterBusy = false;
+    }
+  };
+
+  // A file picked by hand -- for a PC without the share, or to try a new list.
+  window.importDeputyRosterFile = async function(ev) {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = await readDeputyFile(file);
+      if (!parsed.deputies.length) throw new Error('No deputies found. Each row needs a last name and a badge number.');
+      const list = saveDeputyDirectory(parsed.deputies, { asOf: parsed.asOf || '', source: file.name, sig: '' });
+      renderDepRosterBits();
+      await appAlert(`Deputy roster loaded: ${list.length} deputies from ${file.name}` + (parsed.asOf ? `, list dated ${parsed.asOf}.` : '.'));
+    } catch (e) {
+      await appAlert('Could not read that roster.\n\n' + (e && e.message ? e.message : e));
+    }
+  };
+
+  // What is ticked for Deputies on Duty, read back from what is in the box -- so typing there
+  // and picking here never disagree. A badge settles who it is; a surname alone only counts
+  // when one deputy on the list has it.
+  function dutyPicksFromBox() {
+    const dir = deputyDirectory();
+    const out = [];
+    String(dutyNamesInput.value || '').split(/\s*[\/,&]\s*|\s+and\s+/i).map(s => s.trim()).filter(Boolean).forEach(part => {
+      const b = (part.match(/#\s*(\d+)/) || [])[1];
+      let d = b ? dir.find(x => String(x.badge) === b) : null;
+      if (!d && !b) {
+        const hits = dir.filter(x => titleCaseLast(x.last).toLowerCase() === part.replace(/^(dep\.?|deputy)\s+/i, '').toLowerCase());
+        if (hits.length === 1) d = hits[0];
+      }
+      if (d && out.indexOf(String(d.badge)) === -1) out.push(String(d.badge));
+    });
+    return out;
+  }
+
+  function renderDepRosterBits() {
+    const meta = deputyMetaInfo();
+    const n = deputyDirectory().length;
+    const el = document.getElementById('depRosterInfo');
+    if (el) {
+      el.textContent = n
+        ? `${n} deputies` + (meta.asOf ? ` · list dated ${meta.asOf}` : '') + (meta.source ? ` · from ${meta.source}` : '')
+        : 'No deputy roster yet. Save the seniority list in Deputy APP → Housing - Diet - Visits as an Excel file with "Deputy" or "Seniority" in its name, then press Read from the drive.';
+    }
+    if (document.getElementById('depRosterOverlay').classList.contains('open')) renderDepRoster();
+  }
+
+  window.renderDepRoster = function() {
+    const list = document.getElementById('depRosterList');
+    const q = String(document.getElementById('depRosterFilter').value || '').trim().toLowerCase();
+    const favs = deputyFavorites();
+    const duty = depPickFor === 'duty';
+    const dir = deputyDirectory().filter(d => !q || [d.last, d.first, d.badge, d.title].join(' ').toLowerCase().includes(q));
+    const starred = dir.filter(d => favs.includes(String(d.badge)));
+    const rest = dir.filter(d => !favs.includes(String(d.badge)));
+    const esc = escapeHTML;
+    const row = (d) => {
+      const b = String(d.badge), on = depDutyPicks.includes(b), star = favs.includes(b);
+      const who = `${titleCaseLast(d.last)}${d.first ? ', ' + titleCaseLast(d.first) : ''} #${d.badge}`;
+      return `<div class="dep-row${on ? ' on' : ''}">`
+        + (duty
+          ? `<label class="dep-who"><input type="checkbox"${on ? ' checked' : ''} onchange="setDepDutyPick(${jsArg(b)}, this.checked)"> <b>${esc(who)}</b></label>`
+          : `<button type="button" class="dep-who dep-pick-name" onclick="pickDeputy(${jsArg(b)})"><b>${esc(who)}</b></button>`)
+        + `<span class="dep-title">${esc(d.title || '')}${d.note ? ' — ' + esc(d.note) : ''}</span>`
+        + `<button type="button" class="dep-star" title="${star ? 'Unstar' : 'Star: keep at the top'}" onclick="toggleDepStar(${jsArg(b)})">${star ? '★' : '☆'}</button>`
+        + `</div>`;
+    };
+    const band = (t) => `<div class="dep-band">${t}</div>`;
+    list.innerHTML = !deputyDirectory().length ? ''
+      : !dir.length ? '<div class="log-empty">Nobody on the list matches that.</div>'
+      : (starred.length ? band('Starred') + starred.map(row).join('') : '')
+        + (rest.length ? band(starred.length ? 'Everyone else' : 'Seniority list') + rest.map(row).join('') : '');
+    const picked = document.getElementById('depDutyPicked');
+    if (picked) picked.textContent = duty
+      ? (depDutyPicks.length ? depDutyPicks.map(b => { const d = deputyByBadgeNo(b); return d ? deputyLabel(d) : '#' + b; }).join(' / ') : 'Nobody ticked yet.')
+      : '';
+  };
+
+  window.openDepRoster = function(forWhat) {
+    depPickFor = (forWhat === 'duty' || forWhat === 'shiftStart') ? forWhat : 'officer';
+    depDutyPicks = depPickFor === 'duty' ? dutyPicksFromBox() : [];
+    document.getElementById('depRosterTitle').textContent =
+      depPickFor === 'duty' ? 'Deputies on Duty' : depPickFor === 'shiftStart' ? 'Who is on the post' : 'Officer';
+    document.getElementById('depRosterHint').textContent = depPickFor === 'duty'
+      ? 'Tick everyone on duty, then press Set Deputies on Duty.'
+      : 'Click a name. It goes in with the badge number.';
+    document.getElementById('depDutyActions').style.display = depPickFor === 'duty' ? '' : 'none';
+    document.getElementById('depDutyButtons').style.display = depPickFor === 'duty' ? '' : 'none';
+    document.getElementById('depRosterFilter').value = '';
+    renderDepRosterBits();
+    renderDepRoster();
+    const el = document.getElementById('depRosterOverlay');
+    el.classList.add('open');
+    el.classList.toggle('stacked', anotherOverlayOpen('depRosterOverlay'));
+    setTimeout(() => { try { document.getElementById('depRosterFilter').focus(); } catch (e) {} }, 0);
+    // A quiet look at the drive in the background, in case the list was updated.
+    checkDeputyRosterFile({ quiet: true }).catch(() => {});
+  };
+  window.closeDepRoster = function() {
+    document.getElementById('depRosterOverlay').classList.remove('open', 'stacked');
+  };
+
+  window.pickDeputy = function(badge) {
+    const d = deputyByBadgeNo(badge);
+    if (!d) return;
+    const text = deputyLabel(d);
+    if (depPickFor === 'shiftStart') {
+      document.getElementById('soDeputy').value = text;
+    } else {
+      officerInput.value = text;
+      officerInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    closeDepRoster();
+  };
+  window.setDepDutyPick = function(badge, on) {
+    const b = String(badge);
+    depDutyPicks = depDutyPicks.filter(x => x !== b);
+    if (on) depDutyPicks.push(b);
+    renderDepRoster();
+  };
+  window.tickStarredForDuty = function() {
+    deputyFavorites().forEach(b => { if (deputyByBadgeNo(b) && !depDutyPicks.includes(b)) depDutyPicks.push(b); });
+    renderDepRoster();
+  };
+  window.applyDepDuty = async function() {
+    if (!depDutyPicks.length) { await appAlert('Tick at least one deputy first.'); return; }
+    dutyNamesInput.value = depDutyPicks.map(b => deputyByBadgeNo(b)).filter(Boolean).map(deputyLabel).join(' / ');
+    dutyNamesInput.dispatchEvent(new Event('input', { bubbles: true }));
+    closeDepRoster();
+  };
+  window.toggleDepStar = function(badge) {
+    const b = String(badge);
+    const favs = deputyFavorites();
+    const i = favs.indexOf(b);
+    if (i === -1) favs.push(b); else favs.splice(i, 1);
+    storageSet(DEPUTY_FAV_KEY, JSON.stringify(favs));
+    renderDepRoster();
+  };
 
   // ==========================================
   // MOVEMENT SHEET (.docx)
@@ -12342,7 +12804,11 @@
       visitScanBusy = false;
     }
   };
-  setInterval(() => { if (!standbyCopy) checkVisitFolder({ quiet: true }).catch(() => {}); }, VISIT_SCAN_MS);
+  setInterval(() => {
+    if (standbyCopy) return;
+    checkVisitFolder({ quiet: true }).catch(() => {});
+    checkDeputyRosterFile({ quiet: true }).catch(() => {});
+  }, VISIT_SCAN_MS);
 
   // ---- Today's roster straight off the drive -----------------------------------------
   // On Michael's post PC a separate program (tools/imacs-roster) prints the IMACS Pod
