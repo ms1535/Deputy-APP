@@ -1599,7 +1599,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.34 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.35 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2005,7 +2005,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.34</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.35</div>
 
 </div>
 
@@ -6543,7 +6543,28 @@
     return rows;
   }
 
-  const dietExpired = (d) => !!d.exp && new Date(d.exp).getTime() < Date.now();
+  // An expiry is a local calendar date, not a UTC timestamp. ISO dates parsed by Date
+  // alone end four hours early on this post; invalid dates must not silently roll over.
+  function dietExpiryMs(value) {
+    const raw = String(value || '').trim().replace(/^EXPIRED\s+/i, '');
+    let y, m, d;
+    let parts = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+    if (parts) {
+      m = Number(parts[1]); d = Number(parts[2]); y = Number(parts[3]);
+      if (parts[3].length === 2) y += y < 50 ? 2000 : 1900;
+    } else {
+      parts = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!parts) return null;
+      y = Number(parts[1]); m = Number(parts[2]); d = Number(parts[3]);
+    }
+    const date = new Date(y, m - 1, d);
+    return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d
+      ? date.getTime() : null;
+  }
+  const dietExpired = (d) => {
+    const at = dietExpiryMs(d.exp);
+    return at !== null && Date.now() >= at;
+  };
 
   // "It can exclude the HS snack, that isn't something we need to remember."
   //
@@ -6567,7 +6588,7 @@
     // is not going onto a man's row if it is a bedtime snack -- one filter at the entrance is
     // one filter that can be walked around.
     return diets.filter(d => String(d.so) === String(so)
-      && (d.status || 'on') !== 'off' && dietWorthTracking(d));
+      && (d.status || 'on') !== 'off' && dietWorthTracking(d) && !dietExpired(d));
   }
   function dietSummaryFor(so) {
     const mine = dietsFor(so);
@@ -6575,27 +6596,27 @@
     const label = mine.map(d => d.diet + (d.note ? ' (' + d.note + ')' : '')).join(' + ');
     // The soonest end date is the one that matters -- it is the first thing that will change.
     const dates = mine.map(d => d.exp).filter(Boolean)
-      .sort((a, b) => new Date(a) - new Date(b));
+      .sort((a, b) => (dietExpiryMs(a) ?? Infinity) - (dietExpiryMs(b) ?? Infinity));
     const checking = mine.some(d => d.status === 'recheck');
-    const stale = mine.every(dietExpired) && dates.length;
     return {
       type: label + (checking ? ' -- CHECK BOOKING' : ''),
-      exp: dates[0] ? (stale ? 'EXPIRED ' + dates[0] : dates[0]) : 'no end date',
+      exp: dates[0] || 'no end date',
     };
   }
 
   // Puts the diets onto the men, so the roster row a deputy is already looking at carries it --
   // rather than the diet living in a panel nobody opens at tray pass.
   //
-  // Only touches entries this list put there. A diet typed in by hand is somebody's own work and
-  // is not for an importer to overwrite or to quietly clear.
+  // List changes clear entries that came from the list. The expiry date also clears a diet
+  // typed by hand; neither route should leave an ended diet on the inmate or in tag memory.
   function applyDietsToRoster() {
+    if (standbyCopy) return false;
     let changed = false;
     currentRoster.forEach(r => {
       const id = String(r.id || '').trim();
       const summary = (id && id !== 'N/A') ? dietSummaryFor(id) : null;
       if (summary) {
-        if (r.dietType !== summary.type || r.dietExp !== summary.exp) {
+        if (r.dietType !== summary.type || r.dietExp !== summary.exp || !r.dietFromList) {
           r.dietType = summary.type;
           r.dietExp = summary.exp;
           r.dietFromList = true;
@@ -6605,9 +6626,9 @@
           r.tags = (r.tags || []).concat('DIET');
           changed = true;
         }
-      } else if (r.dietFromList) {
+      } else if (r.dietFromList || dietExpired({ exp: r.dietExp })) {
         // It came from the list and the list no longer has it -- released, re-arrested, or the
-        // diet ended. Anything typed in by hand is left exactly as it is.
+        // diet ended -- or its typed expiration date has arrived.
         r.dietType = ''; r.dietExp = ''; r.dietFromList = false;
         r.tags = (r.tags || []).filter(x => x !== 'DIET');
         changed = true;
@@ -6617,8 +6638,32 @@
       currentRoster.forEach(rememberInmateTags);   // so it survives a re-import of the roster
       saveRosterData();
       renderRoster();
+      renderUnitBoard();
     }
     return changed;
+  }
+
+  // Expiry must work even before a shift starts, when the round ticker is not running.
+  // Schedule the next local midnight (including daylight-saving changes), and catch up on
+  // focus/visibility if the browser slept through it.
+  let dietExpiryTimer = null;
+  let dietExpiryDay = '';
+  function refreshDietExpiry() {
+    if (standbyCopy) return;
+    applyDietsToRoster();
+    renderDiets();
+    renderUnitBoard();
+    dietExpiryDay = todayKey();
+  }
+  function scheduleDietExpiry() {
+    clearTimeout(dietExpiryTimer);
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    dietExpiryTimer = setTimeout(() => {
+      try { refreshDietExpiry(); }
+      catch (e) { console.error('Diet expiry refresh failed', e); }
+      finally { scheduleDietExpiry(); }
+    }, Math.max(1, midnight.getTime() - now.getTime()));
   }
 
   // A diet belongs to the man, not the cell. It follows him while he is on the unit -- including
@@ -6632,7 +6677,7 @@
   // the deputy answers it against the booking number. Same stay, keep it; new arrest, it is gone
   // until a fresh one is approved.
   function syncDiets() {
-    if (!diets.length) return;
+    if (!diets.length) { applyDietsToRoster(); return; }
     // Without SO numbers on the roster there is nothing to match on, and marking every diet as
     // off the unit because a roster was pasted in without them would be worse than doing nothing.
     const known = new Map();
@@ -6640,7 +6685,7 @@
       const id = String(r.id || '').trim();
       if (id && id !== 'N/A') known.set(id, r);
     });
-    if (!known.size) return;
+    if (!known.size) { applyDietsToRoster(); return; }
 
     let changed = false;
     diets.forEach(d => {
@@ -6820,18 +6865,19 @@
           text: `DIET LIST IMPORTED: ${mine.length} for ${unit} (${all.length} in the file)` });
         renderLog(); saveState();
         const expired = mine.filter(dietExpired).length;
-        const onRoster = mine.filter(d => currentRoster.some(r => String(r.id) === String(d.so))).length;
+        const active = mine.filter(d => !dietExpired(d));
+        const onRoster = active.filter(d => currentRoster.some(r => String(r.id) === String(d.so))).length;
         await appAlert(`${mine.length} diet${mine.length === 1 ? '' : 's'} for ${unit}, out of `
           + `${all.length} in the file.`
           + (skipped ? `\n\n${skipped} bedtime snack${skipped === 1 ? '' : 's'} left out -- `
               + `nothing to remember at the slot.` : '')
           + (onRoster ? `\n\n${onRoster} matched to ${onRoster === 1 ? 'a man' : 'men'} on the roster `
               + `and ${onRoster === 1 ? 'is' : 'are'} now on their row${onRoster === 1 ? '' : 's'}.` : '')
-          + (mine.length > onRoster ? `\n\n${mine.length - onRoster} could not be matched to anybody `
+          + (active.length > onRoster ? `\n\n${active.length - onRoster} could not be matched to anybody `
               + `on the roster -- they are on the diet list, but check the roster is current.` : '')
           + (expired ? `\n\n${expired} ${expired === 1 ? 'has' : 'have'} `
-              + `already expired -- they are on the list marked EXPIRED, not dropped, because an `
-              + `expired diet is usually one nobody has renewed yet.` : ''));
+              + `already expired -- kept on the diet list marked EXPIRED, and removed from the `
+              + `inmate's current diet.` : ''));
       } catch (e) {
         await appAlert("Couldn't read that PDF: " + (e && e.message ? e.message : e));
       }
@@ -16834,6 +16880,7 @@
     if (standbyCopy) return;
     try { tickClock(now); } catch (e) { console.error('Round clock tick failed', e); }
 
+    if (dietExpiryDay !== todayKey()) tickJob('diet expiry', refreshDietExpiry);
     tickJob('unit board', renderUnitBoard);
     tickJob('auto backup', () => { maybeAutoBackup().catch(() => {}); });
     tickJob('post strip', renderPostStrip);
@@ -18701,6 +18748,7 @@
     renderViolationPanel();
 
     tick();
+    scheduleDietExpiry();
     if (isOnRound || deadline) startTicker();
     // After everything is loaded, so the summary can say what is actually being held.
     renderRecoveryBar();
@@ -18808,10 +18856,13 @@
     if (document.visibilityState !== 'visible') return;
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     tick();
+    scheduleDietExpiry();
   });
   // Same on focus: a window that is visible but behind another one never fires visibilitychange.
   window.addEventListener('focus', () => {
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    refreshDietExpiry();
+    scheduleDietExpiry();
   });
 
   let responsiveResizeTimeout = null;

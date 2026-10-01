@@ -14,6 +14,15 @@
 
 const { withApp } = require('../lib');
 
+// Each example must be in the past. At 10:30-10:50 the two sample start times otherwise
+// resolve to different days, so the start-only correction becomes a different round.
+const withCorrectionApp = (base, fn) => withApp(base,
+  { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page, pageErrors) => {
+    const afternoon = await page.evaluate(() => new Date().setHours(15, 0, 0, 0));
+    await page.clock.setFixedTime(new Date(afternoon));
+    return fn(page, pageErrors);
+  });
+
 const roundAt = (page, start, finish, opts) => page.evaluate(async ({ start, finish, opts }) => {
   document.getElementById('manualStartTimeInput').value = start;
   document.getElementById('manualTimeInput').value = finish;
@@ -40,7 +49,7 @@ exports.name = 'correcting a round that went in wrong';
 
 exports.run = async (base, t) => {
   // ---- The wrong time was later than the right one -------------------------------------------
-  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page, pageErrors) => {
+  await withCorrectionApp(base, async (page, pageErrors) => {
     await roundAt(page, '10:30', '11:56');            // meant 11:06
     t.eq((await rounds(page)).join(','), '1156', 'the round goes in as typed');
 
@@ -61,7 +70,7 @@ exports.run = async (base, t) => {
   });
 
   // ---- The wrong time was earlier -- the direction that used to slip through -----------------
-  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+  await withCorrectionApp(base, async (page) => {
     await roundAt(page, '10:30', '11:06');            // meant 11:56
     const asked = await roundAt(page, '10:30', '11:56');
     t.soft(/already logged as finishing at 11:06/.test(asked),
@@ -72,7 +81,7 @@ exports.run = async (base, t) => {
   });
 
   // ---- A round genuinely missed hours ago is not a correction ---------------------------------
-  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+  await withCorrectionApp(base, async (page) => {
     await roundAt(page, '10:30', '11:06');
     const asked = await roundAt(page, '14:00', '14:40');
     t.eq(asked, '', 'nothing is asked about a round hours away -- it is not a typo');
@@ -81,7 +90,7 @@ exports.run = async (base, t) => {
   });
 
   // Close in time, but the deputy says it is a separate round: it is a separate round.
-  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+  await withCorrectionApp(base, async (page) => {
     await roundAt(page, '10:30', '11:06');
     await roundAt(page, '11:20', '11:50', { separate: true });
     t.eq((await rounds(page)).join(','), '1106,1150', 'saying Cancel keeps both');
@@ -91,7 +100,7 @@ exports.run = async (base, t) => {
 
   // The reason box, when one is typed, rides on the correction line -- that is the initial in
   // the margin, and the only place anybody can say why the time changed.
-  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+  await withCorrectionApp(base, async (page) => {
     await roundAt(page, '10:30', '11:56');
     await roundAt(page, '10:30', '11:06', { reason: 'typed 1156 by mistake' });
     t.soft(/ROUND TIME CORRECTED: finish 11:56 -> 11:06 \(typed 1156 by mistake\)/
@@ -100,7 +109,7 @@ exports.run = async (base, t) => {
   });
 
   // A start time moved on its own is a correction too, and says so.
-  await withApp(base, { init: `localStorage.setItem('jail_inventory_done','skip');` }, async (page) => {
+  await withCorrectionApp(base, async (page) => {
     await roundAt(page, '10:30', '11:06');
     await roundAt(page, '10:50', '11:06');
     const ev = (await events(page)).join('|');
