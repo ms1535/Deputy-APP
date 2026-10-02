@@ -1599,7 +1599,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-01.35 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-02.1 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2005,7 +2005,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-01.35</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-02.1</div>
 
 </div>
 
@@ -8023,7 +8023,19 @@
   // "Did it print?" is still asked, and only a yes is logged.
   async function offerPrintAfterSave(message, what, printIt, saved, logText) {
     const realFile = typeof window.postMonitorPrintFile === 'function' && saved && saved.bytes && saved.fileName;
-    const go = await appConfirm(message + `\n\nPrint the ${what} now? You can print it again later `
+    // Said plainly, because "Print It" that quietly prints a PDF-style page is exactly what was
+    // complained about. A page can't print the .xlsx/.docx; only the Post Monitor server can, so
+    // without it the deputy is told that, and why, before pressing anything.
+    const named = saved && saved.fileName;
+    let why = '';
+    if (!realFile && named) {
+      why = location.protocol === 'file:'
+        ? 'This window was opened as a plain file, so it cannot send the Excel/Word file to the printer.'
+        : 'The Post Monitor server on this PC is out of date, so it cannot send the Excel/Word file to the printer.';
+      why += '\n\nOpen Post Monitor from the desktop "Post Monitor" shortcut (not the file on G:) to print '
+        + `${named} itself. Until then, Print It prints the app's paper copy of the ${what}.`;
+    }
+    const go = await appConfirm(message + (why ? '\n\n' + why : '') + `\n\nPrint the ${what} now? You can print it again later `
       + 'from End of Shift Paperwork.', 'Saved', false, '\u{1F5A8}\u{FE0F} Print It', 'Done');
     if (!go) return;
     if (!realFile) { await printIt(); return; }
