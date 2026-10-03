@@ -1599,7 +1599,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-02.1 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-03.37 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2005,7 +2005,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-02.1</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-03.37</div>
 
 </div>
 
@@ -12860,7 +12860,14 @@
     }
     // A quiet check never raises the browser's Allow box -- that waits for a press.
     const allowed = quiet ? await handoffPermissionGranted() : await handoffPermission(handoffDirHandle, false);
-    if (!allowed) { if (!quiet) note('The drive needs Allow again -- press the button once it is.'); return; }
+    if (!allowed) {
+      // Said on quiet checks too. The browser drops the folder permission while the app sits,
+      // and this used to return without a word -- the visits just never arrived, and nothing
+      // on screen said why.
+      note('The drive needs Allow again -- visits are not updating. Press the button above.');
+      driveFeedsNeedAllow();
+      return;
+    }
     if (!visitsDirHandle) await resolveUnitSubfolders().catch(() => {});
     if (!visitsDirHandle) {
       note('No "Housing - Diet - Visits" folder found in Deputy APP.');
@@ -12951,7 +12958,12 @@
 
   window.checkRosterFolder = async function() {
     if (rosterScanBusy || standbyCopy || !handoffDirHandle || !visitsDirHandle) return;
-    if (!(await handoffPermissionGranted())) return;
+    const rosterNote = (t) => { const el = document.getElementById('rosterDriveNote'); if (el) el.textContent = t; };
+    if (!(await handoffPermissionGranted())) {
+      rosterNote('The drive needs Allow again -- the roster is not updating. Press the button above.');
+      driveFeedsNeedAllow();
+      return;
+    }
     rosterScanBusy = true;
     try {
       const want = rosterFileNameFor(new Date());
@@ -12972,7 +12984,10 @@
       const el = document.getElementById('rosterDriveNote');
       if (el) el.textContent = `Loaded from the drive: ${want} (pulled from IMACS at ${at}) \u00b7 ${r.imported} inmates`;
     } catch (e) {
-      // A share that is down is already reported by the folder checks; the roster just stays.
+      // A share that is down is also reported by the folder checks; the roster just stays --
+      // but the note says the pull failed, rather than leaving the morning's line looking current.
+      noteFolderUnreachable(e);
+      rosterNote('Could not read today’s roster from the drive just now. It will try again.');
     } finally {
       rosterScanBusy = false;
     }
@@ -12982,6 +12997,32 @@
   // A look only lists the folder; the PDF is read only when today's file is new or re-saved.
   const ROSTER_SCAN_MS = 10 * 60 * 1000;
   setInterval(() => { checkRosterFolder().catch(() => {}); }, ROSTER_SCAN_MS);
+
+  // A lapsed permission is the usual reason a pull "fails after it sat": the quiet checks
+  // cannot raise the Allow box, so they put up the reconnect bar, which can.
+  function driveFeedsNeedAllow() {
+    if (!handoffDirHandle || handoffNeedsReallow) return;
+    handoffNeedsReallow = true;
+    try { updateReconnectBar(); } catch (e) {}
+  }
+
+  // The timers above are throttled or frozen while the window is behind something else, and
+  // the hourly visit check may be most of an hour away when the deputy comes back to it. Both
+  // pulls are cheap (a listing, and a file read only when it changed), so run them on return.
+  let driveFeedsLast = 0;
+  function refreshDriveFeeds() {
+    if (standbyCopy || !handoffDirHandle) return;
+    const now = Date.now();
+    if (now - driveFeedsLast < 60000) return;
+    driveFeedsLast = now;
+    // Visits first: it is the one that re-finds the folders (and says so when the permission
+    // has lapsed), and the roster pull gives up silently while it has no folder to look in.
+    checkVisitFolder({ quiet: true }).catch(() => {}).then(() => checkRosterFolder()).catch(() => {});
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshDriveFeeds();
+  });
+  window.addEventListener('focus', refreshDriveFeeds);
 
   async function importVisitList(found, opts) {
     const quiet = !!(opts && opts.quiet);

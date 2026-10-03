@@ -141,6 +141,11 @@ check('blocked: IMACS', pr.title_blocked('IMACS V'), False)
 
 day = dt.date(2026, 9, 27)
 check('path', pr.target_path('X', 'Housing', day).name, 'Housing_2026-09-27.pdf')
+# A PC that sat until somebody came to it: only "not in front" is worth another try, and only
+# until the deadline.
+check('retry: not in front, time left', pr.worth_retrying('Stopped: the IMACS window is not in front', 100, 200), True)
+check('retry: not in front, out of time', pr.worth_retrying('Stopped: the IMACS window is not in front', 200, 200), False)
+check('retry: a real failure is not retried', pr.worth_retrying('Pressed Print, but no report appeared', 100, 200), False)
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)
     for name in ('Housing_2026-09-10.pdf', 'Housing_2026-09-20.pdf', 'Housing_2026-09-27.pdf',

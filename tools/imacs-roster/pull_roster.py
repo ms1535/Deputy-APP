@@ -114,6 +114,10 @@ class Settings:
         self.report_wait = float(get('timing', 'report_wait_seconds', '60') or 60)
         self.wait_minutes = float(get('signin', 'wait_for_imacs_minutes', '20') or 20)
         self.settle = float(get('signin', 'settle_seconds', '15') or 15)
+        # How long to keep trying when the PC is in use or locked, and how long the keyboard
+        # and mouse must have been still before a click is made.
+        self.retry_minutes = float(get('signin', 'retry_minutes', '30') or 30)
+        self.quiet_seconds = float(get('signin', 'quiet_seconds', '8') or 8)
         self.post_monitor = get('signin', 'post_monitor')
         # localhost: Post Monitor opens at http://127.0.0.1:<port>/ (post_monitor_server.py),
         # where Edge can keep "Allow on every visit". file: opened as a file, as before.
@@ -258,6 +262,13 @@ def judge_sort(states, mine):
     if any(st == 1 for i, st in enumerate(states) if i != mine):
         return 'wrong'
     return 'unknown'
+
+
+def worth_retrying(message, now, deadline):
+    """A run that stopped only because something else was in front -- somebody at the PC, or
+    the screen locked -- is tried again until the deadline. Anything else is a real failure
+    and retrying it would just repeat it."""
+    return 'not in front' in str(message) and now < deadline
 
 
 def target_path(folder, prefix, day):
@@ -808,6 +819,48 @@ def dump(im=None, s=None):
 
 # ---- At Windows sign-in ----------------------------------------------------------------------
 
+def idle_seconds():
+    """Seconds since the last key or mouse movement on this PC."""
+    import ctypes
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [('cbSize', ctypes.c_uint), ('dwTime', ctypes.c_uint)]
+    info = LASTINPUTINFO()
+    info.cbSize = ctypes.sizeof(info)
+    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
+    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+
+
+def wait_for_quiet(s, deadline):
+    """Until nobody has touched the keyboard or mouse for a few seconds. The pull clicks and
+    types into IMACS; doing that under someone's hands is how it lands in the wrong window."""
+    said = False
+    while idle_seconds() < s.quiet_seconds and time.time() < deadline:
+        if not said:
+            log('Somebody is using the PC -- waiting for them to stop before clicking.')
+            said = True
+        time.sleep(2)
+
+
+def pull_with_retries(s):
+    """One pull, tried again every 30 seconds for retry_minutes while the only trouble is that
+    IMACS was not in front (the PC in use, or locked). A run that quit after three tries a
+    minute apart left no roster for the day when the PC sat until someone came to it."""
+    deadline = time.time() + s.retry_minutes * 60
+    attempt = 0
+    while True:
+        attempt += 1
+        wait_for_quiet(s, deadline)
+        try:
+            return pull(s, from_dialog=False)
+        except Problem as e:
+            log(f'FAILED (try {attempt}): {e}')
+            screenshot()
+            if not worth_retrying(e, time.time(), deadline):
+                raise
+            time.sleep(30)
+
+
 def wait_for_imacs(s):
     """Until IMACS is open AND has finished loading: its Control Panel is showing inside it.
 
@@ -967,9 +1020,10 @@ def open_post_monitor(s):
 def at_signin(s):
     """What the scheduled task runs: wait for IMACS, pull the roster, open Post Monitor.
 
-    A run that stops because something else was in front (somebody using the PC) tries again a
-    minute later, twice. Post Monitor is opened whether or not the pull worked -- the deputy
-    needs the app either way, and Upload PDF Roster is still there.
+    A run that stops because something else was in front (somebody using the PC, or the screen
+    locked) waits for the PC to go quiet and tries again, for retry_minutes. Post Monitor is
+    opened whether or not the pull worked -- the deputy needs the app either way, and Upload
+    PDF Roster is still there.
     """
     # The server first, so the pinned Post Monitor button works while this waits for IMACS.
     if s.post_monitor and s.open_as == 'localhost':
@@ -979,16 +1033,7 @@ def at_signin(s):
             log(f'Could not start the Post Monitor server: {e}')
     try:
         wait_for_imacs(s)
-        for attempt in range(1, 4):
-            try:
-                pull(s, from_dialog=False)
-                break
-            except Problem as e:
-                log(f'FAILED (try {attempt}): {e}')
-                screenshot()
-                if 'not in front' not in str(e) or attempt == 3:
-                    break
-                time.sleep(60)
+        pull_with_retries(s)
     except Problem as e:
         log(f'FAILED: {e}')
     except Exception as e:
@@ -1001,6 +1046,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='Print the IMACS Pod Worksheet to a PDF for Post Monitor.')
     ap.add_argument('--from-dialog', action='store_true', help='the Pod WorkSheet box is already open')
     ap.add_argument('--dump', action='store_true', help='write down every IMACS window and control')
+    ap.add_argument('--if-missing', action='store_true',
+                    help='with --at-signin: do nothing if today\'s roster is already on the share '
+                         '(what the unlock task runs)')
     ap.add_argument('--open', action='store_true',
                     help='open Post Monitor (starting its local server if needed) -- the desktop shortcut')
     ap.add_argument('--at-signin', action='store_true',
@@ -1015,6 +1063,8 @@ def main(argv=None):
             open_post_monitor(s)
             return 0
         if a.at_signin:
+            if a.if_missing and target_path(s.folder, s.prefix, dt.date.today()).exists():
+                return 0
             at_signin(s)
             return 0
         pull(s, from_dialog=a.from_dialog)
