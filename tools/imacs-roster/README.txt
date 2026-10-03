@@ -66,9 +66,12 @@ AT SIGN-IN -- after a hand run has worked
     3. Opens Post Monitor in Edge (at its local address, below), which loads the roster.
        If Post Monitor is already open, it leaves it be; that copy picks the roster up
        within ten minutes.
-  Keep off the mouse for the first couple of minutes after signing in while it clicks through
-  IMACS. If you grab it, the run stops safely and tries again a minute later (three tries).
-  Post Monitor opens either way.
+  It waits until the keyboard and mouse have been still for a few seconds before it clicks, and
+  if you are using the PC (or it is locked) it keeps trying for 30 minutes (settings.ini
+  retry_minutes). Post Monitor opens either way.
+  "IMACS Roster (unlock)": the same pull whenever the PC is unlocked, but only if today's
+  Housing_YYYY-MM-DD.pdf is not in Housing - Diet - Visits yet. That covers a PC that sat locked
+  through the sign-in run. Run 5-schedule.bat again to add it.
   Check settings.ini [signin] post_monitor = points at the Post Monitor file you normally open
   -- a different copy of the file opens without your data.
   Turn it off: Start > Task Scheduler > Task Scheduler Library > IMACS Roster > Disable.

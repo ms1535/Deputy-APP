@@ -58,6 +58,21 @@ exports.run = async (base, t) => {
       t.ok(r.asked.some((m) => /^ALERT Could not send .* Windows would not print it/.test(m)) && r.paper === 1,
         `${what}: if the server cannot print it, the deputy is told why and the paper copy prints`, r.asked.join(' | '));
     }
+    // No server: the deputy is told up front that Print It will be the paper copy, and why.
+    const noServer = await page.evaluate(async () => {
+      currentRoster = [{ id: '0100001', cell: '1A', name: 'ALPHA, ANDREW', tags: [] }];
+      document.getElementById('postInput').value = 'E5';
+      const asked = [];
+      window.print = () => {};
+      appAlert = async () => {};
+      appConfirm = async (m) => { asked.push(m); return false; };
+      saveFormFile = async () => ({ where: 'Deputy APP', note: '' });
+      delete window.postMonitorPrintFile;
+      await exportRecSheetXLSX();
+      return asked.find((m) => /now\?/.test(m)) || '';
+    });
+    t.ok(/cannot send the Excel\/Word file to the printer/.test(noServer) && /desktop "Post Monitor" shortcut/.test(noServer),
+      'without the server the offer says the Excel file cannot be printed from this window, and how to fix it', noServer);
     t.eq(pageErrors.length, 0, 'no page errors', pageErrors.join(' | '));
   });
 };
