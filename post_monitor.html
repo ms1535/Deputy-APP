@@ -1599,7 +1599,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-03.37 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-10.38 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2005,7 +2005,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-03.37</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-10.38</div>
 
 </div>
 
@@ -7380,6 +7380,37 @@
         destination: e.destination, name: e.name, cell: e.cell, so: e.so || soFor(e.cell, e.name),
         remarks: String(floorCount()), escortId: e.id });
     });
+  }
+
+  // "A guy didn't return from court yesterday before my shift ... I put him back, but he continues
+  //  to show on today's movement sheet when he shouldn't be there." The row above is put back so a
+  //  return can be written in -- right for somebody still out overnight, wrong for somebody who
+  //  came back yesterday and was never marked. Which one it is only the deputy knows, so a return
+  //  on a carried-over row asks. A row is carried over when its out-time is before this shift
+  //  began -- judged by the time, not by how the row got there: the row above is also put back
+  //  on every load, for somebody out on THIS shift whose row went missing (a restore, an undo).
+  function currentShiftStartMs() {
+    const end = getShiftEndDate();
+    const sv = shiftStartInput.value, ev = shiftEndInput.value;
+    if (!end || !sv || !ev) return null;
+    const [sh, sm] = sv.split(':').map(Number), [eh, em] = ev.split(':').map(Number);
+    let len = (eh * 60 + em) - (sh * 60 + sm);
+    if (len <= 0) len += 1440;
+    return end.getTime() - len * 60000;
+  }
+  function carriedOverRow(m) {
+    if (!m || !m.escortId) return false;
+    const start = currentShiftStartMs();
+    return start != null && Number.isFinite(m.outMs) && m.outMs < start;
+  }
+  // Came back before this shift and nobody marked it: back on the unit, and the line comes off
+  // this shift's sheet -- it was the last shift's movement. The shift log and the inmate's
+  // history keep what happened.
+  function noteReturnBeforeThisShift(name, cell, destination, outMs) {
+    const text = `${destination} -- came back before this shift (out ${fmtMoveTime(new Date(outMs))}); `
+      + 'the return was not marked at the time';
+    try { const r = ihWho(cell, name); if (r) { ihEvent(r, 'correction', 'Return recorded late: ' + text); ihSave(); } } catch (e) {}
+    return text;
   }
 
   // The movement sheet belongs to a shift, not to a calendar date -- each shift exports its
@@ -16704,6 +16735,27 @@
   window.returnEscort = async function(id) {
     const escort0 = activeEscorts.find(e => e.id === id);
     if (!escort0) return;
+    const row0 = movementLog.find(m => m.escortId === id);
+    if (row0 && carriedOverRow(row0)) {
+      const when = await appSelect(`${escort0.name} has been shown out to ${escort0.destination} since `
+        + `${fmtMoveTime(new Date(escort0.timeOutMs))} -- from before this shift.\n\nDid ${escort0.name} come back during this shift?`, [
+          { value: 'this', label: 'Yes -- came back during this shift' },
+          { value: 'before', label: 'No -- came back before this shift; it was never marked' }], 'Back In');
+      if (when === null) return;
+      if (when === 'before') {
+        const idx = activeEscorts.findIndex(e => e.id === id);
+        if (idx === -1) return;
+        const escort = activeEscorts.splice(idx, 1)[0];
+        saveActiveEscorts();
+        const ri = movementLog.findIndex(m => m.escortId === id);
+        if (ri !== -1) { movementLog.splice(ri, 1); saveMovementLog(); }
+        const text = noteReturnBeforeThisShift(escort.name, escort.cell, escort.destination, escort.timeOutMs);
+        log.push({ type: 'event', time: new Date(),
+          text: `ESCORT RETURN RECORDED LATE: ${escort.name} (${escort.cell}) from ${text}; not on this shift's movement sheet${ncTag()}` });
+        renderLog(); saveState(); renderActiveEscorts(); filterRoster();
+        return;
+      }
+    }
     const raw = await appDateTime(`When did ${escort0.name} come back? Leave as-is if it's now.`,
                                   new Date(), 'Time Back In');
     if (raw === null) return;
@@ -16775,6 +16827,24 @@
     if (picked === null) return;
     const m = movementLog[Number(picked)];
     if (!m) return;
+    if (carriedOverRow(m) && !activeEscorts.some(e => e.id === m.escortId)) {
+      const what = await appSelect(`${m.name || 'This line'} went out to ${m.destination || ''} before this shift `
+        + `(out ${fmtMoveTime(moveDate(m.outMs, m.timeOut))}).`, [
+          { value: 'time', label: 'Fix a time on this line' },
+          { value: 'remove', label: 'Take this line off this shift\'s sheet -- came back before this shift' }], 'Fix A Movement Time');
+      if (what === null) return;
+      if (what === 'remove') {
+        const ri = movementLog.indexOf(m);
+        if (ri === -1) return;
+        movementLog.splice(ri, 1);
+        saveMovementLog();
+        const text = noteReturnBeforeThisShift(m.name || '', m.cell || '', m.destination || '', moveDate(m.outMs, m.timeOut).getTime());
+        log.push({ type: 'event', time: new Date(),
+          text: `MOVEMENT LINE REMOVED: ${m.name || ''} (${m.cell || ''}) ${text}; taken off this shift's movement sheet` });
+        renderLog(); saveState(); filterRoster();
+        return;
+      }
+    }
     const kinds = moveTimes(m);
     let which = kinds[0];
     if (kinds.length > 1) {
