@@ -3,7 +3,7 @@
 //  their badge number." Then: "the deputy roster can live in the folder with diets, visits and
 //  inmate roster."
 //
-// The seniority spreadsheet sits in Deputy APP\Housing - Diet - Visits. The app reads it when
+// The seniority spreadsheet sits in Deputy APP\Housing - Diet - Visits - Deputies. The app reads it when
 // the folder links (quietly, only when it has changed) and keeps a copy. "Pick" beside Officer,
 // Deputies on Duty and the shift-start "Who is on the post" opens the list. Names go in the way
 // they are typed on this post: "Simms #1535", "Simms #1535 / Payne #1531" -- with the badge,
@@ -40,14 +40,14 @@ exports.run = async (base, t) => {
   await withApp(base, { init: SETUP }, async (page, pageErrors) => {
     // Before there is any roster: the window says where to put it.
     let r = await page.evaluate(() => { openDepRoster('officer'); const s = document.getElementById('depRosterInfo').textContent; closeDepRoster(); return s; });
-    t.ok(/No deputy roster yet/.test(r) && /Housing - Diet - Visits/.test(r), 'with no roster, the window says where to save it', r);
+    t.ok(/No deputy roster yet/.test(r) && /Housing - Diet - Visits - Deputies/.test(r), 'with no roster, the window says where to save it', r);
     t.eq(await page.evaluate(() => /BUILT_IN_DEPUTY|DEPUTY_SEED|"CHRISTIE"/.test(document.documentElement.innerHTML) ? 'yes' : 'no'), 'no',
       'no list is built into the app');
 
     // The folder, with the spreadsheet in it.
     await page.evaluate(async ({ mk, people }) => {
       const files = {};
-      window.__share.__dirs['Housing - Diet - Visits'] = { name: 'Housing - Diet - Visits', kind: 'directory',
+      window.__share.__dirs['Housing - Diet - Visits - Deputies'] = { name: 'Housing - Diet - Visits - Deputies', kind: 'directory',
         entries: async function* () { for (const n of Object.keys(files)) yield [n, { kind: 'file', name: n, getFile: async () => files[n] }]; } };
       window.__put = (n, bytes, ageMs) => { files[n] = new File([bytes], n, { lastModified: Date.now() - (ageMs || 0) }); };
       window.__make = eval('(' + mk + ')');
@@ -58,7 +58,7 @@ exports.run = async (base, t) => {
     await page.waitForFunction(() => (JSON.parse(localStorage.getItem('jail_deputy_directory') || '[]')).length === 5, null, { timeout: 8000 }).catch(() => {});
     r = await page.evaluate(() => ({ dir: JSON.parse(localStorage.getItem('jail_deputy_directory') || '[]'),
       meta: JSON.parse(localStorage.getItem('jail_deputy_directory_meta') || '{}') }));
-    t.eq(r.dir.length, 5, 'linking the folder reads the roster from Housing - Diet - Visits');
+    t.eq(r.dir.length, 5, 'linking the folder reads the roster from Housing - Diet - Visits - Deputies');
     t.ok(r.meta.asOf === '08/24/2026' && r.meta.source === 'Deputy Roster.xlsx', 'with the list date and the file it came from', JSON.stringify(r.meta));
 
     // ---- Officer -------------------------------------------------------------------------

@@ -1535,7 +1535,7 @@
     </div>
     <div class="accordion-content" id="visitContent">
       <div class="list-container" id="visitList"></div>
-      <button class="quick-btn" id="visitDriveBtn" style="margin-top:6px;" onclick="checkVisitFolder({ quiet: false })" title="Reads today's Visitation Activity Report from Deputy APP &rarr; Housing - Diet - Visits">&#128194; Load Today's Visits from the Drive</button>
+      <button class="quick-btn" id="visitDriveBtn" style="margin-top:6px;" onclick="checkVisitFolder({ quiet: false })" title="Reads today's Visitation Activity Report from Deputy APP &rarr; Housing - Diet - Visits - Deputies">&#128194; Load Today's Visits from the Drive</button>
       <div id="visitDriveNote" style="font-size:10px; color:var(--muted); margin-top:3px;"></div>
       <label style="font-size:10px; color:var(--muted); display:block; margin-top:6px;">Or pick the Visitation Activity Report (PDF)</label>
       <input type="file" id="visitPdfInput" accept=".pdf" style="font-size:10px; color:var(--text); width:100%;" onchange="handleVisitPDFUpload(event)">
@@ -1599,7 +1599,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-10.38 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-10.39 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2005,7 +2005,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-10.38</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-10.39</div>
 
 </div>
 
@@ -4152,7 +4152,7 @@
   // than an exact name, so people can name them how they think of them. Falls back to the
   // linked folder itself, which is what a flat setup is.
   let formsDirHandle = null, outDirHandle = null, doneDirHandle = null;
-  // "Housing - Diet - Visits": where the unit keeps the day's Visitation Activity Report, so
+  // "Housing - Diet - Visits - Deputies": where the unit keeps the day's Visitation Activity Report, so
   // the app can load it without anybody dropping the file in. Found by "visit" in the name.
   let visitsDirHandle = null;
   let linkedHoldsApp = null;   // does the linked folder contain the app itself?
@@ -8226,7 +8226,7 @@
   // ==========================================
   // "Add the deputy roster so they can be selected from a list and already have their badge
   //  number." The list is the JAK seniority spreadsheet, kept in Deputy APP\Housing - Diet -
-  //  Visits beside the visit reports and the pod worksheet: the newest .xlsx, .csv or .json
+  //  Visits - Deputies beside the visit reports and the pod worksheet: the newest .xlsx, .csv or .json
   //  there with "deputy" or "seniority" in its name. It is read when the folder links and on
   //  the hourly look (only when the file has changed), and a copy is kept on this computer so
   //  the picker still works with the share down. Nothing is built into the app: a transfer or
@@ -8454,7 +8454,7 @@
     if (!allowed) return;
     if (!visitsDirHandle) await resolveUnitSubfolders().catch(() => {});
     if (!visitsDirHandle) {
-      if (!quiet) await appAlert('There is no "Housing - Diet - Visits" folder inside Deputy APP to read the deputy roster from.');
+      if (!quiet) await appAlert('There is no "Housing - Diet - Visits - Deputies" folder inside Deputy APP to read the deputy roster from.');
       return;
     }
     depRosterBusy = true;
@@ -8467,7 +8467,7 @@
       }
       noteFolderReachable();
       if (!newest) {
-        if (!quiet) await appAlert('No deputy roster in Deputy APP → Housing - Diet - Visits.\n\n'
+        if (!quiet) await appAlert('No deputy roster in Deputy APP → Housing - Diet - Visits - Deputies.\n\n'
           + 'Save the seniority list there as an Excel file with "Deputy" or "Seniority" in its name -- for example Deputy Roster.xlsx.');
         return;
       }
@@ -8530,7 +8530,7 @@
     if (el) {
       el.textContent = n
         ? `${n} deputies` + (meta.asOf ? ` · list dated ${meta.asOf}` : '') + (meta.source ? ` · from ${meta.source}` : '')
-        : 'No deputy roster yet. Save the seniority list in Deputy APP → Housing - Diet - Visits as an Excel file with "Deputy" or "Seniority" in its name, then press Read from the drive.';
+        : 'No deputy roster yet. Save the seniority list in Deputy APP → Housing - Diet - Visits - Deputies as an Excel file with "Deputy" or "Seniority" in its name, then press Read from the drive.';
     }
     if (document.getElementById('depRosterOverlay').classList.contains('open')) renderDepRoster();
   }
@@ -12866,7 +12866,7 @@
 
   // ---- Today's visits straight off the drive -----------------------------------------
   // "It's on the drive, I keep it there so everyone can see it" -- Deputy APP\Housing - Diet -
-  // Visits. The app already holds the Deputy APP folder, so it reads the report from there:
+  // Visits - Deputies. The app already holds the Deputy APP folder, so it reads the report from there:
   // when the folder is linked, when the button is pressed, and once an hour after that. Visits
   // are booked at least 24 hours ahead, so the day's list is set before the shift starts --
   // the hourly look is only for a report saved after the app was opened. Each look lists the
@@ -12901,8 +12901,8 @@
     }
     if (!visitsDirHandle) await resolveUnitSubfolders().catch(() => {});
     if (!visitsDirHandle) {
-      note('No "Housing - Diet - Visits" folder found in Deputy APP.');
-      if (!quiet) await appAlert('There is no folder with "Visits" in its name inside Deputy APP. The report is read from Deputy APP \u2192 Housing - Diet - Visits.');
+      note('No "Housing - Diet - Visits - Deputies" folder found in Deputy APP.');
+      if (!quiet) await appAlert('There is no folder with "Visits" in its name inside Deputy APP. The report is read from Deputy APP \u2192 Housing - Diet - Visits - Deputies.');
       return;
     }
     if (!ensurePdfJs()) { if (!quiet) await appAlert('PDF engine failed to start. Please reload and try again.'); return; }
@@ -12940,8 +12940,8 @@
       const now = new Date();
       const at = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
       if (!hit) {
-        note(`No report for today in Housing - Diet - Visits (checked ${at}).`);
-        if (!quiet) await appAlert('No Visitation Activity Report with visits for today is in Deputy APP \u2192 Housing - Diet - Visits.' +
+        note(`No report for today in Housing - Diet - Visits - Deputies (checked ${at}).`);
+        if (!quiet) await appAlert('No Visitation Activity Report with visits for today is in Deputy APP \u2192 Housing - Diet - Visits - Deputies.' +
           (pdfs.length ? `\n\nNewest PDF there: ${pdfs[0].name}` : '') +
           '\n\nRun the report in ViaPath and save it to that folder, then press the button again.');
         return;
@@ -12955,8 +12955,8 @@
       note(`From the drive: ${hit.name} \u00b7 checked ${at}` + (r && r.added ? ` \u00b7 ${r.added} added` : ''));
     } catch (e) {
       noteFolderUnreachable(e);
-      note('Could not read Housing - Diet - Visits just now.');
-      if (!quiet) await appAlert("Couldn't read Housing - Diet - Visits: " + (e && e.message ? e.message : e));
+      note('Could not read Housing - Diet - Visits - Deputies just now.');
+      if (!quiet) await appAlert("Couldn't read Housing - Diet - Visits - Deputies: " + (e && e.message ? e.message : e));
     } finally {
       visitScanBusy = false;
     }
