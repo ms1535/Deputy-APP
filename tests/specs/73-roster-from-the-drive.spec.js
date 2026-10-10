@@ -4,7 +4,7 @@
 //  shift starts." And: "don't change the app so much -- if someone besides me decides to use it,
 //  their computer won't have the scripts running."
 //
-// tools/imacs-roster saves the Pod Worksheet as Deputy APP\Housing - Diet - Visits\
+// tools/imacs-roster saves the Pod Worksheet as Deputy APP\Housing - Diet - Visits - Deputies\
 // Housing_YYYY-MM-DD.pdf. The app loads today's one into the roster when it opens -- once,
 // through the same import as Upload PDF Roster, with no message box. Without that file nothing
 // is different: no message, the upload works as it did. A file already loaded is not loaded
@@ -47,8 +47,8 @@ exports.run = async (base, t) => {
       window.__allowAsked = 0;
       window.__share.requestPermission = async () => { window.__allowAsked++; return 'granted'; };
       const files = {};
-      window.__share.__dirs['Housing - Diet - Visits'] = {
-        name: 'Housing - Diet - Visits', kind: 'directory',
+      window.__share.__dirs['Housing - Diet - Visits - Deputies'] = {
+        name: 'Housing - Diet - Visits - Deputies', kind: 'directory',
         entries: async function* () {
           for (const n of Object.keys(files)) yield [n, { kind: 'file', name: n, getFile: async () => files[n] }];
         },
@@ -164,7 +164,7 @@ exports.run = async (base, t) => {
       let asked = 0;
       window.__share.queryPermission = async () => 'prompt';
       window.__share.requestPermission = async () => { asked++; return 'granted'; };
-      window.__share.__dirs['Housing - Diet - Visits'] = { name: 'Housing - Diet - Visits', kind: 'directory',
+      window.__share.__dirs['Housing - Diet - Visits - Deputies'] = { name: 'Housing - Diet - Visits - Deputies', kind: 'directory',
         entries: async function* () {} };
       handoffDirHandle = window.__share;
       await resolveUnitSubfolders();

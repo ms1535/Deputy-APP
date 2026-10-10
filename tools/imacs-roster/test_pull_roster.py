@@ -165,7 +165,7 @@ check('settings: sort by Housing', s.sort_by, 'Housing')
 check('settings: opens at the local address, in an app window', (s.open_as, s.port, s.window), ('localhost', 8765, 'app'))
 check('settings: the plain app window, not the slow installed app', s.use_installed_app, False)
 check('settings: menu path', s.menu_path, ['Reports', 'Inmate Housing', 'Pod WorkSheet'])
-check('settings: folder', str(s.folder).replace('/', '\\'), r'G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits')
+check('settings: folder', str(s.folder).replace('/', '\\'), r'G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits - Deputies')
 
 if failures:
     print('FAILED:\n  ' + '\n  '.join(failures))

@@ -6,7 +6,7 @@ What it does
     Reports -> Inmate Housing -> Pod WorkSheet, Facility JK / Building 1 / Floor 2 / Pod E5,
     Print, then prints the report to "Microsoft Print to PDF"
   and saves it as
-      G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits\Housing_YYYY-MM-DD.pdf
+      G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits - Deputies\Housing_YYYY-MM-DD.pdf
   Post Monitor loads that file into the roster by itself: when it opens, or within ten
   minutes if it is already open. Once per file -- it won't put the morning's roster back over
   changes made since. On a PC without this program there is no such file and Post Monitor
@@ -62,7 +62,7 @@ AT SIGN-IN -- after a hand run has worked
   "IMACS Roster":
     1. At sign-in it waits for IMACS (started by its own task) to finish opening -- up to
        20 minutes, until IMACS shows its Control Panel.
-    2. Pulls the roster into Housing - Diet - Visits.
+    2. Pulls the roster into Housing - Diet - Visits - Deputies.
     3. Opens Post Monitor in Edge (at its local address, below), which loads the roster.
        If Post Monitor is already open, it leaves it be; that copy picks the roster up
        within ten minutes.
@@ -70,7 +70,7 @@ AT SIGN-IN -- after a hand run has worked
   if you are using the PC (or it is locked) it keeps trying for 30 minutes (settings.ini
   retry_minutes). Post Monitor opens either way.
   "IMACS Roster (unlock)": the same pull whenever the PC is unlocked, but only if today's
-  Housing_YYYY-MM-DD.pdf is not in Housing - Diet - Visits yet. That covers a PC that sat locked
+  Housing_YYYY-MM-DD.pdf is not in Housing - Diet - Visits - Deputies yet. That covers a PC that sat locked
   through the sign-in run. Run 5-schedule.bat again to add it.
   Check settings.ini [signin] post_monitor = points at the Post Monitor file you normally open
   -- a different copy of the file opens without your data.

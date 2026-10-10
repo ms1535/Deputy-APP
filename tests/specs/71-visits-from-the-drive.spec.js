@@ -1,10 +1,10 @@
 'use strict';
 // "I'd really like to figure out a way for the program to use my ViaPath account to pull up
 //  the video visits for the day." Then: "it's on the drive, I keep it there so everyone can
-//  see it" -- G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits.
+//  see it" -- G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits - Deputies.
 //
 // The app never logs into ViaPath. It reads the report somebody saved into the Housing - Diet -
-// Visits folder inside the Deputy APP folder it already holds: when the folder is linked, on the
+// Visits - Deputies folder inside the Deputy APP folder it already holds: when the folder is linked, on the
 // button, and once an hour (visits are booked 24 hours ahead, so more often was too much). It takes the newest PDF with visits dated today, so tomorrow's
 // report saved the night before doesn't push today's out, and it adds only new confirmation
 // numbers. A quiet check never raises the browser's Allow box and never puts up a message.
@@ -48,13 +48,13 @@ exports.run = async (base, t) => {
     await page.evaluate(() => {
       const files = {};
       const dir = {
-        name: 'Housing - Diet - Visits', kind: 'directory',
+        name: 'Housing - Diet - Visits - Deputies', kind: 'directory',
         entries: async function* () {
           for (const n of Object.keys(files)) yield [n, { kind: 'file', name: n, getFile: async () => files[n] }];
         },
       };
       window.__visitFiles = files;
-      window.__share.__dirs['Housing - Diet - Visits'] = dir;
+      window.__share.__dirs['Housing - Diet - Visits - Deputies'] = dir;
       window.__put = (name, bytes, ageMs) => {
         files[name] = new File([bytes], name, { type: 'application/pdf', lastModified: Date.now() - (ageMs || 0) });
       };
@@ -131,7 +131,8 @@ exports.run = async (base, t) => {
       await checkVisitFolder({ quiet: false });
       return window.__said.join(' | ');
     });
-    t.ok(/No Visitation Activity Report with visits for today/.test(r) && /ViaPath/.test(r),
+    t.ok(/No Visitation Activity Report with visits for today/.test(r) && /ViaPath/.test(r)
+      && /Housing - Diet - Visits - Deputies/.test(r),
       'no report for today: the button says where to save it', r);
 
     // ---- A report for today with nobody booked: "Report loaded, no visits today" -------------
@@ -190,6 +191,6 @@ exports.run = async (base, t) => {
       return { quietSaid, said: said.join(' | ') };
     });
     t.eq(r.quietSaid, 0, 'no visits folder: the automatic check says nothing');
-    t.ok(/Housing - Diet - Visits/.test(r.said), 'and the button says which folder it looks for', r.said);
+    t.ok(/Housing - Diet - Visits - Deputies/.test(r.said), 'and the button says which folder it looks for', r.said);
   });
 };

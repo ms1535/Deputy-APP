@@ -114,7 +114,7 @@ def main():
     base = f'http://127.0.0.1:{srv.server_address[1]}'
 
     work = Path(tempfile.mkdtemp(prefix='viapath-test-'))
-    out = work / 'Housing - Diet - Visits'
+    out = work / 'Housing - Diet - Visits - Deputies'
     out.mkdir()
     shutil.copy(HERE / 'get_visits.py', work)
     shutil.copy(HERE / 'viapath_steps.py', work / 'viapath_steps_default.py')

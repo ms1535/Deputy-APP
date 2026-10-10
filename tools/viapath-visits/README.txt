@@ -4,7 +4,7 @@ VIAPATH VISITS -- pulls the Visitation Activity Report into the Visits folder by
 What it does
   Every day at 07:30, and when you sign in to Windows, it opens ViaPath in its own hidden Edge
   window, exports today's Visitation Activity Report as a PDF, and saves it as
-      G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits\Visits_YYYY-MM-DD.pdf
+      G:\SHRFCORR\JAK E5\Deputy APP\Housing - Diet - Visits - Deputies\Visits_YYYY-MM-DD.pdf
   Post Monitor loads today's visits from there on its own (it looks when it opens and once an
   hour). Keeps a week of reports and deletes only its own older ones.
 
