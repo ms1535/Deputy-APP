@@ -468,6 +468,8 @@
 
   .tag-KS { background: #2a1533; color: #d8b4fe; border: 1px solid #d8b4fe; }
   .tag-PC { background: #3a1530; color: #ff66cc; border: 1px solid #ff66cc; }
+  .tag-SEV { background: #3a1515; color: #ff9b9b; border: 1px dashed #ff6b6b; }
+  .tag-FLOOD, .tag-FECES { background: #2a2210; color: #e0b050; border: 1px solid #e0b050; }
   .tag-TABLET { background: #3a3115; color: #fbbf24; border: 1px solid #fbbf24; }
   /* The browser's own clear button, sized up and lightened -- at its default it's a dark
      speck on a dark field and nobody finds it. */
@@ -1376,6 +1378,8 @@
         <button class="quick-btn" onclick="toggleImportPanel()" style="flex:1;">Import PDF / Text</button>
         <button class="quick-btn" onclick="clearRoster()" style="background:var(--over-dim); color:var(--over); border-color:var(--over); width:60px;">Wipe</button>
       </div>
+      <button class="quick-btn" id="placementBtn" style="width:100%; margin-top:4px;" onclick="openPlacement()" title="Suggests open cells for a man, best first, and why">🧭 Where Should He Go? (cell suggestions)</button>
+      <div id="placementNote" style="display:none; font-size:10px; color:var(--warn); margin-top:3px;"></div>
       <button class="quick-btn" style="width:100%; margin-top:4px; background:var(--over-dim); color:var(--over); border-color:var(--over);" onclick="resetMovementLog()" title="Start a fresh movement sheet">🔄 New Movement Sheet</button>
       <div class="log-empty" style="margin-top:4px;">The floorboard and movement sheet print from <b>End of Shift Paperwork</b>.</div>
       <button class="quick-btn" id="boardFixBtn" style="width:100%; margin-top:4px;" onclick="toggleBoardFix()"
@@ -1409,6 +1413,9 @@
           <option value="DIET">Diet</option>
           <option value="KS">Keep Separate</option>
           <option value="PC">Protective Custody</option>
+          <option value="SEV">Severe Behavioral</option>
+          <option value="FLOOD">Floods Cell</option>
+          <option value="FECES">Spreads Feces</option>
         </select>
         <button onclick="addInmate()">Add</button>
       </div>
@@ -1546,7 +1553,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-09-30.30 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-15.31 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1952,7 +1959,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-09-30.30</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-15.31</div>
 
 </div>
 
@@ -10148,6 +10155,19 @@
 
   // opts.text / opts.quiet: the same import, fed the PDF's text straight from the drive with no
   // message boxes -- see checkRosterFolder. Called from the buttons it behaves as it always did.
+  function custodyFromTokens(tokens, from) {
+    const isCell = (t) => /^[0-9]{1,2}-[A-Z]$|^[A-Z][0-9]{1,2}[A-Z]?$/i.test(t || '');
+    for (let j = from; j < Math.min(tokens.length, from + 16); j++) {
+      if (isCell(tokens[j])) return null;
+      const m = /^([1-9])-([A-Za-z]{2,})$/.exec(tokens[j] || '');
+      if (!m) continue;
+      let text = m[1] + '-' + m[2];
+      if (/^(medium|high|low|max|maximum|minimum)$/i.test(tokens[j + 1] || '')) text += ' ' + tokens[j + 1];
+      return { level: m[1], text: text };
+    }
+    return null;
+  }
+
   window.processPastedRoster = async function(opts) {
     const quiet = !!(opts && opts.quiet);
     const text = stripPageFurniture(opts && typeof opts.text === 'string' ? opts.text : document.getElementById('rosterPasteArea').value);
@@ -10238,6 +10258,10 @@
             newOffline.push({ cell: cellID, status: "EMPTY" });
         } else {
             const entry = { cell: cellID, name: nameChunk, id: soNum || "IMPORTED", tags: [], dietType: '', dietExp: '', meds: '' };
+            // Custody level, the worksheet's last column: "5-Medium", "3-High Medium". The lower the
+            // number, the higher the risk. Read from this row only -- up to the next cell id.
+            const cust = custodyFromTokens(tokens, i + 1);
+            if (cust) { entry.custody = cust.level; entry.custodyText = cust.text; }
             const remembered = recallInmateTags(entry);
             if (remembered) {
                 entry.tags = remembered.tags.slice();
@@ -10974,6 +10998,10 @@
   const ROSTER_TAG_OPTIONS = [
     ['WM', 'WM'], ['2DM', '2DM'], ['NR', 'NR'], ['SP', 'SP'],
     ['DIET', 'DIET'], ['MEDS', 'MEDS'], ['KS', 'K/S'], ['PC', 'P.C.'],
+    // Placement, set by the deputies on the post: severe behavioral belongs in pod 6, and a man
+    // who floods his cell or spreads feces in 5 or 6, where the drain is mid-row. See
+    // "Where should he go?".
+    ['SEV', 'SEVERE'], ['FLOOD', 'FLOODS'], ['FECES', 'FECES'],
   ];
   let TAG_OPTS_HTML = null, NOREC_OPTS_HTML = null;
   function tagOptsHtml() {
@@ -11066,10 +11094,16 @@
       // only set for tags that have one, rather than inventing tag-<anything>.
       let tagsHtml = (r.tags || []).map((t, ti) => {
           const tag = String(t);
-          const cls = /^(WM|2DM|NR|SP|DIET|MEDS|KS|PC|NOREC|LOCK)$/.test(tag) ? ` tag-${tag}` : '';
+          const cls = /^(WM|2DM|NR|SP|DIET|MEDS|KS|PC|NOREC|LOCK|SEV|FLOOD|FECES)$/.test(tag) ? ` tag-${tag}` : '';
           return `<span class="status-tag${cls}" onclick="removeTagFromInmateAt(${realIndex}, ${ti})" title="Click to remove tag">${escapeHTML(tag)} ✕</span>`;
       }).join('');
 
+      let custodyString = '';
+      if (r.custody) {
+        const lvl = parseInt(r.custody, 10);
+        const col = lvl <= 2 ? 'var(--over)' : lvl === 3 ? 'var(--warn)' : 'var(--muted)';
+        custodyString = ` | <span style="color:${col}; font-weight:700;" title="Custody level from IMACS -- lower is higher risk">CUSTODY ${escapeHTML(r.custodyText || r.custody)}</span>`;
+      }
       let dietString = '';
       if ((r.tags || []).includes('DIET') && r.dietType) {
           dietString = ` | DIET: ${escapeHTML(r.dietType)} (Exp: ${escapeHTML(r.dietExp)})`;
@@ -11164,7 +11198,7 @@
                 </select>
             </div>
           </div>
-          <div class="sub-text"><button class="so-edit${realSoOf(r) ? '' : ' none'}" onclick="editSOAt(${realIndex})" title="${realSoOf(r) ? 'Correct the SO number' : 'Add the SO number'}">SO#: ${realSoOf(r) ? escapeHTML(r.id) : 'none &mdash; ADD'}</button>${dietString}${medString}${ksString}${sharpsString}${recLossString}${lockString}${recStatusHtml}</div>
+          <div class="sub-text"><button class="so-edit${realSoOf(r) ? '' : ' none'}" onclick="editSOAt(${realIndex})" title="${realSoOf(r) ? 'Correct the SO number' : 'Add the SO number'}">SO#: ${realSoOf(r) ? escapeHTML(r.id) : 'none &mdash; ADD'}</button>${custodyString}${dietString}${medString}${ksString}${sharpsString}${recLossString}${lockString}${recStatusHtml}</div>
         </div>
         <div class="item-actions" style="display:flex; gap:4px; align-items:center;">
            ${recL ? `<button class="quick-btn" style="background:var(--warn-dim, #332715); color:var(--warn); border-color:var(--warn);" onclick="endRecLossAt(${realIndex})" title="End the rec restriction early">END</button>` : ''}
@@ -11179,11 +11213,161 @@
     }).join('');
   }
 
+  // ---- Where should he go? -----------------------------------------------------------------
+  // "It would be amazing if it would give suggestions of where they should be placed." And:
+  // "we decide who goes where, since we know the inmates and how they act." So the deputies set
+  // the statuses (2 DEP, WORKS, SEVERE, FLOODS, FECES) and the app only ranks the open cells and
+  // says why -- it never moves anybody.
+  //
+  // E5 as Michael drew it: six pods, each its own sub day room, every cell one man. Pod 1 is for
+  // 2-deputy moves and men not stable; 2-4 general MH; 5 and 6 works moves and behavioral -- 6 the
+  // severe ones. 5 and 6 are where the worst go "since the drain is more centralized": their
+  // drain is mid-row at C, so a flooded cell runs a short way past few doors. In 1-4 it is in a
+  // corner. The drain is stored as a position along the pod's own lettering (A = 0): 1.5 means
+  // between B and C.
+  const E5_PLACEMENT = {
+    '1': { letters: 'ABCDEFG', drain: 4.5, use: '2 deputy moves / not stable MH' },
+    '2': { letters: 'ABCDE',   drain: 1.5, use: 'general MH' },
+    '3': { letters: 'ABCDE',   drain: 3,   use: 'general MH' },
+    '4': { letters: 'ABCDEFG', drain: 1.5, use: 'general MH' },
+    '5': { letters: 'ABCDE',   drain: 2,   use: 'works moves / behavioral' },
+    '6': { letters: 'ABCDE',   drain: 2,   use: 'works moves / severe behavioral' },
+  };
+  function placementPostIsE5() {
+    return (postInput.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') === 'E5';
+  }
+  function podOfCell(cell) { return splitCellId(normalizeCellId(cell)).pod; }
+  const isMess = (t) => t.includes('FLOOD') || t.includes('FECES');
+  const messWords = (t) => [t.includes('FLOOD') ? 'floods his cell' : '', t.includes('FECES') ? 'spreads feces' : '']
+    .filter(Boolean).join(' and ');
+
+  // Which pods suit him, best first, and why. Pods not listed are possible but lower; "last"
+  // pods are kept for the men who need them.
+  function placementNeeds(tags) {
+    const t = tags || [];
+    if (t.includes('SEV')) return { pods: ['6', '5'], why: 'severe behavioral', drain: isMess(t) };
+    if (isMess(t)) return { pods: ['5', '6'], why: messWords(t), drain: true };
+    if (t.includes('WM')) return { pods: ['5', '6'], why: 'works move', drain: false };
+    if (t.includes('2DM')) return { pods: ['1'], why: '2 deputy move', drain: false };
+    return { pods: ['2', '3', '4'], why: 'general MH', drain: false, last: ['5', '6'] };
+  }
+
+  // Lower custody number = higher risk. 1 and 2 count as high risk for spreading them out.
+  function highRiskCustody(r) { const n = parseInt(r && r.custody, 10); return n >= 1 && n <= 2; }
+
+  function suggestCells(man, roster, offline) {
+    const need = placementNeeds(man.tags);
+    const others = roster.filter(r => r !== man);
+    const taken = new Set(others.map(r => normalizeCellId(r.cell)));
+    const off = new Map((offline || []).map(c => [normalizeCellId(c.cell), c]));
+    const ksPods = new Map();
+    ksList(man).forEach(k => others.forEach(r => { if (ksIs(k, r)) ksPods.set(podOfCell(r.cell), r.name); }));
+    const results = [], ruledOut = [];
+    Object.keys(E5_PLACEMENT).forEach(pod => {
+      const p = E5_PLACEMENT[pod];
+      const rank = need.pods.indexOf(pod) !== -1 ? need.pods.indexOf(pod)
+                 : (need.last && need.last.indexOf(pod) !== -1 ? 20 : 10);
+      const risk = others.filter(r => podOfCell(r.cell) === pod && highRiskCustody(r)).length;
+      p.letters.split('').forEach((L, idx) => {
+        const cell = pod + L;
+        if (taken.has(cell)) return;
+        const o = off.get(cell);
+        if (o && isClosedStatus(o.status)) return;               // closed or down: not a choice
+        if (ksPods.has(pod)) { ruledOut.push({ cell, why: `keep separate from ${ksPods.get(pod)} in pod ${pod}` }); return; }
+        const reasons = [];
+        if (need.pods.indexOf(pod) !== -1) reasons.push(`pod ${pod} is for ${p.use}`);
+        else if (rank === 20) reasons.push(`pod ${pod} is kept for behavioral moves`);
+        else reasons.push(`pod ${pod} (${p.use})`);
+        const d = Math.abs(idx - p.drain);
+        if (need.drain) reasons.push(d <= 0.5 ? 'at the drain' : d <= 1.5 ? 'next to the drain' : 'farther from the drain');
+        if (highRiskCustody(man)) reasons.push(risk ? `${risk} other high-risk custody in the pod` : 'no other high-risk custody in the pod');
+        if (o && o.status === 'CLEANING') reasons.push('needs cleaning first');
+        if (normalizeCellId(man.cell || '') === cell) reasons.push('his cell now');
+        results.push({ cell, pod, reasons,
+          score: [rank, need.drain ? d : 0, highRiskCustody(man) ? risk : 0, o && o.status === 'CLEANING' ? 1 : 0, idx] });
+      });
+    });
+    results.sort((a, b) => { for (let i = 0; i < a.score.length; i++) if (a.score[i] !== b.score[i]) return a.score[i] - b.score[i]; return 0; });
+    return { need, results, ruledOut };
+  }
+
+  // Men housed against the rules the deputies use. Plain sentences, one per man or pair.
+  function housingWarnings(roster) {
+    const out = [];
+    roster.forEach(r => {
+      const pod = podOfCell(r.cell);
+      if (!E5_PLACEMENT[pod]) return;
+      const t = r.tags || [];
+      const who = `${r.name} (${r.cell})`;
+      if (isMess(t) && pod !== '5' && pod !== '6') out.push(`${who} ${messWords(t)} -- normally housed in 5 or 6`);
+      else if (t.includes('SEV') && pod !== '6') out.push(`${who} is severe behavioral -- normally pod 6`);
+      else if (t.includes('WM') && pod !== '5' && pod !== '6') out.push(`${who} is a works move -- normally 5 or 6`);
+      else if (t.includes('2DM') && !t.includes('WM') && pod !== '1' && pod !== '5' && pod !== '6') out.push(`${who} is a 2 deputy move -- normally pod 1`);
+    });
+    const seen = new Set();
+    roster.forEach(r => ksList(r).forEach(k => roster.forEach(o => {
+      if (o === r || !ksIs(k, o) || podOfCell(o.cell) !== podOfCell(r.cell)) return;
+      const key = [r.cell, o.cell].sort().join('|');
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(`${r.name} (${r.cell}) and ${o.name} (${o.cell}) are keep separate but share pod ${podOfCell(r.cell)}`);
+    })));
+    return out;
+  }
+
+  function renderPlacementNote() {
+    const el = document.getElementById('placementNote');
+    if (!el) return;
+    const w = placementPostIsE5() ? housingWarnings(currentRoster) : [];
+    el.style.display = w.length ? 'block' : 'none';
+    el.textContent = w.length ? `⚠ ${w.length} housed against the placement rules -- press the button above and pick "Check the whole unit".` : '';
+  }
+
+  window.openPlacement = async function() {
+    if (!placementPostIsE5()) {
+      await appAlert("Cell suggestions are set up for E5's layout -- pods, drains and what each pod is for. "
+        + 'Set the post to E5 in Post Settings, or ask for this unit to be added.', 'Where Should He Go?');
+      return;
+    }
+    const opts = [{ value: '__check', label: 'Check the whole unit' },
+                  { value: '__new', label: 'Someone new, not on the roster yet' }]
+      .concat(currentRoster.map((r, i) => ({ value: String(i), label: `${r.cell} -- ${r.name}` })));
+    const pick = await appSelect('Who is it for?', opts, 'Where Should He Go?');
+    if (pick === null) return;
+    if (pick === '__check') {
+      const w = housingWarnings(currentRoster);
+      await appAlert(w.length ? w.join('\n') : 'Nobody is housed against the placement rules.', 'Whole Unit');
+      return;
+    }
+    let man;
+    if (pick === '__new') {
+      const st = await appSelect('What is he?', [
+        { value: '', label: 'General MH' }, { value: '2DM', label: '2 deputy move / not stable' },
+        { value: 'WM', label: 'Works move / behavioral' }, { value: 'SEV', label: 'Severe behavioral' },
+        { value: 'FLOOD', label: 'Floods his cell' }, { value: 'FECES', label: 'Spreads feces' }], 'New Arrival');
+      if (st === null) return;
+      man = { name: 'The new arrival', cell: '', tags: st ? [st] : [] };
+    } else {
+      man = currentRoster[parseInt(pick, 10)];
+      if (!man) return;
+    }
+    const s = suggestCells(man, currentRoster, offlineCells);
+    const top = s.results.slice(0, 5);
+    let text = `${man.name}${man.cell ? ' (' + man.cell + ')' : ''} -- ${s.need.why}`
+      + (man.custody ? `, custody ${man.custodyText || man.custody}` : '') + '\n\n';
+    text += top.length ? 'Open cells, best first:\n' + top.map((r, i) => `${i + 1}. ${r.cell} -- ${r.reasons.join(', ')}`).join('\n')
+                       : 'No open cell on the unit.';
+    if (s.ruledOut.length) text += '\n\nNot offered: ' + s.ruledOut.map(r => `${r.cell} (${r.why})`).join('; ');
+    text += '\n\nA suggestion only -- you know these men. Moves are made on the roster as usual.';
+    await appAlert(text, 'Where Should He Go?');
+  };
+
   window.filterRoster = function() {
     // The roster is the only place the app learns somebody has arrived or gone, so this is where
     // a diet finds out it should follow, pause, or ask.
     syncDiets();
     renderRoster(document.getElementById('rosterSearch').value);
+    try { renderPlacementNote(); } catch (e) { console.error('Placement check failed', e); }
     // The intercom directory names its occupants off the roster, so it goes stale
     // whenever the roster moves -- an import, an add, a delete, a cell change.
     const ic = document.getElementById('intercomList');
@@ -16810,7 +16994,8 @@
   let boardOpen = false;
   let lastBoardHtml = '';
   // Coloured exactly as the printed floorboard colours each tag (see .ub-cell .ub-badge.tag-XX).
-  const BOARD_BADGES = { WM: 'WORKS', '2DM': '2 DEP', NR: 'NO RAZOR', SP: 'SP', PC: 'PC', DIET: 'DIET', KS: 'K/S' };
+  const BOARD_BADGES = { WM: 'WORKS', '2DM': '2 DEP', NR: 'NO RAZOR', SP: 'SP', PC: 'PC', DIET: 'DIET', KS: 'K/S',
+                         SEV: 'SEVERE', FLOOD: 'FLOODS', FECES: 'FECES' };
   function boardLastName(n) { return String(n || '').split(',')[0].trim(); }
   function boardCellHtml(id) {
     const r = currentRoster.find(x => String(x.cell) === id);
