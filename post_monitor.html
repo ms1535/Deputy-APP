@@ -1553,7 +1553,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-15.31 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-10-15.32 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -1959,7 +1959,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-15.31</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-10-15.32</div>
 
 </div>
 
@@ -10155,11 +10155,15 @@
 
   // opts.text / opts.quiet: the same import, fed the PDF's text straight from the drive with no
   // message boxes -- see checkRosterFolder. Called from the buttons it behaves as it always did.
+  // The classification scale runs 1 to 7, lower = higher risk. 1-3 count as high risk -- the
+  // worksheet names 3 "High Medium" -- on the roster row and for spreading them across the pods.
+  const HIGH_RISK_MAX = 3;
   function custodyFromTokens(tokens, from) {
     const isCell = (t) => /^[0-9]{1,2}-[A-Z]$|^[A-Z][0-9]{1,2}[A-Z]?$/i.test(t || '');
     for (let j = from; j < Math.min(tokens.length, from + 16); j++) {
       if (isCell(tokens[j])) return null;
-      const m = /^([1-9])-([A-Za-z]{2,})$/.exec(tokens[j] || '');
+      // The county's classification scale runs 1 to 7 -- anything else is not a custody level.
+      const m = /^([1-7])-([A-Za-z]{2,})$/.exec(tokens[j] || '');
       if (!m) continue;
       let text = m[1] + '-' + m[2];
       if (/^(medium|high|low|max|maximum|minimum)$/i.test(tokens[j + 1] || '')) text += ' ' + tokens[j + 1];
@@ -11101,7 +11105,7 @@
       let custodyString = '';
       if (r.custody) {
         const lvl = parseInt(r.custody, 10);
-        const col = lvl <= 2 ? 'var(--over)' : lvl === 3 ? 'var(--warn)' : 'var(--muted)';
+        const col = lvl <= 2 ? 'var(--over)' : lvl <= HIGH_RISK_MAX ? 'var(--warn)' : 'var(--muted)';
         custodyString = ` | <span style="color:${col}; font-weight:700;" title="Custody level from IMACS -- lower is higher risk">CUSTODY ${escapeHTML(r.custodyText || r.custody)}</span>`;
       }
       let dietString = '';
@@ -11252,8 +11256,7 @@
     return { pods: ['2', '3', '4'], why: 'general MH', drain: false, last: ['5', '6'] };
   }
 
-  // Lower custody number = higher risk. 1 and 2 count as high risk for spreading them out.
-  function highRiskCustody(r) { const n = parseInt(r && r.custody, 10); return n >= 1 && n <= 2; }
+  function highRiskCustody(r) { const n = parseInt(r && r.custody, 10); return n >= 1 && n <= HIGH_RISK_MAX; }
 
   function suggestCells(man, roster, offline) {
     const need = placementNeeds(man.tags);

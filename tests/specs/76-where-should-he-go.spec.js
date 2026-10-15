@@ -32,6 +32,9 @@ exports.run = async (base, t) => {
     });
     t.eq(JSON.stringify(r), JSON.stringify(['1A|5|5-Medium', '2B|3|3-High Medium', '5C|1|1-High']),
       'custody level and its name come off each worksheet row');
+    t.eq(await page.evaluate(() => custodyFromTokens(['0306', '8-Medium', '01-B'], 0)), null, 'the scale runs 1 to 7: an 8 is not a custody level');
+    t.eq(await page.evaluate(() => [1, 3, 4, 7].map((n) => highRiskCustody({ custody: String(n) }))).then(JSON.stringify),
+      JSON.stringify([true, true, false, false]), 'high risk is 1 to 3');
     t.ok(await page.evaluate(() => /CUSTODY 3-High Medium/.test(document.getElementById('rosterList').textContent)),
       'and show on the roster row');
 
