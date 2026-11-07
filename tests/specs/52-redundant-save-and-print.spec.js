@@ -139,7 +139,7 @@ exports.run = async (base, t) => {
     t.eq(out.where, 'Deputy APP', 'and the deputy is still told the share');
     t.eq(out.local.join(','), 'MiscUpdate_Alpha.pdf', 'and the local folder gets a copy at the same time');
     t.ok(/also saved on this computer \(PostMonitorLocal\)/.test(out.note), 'and is told so', out.note);
-    t.eq(out.noLocalNote, '', 'with no local folder set there is nothing to explain');
+    t.ok(/No local folder is set/.test(out.noLocalNote), 'with no local folder set the deputy is told there is no copy', out.noLocalNote);
     t.ok(out.badWhere === 'Deputy APP' && /copy for this computer.*could not be saved/.test(out.badNote),
       'a local folder that will not take the copy never hides the share save, it just says so', out.badNote);
   });
