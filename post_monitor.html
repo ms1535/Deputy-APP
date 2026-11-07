@@ -1752,7 +1752,7 @@
       </div>
 
       <div class="interval-row" id="localRow" style="display:none;">
-        <label>If the share is down, save here</label>
+        <label>Also save a copy here</label>
         <div style="display:flex; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
           <span id="localStatus" style="font-size:10px; color:var(--muted);">Not set &mdash; falls back to Downloads</span>
           <button class="quick-btn" style="width:auto; padding:6px 10px;" onclick="linkLocalFolder()">Set</button>
@@ -1760,7 +1760,7 @@
         </div>
       </div>
       <div class="alert-style-caption" id="localCaption" style="display:none; color:var(--muted);">
-        A folder <b>on this computer</b> &mdash; make one like <b>C:\PostMonitorLocal</b>. Nothing goes here on a normal day. When the network is down it is where forms land instead of Downloads, so there is one place to look and one place to copy to a thumb drive.
+        A folder <b>on this computer</b> &mdash; make one like <b>C:\PostMonitorLocal</b>. Every form and sheet saves here at the same time as the share, so this computer always has its own copy. When the network is down it is where they land instead of Downloads, so there is one place to look and one place to copy to a thumb drive.
       </div>
 
       <div class="interval-row">
@@ -4970,16 +4970,16 @@
       localDirHandle = handle;
       await storeDirHandle(handle, LOCAL_DIR_KEY);
       setLocalStatus();
-      await appAlert(`Set. If the share is down, forms will land in "${handle.name}" instead of `
-        + `Downloads.\n\nNothing goes there on a normal day.`, 'Local Folder Set');
+      await appAlert(`Set. Every form and sheet now saves a copy to "${handle.name}" at the same time `
+        + `as the share, and lands there instead of Downloads if the share is down.`, 'Local Folder Set');
     } catch (e) {
       if (e && e.name !== 'AbortError') await appAlert("Couldn't set that folder: " + (e && e.message ? e.message : e));
     }
   };
 
   window.clearLocalFolder = async function() {
-    if (!await appConfirm('Stop using the local folder?\n\nIf the share is down after this, forms '
-      + 'go to Downloads again.', 'Local Folder', true, 'Stop using it', 'Keep it')) return;
+    if (!await appConfirm('Stop using the local folder?\n\nForms and sheets will no longer '
+      + 'be copied to this computer, and go to Downloads if the share is down.', 'Local Folder', true, 'Stop using it', 'Keep it')) return;
     localDirHandle = null;
     await storeDirHandle(null, LOCAL_DIR_KEY).catch(() => {});
     setLocalStatus();
@@ -7530,6 +7530,19 @@
     }
   }
 
+  // "The app needs to save locally the same time it saves on the share drive." The local folder
+  // used to be touched only once the share had failed, so on a normal day this PC held nothing
+  // and the share going down took the day's paperwork with it. Now every save that reaches the
+  // share leaves a copy here too. Best effort and after the share write: a local folder that is
+  // missing or full must never undo or hide a save that worked, so it only adds a line saying so.
+  async function copyToLocalFolder(bytes, fileName) {
+    if (!localDirHandle) return '';
+    const landed = await saveToLocalFolder(bytes, fileName);
+    return landed
+      ? `\n\nA copy is also saved on this computer (${landed}).`
+      : '\n\nThe copy for this computer\'s local folder could not be saved -- check it in Post Settings. The share copy is fine.';
+  }
+
   // Where a file goes when the share will not take it. The local folder first, because it is
   // somewhere the deputy was told to look; Downloads only when there isn't one.
   async function saveAwayFromShare(bytes, fileName, mime, reason) {
@@ -7552,7 +7565,7 @@
         await folderOp(w.write(bytes)); await folderOp(w.close());
         noteFolderReachable();
         // A month folder is called "2026-08", which on its own tells nobody where it is.
-        return { where: whereLabel || dest.name, note: '' };
+        return { where: whereLabel || dest.name, note: await copyToLocalFolder(bytes, fileName) };
       } catch (e) {
         if (noteFolderUnreachable(e)) {
           return saveAwayFromShare(bytes, fileName, mime,

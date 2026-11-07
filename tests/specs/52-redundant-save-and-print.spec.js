@@ -114,8 +114,9 @@ exports.run = async (base, t) => {
     t.soft(pageErrors.length === 0, 'with nothing thrown at the deputy', pageErrors[0]);
   });
 
-  // The share working is unchanged -- none of this is allowed to move a file on a normal day.
-  await withApp(base, { init: seeded }, async (page) => {
+  // The share working: the file goes there AND a copy goes to the local folder, at the same
+  // time ("save locally the same time it saves on the share drive").
+  await withApp(base, { init: seeded + DEAD_SHARE }, async (page) => {
     const out = await page.evaluate(async () => {
       const written = [];
       const dir = { name: 'Deputy APP', queryPermission: async () => 'granted',
@@ -124,14 +125,23 @@ exports.run = async (base, t) => {
           createWritable: async () => ({ write: async () => { written.push(n); }, close: async () => {} }) }) };
       handoffDirHandle = dir; doneDirHandle = null; outDirHandle = null;
       window.__localWrites = [];
-      localDirHandle = { name: 'PostMonitorLocal', queryPermission: async () => 'granted',
-        getFileHandle: async () => { throw new Error('should never be asked'); } };
+      localDirHandle = window.__localDir;
       const r = await saveFormFile(new Uint8Array(1), 'MiscUpdate_Alpha.pdf');
-      return { where: r.where, note: r.note, written, local: window.__localWrites };
+      const noLocal = (localDirHandle = null, await saveFormFile(new Uint8Array(1), 'B.pdf'));
+      localDirHandle = { name: 'Broken', queryPermission: async () => 'granted',
+        requestPermission: async () => 'granted',
+        getFileHandle: async () => { throw new Error('disk full'); } };
+      const bad = await saveFormFile(new Uint8Array(1), 'C.pdf');
+      return { where: r.where, note: r.note, written, local: window.__localWrites,
+               noLocalNote: noLocal.note, badWhere: bad.where, badNote: bad.note };
     });
-    t.eq(out.written.join(','), 'MiscUpdate_Alpha.pdf', 'the share still gets the file');
-    t.eq(out.local.length, 0, 'and the local folder is not touched when the share is working');
-    t.eq(out.note, '', 'with nothing to explain');
+    t.eq(out.written.join(','), 'MiscUpdate_Alpha.pdf,B.pdf,C.pdf', 'the share still gets the file');
+    t.eq(out.where, 'Deputy APP', 'and the deputy is still told the share');
+    t.eq(out.local.join(','), 'MiscUpdate_Alpha.pdf', 'and the local folder gets a copy at the same time');
+    t.ok(/also saved on this computer \(PostMonitorLocal\)/.test(out.note), 'and is told so', out.note);
+    t.eq(out.noLocalNote, '', 'with no local folder set there is nothing to explain');
+    t.ok(out.badWhere === 'Deputy APP' && /copy for this computer.*could not be saved/.test(out.badNote),
+      'a local folder that will not take the copy never hides the share save, it just says so', out.badNote);
   });
 
   // ---- The three sheets, on paper ------------------------------------------------------------
