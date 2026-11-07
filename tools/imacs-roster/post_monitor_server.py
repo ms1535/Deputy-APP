@@ -44,7 +44,7 @@ ALIVE_PATH = '/__post_monitor_server'
 # without that, starting the new one found the old one answering and quietly left it running,
 # and a week of fixes never reached the post PC. (Copies before version 2 answer the bare name
 # and cannot be asked to stop; they have to be ended once in Task Manager.)
-SERVER_VERSION = 2
+SERVER_VERSION = 3
 ALIVE_TEXT = b'post monitor server v%d' % SERVER_VERSION
 QUIT_PATH = '/__post_monitor_server_quit'
 
@@ -95,6 +95,43 @@ def with_timer(html):
         return html
     i = html.rfind(b'</body>')
     return html[:i] + TIMING_SCRIPT + html[i:] if i != -1 else html + TIMING_SCRIPT
+
+
+# "I can't reach the share drive." Post Monitor is read from G:, so with the share down a closed
+# app could not be opened again -- on exactly the shift it is needed most. Every good read is
+# also saved here on the PC, and when G: is gone, or does not answer within G_WAIT seconds (a
+# dead share can hang a file lookup for a minute), this copy is served instead. The shift
+# itself is in Edge on this PC either way, so nothing is lost.
+SAVED_COPY = HERE / 'post_monitor_saved_copy.html'
+G_WAIT = 3
+
+
+def save_local_copy(body):
+    try:
+        tmp = SAVED_COPY.with_suffix('.part')
+        tmp.write_bytes(body)
+        os.replace(tmp, SAVED_COPY)
+    except OSError:
+        pass
+
+
+def read_from_share(app_file):
+    """(path, bytes, read_fresh) from G:, or raise OSError -- within G_WAIT seconds."""
+    import concurrent.futures
+
+    def work():
+        src = newest_copy(app_file) or app_file
+        hit = _cache.get(('bytes', str(src)))
+        fresh = hit is None or hit[0] != _stamp(src)
+        return src, read_cached(src), fresh
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        return pool.submit(work).result(timeout=G_WAIT)
+    except concurrent.futures.TimeoutError:
+        raise OSError(f'the share did not answer within {G_WAIT} s')
+    finally:
+        pool.shutdown(wait=False)
 
 
 BUILD_RE = re.compile(rb'Build (\d{4}-\d{2}-\d{2})\.([\d.]+)')
@@ -207,20 +244,27 @@ def make_handler(app_file):
                 return self.send(404, b'Not here. Post Monitor is at /' + app_file.name.encode())
             started = time.perf_counter()
             try:
-                src = newest_copy(app_file) or app_file
-                fresh = ('bytes', str(src)) not in _cache or _cache[('bytes', str(src))][0] != _stamp(src)
-                body = read_cached(src)
-            except OSError:
-                msg = (f'<h2>Cannot reach {app_file}</h2><p>Post Monitor is read from that file. '
-                       'Check the G: drive is connected, then reload this page.</p>')
-                return self.send(503, msg.encode('utf-8'))
+                src, body, fresh = read_from_share(app_file)
+                if fresh:
+                    save_local_copy(body)
+                where = 'read from G:' if fresh else 'from memory'
+            except OSError as e:
+                try:
+                    body = SAVED_COPY.read_bytes()
+                except OSError:
+                    msg = (f'<h2>Cannot reach {app_file}</h2><p>Post Monitor is read from that file, and '
+                           'there is no saved copy on this PC yet. Check the G: drive is connected, then '
+                           'reload this page.</p>')
+                    return self.send(503, msg.encode('utf-8'))
+                src, fresh = SAVED_COPY, False
+                where = f'G: unreachable ({e}) -- served the copy saved on this PC'
             ready = time.perf_counter()
             self.send(200, with_timer(with_icon(body)))
             self.server.last_served = time.time()
             done = time.perf_counter()
             # One line per open, so a slow start can be pinned on the server or not.
             note(f'Served Post Monitor ({src.parent.name}\\{src.name}, '
-                 f'{"read from G:" if fresh else "from memory"}): '
+                 f'{where}): '
                  f'ready in {int((ready - started) * 1000)} ms, sent in {int((done - ready) * 1000)} ms')
 
         def do_POST(self):

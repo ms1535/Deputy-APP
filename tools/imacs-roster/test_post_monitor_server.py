@@ -33,13 +33,14 @@ def free_port():
 
 
 def get(port, path):
-    c = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
     c.request('GET', path)
     r = c.getresponse()
     return r.status, r.read(), r.getheader('Cache-Control')
 
 
 with tempfile.TemporaryDirectory() as d:
+    pms.SAVED_COPY = Path(d) / 'saved_copy.html'      # never the real one beside the script
     app = Path(d) / 'post_monitor.html'
     (Path(d) / 'secret.txt').write_text('not for serving')
     app.write_text('<html><head><title>Corrections Post Monitor</title></head> Build 2026-09-27.26')
@@ -118,6 +119,7 @@ with tempfile.TemporaryDirectory() as d:
     (hand / 'post_monitor.html').unlink()
 
     app.unlink()
+    pms.SAVED_COPY.unlink()                           # and no copy saved on this PC either
     code, body, _ = get(port, '/post_monitor.html')
     check('G: not there: 503 and a plain message', (code, b'Check the G: drive' in body), (503, True))
 
@@ -134,6 +136,35 @@ with tempfile.TemporaryDirectory() as d:
         failures.append('a second server on the same port started')
     except OSError:
         pass
+
+# ---- G: down: the copy saved on this PC is served -----------------------------------------------
+with tempfile.TemporaryDirectory() as d:
+    saved = Path(d) / 'saved.html'
+    pms.SAVED_COPY = saved
+    app = Path(d) / 'post_monitor.html'
+    app.write_text('<html><head></head><body>Build 2026-10-15.32</body></html>')
+    port = free_port()
+    threading.Thread(target=pms.serve, args=(app, port), daemon=True).start()
+    for _ in range(50):
+        if pms.running_version(port) is not None:
+            break
+        time.sleep(0.1)
+    get(port, '/post_monitor.html')
+    check('a good read is saved on this PC', saved.is_file() and b'2026-10-15.32' in saved.read_bytes(), True)
+    app.unlink()
+    pms._cache.clear()
+    code, body, _ = get(port, '/post_monitor.html')
+    check('G: gone: the saved copy is served, not an error', (code, b'2026-10-15.32' in body), (200, True))
+    real = pms.newest_copy
+    pms.newest_copy = lambda f: time.sleep(8)         # a share that hangs instead of failing
+    t0 = time.time()
+    code, body, _ = get(port, '/post_monitor.html')
+    waited = time.time() - t0
+    pms.newest_copy = real
+    check('a share that hangs: the saved copy within a few seconds', (code, waited < pms.G_WAIT + 1.5), (200, True))
+    saved.unlink()
+    pms._cache.clear()
+    check('no saved copy and no G: -- says so plainly', get(port, '/post_monitor.html')[0], 503)
 
 # ---- An older copy on the port -------------------------------------------------------------------
 import http.server as hs  # noqa: E402

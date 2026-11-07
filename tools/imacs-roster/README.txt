@@ -128,6 +128,11 @@ POST MONITOR AT ITS OWN ADDRESS ON THIS PC (open_as = localhost, the default)
   changed) when Edge asked for the page, when it arrived, and when Post Monitor was ready. Time
   on the clock beyond "ready to use" is Edge itself starting up.
 
+  SHARE DOWN: every time Post Monitor is read from G:, a copy is saved here as
+  post_monitor_saved_copy.html. If G: is unreachable, or does not answer within 3 seconds, that
+  copy is opened instead -- so a closed Post Monitor still opens when the share is down. Your
+  shift is in Edge on this PC either way. (It needs one good open from G: first to have a copy.)
+
   Which copy it serves: post_monitor.html in Deputy APP, or the one in the Post Monitor
   Backup-Handoff Folder -- whichever has the newer build. An amber bar "There's a newer copy of
   the app in the unit folder" means a newer one is there under another name
