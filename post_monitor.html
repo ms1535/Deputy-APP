@@ -1535,6 +1535,7 @@
     </div>
     <div class="accordion-content" id="visitContent">
       <div class="list-container" id="visitList"></div>
+      <button class="quick-btn" style="margin-top:6px;" onclick="printVisits()">&#128424;&#65039; Print Today's Visits</button>
       <button class="quick-btn" id="visitDriveBtn" style="margin-top:6px;" onclick="checkVisitFolder({ quiet: false })" title="Reads today's Visitation Activity Report from Deputy APP &rarr; Housing - Diet - Visits - Deputies">&#128194; Load Today's Visits from the Drive</button>
       <div id="visitDriveNote" style="font-size:10px; color:var(--muted); margin-top:3px;"></div>
       <label style="font-size:10px; color:var(--muted); display:block; margin-top:6px;">Or pick the Visitation Activity Report (PDF)</label>
@@ -1599,7 +1600,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-11-07.40 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-11-08.41 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2005,7 +2006,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-11-07.40</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-11-08.41</div>
 
 </div>
 
@@ -13121,6 +13122,30 @@
       await appAlert("Please select an inmate and enter a visit time.");
     }
   }
+
+  // Paper list of today's video visits still to go, for the deputy who wants it by the desk or
+  // handed to a relief. Completed visits drop off the tracker when they are ticked, so this is
+  // what is left, not the day's full schedule (the count done so far is printed beside it).
+  window.printVisits = async function() {
+    const esc = escapeHTML;
+    const now = new Date();
+    const unit = (postInput.value || '').trim() || 'Unit not set';
+    const cellOf = (name) => {
+      const hit = currentRoster.find(r => (r.name || '').toLowerCase() === String(name || '').toLowerCase());
+      return hit ? hit.cell : '';
+    };
+    const rows = visits.map(v => `<tr><td>${esc(formatAmPm(v.time))}${v.endTime ? ' &ndash; ' + esc(formatAmPm(v.endTime)) : ''}</td>`
+      + `<td>${esc(cellOf(v.name))}</td><td>${esc(v.name)}</td><td>${esc(v.conf || '')}</td><td><span class="ps-write" style="width:70px;">&nbsp;</span></td></tr>`).join('');
+    printOrientation('portrait');
+    document.getElementById('printSheet').innerHTML = `<h1>${esc(unit)} &mdash; Video Visits</h1>`
+      + `<div class="ps-sub">Printed ${esc(now.toLocaleString())} &middot; ${visits.length} still to go`
+      + (visitsDoneToday ? ` &middot; ${visitsDoneToday} already completed today` : '') + '</div>'
+      + (visits.length
+          ? `<table><thead><tr><th>Time</th><th>Cell</th><th>Inmate</th><th>Conf #</th><th>Done</th></tr></thead><tbody>${rows}</tbody></table>`
+          : '<div class="ps-none">No video visits left on the tracker.</div>');
+    await printThenRecord('visits list', () => log.push({ type: 'event', time: now,
+      text: `VIDEO VISITS LIST PRINTED: ${visits.length} still to go` }));
+  };
 
   window.completeVisit = function(id) {
     const target = visits.find(v => v.id === id);
