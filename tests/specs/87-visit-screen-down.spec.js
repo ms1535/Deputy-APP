@@ -48,6 +48,20 @@ exports.run = async (base, t) => {
     });
     t.eq(again, 0, 'it does not ask a second time about the same visit');
 
+    // A screen reported before pods were asked for (no pod field): the digit in the place is
+    // used, or the deputy is asked once -- not silence.
+    const legacy = await page.evaluate(async ({ setup }) => {
+      eval(setup);
+      const asked = []; let prompts = 0;
+      appConfirm = async (m) => { asked.push(m); return false; };
+      appPrompt = async () => { prompts++; return '3'; };
+      viapathIssues.push({ id: 5, cell: '', place: 'SUBDAYROOM', item: 'VIDEO', fault: 'black', atMs: Date.now() });
+      await reviewVisitsAgainstScreens();
+      return { prompts, raised: asked.length, pod: viapathIssues[0].pod };
+    }, { setup });
+    t.ok(legacy.prompts === 1 && legacy.pod === '3' && legacy.raised === 1,
+      'an older screen with no pod asks which pod, then flags that pod\'s visit', JSON.stringify(legacy));
+
     // A phone is not a screen.
     const phone = await page.evaluate(async ({ setup }) => {
       eval(setup);
