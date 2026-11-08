@@ -1600,7 +1600,7 @@
     <div class="accordion-content" id="settingsContent">
       <!-- Up here as well as at the foot of the page: when somebody rings up about the app,
            this is the first thing to ask for, and the footer is a long scroll away. -->
-      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-11-08.41 &middot; offline, single file</div>
+      <div class="log-empty" style="font-style:normal; margin-bottom:8px;">Corrections Post Monitor &middot; Build 2026-11-08.42 &middot; offline, single file</div>
       <!-- One address per shift: each shift sends its searches to a different supervisor, so a
            single box would be wrong for two shifts out of three. You only ever fill in yours. -->
       <div class="profile-group" style="margin-bottom:8px;">
@@ -2006,7 +2006,7 @@
   <!-- Read back by the app itself to work out whether the copy in the unit folder is newer
        than the copy in this window. Giving it an id rather than adding a build constant in
        the script keeps the number in the three places AGENTS.md names and no fourth. -->
-  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-11-08.41</div>
+  <div class="full-span" id="buildFooter" style="text-align:center; font-size:9px; color:var(--muted); opacity:0.5; margin-top:4px;">Build 2026-11-08.42</div>
 
 </div>
 
@@ -6230,6 +6230,18 @@
     const item = await appSelect('Which one is it?', VIAPATH_ITEMS, 'Viapath Repair');
     if (!item) return null;
 
+    // A video screen is shared by its pod's sub-dayroom, so which pod it is decides whose
+    // visits can't happen. A cell gives the pod by itself; "dayroom" or "visitation room" does
+    // not, so ask -- pre-filled from a digit in what was typed ("pod 3 dayroom" -> 3).
+    let screenPod = '';
+    if (item === 'VIDEO' && !where.cell) {
+      const guess = (String(where.place).match(/\d+/) || [''])[0];
+      const pod = await appPrompt('Which pod is that screen in?\n\nVisits for anyone housed in that pod '
+        + 'will need cancelling while it is down. Leave blank if it is not a pod screen.', guess, 'Viapath Repair');
+      if (pod === null) return null;
+      screenPod = String(pod).replace(/\s+/g, '').toUpperCase();
+    }
+
     // Three shifts reporting the same dead phone three times is how a vendor learns to skim
     // our emails. If it is already on the list, this is a chase, not a new report.
     const already = viapathIssues.find(v => v.cell === where.cell && v.place === where.place && v.item === item);
@@ -6252,7 +6264,7 @@
     if (fault === null) return null;
 
     const entry = { id: Date.now() + Math.random(), cell: where.cell, place: where.place, item,
-                    fault: String(fault).trim(), atMs: Date.now(),
+                    fault: String(fault).trim(), atMs: Date.now(), pod: screenPod,
                     by: (officerInput.value || '').trim(), ticket: '' };
     viapathIssues.push(entry);
     saveViapath();
@@ -6294,12 +6306,6 @@
     renderViapath();
     renderLog(); saveState();
 
-    // A video screen out matters more today if somebody's family is booked on it.
-    const clashes = batch.filter(e => e.item === 'VIDEO' && e.cell).map(e => ({
-      cell: e.cell,
-      n: visits.filter(vv => currentRoster.some(r => r.name === vv.name && r.cell === e.cell)).length,
-    })).filter(c => c.n);
-
     // Anything already waiting from before goes in the same message unless the deputy says
     // otherwise. Offered rather than assumed: a fault reported ten minutes ago is worth adding,
     // and one Viapath already have a date for might be better left alone -- the deputy knows.
@@ -6335,14 +6341,12 @@
       renderViapath();
       renderLog(); saveState();
     }
-    if (!sent || clashes.length) {
-      await appAlert(
-        (sent ? '' : `${viapathNames(batch)} ${batch.length === 1 ? 'is' : 'are'} on the repair ` +
-                     `list. Nothing has been sent yet -- use CHASE on a row when you want the ` +
-                     `email.\n\n`) +
-        clashes.map(c => `There ${c.n === 1 ? 'is 1 video visit' : `are ${c.n} video visits`} on ` +
-                         `today's list for cell ${c.cell}. Somebody needs telling.`).join('\n'));
+    if (!sent) {
+      await appAlert(`${viapathNames(batch)} ${batch.length === 1 ? 'is' : 'are'} on the repair ` +
+                     `list. Nothing has been sent yet -- use CHASE on a row when you want the email.`);
     }
+    // A screen going down is when somebody's visit stops being possible.
+    await reviewVisitsAgainstScreens();
   };
 
   // Coming on to a unit with four dead phones on it: one email, everything on it, current
@@ -6422,6 +6426,8 @@
         false, 'Yes, take it off the list', 'Not yet')) return;
     viapathIssues = viapathIssues.filter(x => x.id !== id);
     saveViapath();
+    screenWarned.clear();   // if it goes down again, the visits are worth asking about again
+    renderVisits();
     log.push({ type: 'event', time: new Date(),
       text: `VIAPATH REPAIR CLEARED: ${viapathLabel(v)} back in service -- was out ${viapathOutFor(v.atMs)}` +
             (v.ticket ? ` (ticket ${v.ticket})` : '') });
@@ -13103,6 +13109,7 @@
     }
     if (!quiet) await appAlert(`${added} visit${added === 1 ? '' : 's'} added.` +
       (skipped.length ? `\n\nNot added:\n${skipped.join('\n')}` : ''));
+    if (added) await reviewVisitsAgainstScreens();
     return { added };
   }
 
@@ -13118,10 +13125,72 @@
       document.getElementById('visitTime').value = '';
       saveVisits();
       renderVisits();
+      await reviewVisitsAgainstScreens();
     } else {
       await appAlert("Please select an inmate and enter a visit time.");
     }
   }
+
+  // A video screen belongs to its pod's sub-dayroom, so while one is down nobody housed in that
+  // pod can have a video visit. The app used to know about down screens (Repairs) and about
+  // visits (this box) and never put the two together, so the first anyone heard was the man's
+  // family on the phone. Pods with a screen on the Viapath list are worked out from the cell
+  // when it was a cell screen, or the pod typed when it was a room.
+  function downScreenPods() {
+    const pods = new Set();
+    viapathIssues.forEach(v => {
+      if (v.item !== 'VIDEO') return;
+      const pod = v.pod || (v.cell ? splitCellId(v.cell).pod : '');
+      if (pod) pods.add(pod);
+    });
+    return pods;
+  }
+  // The cell a visit's inmate lives in: stored on the visit, else "(2B)" at the end of the
+  // name the PDF import writes, else the roster by name.
+  function visitCell(v) {
+    if (v.cell) return v.cell;
+    const tag = String(v.name || '').match(/\(([A-Za-z0-9-]+)\)\s*$/);
+    if (tag) return tag[1];
+    const nm = String(v.name || '').toLowerCase();
+    const hit = currentRoster.find(r => (r.name || '').toLowerCase() === nm);
+    return hit ? hit.cell : '';
+  }
+  function visitScreenDown(v, pods) {
+    const cell = visitCell(v);
+    return !!cell && (pods || downScreenPods()).has(splitCellId(cell).pod);
+  }
+  const screenWarned = new Set();   // visit ids already asked about this session, so it asks once
+  let reviewingVisits = false;
+  window.reviewVisitsAgainstScreens = async function() {
+    if (reviewingVisits) return;
+    const pods = downScreenPods();
+    const hit = visits.filter(v => visitScreenDown(v, pods) && !screenWarned.has(v.id));
+    renderVisits();
+    if (!hit.length) return;
+    reviewingVisits = true;
+    try {
+      hit.forEach(v => screenWarned.add(v.id));
+      const lines = hit.map(v => `  \u2022 ${formatAmPm(v.time)}  ${v.name}${v.conf ? '  #' + v.conf : ''}`).join('\n');
+      const gone = await appConfirm(
+        `The video screen is down in pod ${[...pods].join(', ')}. ${hit.length === 1 ? 'This visit' : 'These visits'} ` +
+        `will need cancelling:\n\n${lines}\n\nCancel ${hit.length === 1 ? 'it' : 'them'} with visitation, then ` +
+        `press the button to take ${hit.length === 1 ? 'it' : 'them'} off the tracker. Press the other one to ` +
+        `leave ${hit.length === 1 ? 'it' : 'them'} listed, marked CANCEL.`,
+        'Visit Screen Down', true, 'Cancelled \u2014 remove from tracker', 'Leave them marked');
+      if (gone) {
+        const ids = new Set(hit.map(v => v.id));
+        hit.forEach(v => log.push({ type: 'event', time: new Date(),
+          text: `VIDEO VISIT CANCELLED, SCREEN DOWN: ${v.name} ${formatAmPm(v.time)}` }));
+        visits = visits.filter(v => !ids.has(v.id));
+        saveVisits(); renderLog(); saveState();
+      } else {
+        log.push({ type: 'event', time: new Date(),
+          text: `VIDEO VISITS NEED CANCELLING, SCREEN DOWN: ${hit.map(v => v.name).join('; ')}` });
+        renderLog(); saveState();
+      }
+      renderVisits();
+    } finally { reviewingVisits = false; }
+  };
 
   // Paper list of today's video visits still to go, for the deputy who wants it by the desk or
   // handed to a relief. Completed visits drop off the tracker when they are ticked, so this is
@@ -13162,6 +13231,7 @@
 
   function renderVisits() {
     updateVisitHeader();
+    const screenPods = downScreenPods();
     const list = document.getElementById('visitList');
     if(visits.length === 0) {
         setListHTML(list, '<div class="log-empty" style="text-align:center;">No pending visits.</div>');
@@ -13178,6 +13248,7 @@
 
       let rowClass = "item-row visit-item";
       let statusText = "SCHEDULED";
+      const screenOut = visitScreenDown(v, screenPods);
 
       if (diff <= 0) {
         rowClass += " over";
@@ -13186,6 +13257,8 @@
         rowClass += " warn";
         statusText = `PULL INMATE NOW - ${diff} MINS AWAY`;
       }
+      // Whatever the clock says, a visit on a dead screen is not happening.
+      if (screenOut) { rowClass = "item-row visit-item over"; statusText = 'CANCEL VISIT - VIDEO SCREEN DOWN IN HIS POD'; }
 
       return `
         <div class="${rowClass}">
@@ -19069,6 +19142,8 @@
 
   try {
     init();
+    // Visits and down screens both survive a reload; check them against each other once up.
+    setTimeout(() => { try { reviewVisitsAgainstScreens(); } catch (e) { console.error(e); } }, 3000);
   } catch (e) {
     showStartupFailure(e);
   }

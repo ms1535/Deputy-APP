@@ -42,7 +42,11 @@ const press = (page, { faults, email = false, extraConfirm = true, together = fa
     };
     // The flow asks where, then what is wrong, once per item.
     const prompts = [];
-    a.faults.forEach((f) => prompts.push(f.where, f.fault));
+    // A video screen that is not in a cell also asks which pod (so its visits can be flagged).
+    a.faults.forEach((f) => {
+      if (f.item === 'VIDEO' && !/\d/.test(f.where)) prompts.push(f.where, f.pod || '', f.fault);
+      else prompts.push(f.where, f.fault);
+    });
     let p = 0, picked = 0;
     appPrompt = async () => (p < prompts.length ? prompts[p++] : null);
     appSelect = async () => a.faults[Math.min(picked++, a.faults.length - 1)].item;
@@ -278,10 +282,12 @@ exports.run = async (base, t) => {
     await page.evaluate(() => {
       visits = [{ name: 'ALPHA, ANDREW', time: '14:00', id: 1 }];
     });
-    const out = await report(page, { where: '4B', item: 'VIDEO', fault: 'screen stays black', email: true });
-    t.soft(/1 video visit on today's list for cell 4B/.test(out.said.join('|')),
-      'a screen going down with a visit booked on it says so, while somebody can still ring',
-      out.said.join('|'));
+    // Now caught by reviewVisitsAgainstScreens (spec 87): the pod's visits are raised for
+    // cancelling rather than a one-line "somebody needs telling". Answering no leaves it listed.
+    const out = await report(page, { where: '4B', item: 'VIDEO', fault: 'screen stays black', email: true, extraConfirm: false });
+    t.soft(/VIDEO VISITS NEED CANCELLING, SCREEN DOWN: ALPHA, ANDREW/.test(out.events.join('|')),
+      'a screen going down with a visit booked on it raises that visit for cancelling, while somebody can still ring',
+      out.events.join('|'));
   });
 
   // ---- Several out at once, in one sitting ----------------------------------------------------
